@@ -97,22 +97,22 @@ fn main() {
             (b, m, n)
         };
         use PngCompression::{Fastest, Level, Stored};
-        row("**cu-image** Fastest + Up (default)", ours(&mut enc, Fastest, PngFilter::Up, true), raw);
-        row("cu-image Fastest + Up, 1 thread", ours(&mut enc, Fastest, PngFilter::Up, false), raw);
+        row("**cu-image** Fastest + Paeth (default)", ours(&mut enc, Fastest, PngFilter::Paeth, true), raw);
+        row("cu-image Fastest + Paeth, 1 thread", ours(&mut enc, Fastest, PngFilter::Paeth, false), raw);
+        row("cu-image Fastest + Up", ours(&mut enc, Fastest, PngFilter::Up, true), raw);
         row("cu-image Fastest + Sub", ours(&mut enc, Fastest, PngFilter::Sub, true), raw);
-        row("cu-image Fastest + Paeth", ours(&mut enc, Fastest, PngFilter::Paeth, true), raw);
+        row("cu-image Fastest + Average", ours(&mut enc, Fastest, PngFilter::Average, true), raw);
         row("cu-image Fastest + Adaptive", ours(&mut enc, Fastest, PngFilter::Adaptive, true), raw);
         row("cu-image Fastest + None", ours(&mut enc, Fastest, PngFilter::None, true), raw);
-        row("cu-image zlib 1 + Up", ours(&mut enc, Level(1), PngFilter::Up, true), raw);
-        row("cu-image zlib 1 + Up, 1 thread", ours(&mut enc, Level(1), PngFilter::Up, false), raw);
-        row("cu-image zlib 1 + None", ours(&mut enc, Level(1), PngFilter::None, true), raw);
         row("cu-image zlib 1 + Paeth", ours(&mut enc, Level(1), PngFilter::Paeth, true), raw);
-        row("cu-image zlib 1 + Adaptive", ours(&mut enc, Level(1), PngFilter::Adaptive, true), raw);
-        row("cu-image zlib 2 + Up", ours(&mut enc, Level(2), PngFilter::Up, true), raw);
+        row("cu-image zlib 1 + Paeth, 1 thread", ours(&mut enc, Level(1), PngFilter::Paeth, false), raw);
+        row("cu-image zlib 1 + None", ours(&mut enc, Level(1), PngFilter::None, true), raw);
+        row("cu-image zlib 2 + Paeth", ours(&mut enc, Level(2), PngFilter::Paeth, true), raw);
+        row("cu-image zlib 3 + Paeth", ours(&mut enc, Level(3), PngFilter::Paeth, true), raw);
         row("cu-image zlib 3 + Up", ours(&mut enc, Level(3), PngFilter::Up, true), raw);
-        row("cu-image zlib 6 + Up", ours(&mut enc, Level(6), PngFilter::Up, true), raw);
-        row("cu-image zlib 6 + Adaptive", ours(&mut enc, Level(6), PngFilter::Adaptive, true), raw);
-        row("cu-image zlib 9 + Up", ours(&mut enc, Level(9), PngFilter::Up, true), raw);
+        row("cu-image zlib 3 + Paeth, 1 thread", ours(&mut enc, Level(3), PngFilter::Paeth, false), raw);
+        row("cu-image zlib 6 + Paeth", ours(&mut enc, Level(6), PngFilter::Paeth, true), raw);
+        row("cu-image zlib 9 + Paeth", ours(&mut enc, Level(9), PngFilter::Paeth, true), raw);
         row("cu-image Stored", ours(&mut enc, Stored, PngFilter::None, true), raw);
         let t = |f: &dyn Fn() -> Vec<u8>| {
             let (b, m, v) = time(budget, f);

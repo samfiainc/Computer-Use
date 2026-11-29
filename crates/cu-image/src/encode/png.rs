@@ -18,7 +18,8 @@ use crate::util::{set_len, View};
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const ADLER_BASE: u64 = 65_521;
 /// Aim for strips of about this many raw bytes: big enough that restarting the deflate
-/// window costs well under 1% in size, small enough to balance across cores.
+/// window (or sending a fresh Huffman table) costs well under 1% in size, small enough to
+/// balance across cores and to let each strip's Huffman table fit its part of the screen.
 const STRIP_BYTES: usize = 384 * 1024;
 
 /// Adler-32 of two concatenated buffers from their separate checksums.
@@ -31,49 +32,58 @@ fn adler32_combine(a: u32, b: u32, len_b: usize) -> u32 {
     (s2 << 16 | s1) as u32
 }
 
-#[inline]
+/// The Paeth predictor, written without branches so the filter loop vectorises.
+#[inline(always)]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let (ia, ib, ic) = (a as i16, b as i16, c as i16);
-    let p = ia + ib - ic;
-    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
+    let pa = (ib - ic).abs();
+    let pb = (ia - ic).abs();
+    let pc = (ia + ib - 2 * ic).abs();
+    let ab = if pa <= pb { a } else { b };
+    if pa.min(pb) <= pc {
+        ab
     } else {
         c
     }
 }
 
 /// Apply PNG filter `kind` (1..=4) to `cur` given the previous scanline, writing `out`.
+///
+/// Encoding filters depend only on unfiltered neighbours, so every loop here is a plain
+/// element-wise map over equally long slices — the shape LLVM turns into SIMD.
 fn filter_row(kind: u8, bpp: usize, cur: &[u8], prev: &[u8], out: &mut [u8]) {
     let n = cur.len();
+    assert!(prev.len() == n && out.len() == n && n >= bpp);
+    let (head, body) = out.split_at_mut(bpp);
+    // For byte i >= bpp: left = cur[i - bpp], up = prev[i], up-left = prev[i - bpp].
+    let (left, up, up_left, x) = (&cur[..n - bpp], &prev[bpp..], &prev[..n - bpp], &cur[bpp..]);
     match kind {
         1 => {
-            out[..bpp].copy_from_slice(&cur[..bpp]);
-            for i in bpp..n {
-                out[i] = cur[i].wrapping_sub(cur[i - bpp]);
+            head.copy_from_slice(&cur[..bpp]);
+            for ((o, &x), &a) in body.iter_mut().zip(x).zip(left) {
+                *o = x.wrapping_sub(a);
             }
         }
         2 => {
-            for i in 0..n {
-                out[i] = cur[i].wrapping_sub(prev[i]);
+            for ((o, &x), &b) in out.iter_mut().zip(cur).zip(prev) {
+                *o = x.wrapping_sub(b);
             }
         }
         3 => {
-            for i in 0..bpp {
-                out[i] = cur[i].wrapping_sub(prev[i] >> 1);
+            for ((o, &x), &b) in head.iter_mut().zip(cur).zip(prev) {
+                *o = x.wrapping_sub(b >> 1);
             }
-            for i in bpp..n {
-                out[i] = cur[i].wrapping_sub(((cur[i - bpp] as u16 + prev[i] as u16) >> 1) as u8);
+            for (((o, &x), &a), &b) in body.iter_mut().zip(x).zip(left).zip(up) {
+                *o = x.wrapping_sub(((a as u16 + b as u16) >> 1) as u8);
             }
         }
         _ => {
-            for i in 0..bpp {
-                out[i] = cur[i].wrapping_sub(prev[i]);
+            // With no left neighbours the Paeth predictor reduces to "up".
+            for ((o, &x), &b) in head.iter_mut().zip(cur).zip(prev) {
+                *o = x.wrapping_sub(b);
             }
-            for i in bpp..n {
-                out[i] = cur[i].wrapping_sub(paeth(cur[i - bpp], prev[i], prev[i - bpp]));
+            for ((((o, &x), &a), &b), &c) in body.iter_mut().zip(x).zip(left).zip(up).zip(up_left) {
+                *o = x.wrapping_sub(paeth(a, b, c));
             }
         }
     }
@@ -226,7 +236,14 @@ pub(crate) fn encode(view: View<'_>, options: &PngOptions, keep_alpha: bool, par
     }
     let layout = if keep_alpha { Layout::Rgba } else { Layout::Rgb };
     let line = view.width * layout.bytes() + 1;
-    let n = if parallel { (line * view.height / STRIP_BYTES).clamp(1, rayon::current_num_threads() * 4).min(view.height) } else { 1 };
+    // The specialised encoder is stripped even on one thread: a Huffman table per strip
+    // adapts to each region of the screen and makes the file smaller. zlib keeps a single
+    // stream there, since each strip would need its own compressor state.
+    let n = if parallel || options.compression == PngCompression::Fastest {
+        (line * view.height / STRIP_BYTES).clamp(1, 4096).min(view.height)
+    } else {
+        1
+    };
     let rows_per = view.height.div_ceil(n);
     let n = view.height.div_ceil(rows_per);
     if state.strips.len() < n {
@@ -239,7 +256,7 @@ pub(crate) fn encode(view: View<'_>, options: &PngOptions, keep_alpha: bool, par
         s.fill(view, y0, y1, layout, options.filter);
         s.deflate(options.compression, i == n - 1);
     };
-    if n > 1 {
+    if n > 1 && parallel {
         strips.par_iter_mut().enumerate().for_each(work);
     } else {
         strips.iter_mut().enumerate().for_each(work);

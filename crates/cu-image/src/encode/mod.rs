@@ -68,19 +68,26 @@ impl Format {
 
 /// PNG scanline filter, applied to every row (except [`PngFilter::Adaptive`]).
 ///
-/// [`PngFilter::Up`] is the default: it is a single vectorised subtraction per row, turns
-/// vertically flat regions and gradients into zeros, and at fast deflate levels makes the
-/// output both smaller *and* quicker to produce than no filter at all (see `BENCHMARKS.md`).
+/// Filtering is what makes fast PNG compression work: it turns flat areas, repeated rows and
+/// gradients into zeros and small residuals. All filters here are vectorised and cost about
+/// the same, so the choice is about size. [`PngFilter::Paeth`] is the default because it was
+/// consistently the smallest fixed filter (see `BENCHMARKS.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PngFilter {
+    /// No filtering. Only sensible with [`PngCompression::Level`], which finds repeats itself.
     None,
+    /// Difference from the pixel to the left.
     Sub,
-    #[default]
+    /// Difference from the pixel above.
     Up,
+    /// Difference from the mean of left and above.
     Average,
+    /// Difference from whichever of left, above, above-left is closest to `left + above -
+    /// above-left`.
+    #[default]
     Paeth,
-    /// Pick per row by the minimum-sum-of-absolute-differences heuristic. Slowest, and on
-    /// screen content rarely better than `Up`.
+    /// Try every filter on every row and keep the one with the smallest sum of absolute
+    /// residuals. About 30% more CPU for a couple of percent in size.
     Adaptive,
 }
 
@@ -92,13 +99,13 @@ pub enum PngCompression {
     Stored,
     /// The default. A deflate encoder specialised for filtered scanlines: zero runs plus a
     /// Huffman code fitted to each strip, with no match search. Several times faster than
-    /// zlib level 1 and, on screen content with the `Up` filter, about the same size. It
-    /// relies on the filter to expose redundancy, so do not pair it with [`PngFilter::None`].
+    /// zlib level 1 and, with the default filter, smaller as well. It relies on the filter to
+    /// expose redundancy, so do not pair it with [`PngFilter::None`].
     #[default]
     Fastest,
-    /// Standard zlib deflate at level 1..=9 (values outside that range are clamped). Level 1
-    /// is a reasonable "smaller but slower"; 6 and above cost many times the CPU for a few
-    /// percent.
+    /// Standard zlib deflate at level 1..=9 (values outside that range are clamped). Level 3
+    /// is the "smaller but slower" choice — worth it when the image crosses a slow network —
+    /// while 6 and above cost many times the CPU for a few percent more.
     Level(u8),
 }
 
