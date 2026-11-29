@@ -2,6 +2,7 @@ app: Finder
 windows: "Documents", "Rust Programming Language" (Safari)
 window "Documents"
   toolbar
+    text "Documents"
     [19] searchfield "Search"
   outline "list view"
     [45] button "Name"
@@ -12,5 +13,4 @@ window "Documents"
     [53] row "report-04.numbers · Nov 5, 2026 at 9:04 AM · 160 KB · Numbers Spreadsheet"
     [54] row "report-05.key · Nov 6, 2026 at 9:05 AM · 197 KB · Keynote"
     [55] row "report-06.pdf · Nov 7, 2026 at 9:06 AM · 234 KB · PDF Document"
-    [56] row "Project 07 · Nov 8, 2026 at 9:07 AM · -- · Folder"
 … 65 more elements not shown
