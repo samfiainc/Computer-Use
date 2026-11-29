@@ -7,8 +7,12 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use criterion::{criterion_group, criterion_main, Criterion};
-use cu_capture::{has_permission, layout, pixels, FrameMeta, FrameSlot, ScreenCapturer};
+use cu_capture::{
+    has_permission, layout, pixels, CopyMode, FrameMeta, FrameSlot, PixelSource, ScreenCapturer,
+};
 use cu_core::{CaptureOptions, CaptureTarget, Frame, PixelFormat, Rect, ScreenCapture};
 
 /// A 14" MacBook Pro panel: the size the stream copies on every changed frame.
@@ -38,6 +42,21 @@ fn retina_frame() -> Frame {
     )
 }
 
+/// A capture buffer that stays where it is until asked for: what an on-demand stream parks.
+struct Parked(Arc<[u8]>);
+
+impl PixelSource for Parked {
+    fn fill(&self, out: &mut [u8]) -> bool {
+        out.copy_from_slice(&self.0);
+        true
+    }
+
+    fn lend(&self, visit: &mut dyn FnMut(&FrameMeta, &[u8])) -> bool {
+        visit(&meta(), &self.0);
+        true
+    }
+}
+
 fn slot(c: &mut Criterion) {
     let source = retina_frame();
     let slot = FrameSlot::new();
@@ -57,6 +76,27 @@ fn slot(c: &mut Criterion) {
             })
         })
     });
+    // Copy-on-demand: what the stream callback costs per changed frame (no copy at all) ...
+    let lazy = FrameSlot::new();
+    group.bench_function("publish_lazy", |b| {
+        b.iter(|| lazy.publish_lazy(meta(), Box::new(Parked(source.data.clone()))))
+    });
+    // ... what a capture of a frame nobody has read yet costs (the one copy) ...
+    group.bench_function("lazy_first_read_3024x1964", |b| {
+        b.iter(|| {
+            lazy.publish_lazy(meta(), Box::new(Parked(source.data.clone())));
+            black_box(lazy.latest())
+        })
+    });
+    // ... what later captures of the same frame cost ...
+    lazy.publish_lazy(meta(), Box::new(Parked(source.data.clone())));
+    lazy.latest();
+    group.bench_function("lazy_repeat_read", |b| b.iter(|| black_box(lazy.latest())));
+    // ... and what reading it in place costs.
+    lazy.publish_lazy(meta(), Box::new(Parked(source.data.clone())));
+    group.bench_function("lazy_view", |b| {
+        b.iter(|| lazy.with_latest(|view| black_box(view.data[view.data.len() / 2])))
+    });
     group.finish();
 }
 
@@ -70,6 +110,35 @@ fn pixel_ops(c: &mut Criterion) {
     group.sample_size(20);
     group
         .bench_function("downscale_3024_to_1568", |b| b.iter(|| pixels::downscale(black_box(&source), w, h)));
+    // A 400x300 pt region across a 2x and a 1x display, assembled at 2x.
+    let left = pixels::crop(
+        &source,
+        layout::PixelRect { x: 0, y: 0, width: 400, height: 600 },
+        Rect::new(-200.0, 0.0, 200.0, 300.0),
+    );
+    let right = pixels::crop(
+        &source,
+        layout::PixelRect { x: 0, y: 0, width: 200, height: 300 },
+        Rect::new(0.0, 0.0, 200.0, 300.0),
+    );
+    let parts = [left, right];
+    group.bench_function("composite_800x600_two_displays", |b| {
+        b.iter(|| pixels::composite(black_box(&parts), 2.0, 1))
+    });
+    group.finish();
+}
+
+fn changes(c: &mut Criterion) {
+    // Change notification as a consumer sees it: a capturer with nothing running still hands
+    // out signals, and polling one is what a settle loop does between frames.
+    let screen = ScreenCapturer::new();
+    let signal = screen.changes();
+    let mut group = c.benchmark_group("changes");
+    group.bench_function("signal_count", |b| b.iter(|| black_box(signal.count())));
+    group.bench_function("signal_wait_already_past", |b| {
+        b.iter(|| black_box(signal.wait(u64::MAX, Duration::ZERO)))
+    });
+    group.bench_function("subscribe_unsubscribe", |b| b.iter(|| drop(screen.on_change(|_| {}))));
     group.finish();
 }
 
@@ -97,6 +166,23 @@ fn capture(c: &mut Criterion) {
     group.bench_function("cached_region_400x300pt", |b| {
         b.iter(|| screen.capture(black_box(&region)).unwrap())
     });
+    // The same request with a change callback registered: the capture path must not notice.
+    let subscription = screen.on_change(|change| {
+        black_box(change.sequence);
+    });
+    group.bench_function("cached_while_watched", |b| b.iter(|| screen.capture(black_box(&cached)).unwrap()));
+    drop(subscription);
+
+    // Copy-on-demand: the first capture of each new frame copies it, repeats share the copy,
+    // and a view reads the capture buffer in place.
+    let lazy = ScreenCapturer::builder().copy_mode(CopyMode::OnDemand).build();
+    lazy.capture(&cached).expect("warm-up capture");
+    group.bench_function("on_demand_cached", |b| b.iter(|| lazy.capture(black_box(&cached)).unwrap()));
+    group.bench_function("on_demand_view", |b| {
+        b.iter(|| lazy.with_frame(black_box(&cached), |view| black_box(view.data[0])).unwrap())
+    });
+    eprintln!("on-demand stats: {:?}", lazy.stats());
+    drop(lazy);
 
     // Alternating targets defeats the single-entry fast path: the general cached route.
     group.bench_function("cached_alternating", |b| {
@@ -117,5 +203,5 @@ fn capture(c: &mut Criterion) {
     eprintln!("capture stats: {:?}", screen.stats());
 }
 
-criterion_group!(benches, slot, pixel_ops, capture);
+criterion_group!(benches, slot, pixel_ops, changes, capture);
 criterion_main!(benches);

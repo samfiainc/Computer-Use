@@ -123,6 +123,9 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
         return frame.clone();
     }
     let (width, height) = (width.max(1), height.max(1));
+    if width >= frame.width && height >= frame.height {
+        return enlarge(frame, width, height);
+    }
     let stride = width as usize * BPP;
     let mut data = zeroed(stride * height as usize);
     let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
@@ -158,6 +161,41 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
             let count = ((x1 - x0) * (y1 - y0)) as u32;
             for c in 0..BPP {
                 dst[c] = ((total[c] + count / 2) / count) as u8;
+            }
+        }
+    }
+    Frame {
+        width,
+        height,
+        stride,
+        format: frame.format,
+        bounds: frame.bounds,
+        data,
+        captured_at: frame.captured_at,
+        sequence: frame.sequence,
+    }
+}
+
+/// Enlarge `frame` to `width` × `height` by repeating pixels (nearest neighbour). Each source
+/// row is expanded once and then copied to the further output rows it covers.
+fn enlarge(frame: &Frame, width: u32, height: u32) -> Frame {
+    let stride = width as usize * BPP;
+    let mut data = zeroed(stride * height as usize);
+    let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
+    let source = |i: u32, dst: u32, src: u32| (u64::from(i) * u64::from(src) / u64::from(dst)) as usize;
+    let columns: Vec<usize> = (0..width).map(|x| source(x, width, frame.width) * BPP).collect();
+    let mut expanded: Option<(usize, usize)> = None; // (source row, output row holding it)
+    for y in 0..height as usize {
+        let src_y = source(y as u32, height, frame.height);
+        match expanded {
+            Some((row, at)) if row == src_y => out.copy_within(at * stride..(at + 1) * stride, y * stride),
+            _ => {
+                let line = &frame.data[src_y * frame.stride..][..frame.width as usize * BPP];
+                let dst_row = &mut out[y * stride..(y + 1) * stride];
+                for (dst, &x) in dst_row.chunks_exact_mut(BPP).zip(&columns) {
+                    dst.copy_from_slice(&line[x..x + BPP]);
+                }
+                expanded = Some((src_y, y));
             }
         }
     }
@@ -369,6 +407,27 @@ mod tests {
         assert!(out.data.chunks_exact(4).all(|p| p[3] == 255));
         // The gradient is monotonic in x, so the output must be too.
         assert!(out.rgba(0, 0)[2] < out.rgba(1, 0)[2] && out.rgba(1, 0)[2] < out.rgba(2, 0)[2]);
+    }
+
+    #[test]
+    fn enlarging_repeats_pixels() {
+        let src = gradient(3, 2, 4);
+        let out = downscale(&src, 6, 4);
+        assert_eq!((out.width, out.height, out.stride), (6, 4, 24));
+        for y in 0..4 {
+            for x in 0..6 {
+                assert_eq!(out.rgba(x, y), src.rgba(x / 2, y / 2), "({x}, {y})");
+            }
+        }
+        // Non-integer factors pick the nearest source pixel to the left / above.
+        let out = downscale(&src, 5, 3);
+        let columns: Vec<u8> = (0..5).map(|x| out.rgba(x, 0)[2]).collect();
+        assert_eq!(columns, [0, 0, 1, 1, 2]);
+        assert_eq!((out.rgba(0, 1)[1], out.rgba(0, 2)[1]), (0, 1));
+        // Growing in one dimension while shrinking in the other still averages.
+        let mixed = downscale(&gradient(4, 2, 0), 2, 4);
+        assert_eq!((mixed.width, mixed.height), (2, 4));
+        assert_eq!(mixed.rgba(0, 0)[2], 1, "mean of x = 0 and 1, rounded up");
     }
 
     #[test]
