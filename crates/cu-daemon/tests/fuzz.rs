@@ -244,7 +244,7 @@ fn tiny_elements_cannot_amplify_into_huge_allocations() {
 fn a_live_daemon_survives_mutated_traffic() {
     let daemon = Daemon::start();
     let corpus = corpus();
-    let mut rng = Rng(0x5EED_0F_DA7A);
+    let mut rng = Rng(0x005E_ED0F_DA7A);
     for round in 0..150 {
         let mut stream = UnixStream::connect(&daemon.path).unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
