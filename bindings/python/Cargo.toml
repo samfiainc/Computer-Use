@@ -36,6 +36,11 @@ cu-daemon = { path = "../../crates/cu-daemon" }
 cu-agent = { path = "../../crates/cu-agent" }
 
 [profile.release]
+# Must stay "unwind" (the root workspace uses "abort", but this package is its own workspace):
+# a Rust panic then unwinds to the PyO3 boundary and becomes a Python exception
+# (`InternalError` / `PanicException`) instead of killing the interpreter that imported us.
+# tests/test_panics.py checks this against the built wheel.
+panic = "unwind"
 opt-level = 3
 lto = "fat"
 codegen-units = 1

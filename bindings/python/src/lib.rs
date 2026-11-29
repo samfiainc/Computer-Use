@@ -9,6 +9,7 @@ mod computer;
 mod convert;
 mod element;
 mod errors;
+mod gil;
 mod mock;
 mod observe;
 mod screenshot;
@@ -31,6 +32,31 @@ fn fit_size(width: u32, height: u32, max_dimension: Option<u32>, max_pixels: Opt
     cu_image::Fit { max_long_edge: max_dimension, max_pixels, ..cu_image::Fit::NONE }.size(width, height, 1.0)
 }
 
+/// TEST ONLY: panic on purpose, with the GIL held (`release_gil=False`) or inside a
+/// GIL-released section (`release_gil=True`), optionally while holding `computer`'s internal
+/// lock (`poison=computer`). Exists so the test suite can prove that a Rust panic in a release
+/// wheel surfaces as a Python exception instead of killing the interpreter. Not public API.
+#[pyfunction]
+#[pyo3(signature = (release_gil, *, poison=None))]
+fn _panic_for_tests(py: Python<'_>, release_gil: bool, poison: Option<&Bound<'_, Computer>>) -> PyResult<()> {
+    let computer = poison.map(|c| c.get());
+    let boom = move || -> () {
+        let _held = computer.map(|c| c.lock_for_tests());
+        panic!("deliberate panic for tests (release_gil={release_gil})")
+    };
+    if release_gil {
+        gil::detach(py, boom)
+    } else {
+        boom();
+        Ok(())
+    }
+}
+
+/// PyO3's exception for a panic that reached the binding layer itself (a `BaseException`).
+fn py_panic_exception(py: Python<'_>) -> Bound<'_, pyo3::types::PyType> {
+    py.get_type::<pyo3::panic::PanicException>()
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Computer>()?;
@@ -42,6 +68,8 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Mock>()?;
     m.add_class::<MockDaemon>()?;
     m.add_function(wrap_pyfunction!(fit_size, m)?)?;
+    m.add_function(wrap_pyfunction!(_panic_for_tests, m)?)?;
+    m.add("PanicException", py_panic_exception(m.py()))?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())
 }

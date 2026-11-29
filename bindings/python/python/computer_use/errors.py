@@ -26,6 +26,7 @@ __all__ = [
     "CancelledError",
     "PlatformError",
     "ComputerUseIOError",
+    "InternalError",
 ]
 
 
@@ -118,3 +119,25 @@ class ComputerUseIOError(ComputerUseError, OSError):
     """An I/O error, e.g. the daemon socket closed."""
 
     code = "io"
+
+
+class InternalError(ComputerUseError):
+    """A bug in the toolkit: Rust code panicked while serving the call.
+
+    The panic was contained: the interpreter keeps running and the objects involved stay
+    usable (the failed call had no defined effect). Please report it with the message.
+    """
+
+    code = "panic"
+
+
+def __getattr__(name: str) -> type:
+    # ``PanicException`` is PyO3's own class for a panic in the binding glue itself (outside
+    # the toolkit work that :class:`InternalError` covers). It derives from ``BaseException``,
+    # so ``except Exception`` does not catch it. Resolved lazily to keep this module importable
+    # without the native extension.
+    if name == "PanicException":
+        from ._native import PanicException
+
+        return PanicException
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

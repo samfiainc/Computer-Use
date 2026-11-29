@@ -94,6 +94,15 @@ impl<T> OrRaise<T> for cu_core::Result<T> {
     }
 }
 
+/// The result of toolkit work run through [`crate::gil::detach`]: the outer error is a caught
+/// panic (already a Python exception), the inner one a toolkit error.
+impl<T> OrRaise<T> for PyResult<cu_core::Result<T>> {
+    #[inline]
+    fn or_raise(self) -> PyResult<T> {
+        self?.or_raise()
+    }
+}
+
 /// Shorthand for an `InvalidArgumentError`.
 pub fn invalid(message: impl Into<String>) -> PyErr {
     Python::attach(|py| to_py_err(py, Error::InvalidArgument(message.into())))

@@ -24,6 +24,13 @@ def fit_size(width: int, height: int, *, max_dimension: Optional[int] = None,
              max_pixels: Optional[int] = None) -> Tuple[int, int]:
     """The largest size within the limits that keeps the aspect ratio (never enlarges)."""
 
+class PanicException(BaseException):
+    """PyO3's exception for a Rust panic in the binding layer itself. Panics inside toolkit
+    work are raised as :class:`computer_use.errors.InternalError` instead."""
+
+def _panic_for_tests(release_gil: bool, *, poison: Optional[Computer] = None) -> None:
+    """Test-only: panic on purpose (see ``tests/test_panics.py``). Not public API."""
+
 class Screenshot(Buffer):
     """A captured screen image. Supports the buffer protocol: ``memoryview(shot)`` /
     ``numpy.asarray(shot)`` is a zero-copy read-only ``(height, width, 4)`` view in ``format``

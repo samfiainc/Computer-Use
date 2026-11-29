@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::convert::{from_py, to_py};
 use crate::errors::{invalid, OrRaise};
+use crate::gil::detach;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Provider {
@@ -118,7 +119,7 @@ impl ToolExecutor {
         safety_acknowledged: bool,
     ) -> PyResult<Bound<'py, PyAny>> {
         let call = self.parse(call)?;
-        let output = py.detach(|| self.lock().execute(&call, safety_acknowledged).to_json());
+        let output = detach(py, || self.lock().execute(&call, safety_acknowledged).to_json())?;
         to_py(py, &output)
     }
 
@@ -133,10 +134,10 @@ impl ToolExecutor {
         safety_acknowledged: bool,
     ) -> PyResult<Bound<'py, PyDict>> {
         let call = self.parse(call)?;
-        let (result, error) = py.detach(|| {
+        let (result, error) = detach(py, || {
             let output = self.lock().execute(&call, safety_acknowledged);
             (output.to_json(), output.error)
-        });
+        })?;
         let d = PyDict::new(py);
         d.set_item("result", to_py(py, &result)?)?;
         d.set_item("error", error)?;
@@ -149,7 +150,7 @@ impl ToolExecutor {
     fn execute_batch<'py>(&self, py: Python<'py>, calls: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
         let calls = calls.try_iter()?.map(|c| self.parse(&c?)).collect::<PyResult<Vec<_>>>()?;
         let outputs: Vec<Value> =
-            py.detach(|| self.lock().execute_batch(&calls).iter().map(|o| o.to_json()).collect());
+            detach(py, || self.lock().execute_batch(&calls).iter().map(|o| o.to_json()).collect())?;
         PyList::new(py, outputs.iter().map(|o| to_py(py, o)).collect::<PyResult<Vec<_>>>()?)
     }
 
@@ -165,7 +166,7 @@ impl ToolExecutor {
                 );
                 let size = match version {
                     anthropic::ComputerToolVersion::Toolset20260801 => cu_agent::ImageSize::new(0, 0),
-                    _ => py.detach(|| self.lock().coord_map()).or_raise()?.space,
+                    _ => detach(py, || self.lock().coord_map()).or_raise()?.space,
                 };
                 serde_json::to_value(anthropic::ToolDefinition::computer(version, size, zoom))
                     .unwrap_or(Value::Null)
@@ -195,7 +196,7 @@ impl ToolExecutor {
     /// `{"bounds": (x, y, w, h), "image_size": (w, h)}`. Captures once if no screenshot has
     /// been returned yet.
     fn coordinate_space<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let map = py.detach(|| self.lock().coord_map()).or_raise()?;
+        let map = detach(py, || self.lock().coord_map()).or_raise()?;
         let d = PyDict::new(py);
         d.set_item("bounds", (map.bounds.x, map.bounds.y, map.bounds.width, map.bounds.height))?;
         d.set_item("image_size", (map.space.width, map.space.height))?;

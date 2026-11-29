@@ -94,6 +94,18 @@ also derives from the closest built-in:
 | `InvalidArgumentError` | `ValueError` | bad key name, selector, region, ... |
 | `BlockedError`, `CancelledError`, `PlatformError` (`.platform_code`) | — | policy refusal, kill switch, OS failure |
 | `ComputerUseIOError` | `OSError` | daemon socket errors |
+| `InternalError` (code `"panic"`) | — | a bug: Rust code panicked while serving the call |
+
+### Panics never kill the interpreter
+
+The extension is built with `panic = "unwind"`. All toolkit work runs with the GIL released
+behind a `catch_unwind`, and a panic there is raised as `InternalError`, an ordinary
+`ComputerUseError`, so `except Exception` and `except ComputerUseError` both see it. The
+process keeps running and the objects involved stay usable (internal locks are
+poison-tolerant; a thread's image encoder is rebuilt after a panic). The one exception is a
+panic in the thin argument-conversion layer itself, with the GIL held: PyO3 raises that as
+`computer_use.errors.PanicException`, which derives from `BaseException` (PyO3's design, so
+that it is not swallowed by broad handlers). Either one is a bug worth reporting.
 
 ## NumPy and Pillow
 

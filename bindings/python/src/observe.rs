@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 
 use crate::convert::to_py;
 use crate::errors::{invalid, OrRaise};
+use crate::gil::detach;
 use crate::screenshot::Screenshot;
 
 /// The result of `Computer.observe()`: the focused app, its windows, and the interactive
@@ -67,7 +68,7 @@ impl Observation {
             .click_action()
             .ok_or_else(|| invalid(format!("mark [{index}] ({}) cannot be clicked", mark.describe())))?;
         let backend = &self.backend;
-        py.detach(|| backend.perform(&action)).or_raise()
+        detach(py, || backend.perform(&action)).or_raise()
     }
 }
 
@@ -79,7 +80,7 @@ impl Observation {
     fn text(&self, py: Python<'_>, format: &str, budget: Option<usize>, coords: &str) -> PyResult<String> {
         let options = render_options(format, budget, coords)?;
         let obs = &self.obs;
-        Ok(py.detach(|| obs.render(&options).text))
+        detach(py, || obs.render(&options).text)
     }
 
     /// Like `text()` but returns `{text, tokens, marks_shown, marks_total, omitted}`.
@@ -93,7 +94,7 @@ impl Observation {
     ) -> PyResult<Bound<'py, PyAny>> {
         let options = render_options(format, budget, coords)?;
         let obs = &self.obs;
-        let rendered = py.detach(|| obs.render(&options));
+        let rendered = detach(py, || obs.render(&options))?;
         to_py(py, &rendered)
     }
 
@@ -172,15 +173,15 @@ impl Observation {
     }
 
     /// What changed since `previous`, as compact text.
-    fn diff(&self, py: Python<'_>, previous: PyRef<'_, Observation>) -> String {
+    fn diff(&self, py: Python<'_>, previous: PyRef<'_, Observation>) -> PyResult<String> {
         let (now, prev) = (&self.obs, &previous.obs);
-        py.detach(|| now.diff(prev).render(&DeltaRenderOptions::default()))
+        detach(py, || now.diff(prev).render(&DeltaRenderOptions::default()))
     }
 
     /// What changed since `previous`, as a dict.
     fn delta<'py>(&self, py: Python<'py>, previous: PyRef<'_, Observation>) -> PyResult<Bound<'py, PyAny>> {
         let (now, prev) = (&self.obs, &previous.obs);
-        let delta = py.detach(|| now.diff(prev));
+        let delta = detach(py, || now.diff(prev))?;
         to_py(py, &delta)
     }
 
@@ -193,9 +194,9 @@ impl Observation {
         self.obs.marks.len()
     }
 
-    fn __str__(&self, py: Python<'_>) -> String {
+    fn __str__(&self, py: Python<'_>) -> PyResult<String> {
         let obs = &self.obs;
-        py.detach(|| obs.render(&RenderOptions::default()).text)
+        detach(py, || obs.render(&RenderOptions::default()).text)
     }
 
     fn __repr__(&self) -> String {

@@ -18,6 +18,7 @@ use crate::convert::{
 };
 use crate::element::{Element, Tree};
 use crate::errors::{invalid, to_py_err, OrRaise};
+use crate::gil::detach;
 use crate::mock::Mock;
 use crate::observe::Observation;
 use crate::screenshot::Screenshot;
@@ -50,9 +51,14 @@ impl Computer {
         &self.backend
     }
 
+    /// Hold the internal lock (test hook: a panic while it is held poisons it).
+    pub fn lock_for_tests(&self) -> impl Drop + '_ {
+        self.last_observation.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[cfg(feature = "system")]
     fn open_system(py: Python<'_>) -> PyResult<Self> {
-        let backend = py.detach(computer_use::system_backend).or_raise()?;
+        let backend = detach(py, computer_use::system_backend).or_raise()?;
         Ok(Self::with(backend, "system", None))
     }
 
@@ -69,12 +75,11 @@ impl Computer {
     }
 
     fn open_daemon(py: Python<'_>, socket: Option<std::path::PathBuf>) -> PyResult<Self> {
-        let backend = py
-            .detach(|| match socket {
-                Some(path) => cu_daemon::Client::connect(path).map(|c| c.into_backend()),
-                None => cu_daemon::Client::connect_default().map(|c| c.into_backend()),
-            })
-            .or_raise()?;
+        let backend = detach(py, || match socket {
+            Some(path) => cu_daemon::Client::connect(path).map(|c| c.into_backend()),
+            None => cu_daemon::Client::connect_default().map(|c| c.into_backend()),
+        })
+        .or_raise()?;
         Ok(Self::with(backend, "daemon", None))
     }
 
@@ -100,7 +105,7 @@ impl Computer {
             Some(p) => Ok(p),
             None => {
                 let input = &self.backend.input;
-                py.detach(|| input.cursor_position()).or_raise()
+                detach(py, || input.cursor_position()).or_raise()
             }
         }
     }
@@ -118,7 +123,7 @@ impl Computer {
         let modifiers = modifiers_from(modifiers)?;
         let action = Action::Click { at, button, count: clicks.max(1), modifiers };
         let backend = &self.backend;
-        py.detach(|| backend.perform(&action)).or_raise()
+        detach(py, || backend.perform(&action)).or_raise()
     }
 
     fn resolve_pid(&self, py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<Pid> {
@@ -131,7 +136,7 @@ impl Computer {
             .to_str()?
             .to_owned();
         let apps = &self.backend.apps;
-        py.detach(|| {
+        detach(py, || {
             let list = apps.running_apps()?;
             list.iter()
                 .find(|a| {
@@ -187,13 +192,13 @@ impl Computer {
     fn snapshot(&self, py: Python<'_>, app: Option<&Bound<'_, PyAny>>) -> PyResult<Tree> {
         let options = self.tree_options(py, app, None, None, None, true, None)?;
         let ax = &self.backend.accessibility;
-        let tree = py.detach(|| ax.tree(&options)).or_raise()?;
+        let tree = detach(py, || ax.tree(&options)).or_raise()?;
         Ok(Tree::new(tree, self.backend.clone()))
     }
 
     fn capture(&self, py: Python<'_>, options: CaptureOptions) -> PyResult<cu_core::Frame> {
         let screen = &self.backend.screen;
-        py.detach(|| screen.capture(&options)).or_raise()
+        detach(py, || screen.capture(&options)).or_raise()
     }
 
     fn regions<'py>(
@@ -222,7 +227,7 @@ impl Computer {
             None => CaptureTarget::MainDisplay,
         };
         let backend = &self.backend;
-        py.detach(|| {
+        detach(py, || {
             let frame = backend.screen.capture(&CaptureOptions::target(target))?;
             backend.recognize_text(&frame)
         })
@@ -289,14 +294,14 @@ impl Computer {
     /// Connected displays as dicts `{id, bounds: {x, y, width, height}, scale, is_main, name}`.
     fn displays<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let screen = &self.backend.screen;
-        let displays = py.detach(|| screen.displays()).or_raise()?;
+        let displays = detach(py, || screen.displays()).or_raise()?;
         to_py(py, &displays)
     }
 
     /// Size of the main display in points, `(width, height)`.
     fn size(&self, py: Python<'_>) -> PyResult<(f64, f64)> {
         let screen = &self.backend.screen;
-        let displays = py.detach(|| screen.displays()).or_raise()?;
+        let displays = detach(py, || screen.displays()).or_raise()?;
         let main = displays
             .iter()
             .find(|d| d.is_main)
@@ -405,7 +410,7 @@ impl Computer {
     fn r#move(&self, py: Python<'_>, x: &Bound<'_, PyAny>, y: Option<f64>) -> PyResult<()> {
         let to = self.at(Some(x), y)?.ok_or_else(|| invalid("move needs a destination"))?;
         let input = &self.backend.input;
-        py.detach(|| input.mouse_move(to)).or_raise()
+        detach(py, || input.mouse_move(to)).or_raise()
     }
 
     /// Press a mouse button (at a point, or where the cursor is).
@@ -419,7 +424,7 @@ impl Computer {
     ) -> PyResult<()> {
         let action = Action::MouseDown { at: self.at(x, y)?, button: button_from(button)? };
         let backend = &self.backend;
-        py.detach(|| backend.perform(&action)).or_raise()
+        detach(py, || backend.perform(&action)).or_raise()
     }
 
     /// Release a mouse button (at a point, or where the cursor is).
@@ -433,7 +438,7 @@ impl Computer {
     ) -> PyResult<()> {
         let action = Action::MouseUp { at: self.at(x, y)?, button: button_from(button)? };
         let backend = &self.backend;
-        py.detach(|| backend.perform(&action)).or_raise()
+        detach(py, || backend.perform(&action)).or_raise()
     }
 
     /// Press at `start`, move to `end`, release. `duration` is the total move time in seconds
@@ -470,7 +475,7 @@ impl Computer {
     fn scroll(&self, py: Python<'_>, dy: f64, dx: f64, at: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let at = self.at(at, None)?;
         let input = &self.backend.input;
-        py.detach(|| input.scroll(at, dx, dy)).or_raise()
+        detach(py, || input.scroll(at, dx, dy)).or_raise()
     }
 
     // ----- keyboard -------------------------------------------------------------------------
@@ -479,7 +484,7 @@ impl Computer {
     #[pyo3(name = "type")]
     fn type_text(&self, py: Python<'_>, text: &str) -> PyResult<()> {
         let input = &self.backend.input;
-        py.detach(|| input.type_text(text)).or_raise()
+        detach(py, || input.type_text(text)).or_raise()
     }
 
     /// Press and release a key or chord such as `"return"`, `"cmd+c"`, `"ctrl+shift+tab"`,
@@ -488,7 +493,7 @@ impl Computer {
     fn key(&self, py: Python<'_>, chord: &str, repeat: u32) -> PyResult<()> {
         let chord: KeyChord = chord_from(chord)?;
         let input = &self.backend.input;
-        py.detach(|| (0..repeat).try_for_each(|_| input.key_chord(chord))).or_raise()
+        detach(py, || (0..repeat).try_for_each(|_| input.key_chord(chord))).or_raise()
     }
 
     /// Press keys together, e.g. `hotkey("cmd", "shift", "4")`: leading modifiers are held
@@ -498,7 +503,7 @@ impl Computer {
     fn hotkey(&self, py: Python<'_>, keys: Vec<String>) -> PyResult<()> {
         let plan = plan_hotkey(&keys)?;
         let input = &self.backend.input;
-        py.detach(|| match plan {
+        detach(py, || match plan {
             Hotkey::Chord(chord) => input.key_chord(chord),
             Hotkey::Sequence(keys) => {
                 let pressed = keys.iter().try_for_each(|k| input.key_down(*k, Modifiers::NONE));
@@ -518,20 +523,20 @@ impl Computer {
     fn key_down(&self, py: Python<'_>, key: &str) -> PyResult<()> {
         let key: Key = key_from(key)?;
         let input = &self.backend.input;
-        py.detach(|| input.key_down(key, Modifiers::NONE)).or_raise()
+        detach(py, || input.key_down(key, Modifiers::NONE)).or_raise()
     }
 
     /// Release a held key.
     fn key_up(&self, py: Python<'_>, key: &str) -> PyResult<()> {
         let key: Key = key_from(key)?;
         let input = &self.backend.input;
-        py.detach(|| input.key_up(key, Modifiers::NONE)).or_raise()
+        detach(py, || input.key_up(key, Modifiers::NONE)).or_raise()
     }
 
     /// Release every key and button this computer is holding.
     fn release_all(&self, py: Python<'_>) -> PyResult<()> {
         let input = &self.backend.input;
-        py.detach(|| input.release_all()).or_raise()
+        detach(py, || input.release_all()).or_raise()
     }
 
     /// Execute one action dict (or a list of them) in the toolkit's action vocabulary, e.g.
@@ -540,7 +545,7 @@ impl Computer {
         let actions: Vec<Action> =
             if action.cast::<PyList>().is_ok() { from_py(action)? } else { vec![from_py(action)?] };
         let backend = &self.backend;
-        py.detach(|| actions.iter().try_for_each(|a| backend.perform(a))).or_raise()
+        detach(py, || actions.iter().try_for_each(|a| backend.perform(a))).or_raise()
     }
 
     // ----- accessibility --------------------------------------------------------------------
@@ -561,7 +566,7 @@ impl Computer {
     ) -> PyResult<Tree> {
         let options = self.tree_options(py, app, window, max_depth, max_nodes, visible_only, timeout)?;
         let ax = &self.backend.accessibility;
-        let tree = py.detach(|| ax.tree(&options)).or_raise()?;
+        let tree = detach(py, || ax.tree(&options)).or_raise()?;
         Ok(Tree::new(tree, self.backend.clone()))
     }
 
@@ -608,14 +613,14 @@ impl Computer {
     fn element_at(&self, py: Python<'_>, x: &Bound<'_, PyAny>, y: Option<f64>) -> PyResult<Element> {
         let p = self.at(Some(x), y)?.ok_or_else(|| invalid("element_at needs a point"))?;
         let ax = &self.backend.accessibility;
-        let el = py.detach(|| ax.element_at(p)).or_raise()?;
+        let el = detach(py, || ax.element_at(p)).or_raise()?;
         Ok(Element::detached(el, self.backend.clone()))
     }
 
     /// The element with keyboard focus (children not populated).
     fn focused_element(&self, py: Python<'_>) -> PyResult<Element> {
         let ax = &self.backend.accessibility;
-        let el = py.detach(|| ax.focused_element()).or_raise()?;
+        let el = detach(py, || ax.focused_element()).or_raise()?;
         Ok(Element::detached(el, self.backend.clone()))
     }
 
@@ -625,21 +630,21 @@ impl Computer {
         let id = Self::element_id(element)?;
         let action = action.unwrap_or("AXPress");
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.perform_action(&id, action)).or_raise()
+        detach(py, || ax.perform_action(&id, action)).or_raise()
     }
 
     /// Set an element's value through accessibility.
     fn set_value(&self, py: Python<'_>, element: &Bound<'_, PyAny>, value: &str) -> PyResult<()> {
         let id = Self::element_id(element)?;
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.set_value(&id, value)).or_raise()
+        detach(py, || ax.set_value(&id, value)).or_raise()
     }
 
     /// Give an element keyboard focus through accessibility.
     fn focus(&self, py: Python<'_>, element: &Bound<'_, PyAny>) -> PyResult<()> {
         let id = Self::element_id(element)?;
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.focus(&id)).or_raise()
+        detach(py, || ax.focus(&id)).or_raise()
     }
 
     /// A compact, LLM-ready observation: numbered interactive elements ("marks") fused from
@@ -674,16 +679,19 @@ impl Computer {
         if let Some(app) = app.filter(|a| !a.is_none()) {
             options.tree.target = TreeTarget::App(self.resolve_pid(py, app)?);
         }
-        let previous =
-            if stabilize { self.last_observation.lock().map(|g| g.clone()).unwrap_or(None) } else { None };
+        let previous = if stabilize {
+            self.last_observation.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        } else {
+            None
+        };
         let backend = &self.backend;
-        let (obs, frame) = py.detach(|| {
+        let (obs, frame) = detach(py, || {
             let (mut obs, frame) = cu_observe::observe_with_frame(backend, &options);
             if let Some(prev) = &previous {
                 obs.stabilize_indices(prev);
             }
             (obs, frame)
-        });
+        })?;
         let result = Observation::new(obs, self.backend.clone(), if screenshot { frame } else { None });
         *self.last_observation.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.obs.clone());
         Ok(result)
@@ -703,7 +711,7 @@ impl Computer {
             .click_action()
             .ok_or_else(|| invalid(format!("mark [{index}] ({}) cannot be clicked", mark.describe())))?;
         let backend = &self.backend;
-        py.detach(|| backend.perform(&action)).or_raise()
+        detach(py, || backend.perform(&action)).or_raise()
     }
 
     // ----- apps and windows -----------------------------------------------------------------
@@ -711,14 +719,14 @@ impl Computer {
     /// Running applications as dicts `{pid, name, bundle_id, path, active, hidden}`.
     fn apps<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let apps = &self.backend.apps;
-        let list = py.detach(|| apps.running_apps()).or_raise()?;
+        let list = detach(py, || apps.running_apps()).or_raise()?;
         to_py(py, &list)
     }
 
     /// The frontmost application as a dict.
     fn frontmost_app<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let apps = &self.backend.apps;
-        let app = py.detach(|| apps.frontmost_app()).or_raise()?;
+        let app = detach(py, || apps.frontmost_app()).or_raise()?;
         to_py(py, &app)
     }
 
@@ -731,7 +739,7 @@ impl Computer {
             None => None,
         };
         let apps = &self.backend.apps;
-        let mut list = py.detach(|| apps.windows()).or_raise()?;
+        let mut list = detach(py, || apps.windows()).or_raise()?;
         if let Some(pid) = pid {
             list.retain(|w| w.pid == pid);
         }
@@ -741,47 +749,47 @@ impl Computer {
     /// Launch (or activate, if running) an app by name, bundle id or path; returns its pid.
     fn launch(&self, py: Python<'_>, app: &str) -> PyResult<Pid> {
         let apps = &self.backend.apps;
-        py.detach(|| apps.launch(app)).or_raise()
+        detach(py, || apps.launch(app)).or_raise()
     }
 
     /// Bring an app (pid or name) to the front.
     fn activate(&self, py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
         let pid = self.resolve_pid(py, app)?;
         let apps = &self.backend.apps;
-        py.detach(|| apps.activate(pid)).or_raise()
+        detach(py, || apps.activate(pid)).or_raise()
     }
 
     /// Ask an app (pid or name) to quit.
     fn quit(&self, py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
         let pid = self.resolve_pid(py, app)?;
         let apps = &self.backend.apps;
-        py.detach(|| apps.quit(pid)).or_raise()
+        detach(py, || apps.quit(pid)).or_raise()
     }
 
     /// Hide an app (pid or name).
     fn hide(&self, py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
         let pid = self.resolve_pid(py, app)?;
         let apps = &self.backend.apps;
-        py.detach(|| apps.hide(pid)).or_raise()
+        detach(py, || apps.hide(pid)).or_raise()
     }
 
     /// Unhide an app (pid or name).
     fn unhide(&self, py: Python<'_>, app: &Bound<'_, PyAny>) -> PyResult<()> {
         let pid = self.resolve_pid(py, app)?;
         let apps = &self.backend.apps;
-        py.detach(|| apps.unhide(pid)).or_raise()
+        detach(py, || apps.unhide(pid)).or_raise()
     }
 
     /// Raise a window (by id) and make it key.
     fn focus_window(&self, py: Python<'_>, window: u32) -> PyResult<()> {
         let apps = &self.backend.apps;
-        py.detach(|| apps.focus_window(WindowId(window))).or_raise()
+        detach(py, || apps.focus_window(WindowId(window))).or_raise()
     }
 
     /// Open a URL or file path with its default handler.
     fn open(&self, py: Python<'_>, target: &str) -> PyResult<()> {
         let apps = &self.backend.apps;
-        py.detach(|| apps.open(target)).or_raise()
+        detach(py, || apps.open(target)).or_raise()
     }
 
     // ----- OCR ------------------------------------------------------------------------------
@@ -832,7 +840,7 @@ impl Computer {
     /// when it is missing.
     fn permissions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let ax = &self.backend.accessibility;
-        let trusted = py.detach(|| ax.is_trusted());
+        let trusted = detach(py, || ax.is_trusted())?;
         let d = PyDict::new(py);
         d.set_item("accessibility", trusted)?;
         d.set_item("screen_recording", py.None())?;
@@ -885,6 +893,6 @@ impl Computer {
         let button = button_from(button)?;
         let input = &self.backend.input;
         let duration = Duration::from_secs_f64(duration);
-        py.detach(|| input.drag(&path, button, duration)).or_raise()
+        detach(py, || input.drag(&path, button, duration)).or_raise()
     }
 }

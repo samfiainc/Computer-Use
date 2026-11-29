@@ -13,6 +13,7 @@ use pyo3::types::PyBytes;
 
 use crate::convert::{rect_tuple, RectTuple};
 use crate::errors::{invalid, OrRaise};
+use crate::gil::detach;
 
 thread_local! {
     /// One encoder per thread, so repeated encodes reuse their scratch and output buffers.
@@ -61,10 +62,31 @@ impl Screenshot {
         ENCODER.with(|cell| {
             let mut encoder = cell.borrow_mut();
             let encoder = &mut *encoder;
-            let bytes = py.detach(|| encoder.encode(frame, options).map(|e| e.bytes.len())).or_raise()?;
+            let result = detach(py, || encoder.encode(frame, options).map(|e| e.bytes.len()));
+            if result.is_err() {
+                *encoder = Encoder::new();
+            }
+            let bytes = result.or_raise()?;
             Ok(PyBytes::new(py, &encoder.bytes()[..bytes]).unbind())
         })
     }
+}
+
+/// Run `f` on this thread's encoder with the GIL released. If `f` panics the encoder is
+/// replaced, because its scratch buffers may have been left half-written.
+fn with_encoder<T: Send>(
+    py: Python<'_>,
+    f: impl FnOnce(&mut Encoder) -> cu_core::Result<T> + Send,
+) -> PyResult<T> {
+    ENCODER.with(|cell| {
+        let mut encoder = cell.borrow_mut();
+        let encoder = &mut *encoder;
+        let result = detach(py, || f(encoder));
+        if result.is_err() {
+            *encoder = Encoder::new();
+        }
+        result.or_raise()
+    })
 }
 
 fn format_from(name: &str) -> PyResult<Format> {
@@ -195,11 +217,7 @@ impl Screenshot {
     fn base64(&self, py: Python<'_>, format: &str, quality: u8) -> PyResult<String> {
         let options = options_for(format_from(format)?, quality, None)?;
         let frame = &self.frame;
-        ENCODER.with(|cell| {
-            let mut encoder = cell.borrow_mut();
-            let encoder = &mut *encoder;
-            py.detach(|| encoder.encode_base64(frame, &options).map(|e| e.text.to_owned())).or_raise()
-        })
+        with_encoder(py, |encoder| encoder.encode_base64(frame, &options).map(|e| e.text.to_owned()))
     }
 
     /// Encode as a `data:image/...;base64,` URL.
@@ -207,11 +225,7 @@ impl Screenshot {
     fn data_url(&self, py: Python<'_>, format: &str, quality: u8) -> PyResult<String> {
         let options = options_for(format_from(format)?, quality, None)?;
         let frame = &self.frame;
-        ENCODER.with(|cell| {
-            let mut encoder = cell.borrow_mut();
-            let encoder = &mut *encoder;
-            py.detach(|| encoder.encode_data_url(frame, &options).map(|e| e.text.to_owned())).or_raise()
-        })
+        with_encoder(py, |encoder| encoder.encode_data_url(frame, &options).map(|e| e.text.to_owned()))
     }
 
     /// Write the image to `path`; the format comes from `format` or the file extension.
@@ -226,21 +240,16 @@ impl Screenshot {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_owned();
         let options = options_for(format_from(format.unwrap_or(&ext))?, quality, None)?;
         let frame = &self.frame;
-        ENCODER.with(|cell| {
-            let mut encoder = cell.borrow_mut();
-            let encoder = &mut *encoder;
-            py.detach(|| {
-                let encoded = encoder.encode(frame, &options)?;
-                std::fs::write(&path, encoded.bytes).map_err(cu_core::Error::from)
-            })
-            .or_raise()
+        with_encoder(py, |encoder| {
+            let encoded = encoder.encode(frame, &options)?;
+            std::fs::write(&path, encoded.bytes).map_err(cu_core::Error::from)
         })
     }
 
     /// Resample to exactly `width` x `height` pixels (same screen bounds).
     fn resize(&self, py: Python<'_>, width: u32, height: u32) -> PyResult<Screenshot> {
         let frame = &self.frame;
-        py.detach(|| cu_image::scale::resize(frame, width, height, Filter::Auto))
+        detach(py, || cu_image::scale::resize(frame, width, height, Filter::Auto))
             .or_raise()
             .map(Screenshot::new)
     }
@@ -262,7 +271,7 @@ impl Screenshot {
             ..Fit::NONE
         };
         let frame = &self.frame;
-        py.detach(|| cu_image::scale::fit(frame, &limits, Filter::Auto))
+        detach(py, || cu_image::scale::fit(frame, &limits, Filter::Auto))
             .or_raise()
             .map(|s| Screenshot::new(s.frame))
     }
@@ -270,7 +279,7 @@ impl Screenshot {
     /// Crop to a region given in global points `(x, y, width, height)`.
     fn crop(&self, py: Python<'_>, x: f64, y: f64, width: f64, height: f64) -> PyResult<Screenshot> {
         let frame = &self.frame;
-        py.detach(|| cu_image::crop(frame, Rect::new(x, y, width, height))).or_raise().map(Screenshot::new)
+        detach(py, || cu_image::crop(frame, Rect::new(x, y, width, height))).or_raise().map(Screenshot::new)
     }
 
     /// The pixel at pixel coordinates `(x, y)` as `(r, g, b, a)`.
@@ -303,10 +312,10 @@ impl Screenshot {
     }
 
     /// Tightly packed RGBA pixels (a converted copy).
-    fn rgba<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+    fn rgba<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let frame = &self.frame;
-        let data = py.detach(|| frame.to_rgba());
-        PyBytes::new(py, &data)
+        let data = detach(py, || frame.to_rgba())?;
+        Ok(PyBytes::new(py, &data))
     }
 
     /// Map pixel coordinates in this image to a global point `(x, y)`.

@@ -10,6 +10,7 @@ use pyo3::types::PyDict;
 
 use crate::convert::from_py;
 use crate::errors::{invalid, OrRaise};
+use crate::gil::detach;
 
 /// Controls for the in-memory mock behind `Computer.mock()`: inspect the input it would have
 /// sent to the OS and change what it reports. Nothing here touches the real machine.
@@ -231,11 +232,10 @@ impl MockDaemon {
         let mock = MockComputer::new();
         let backend = mock.backend();
         let path = socket.clone();
-        let server = py
-            .detach(|| {
-                cu_daemon::Server::bind(backend, cu_daemon::ServerConfig::at(&path)).map(|s| s.spawn())
-            })
-            .or_raise()?;
+        let server = detach(py, || {
+            cu_daemon::Server::bind(backend, cu_daemon::ServerConfig::at(&path)).map(|s| s.spawn())
+        })
+        .or_raise()?;
         Ok(Self { server: Mutex::new(Some(server)), socket, mock })
     }
 
@@ -255,7 +255,7 @@ impl MockDaemon {
     fn stop(&self, py: Python<'_>) -> PyResult<()> {
         let server = self.server.lock().unwrap_or_else(|e| e.into_inner()).take();
         match server {
-            Some(s) => py.detach(|| s.stop()).or_raise(),
+            Some(s) => detach(py, || s.stop()).or_raise(),
             None => Ok(()),
         }
     }

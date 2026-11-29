@@ -11,6 +11,7 @@ use pyo3::prelude::*;
 
 use crate::convert::{button_from, rect_tuple, to_py, RectTuple};
 use crate::errors::{invalid, OrRaise};
+use crate::gil::detach;
 
 type Snapshot = Arc<cu_core::Tree>;
 
@@ -88,7 +89,7 @@ impl Element {
     ) -> PyResult<T> {
         let snapshot = self.snapshot.clone();
         let path = self.path.clone();
-        py.detach(move || {
+        detach(py, move || {
             let mut e = &snapshot.root;
             for &i in &path {
                 e = &e.children[i];
@@ -323,10 +324,10 @@ impl Element {
     }
 
     /// A cu-query selector that matches only this element within its snapshot, if one exists.
-    fn selector(&self, py: Python<'_>) -> Option<String> {
+    fn selector(&self, py: Python<'_>) -> PyResult<Option<String>> {
         let snapshot = self.snapshot.clone();
         let path = ElementPath(self.path.clone());
-        py.detach(move || cu_query::selector_for(&*snapshot, &path).map(|s| s.to_string()))
+        detach(py, move || cu_query::selector_for(&*snapshot, &path).map(|s| s.to_string()))
     }
 
     /// Descendants matching a selector (searching this element's subtree, itself included).
@@ -363,21 +364,21 @@ impl Element {
         let id = self.handle()?;
         let action = action.unwrap_or("AXPress");
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.perform_action(&id, action)).or_raise()
+        detach(py, || ax.perform_action(&id, action)).or_raise()
     }
 
     /// Set the element's value through accessibility (text fields, sliders, ...).
     fn set_value(&self, py: Python<'_>, value: &str) -> PyResult<()> {
         let id = self.handle()?;
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.set_value(&id, value)).or_raise()
+        detach(py, || ax.set_value(&id, value)).or_raise()
     }
 
     /// Give the element keyboard focus through accessibility.
     fn focus(&self, py: Python<'_>) -> PyResult<()> {
         let id = self.handle()?;
         let ax = &self.backend.accessibility;
-        py.detach(|| ax.focus(&id)).or_raise()
+        detach(py, || ax.focus(&id)).or_raise()
     }
 
     /// Click the centre of the element's frame with synthetic mouse input.
@@ -390,14 +391,14 @@ impl Element {
             .center();
         let button: MouseButton = button_from(button)?;
         let input = &self.backend.input;
-        py.detach(|| input.click(at, button, clicks.max(1), Modifiers::NONE)).or_raise()
+        detach(py, || input.click(at, button, clicks.max(1), Modifiers::NONE)).or_raise()
     }
 
     /// Re-read the live element by handle. Raises `StaleElementError` if it is gone.
     fn refresh(&self, py: Python<'_>) -> PyResult<Element> {
         let id = self.handle()?;
         let ax = &self.backend.accessibility;
-        let fresh = py.detach(|| ax.element(&id)).or_raise()?;
+        let fresh = detach(py, || ax.element(&id)).or_raise()?;
         Ok(Element::detached(fresh, self.backend.clone()))
     }
 
