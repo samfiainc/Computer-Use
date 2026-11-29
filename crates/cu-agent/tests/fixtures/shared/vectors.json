@@ -1,0 +1,80 @@
+{
+  "about": "Behaviour cu-agent and cu-mcp must agree on, read by crates/cu-agent/tests/shared_vectors.rs and crates/cu-mcp/tests/shared_vectors.rs. Chords and keys are cu_core canonical names (Key::name / KeyChord Display): `delete` is the Mac delete key (backspace), `forward_delete` the forward delete key. Coordinates: `px` is a model pixel of an image of size `image` covering `bounds` (global points, [x, y, width, height]); `point` is that pixel's centre and either crate may land anywhere within `tolerance` points of it (cu-agent maps whole pixels to their centre, cu-mcp to their top-left corner as the providers' `x * scale` formula does).",
+  "keys": [
+    { "input": "Return", "chord": "return", "why": "xdotool keysym (Anthropic)" },
+    { "input": "Enter", "chord": "return", "why": "DOM / Playwright (Gemini samples)" },
+    { "input": "ENTER", "chord": "return", "why": "OpenAI upper-case names" },
+    { "input": "KP_Enter", "chord": "return", "why": "xdotool keypad Enter" },
+    { "input": "BackSpace", "chord": "delete", "why": "xdotool: the key left of =/Return, the Mac delete key" },
+    { "input": "Backspace", "chord": "delete", "why": "DOM" },
+    { "input": "BACKSPACE", "chord": "delete", "why": "OpenAI" },
+    { "input": "Delete", "chord": "forward_delete", "why": "xdotool and DOM `Delete` is forward delete (cu-mcp used to send backspace)" },
+    { "input": "DEL", "chord": "forward_delete", "why": "abbreviation" },
+    { "input": "super+c", "chord": "cmd+c", "why": "Anthropic modifier name for the platform key" },
+    { "input": "Meta+a", "chord": "cmd+a", "why": "DOM Meta is Command on macOS" },
+    { "input": "CMD+V", "chord": "cmd+v", "why": "OpenAI; letters are lower-cased when modifiers are held" },
+    { "input": "cmd+shift+t", "chord": "shift+cmd+t" },
+    { "input": "ctrl+s", "chord": "ctrl+s", "why": "no Control-to-Command rewrite by default" },
+    { "input": "CTRL+ALT+T", "chord": "ctrl+alt+t" },
+    { "input": "alt+Tab", "chord": "alt+tab" },
+    { "input": "option+Left", "chord": "alt+left" },
+    { "input": "Page_Down", "chord": "page_down" },
+    { "input": "PAGEDOWN", "chord": "page_down" },
+    { "input": "Prior", "chord": "page_up" },
+    { "input": "ArrowLeft", "chord": "left" },
+    { "input": "ARROWUP", "chord": "up" },
+    { "input": "Escape", "chord": "escape" },
+    { "input": "ESC", "chord": "escape" },
+    { "input": "Tab", "chord": "tab" },
+    { "input": "space", "chord": "space" },
+    { "input": "F5", "chord": "f5" },
+    { "input": "minus", "chord": "-" },
+    { "input": "ctrl+plus", "chord": "ctrl+plus" },
+    { "input": "bracketleft", "chord": "[" },
+    { "input": "XF86AudioMute", "chord": "mute" },
+    { "input": "shift", "chord": "shift", "why": "a lone modifier taps it" },
+    { "input": "cmd+shift", "chord": "cmd+shift", "why": "modifiers only: the last is tapped with the others held" },
+    { "input": "Print", "error": true, "why": "no macOS equivalent" },
+    { "input": "not_a_key", "error": true },
+    { "input": "ctrl+a+b", "error": true, "why": "one chord presses one key; cu-agent holds the rest (`press`), cu-mcp asks for one key per chord, and neither may silently drop one" }
+  ],
+  "scroll": {
+    "why": "Anthropic scroll_amount is in wheel clicks with no documented distance; both crates use OpenAI's documented 100 px per wheel unit",
+    "cases": [
+      { "direction": "down", "amount": 3, "dx": 0, "dy": 300 },
+      { "direction": "up", "amount": 1, "dx": 0, "dy": -100 },
+      { "direction": "right", "amount": 2, "dx": 200, "dy": 0 },
+      { "direction": "left", "amount": 5, "dx": -500, "dy": 0 }
+    ]
+  },
+  "coordinates": [
+    { "bounds": [0, 0, 1280, 800], "image": [1280, 800], "px": [640, 400], "point": [640.5, 400.5], "tolerance": 0.5 },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [512, 320], "point": [640.625, 400.625], "tolerance": 0.625 },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [1024, 640], "point": [1279.375, 799.375], "tolerance": 0.01, "why": "the far edge names the last pixel, never a point past the image (another display)" },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [0, 0], "point": [0.625, 0.625], "tolerance": 0.625 },
+    { "bounds": [-1920, -200, 1920, 1080], "image": [1920, 1080], "px": [0, 0], "point": [-1919.5, -199.5], "tolerance": 0.5, "why": "secondary display left of and above the main one" },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [1025, 10], "error": true },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [10, 641], "error": true },
+    { "bounds": [0, 0, 1280, 800], "image": [1024, 640], "px": [-1, 10], "error": true }
+  ],
+  "base64": [
+    { "text": "", "base64": "" },
+    { "text": "f", "base64": "Zg==" },
+    { "text": "fo", "base64": "Zm8=" },
+    { "text": "foo", "base64": "Zm9v" },
+    { "text": "foob", "base64": "Zm9vYg==" },
+    { "text": "fooba", "base64": "Zm9vYmE=" },
+    { "text": "foobar", "base64": "Zm9vYmFy" },
+    { "hex": "fbff", "base64": "+/8=", "why": "standard alphabet (+ and /), not URL-safe" }
+  ],
+  "encode": {
+    "why": "a 2x Retina capture of the mock display is sent at point size by default and box-filtered: each output pixel averages a 2x2 block, rounded half up",
+    "frame": { "pixels": [2560, 1600], "bounds": [0, 0, 1280, 800] },
+    "size": [1280, 800],
+    "pixels": [
+      { "at": [10, 20], "rgb": [61, 41, 21] },
+      { "at": [0, 0], "rgb": [1, 1, 1] },
+      { "at": [127, 3], "rgb": [5, 7, 255], "why": "red wraps: x + y mod 256 over the block is 4, 5, 5, 6" }
+    ]
+  }
+}

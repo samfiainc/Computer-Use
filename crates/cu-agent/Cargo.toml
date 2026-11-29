@@ -37,6 +37,8 @@ cu-wait = { path = "../cu-wait", version = "0.1.0", optional = true }
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 criterion = { version = "0.5", default-features = false }
+# Decodes PNGs in the shared encoder vectors (tests/shared_vectors.rs).
+png = "0.18"
 
 [[bench]]
 name = "pipeline"
