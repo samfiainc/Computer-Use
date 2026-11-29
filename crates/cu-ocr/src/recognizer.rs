@@ -812,5 +812,16 @@ mod tests {
     fn unsupported_off_macos() {
         let f = cu_core::mock::MockComputer::test_pattern(8, 8, Rect::new(0.0, 0.0, 8.0, 8.0));
         assert!(matches!(VisionOcr::new().recognize(&f), Err(Error::Unsupported(_))));
+        let ocr = Arc::new(VisionOcr::new());
+        let regions = [Rect::new(0.0, 0.0, 8.0, 8.0)];
+        assert!(matches!(
+            ocr.recognize_regions(&f, &regions, &OcrOptions::hybrid()),
+            Err(Error::Unsupported(_))
+        ));
+        assert!(matches!(VisionOcr::supported_revisions(), Err(Error::Unsupported(_))));
+        assert!(!VisionOcr::has_vision_class("VNRecognizeTextRequest"));
+        let tracker = crate::TextTracker::new(ocr, crate::TrackerOptions::default());
+        assert!(matches!(tracker.update(&f), Err(Error::Unsupported(_))));
+        assert!(tracker.latest().is_none());
     }
 }
