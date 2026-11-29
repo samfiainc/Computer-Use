@@ -194,8 +194,10 @@ mod probe {
         line("everything", &backend, &everything, n);
 
         if args.compare {
+            // Best-of-n would otherwise let every row after the first read reuse remembered
+            // action names; the strategy rows compare what a walk costs when it asks for them.
             let config = |change: &dyn Fn(&mut AxConfig)| {
-                let mut config = AxConfig::default();
+                let mut config = AxConfig { action_max_age: None, ..AxConfig::default() };
                 change(&mut config);
                 AxBackend::with_config(config)
             };
@@ -228,12 +230,15 @@ mod probe {
             line("tailored, visible only", &tailored, &visible, n);
             println!("\nActions (everything):");
             for (name, actions) in [
-                ("all (default)", ActionMode::All),
+                ("all, asked every time", ActionMode::All),
                 ("interactive roles only", ActionMode::Interactive),
                 ("none", ActionMode::None),
             ] {
                 line(name, &config(&|c| c.actions = actions), &everything, n);
             }
+            let remembering = AxBackend::new();
+            let _ = remembering.tree(&everything);
+            line("all, remembered for 10 s (default)", &remembering, &everything, n);
             println!("\nMenus:");
             line("visible only, closed menus included", &config(&|c| c.closed_menus = true), &visible, n);
             line("visible only, with status items", &config(&|c| c.menu_extras = true), &visible, n);
