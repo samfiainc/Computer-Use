@@ -6,9 +6,10 @@ use cu_core::{Error, Frame, PixelFormat, Rect, Result};
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
-    CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferIsPlanar,
+    CVPixelBufferGetIOSurface, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferIsPlanar,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
+use objc2_io_surface::IOSurfaceRef;
 
 use crate::config::CopyMode;
 use crate::engine::StreamShared;
@@ -110,16 +111,40 @@ fn layout(buffer: &CVPixelBuffer) -> Result<(u32, u32, usize)> {
 
 /// A capture buffer kept retained so its pixels can be read later, or never.
 ///
-/// Holding the pixel buffer keeps its IOSurface checked out of the stream's surface pool; the
-/// stream is configured with a queue depth that leaves room for the one buffer held here.
+/// The pixels live in an IOSurface from the stream's pool, which the capture system refills
+/// once nobody uses it any more. "In use" is the surface's use count: CoreVideo holds one for
+/// as long as the pixel buffer exists, and one more is taken here explicitly so that the
+/// pixels stay put even if that ever stops being true. The stream's queue depth leaves room
+/// for the one buffer parked this way.
 struct RetainedPixels {
     buffer: CFRetained<CVPixelBuffer>,
+    /// The buffer's surface, with a use count held on it (absent for plain memory buffers).
+    surface: Option<CFRetained<IOSurfaceRef>>,
     /// Byte order `fill` must produce.
     format: PixelFormat,
 }
 
-// SAFETY: CoreVideo pixel buffers may be retained, locked read-only, read and released from any
-// thread; nothing here mutates the buffer.
+impl RetainedPixels {
+    fn new(buffer: CFRetained<CVPixelBuffer>, format: PixelFormat) -> Self {
+        let surface = CVPixelBufferGetIOSurface(Some(&buffer));
+        if let Some(surface) = &surface {
+            surface.increment_use_count();
+        }
+        Self { buffer, surface, format }
+    }
+}
+
+impl Drop for RetainedPixels {
+    fn drop(&mut self) {
+        if let Some(surface) = &self.surface {
+            // Balances the increment in `new`.
+            surface.decrement_use_count();
+        }
+    }
+}
+
+// SAFETY: CoreVideo pixel buffers and IOSurfaces may be retained, locked read-only, read and
+// released from any thread, and use counts are atomic; nothing here mutates the pixels.
 unsafe impl Send for RetainedPixels {}
 unsafe impl Sync for RetainedPixels {}
 
@@ -183,7 +208,7 @@ pub(crate) fn publish(
                 PixelFormat::Rgba8 => width as usize * 4,
             };
             let meta = FrameMeta { width, height, stride, format, bounds, displayed_at };
-            Ok(shared.publish_lazy(meta, dirty, Box::new(RetainedPixels { buffer, format })))
+            Ok(shared.publish_lazy(meta, dirty, Box::new(RetainedPixels::new(buffer, format))))
         }
     }
 }
@@ -348,6 +373,51 @@ pub(crate) mod tests {
         // Stopping the stream releases whatever is held.
         shared.stop();
         assert!(shared.slot.latest().is_none());
+    }
+
+    /// A BGRA pixel buffer backed by an IOSurface, like the ones ScreenCaptureKit delivers.
+    fn make_surface_buffer(width: usize, height: usize) -> CFRetained<CVPixelBuffer> {
+        use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFType};
+        use objc2_core_video::kCVPixelBufferIOSurfacePropertiesKey;
+        // { kCVPixelBufferIOSurfacePropertiesKey: {} } asks CoreVideo for an IOSurface.
+        let empty = CFMutableDictionary::<CFType, CFType>::empty();
+        let attributes = CFMutableDictionary::<CFType, CFType>::empty();
+        // SAFETY: reading an immutable extern constant.
+        attributes.set(unsafe { kCVPixelBufferIOSurfacePropertiesKey }.as_ref(), empty.as_ref());
+        let attributes: &CFDictionary<CFType, CFType> = attributes.as_ref();
+        let attributes: &CFDictionary = attributes.as_opaque();
+        let mut raw: *mut CVPixelBuffer = std::ptr::null_mut();
+        // SAFETY: valid attributes and out-pointer.
+        let status = unsafe {
+            CVPixelBufferCreate(None, width, height, PIXEL_FORMAT_BGRA, Some(attributes), NonNull::from(&mut raw))
+        };
+        assert_eq!(status, 0, "CVPixelBufferCreate with an IOSurface");
+        // SAFETY: on success `raw` is a +1 retained pixel buffer.
+        unsafe { CFRetained::from_raw(NonNull::new(raw).unwrap()) }
+    }
+
+    #[test]
+    fn a_parked_buffer_keeps_its_surface_in_use_until_it_is_replaced() {
+        let config = CaptureConfig { copy_mode: CopyMode::OnDemand, ..CaptureConfig::default() };
+        let shared = shared_with(config);
+        let buffer = make_surface_buffer(16, 8);
+        let surface = CVPixelBufferGetIOSurface(Some(&buffer)).expect("IOSurface-backed buffer");
+        // What on-demand capture relies on: CoreVideo itself marks the surface as in use for
+        // as long as a pixel buffer wraps it.
+        assert!(surface.is_in_use(), "CoreVideo holds a use count while the pixel buffer exists");
+        let own = surface.use_count();
+
+        publish(&shared, buffer.clone(), Instant::now(), None).unwrap();
+        assert_eq!(surface.use_count(), own + 1, "and the parked frame holds one more");
+        // Dropping our reference changes nothing: the slot keeps buffer and surface alive.
+        drop(buffer);
+        assert!(surface.is_in_use());
+        assert!(shared.slot.with_latest(|view| (view.width, view.height) == (16, 8)).unwrap());
+        assert_eq!(shared.slot.latest().unwrap().data.len(), shared.slot.latest().unwrap().stride * 8);
+
+        // The next frame releases the old surface back to its pool.
+        publish(&shared, make_surface_buffer(16, 8), Instant::now(), None).unwrap();
+        assert!(!surface.is_in_use(), "released surfaces are free for the capture system to refill");
     }
 
     #[test]

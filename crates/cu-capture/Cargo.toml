@@ -32,9 +32,12 @@ objc2-core-video = { version = "0.3", default-features = false, features = [
     "CVBuffer",
     "CVImageBuffer",
     "CVPixelBuffer",
+    "CVPixelBufferIOSurface",
     "CVReturn",
     "objc2",
+    "objc2-io-surface",
 ] }
+objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "NSScreen",
