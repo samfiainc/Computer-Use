@@ -87,8 +87,9 @@ pub(crate) fn image_to_frame(
     if src_w == 0 || src_h == 0 || width == 0 || height == 0 {
         return Err(Error::other("captured image is empty"));
     }
-    let stride = width as usize * 4;
-    let mut data = pixels::zeroed(stride * height as usize);
+    let (stride, len) = bitmap_size(width, height)
+        .ok_or_else(|| Error::InvalidArgument(format!("a {width}x{height} frame does not fit in memory")))?;
+    let mut data = pixels::zeroed(len);
     let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
 
     let overlay = cursor.and_then(|c| Some((&*c.image, cursor::placement(c.frame, bounds, width, height)?)));
@@ -102,6 +103,13 @@ pub(crate) fn image_to_frame(
         pixels::swap_red_blue_in_place(out, stride, width, height);
     }
     Ok(Frame { width, height, stride, format, bounds, data, captured_at: SystemTime::now(), sequence })
+}
+
+/// Stride and byte length of a tightly packed `width` × `height` BGRA bitmap, or `None` if it
+/// does not fit in `usize` (a wrapped length would make CoreGraphics write past the buffer).
+fn bitmap_size(width: u32, height: u32) -> Option<(usize, usize)> {
+    let stride = (width as usize).checked_mul(4)?;
+    Some((stride, stride.checked_mul(height as usize)?))
 }
 
 fn copy_backing_store(image: &CGImage, out: &mut [u8], stride: usize, width: u32, height: u32) -> bool {
@@ -133,8 +141,13 @@ fn draw(
         .or_else(CGColorSpace::new_device_rgb)
         .ok_or_else(|| Error::other("could not create an RGB colour space"))?;
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
-    // SAFETY: `out` holds `stride * height` writable bytes and outlives `context`, which is
-    // dropped before this function returns.
+    let fits = stride >= width as usize * 4
+        && stride.checked_mul(height as usize).is_some_and(|needed| out.len() >= needed);
+    if !fits {
+        return Err(Error::InvalidArgument("bitmap buffer too small for the requested size".into()));
+    }
+    // SAFETY: `out` holds at least `stride * height` writable bytes (checked above) and outlives
+    // `context`, which is dropped before this function returns.
     let context = unsafe {
         CGBitmapContextCreate(
             out.as_mut_ptr().cast(),
@@ -291,6 +304,22 @@ mod tests {
         let elsewhere = Cursor { frame: Rect::new(0.0, 0.0, 4.0, 2.0), ..sprite };
         let plain = image_to_frame(&screen, 32, 16, bounds, PixelFormat::Bgra8, 1, Some(&elsewhere)).unwrap();
         assert!(plain.data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn sizes_that_do_not_fit_in_memory_are_refused_before_drawing() {
+        let image = make_image(4, 4, 0, true);
+        let err = image_to_frame(&image, u32::MAX, u32::MAX, Rect::default(), PixelFormat::Bgra8, 1, None);
+        assert!(matches!(err, Err(Error::InvalidArgument(_))), "{err:?}");
+        if usize::BITS == 64 {
+            assert_eq!(bitmap_size(u32::MAX, 2), Some((u32::MAX as usize * 4, u32::MAX as usize * 8)));
+        }
+        assert_eq!(bitmap_size(3, 2), Some((12, 24)));
+        // The drawing routine checks the buffer it is handed, whatever its caller computed.
+        let mut short = vec![0u8; 4 * 4 * 4 - 1];
+        assert!(draw(&image, None, &mut short, 16, 4, 4).is_err());
+        assert!(draw(&image, None, &mut [0u8; 4 * 4 * 4], 15, 4, 4).is_err(), "stride below a row");
+        assert!(draw(&image, None, &mut [0u8; 4 * 4 * 4], 16, 4, 4).is_ok());
     }
 
     #[test]
