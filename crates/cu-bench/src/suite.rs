@@ -758,9 +758,9 @@ fn ipc_cases(
                     }));
                 } else {
                     for (variant, bench, title) in [
-                        ("daemon-displays", "C1", "list displays"),
-                        ("daemon-running-apps", "P1", "list running apps"),
-                        ("daemon-windows", "P1", "list windows"),
+                        ("daemon-displays", "C1", "list displays (bytes column = items returned)"),
+                        ("daemon-running-apps", "P1", "list running apps (bytes column = items returned)"),
+                        ("daemon-windows", "P1", "list windows (bytes column = items returned)"),
                         ("daemon-cursor", "I1", "cursor position"),
                     ] {
                         let bk = backend.clone();
