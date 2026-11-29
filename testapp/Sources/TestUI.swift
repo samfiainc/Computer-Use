@@ -145,6 +145,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
     private func scrollTextView(editable: Bool, textFont: NSFont) -> (NSScrollView, NSTextView) {
         let sv = NSTextView.scrollableTextView()
         sv.automaticallyAdjustsContentInsets = false
+        sv.scrollerStyle = .overlay
         sv.borderType = .bezelBorder
         let tv = sv.documentView as! NSTextView
         tv.isRichText = false
@@ -269,6 +270,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         buildOutline()
         let sv = NSScrollView(frame: .zero)
         sv.automaticallyAdjustsContentInsets = false
+        sv.scrollerStyle = .overlay
         sv.hasVerticalScroller = true
         sv.hasHorizontalScroller = true
         sv.borderType = .bezelBorder
@@ -345,8 +347,8 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         add(logScroll, "log_scroll", "scroll_view", "AXScrollArea", NSRect(x: 740, y: 592, width: 340, height: 148),
             behavior: "Scroll view hosting log_view.", value: { NSNull() })
         add(lv, "log_view", "log_view", "AXTextArea", nil,
-            behavior: "Read-only pane showing the last 200 journal lines (refreshed every 100 ms; frozen while the probe is on). value = line count.",
-            value: { [unowned self] in self.logLines.count })
+            behavior: "Read-only pane showing the last 200 journal lines (refreshed every 100 ms; frozen while the probe is on). value = null; extra.lines = lines shown.",
+            value: { NSNull() }, extra: { [unowned self] in ["lines": self.logLines.count] })
     }
 
     private func buildTabView() {
@@ -383,6 +385,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
     private func listScroll() -> NSScrollView {
         let sv = NSScrollView(frame: .zero)
         sv.automaticallyAdjustsContentInsets = false
+        sv.scrollerStyle = .overlay
         sv.hasVerticalScroller = true
         sv.borderType = .bezelBorder
         return sv
