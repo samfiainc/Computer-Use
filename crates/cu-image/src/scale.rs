@@ -896,6 +896,66 @@ mod tests {
         assert!(downscale_2x(&frame_from(1, 5, 0, noise)).is_err());
     }
 
+    fn random_bytes(n: usize, seed: u32) -> Vec<u8> {
+        let mut s = seed.wrapping_mul(2654435761) | 1;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                (s >> 7) as u8
+            })
+            .collect()
+    }
+
+    /// The SIMD kernels against the scalar reference at every length from 0 up past several
+    /// vector widths, with random data, random (including negative and saturating) weights
+    /// and every tap count, so main loops and tails are both covered.
+    #[test]
+    fn simd_kernels_match_scalar_at_every_length() {
+        for n in 0..=70usize {
+            // box2_row: n output pixels from two rows of 2n (plus slack the kernel must ignore).
+            let r0 = random_bytes(n * 8 + 12, n as u32 + 1);
+            let r1 = random_bytes(n * 8 + 12, n as u32 + 99);
+            let mut a = vec![0x5Au8; n * 4 + 8];
+            let mut b = a.clone();
+            box2_row(&r0, &r1, &mut a[..n * 4]);
+            box2_row_scalar(&r0, &r1, &mut b[..n * 4], 0);
+            assert_eq!(a, b, "box2_row n={n}");
+
+            for taps in 1..=7usize {
+                let len = n * 4 + n % 4; // byte lengths that are not multiples of 16
+                let rows_data: Vec<Vec<u8>> =
+                    (0..taps).map(|k| random_bytes(len + 3, (n * 7 + k) as u32 + 5)).collect();
+                let rows: Vec<&[u8]> = rows_data.iter().map(|r| &r[..]).collect();
+                let w = random_bytes(taps * 2, (n + taps) as u32);
+                let weights: Vec<i16> =
+                    w.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) / 3).collect();
+                let mut a = vec![0u8; len];
+                let mut b = vec![0u8; len];
+                vpass(&rows, &weights, &mut a);
+                vpass_scalar(&rows, &weights, &mut b, 0);
+                assert_eq!(a, b, "vpass n={n} taps={taps}");
+
+                // hpass with hand-made coefficients: arbitrary starts and weights.
+                let src_px = n + taps + 2;
+                let src = random_bytes(src_px * 4, (n * 13 + taps) as u32);
+                let dst_px = n;
+                let starts: Vec<u32> =
+                    (0..dst_px).map(|i| ((i * 5 + taps) % (src_px - taps + 1)) as u32).collect();
+                let wts = random_bytes(dst_px * taps * 2, (n * 3 + taps) as u32 + 17);
+                let weights: Vec<i16> =
+                    wts.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) / 2).collect();
+                let c = Coeffs { starts, weights, taps };
+                let mut a = vec![0u8; dst_px * 4];
+                let mut b = vec![0u8; dst_px * 4];
+                hpass(&src, &mut a, &c);
+                hpass_scalar(&src, &mut b, &c);
+                assert_eq!(a, b, "hpass n={n} taps={taps}");
+            }
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
         #[test]

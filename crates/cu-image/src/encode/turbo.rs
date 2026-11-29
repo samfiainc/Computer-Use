@@ -576,6 +576,64 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(500))]
+        /// Length-limited Huffman over arbitrary histograms: every used symbol gets a code of
+        /// 1..=14 bits, unused symbols none, and the code is complete (Kraft sum exactly 1),
+        /// which is what decoders require of a literal/length table.
+        #[test]
+        fn code_lengths_are_complete_and_limited(
+            spec in proptest::collection::vec((0u8..4, 0u32..32, any::<u32>()), NUM_SYMBOLS)
+        ) {
+            let mut counts = [0u32; NUM_SYMBOLS];
+            for (c, (kind, exp, m)) in counts.iter_mut().zip(spec) {
+                // Mostly zeros, otherwise counts spread over 32 octaves (very skewed tables).
+                *c = if kind == 0 { 0 } else { (1u32 << exp.min(30)).saturating_add(m % (1 << exp.min(30))) };
+            }
+            let used = counts.iter().filter(|&&c| c > 0).count();
+            let lengths = code_lengths(&counts);
+            for (c, l) in counts.iter().zip(&lengths) {
+                prop_assert_eq!(*c > 0, *l > 0);
+                prop_assert!(*l as usize <= MAX_BITS);
+            }
+            if used >= 2 {
+                let kraft: u64 = lengths.iter().filter(|&&l| l > 0).map(|&l| 1u64 << (MAX_BITS - l as usize)).sum();
+                prop_assert_eq!(kraft, 1u64 << MAX_BITS);
+            }
+            // Canonical codes are prefix-free: no code is a prefix of another.
+            let codes = canonical_codes(&lengths);
+            let mut seen = std::collections::HashSet::new();
+            for (s, &l) in lengths.iter().enumerate() {
+                if l > 0 {
+                    prop_assert!(seen.insert((codes[s], l)));
+                }
+            }
+        }
+
+        #[test]
+        fn skewed_byte_streams_round_trip(
+            weights in proptest::collection::vec(0u32..1000, 1..40), len in 0usize..20_000, seed in any::<u32>()
+        ) {
+            // Bytes drawn from an arbitrary skewed distribution, the shape filtered PNG rows have.
+            let total: u32 = weights.iter().sum::<u32>().max(1);
+            let r = noise(len * 2, seed);
+            let data: Vec<u8> = r
+                .chunks_exact(2)
+                .map(|c| {
+                    let mut x = u16::from_le_bytes([c[0], c[1]]) as u32 % total;
+                    for (sym, &w) in weights.iter().enumerate() {
+                        if x < w {
+                            return (sym as u8).wrapping_mul(37);
+                        }
+                        x -= w;
+                    }
+                    0
+                })
+                .collect();
+            round_trip(&data);
+        }
+    }
+
+    proptest! {
         #![proptest_config(ProptestConfig::with_cases(200))]
         #[test]
         fn arbitrary_data_round_trips(
