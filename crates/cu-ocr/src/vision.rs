@@ -233,7 +233,7 @@ fn extract(req: &VNRecognizeTextRequest, mapper: &Mapper, opts: &OcrOptions) -> 
         let bb = unsafe { obs.boundingBox() };
         let bounds = mapper.normalized_to_points(bb.origin.x, bb.origin.y, bb.size.width, bb.size.height);
         let mut line = TextLine::new(text, bounds, confidence);
-        if opts.word_boxes && opts.level == RecognitionLevel::Accurate && line.words.len() > 1 {
+        if opts.word_boxes && line.words.len() > 1 {
             measure_words(&best, &mut line, mapper);
         }
         if n > 1 {

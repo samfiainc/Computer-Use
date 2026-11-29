@@ -132,11 +132,33 @@ impl VisionOcr {
             return Err(Error::InvalidArgument("previous result is for a frame with different bounds".into()));
         }
         let scope = opts.region.and_then(|r| r.intersection(&frame.bounds)).unwrap_or(frame.bounds);
-        let clipped: Vec<Rect> = dirty.iter().filter_map(|d| d.intersection(&scope)).collect();
-        let regions = plan_dirty(&previous.lines, &clipped, scope, DIRTY_PAD);
-        let crops: Vec<PixelRect> =
-            regions.iter().filter_map(|r| region_to_pixels(frame.bounds, frame.width, frame.height, *r)).collect();
-        let fresh = self.run_crops(frame, &crops, opts, None)?;
+        // Text flows horizontally: give each dirty rect some slack left and right (relative to
+        // its height, i.e. roughly a glyph or two) so a changed word that grew is read whole.
+        let clipped: Vec<Rect> = dirty
+            .iter()
+            .filter_map(|d| {
+                let slack = 1.5 * d.height;
+                Rect::new(d.x - slack, d.y, d.width + 2.0 * slack, d.height).intersection(&scope)
+            })
+            .collect();
+        let mut regions = plan_dirty(&previous.lines, &clipped, scope, DIRTY_PAD);
+        // If new text runs past a region's edge (the dirty rects were too tight), the crop cut
+        // it: grow that side and retry, a bounded number of times.
+        let mut fresh = Vec::new();
+        for round in 0..3 {
+            let crops: Vec<PixelRect> = regions
+                .iter()
+                .map(|r| region_to_pixels(frame.bounds, frame.width, frame.height, *r).unwrap_or(PixelRect::new(0, 0, 0, 0)))
+                .collect();
+            let per_region = self.run_each(frame, &crops, opts)?;
+            let grown: Vec<Rect> =
+                regions.iter().zip(&per_region).map(|(r, lines)| grow_for_cut_lines(*r, lines, scope)).collect();
+            if round == 2 || grown == regions {
+                fresh = per_region.into_iter().flatten().collect();
+                break;
+            }
+            regions = plan_dirty(&previous.lines, &grown, scope, 0.0);
+        }
         let lines = merge_dirty(&previous.lines, &regions, fresh);
         Ok(self.finish(frame, lines, start))
     }
@@ -256,44 +278,79 @@ impl VisionOcr {
         opts: &OcrOptions,
         cores: Option<&[(u32, u32)]>,
     ) -> Result<Vec<TextLine>> {
+        let mut out = Vec::new();
+        for (i, lines) in self.run_each(frame, crops, opts)?.into_iter().enumerate() {
+            match cores.and_then(|c| c.get(i)) {
+                Some(&(top, bottom)) => {
+                    let sy = frame.scale_y();
+                    out.extend(lines.into_iter().filter(|l| {
+                        let cy = (l.bounds.center().y - frame.bounds.y) * sy;
+                        cy >= top as f64 && cy < bottom as f64
+                    }));
+                }
+                None => out.extend(lines),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Recognise each crop; the result is aligned with `crops`. Crops too small for Vision
+    /// yield no lines.
+    fn run_each(&self, frame: &Frame, crops: &[PixelRect], opts: &OcrOptions) -> Result<Vec<Vec<TextLine>>> {
         #[cfg(target_os = "macos")]
         {
             let fp = opts.fingerprint();
-            let crops: Vec<PixelRect> = crops.iter().copied().filter(|c| c.width >= 4 && c.height >= 4).collect();
-            let per_crop: Vec<Result<Vec<TextLine>>> = if crops.len() <= 1 {
-                crops.iter().map(|&c| self.pool.recognize(frame, c, opts, fp)).collect()
-            } else {
-                std::thread::scope(|s| {
-                    let handles: Vec<_> =
-                        crops.iter().map(|&c| s.spawn(move || self.pool.recognize(frame, c, opts, fp))).collect();
-                    handles
-                        .into_iter()
-                        .map(|h| h.join().unwrap_or_else(|_| Err(Error::other("OCR worker panicked"))))
-                        .collect()
-                })
-            };
-            let mut out = Vec::new();
-            for (i, lines) in per_crop.into_iter().enumerate() {
-                let lines = lines?;
-                match cores.and_then(|c| c.get(i)) {
-                    Some(&(top, bottom)) => {
-                        let sy = frame.scale_y();
-                        out.extend(lines.into_iter().filter(|l| {
-                            let cy = (l.bounds.center().y - frame.bounds.y) * sy;
-                            cy >= top as f64 && cy < bottom as f64
-                        }));
-                    }
-                    None => out.extend(lines),
+            let one = |c: PixelRect| {
+                if c.width < 4 || c.height < 4 {
+                    Ok(Vec::new())
+                } else {
+                    self.pool.recognize(frame, c, opts, fp)
                 }
+            };
+            if crops.len() <= 1 {
+                return crops.iter().map(|&c| one(c)).collect();
             }
-            Ok(out)
+            std::thread::scope(|s| {
+                let handles: Vec<_> = crops.iter().map(|&c| s.spawn(move || one(c))).collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().unwrap_or_else(|_| Err(Error::other("OCR worker panicked"))))
+                    .collect()
+            })
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (frame, crops, opts, cores);
+            let _ = (frame, crops, opts);
             Err(unsupported())
         }
     }
+}
+
+/// `region` grown on every side where a recognised line comes within about a glyph of its
+/// left/right edge, or touches its top/bottom edge (and the edge is not already the edge of `scope`), by three line heights. A glyph cut
+/// by the crop is usually dropped by Vision, so a truncated line ends up to one em short of
+/// the edge.
+fn grow_for_cut_lines(region: Rect, lines: &[TextLine], scope: Rect) -> Rect {
+    let (mut l, mut t, mut r, mut b) = (region.x, region.y, region.right(), region.bottom());
+    for line in lines {
+        let g = 3.0 * line.bounds.height.max(1.0);
+        let tol = (1.2 * line.bounds.height).max(DIRTY_PAD / 2.0);
+        if line.bounds.x - region.x < tol && region.x > scope.x {
+            l = l.min(region.x - g);
+        }
+        if region.right() - line.bounds.right() < tol && region.right() < scope.right() {
+            r = r.max(region.right() + g);
+        }
+        // Vertically a cut line still reaches the edge, so a tight tolerance suffices.
+        let vtol = DIRTY_PAD / 2.0;
+        if line.bounds.y - region.y < vtol && region.y > scope.y {
+            t = t.min(region.y - g);
+        }
+        if region.bottom() - line.bounds.bottom() < vtol && region.bottom() < scope.bottom() {
+            b = b.max(region.bottom() + g);
+        }
+    }
+    Rect::new(l, t, r - l, b - t).intersection(&scope).unwrap_or(region)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -317,6 +374,22 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<VisionOcr>();
         let _: Arc<dyn TextRecognizer> = Arc::new(VisionOcr::new());
+    }
+
+    #[test]
+    fn grows_regions_that_cut_text() {
+        let scope = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+        let region = Rect::new(100.0, 100.0, 100.0, 20.0);
+        // A line ending at the right edge: grow right by 3 * 10.
+        let cut = TextLine::new("Confir", Rect::new(115.0, 105.0, 84.5, 10.0), 1.0);
+        assert_eq!(grow_for_cut_lines(region, &[cut], scope), Rect::new(100.0, 100.0, 130.0, 20.0));
+        // Comfortably inside: unchanged.
+        let ok = TextLine::new("Hi", Rect::new(115.0, 105.0, 50.0, 10.0), 1.0);
+        assert_eq!(grow_for_cut_lines(region, &[ok], scope), region);
+        // Touching the scope edge cannot grow further.
+        let edge = Rect::new(0.0, 100.0, 100.0, 20.0);
+        let at_edge = TextLine::new("x", Rect::new(0.5, 105.0, 50.0, 10.0), 1.0);
+        assert_eq!(grow_for_cut_lines(edge, &[at_edge], scope), edge);
     }
 
     #[cfg(not(target_os = "macos"))]

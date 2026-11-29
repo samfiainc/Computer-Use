@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum RecognitionLevel {
     /// Character-detector path: several times faster, good on crisp UI text, weaker on
-    /// small, stylised or low-contrast text. No per-word boxes (Vision returns the line box).
+    /// small, stylised or low-contrast text. Confidence is coarse (0.3 / 0.5 / 1.0).
     #[default]
     Fast,
     /// Neural path: slower, best quality, supports language correction and per-word boxes.
@@ -59,7 +59,8 @@ pub struct OcrOptions {
     pub region: Option<Rect>,
     /// Number of candidate strings to keep per line (1..=10). The first is the line's text.
     pub candidates: usize,
-    /// Ask Vision for per-word boxes. Accurate level only; costs one call per word.
+    /// Ask Vision to measure per-word boxes (one extra call per word on multi-word lines).
+    /// When off, word boxes are interpolated from the line box by character count.
     pub word_boxes: bool,
     /// Drop lines below this confidence (0.0..=1.0).
     pub min_confidence: f32,
@@ -148,8 +149,8 @@ pub struct TextLine {
     pub bounds: Rect,
     /// 0.0..=1.0. Vision's fast level reports only 0.3, 0.5 or 1.0.
     pub confidence: f32,
-    /// Words in order. Boxes are measured by Vision when `word_boxes` was requested on the
-    /// accurate level, otherwise interpolated along the line by character count.
+    /// Words in order. Boxes are measured by Vision when `word_boxes` was requested,
+    /// otherwise interpolated along the line by character count (see `TextWord::measured`).
     pub words: Vec<TextWord>,
     /// Up to `OcrOptions::candidates` readings, best first (the first equals `text`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
