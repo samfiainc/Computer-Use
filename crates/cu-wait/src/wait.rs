@@ -472,7 +472,7 @@ impl ElementProbe {
             Err(e) if absent(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
-        Ok(match &self.matcher {
+        let found = match &self.matcher {
             ElementMatcher::Id(_) => unreachable!("handled above"),
             ElementMatcher::Predicate(_, test) => {
                 pick(&self.state, tree.root.iter().map(|(e, _)| e).filter(|e| test(e)))
@@ -481,7 +481,18 @@ impl ElementProbe {
             ElementMatcher::Selector(selector) => {
                 pick(&self.state, selector.select_all(&tree).into_iter().map(|m| m.element))
             }
-        })
+        };
+        dismantle(tree.root);
+        Ok(found)
+    }
+}
+
+/// Drop a tree without recursion: trees come from other applications and can be deeper than
+/// `Element`'s derived (recursive) `Drop` survives — every poll of a wait drops one.
+fn dismantle(root: Element) {
+    let mut stack = vec![root];
+    while let Some(mut e) = stack.pop() {
+        stack.append(&mut e.children);
     }
 }
 

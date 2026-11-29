@@ -554,3 +554,58 @@ fn a_foreign_cancel_flag_is_noticed_within_its_poll_interval() {
     assert_eq!(r.clock.now(), 340 * MS);
     assert_eq!(waiter.settle(&SettleOptions::default()).unwrap().outcome, SettleOutcome::Cancelled);
 }
+
+/// An accessibility backend whose tree is far deeper than `Element`'s recursive `Drop`
+/// survives, built fresh (without cloning) on every call, as a hostile app could expose.
+struct Abyss;
+
+impl cu_core::Accessibility for Abyss {
+    fn is_trusted(&self) -> bool {
+        true
+    }
+    fn tree(&self, _: &cu_core::TreeOptions) -> Result<cu_core::Tree> {
+        let mut e = cu_core::Element::new("AXButton");
+        e.title = Some("bottom".into());
+        for _ in 0..200_000 {
+            let mut p = cu_core::Element::new("AXGroup");
+            p.children.push(e);
+            e = p;
+        }
+        Ok(cu_core::Tree { pid: 1, app_name: "abyss".into(), root: e, truncated: false })
+    }
+    fn element_at(&self, _: cu_core::Point) -> Result<cu_core::Element> {
+        Err(cu_core::Error::NotFound("none".into()))
+    }
+    fn focused_element(&self) -> Result<cu_core::Element> {
+        Err(cu_core::Error::NotFound("none".into()))
+    }
+    fn element(&self, _: &cu_core::ElementId) -> Result<cu_core::Element> {
+        Err(cu_core::Error::NotFound("none".into()))
+    }
+    fn perform_action(&self, _: &cu_core::ElementId, _: &str) -> Result<()> {
+        Ok(())
+    }
+    fn set_value(&self, _: &cu_core::ElementId, _: &str) -> Result<()> {
+        Ok(())
+    }
+    fn focus(&self, _: &cu_core::ElementId) -> Result<()> {
+        Ok(())
+    }
+    fn element_pid(&self, _: &cu_core::ElementId) -> Result<Option<cu_core::Pid>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn element_waits_survive_trees_deeper_than_the_stack() {
+    let backend = Backend { accessibility: Arc::new(Abyss), ..MockComputer::new().backend() };
+    let waiter = Waiter::new(backend).with_clock(Arc::new(ManualClock::new()));
+    let found = waiter
+        .wait_for_element(
+            ElementMatcher::role_title("AXButton", "bottom"),
+            ElementState::Exists,
+            &WaitOptions::timeout(Duration::from_secs(1)),
+        )
+        .unwrap();
+    assert_eq!(found.value.unwrap().title.as_deref(), Some("bottom"));
+}
