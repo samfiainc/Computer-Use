@@ -163,7 +163,7 @@ impl Server {
                 "refusing to bind a non-loopback address without HttpConfig::allow_remote",
             ));
         }
-        if !loopback && config.bearer_token.as_deref().map_or(true, |t| t.len() < 16) {
+        if !loopback && config.bearer_token.as_deref().is_none_or(|t| t.len() < 16) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "refusing to bind a non-loopback address without HttpConfig::bearer_token (16+ characters): \
@@ -658,8 +658,7 @@ fn handle(
     }
     let accept = req.header("accept").map(str::to_ascii_lowercase);
     let accepts_sse = accept.as_deref().is_some_and(|a| a.contains("text/event-stream"));
-    let accepts_json =
-        accept.as_deref().map_or(true, |a| a.contains("application/json") || a.contains("*/*"));
+    let accepts_json = accept.as_deref().is_none_or(|a| a.contains("application/json") || a.contains("*/*"));
     if !accepts_sse && !accepts_json {
         json_response(
             w,

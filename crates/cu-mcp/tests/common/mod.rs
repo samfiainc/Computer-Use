@@ -103,6 +103,11 @@ impl Client {
 
     pub fn with_mock(mock: MockComputer, config: Config) -> Self {
         let server = Server::new(mock.backend(), config);
+        Self::with_server(mock, server)
+    }
+
+    /// A client of an already configured server (`mock` is what the test inspects).
+    pub fn with_server(mock: MockComputer, server: Server) -> Self {
         let (in_tx, in_rx) = channel();
         let (out_tx, out_rx) = channel();
         let reader = PipeReader { rx: in_rx, buf: Vec::new(), pos: 0 };

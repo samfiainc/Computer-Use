@@ -12,8 +12,7 @@ pub fn encoded_len(n: usize) -> usize {
 /// Append the base64 encoding of `input` to `out`.
 pub fn encode_into(input: &[u8], out: &mut String) {
     let mut buf = Vec::with_capacity(encoded_len(input.len()));
-    let chunks = input.chunks_exact(3);
-    let rem = chunks.remainder();
+    let (chunks, rem) = input.as_chunks::<3>();
     for c in chunks {
         let n = (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]);
         buf.extend_from_slice(&[

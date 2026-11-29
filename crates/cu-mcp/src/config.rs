@@ -96,8 +96,16 @@ pub struct Config {
     /// What acting tools return when the call does not pass `observe`.
     pub observe: ObserveMode,
     /// Longest time to wait for the UI to settle before a post-action observation, in
-    /// milliseconds. The wait ends as soon as two consecutive reads agree.
+    /// milliseconds; 0 turns settling off. With the `wait` feature the wait ends once the
+    /// screen has been quiet for `settle_quiet_ms`; without it, as soon as two consecutive
+    /// reads agree.
     pub settle_ms: u32,
+    /// How long the screen must show no change to count as settled, in milliseconds (`wait`
+    /// feature).
+    pub settle_quiet_ms: u32,
+    /// After an action, how long to wait for the screen to start changing before reporting
+    /// that the action had no visible effect, in milliseconds (`wait` feature).
+    pub settle_reaction_ms: u32,
     /// Approximate token budget for one UI-tree observation (used by the `observe` feature's
     /// renderer; the built-in renderer is bounded by `tree_max_nodes`).
     pub tree_token_budget: u32,
@@ -130,6 +138,8 @@ impl Default for Config {
             tree_max_nodes: 400,
             observe: ObserveMode::None,
             settle_ms: 600,
+            settle_quiet_ms: 100,
+            settle_reaction_ms: 250,
             tree_token_budget: 4000,
             open_url_schemes: vec!["http".into(), "https".into(), "mailto".into()],
             page_size: None,
@@ -145,6 +155,8 @@ impl Config {
     /// | `CU_MCP_PROFILE` | `granular`, `minimal`, `computer`, `both` |
     /// | `CU_MCP_OBSERVE` | `none`, `tree`, `diff`, `screenshot` |
     /// | `CU_MCP_SETTLE_MS` | `600` |
+    /// | `CU_MCP_SETTLE_QUIET_MS` | `100` |
+    /// | `CU_MCP_SETTLE_REACTION_MS` | `250` |
     /// | `CU_MCP_TREE_TOKENS` | `4000` |
     /// | `CU_MCP_OPEN_URL_SCHEMES` | `http,https,mailto` (`*` for any, `file` for paths) |
     /// | `CU_MCP_PAGE_SIZE` | `50` |
@@ -199,6 +211,12 @@ impl Config {
         }
         if let Some(n) = get("CU_MCP_SETTLE_MS").and_then(|v| v.trim().parse().ok()) {
             self.settle_ms = n;
+        }
+        if let Some(n) = get("CU_MCP_SETTLE_QUIET_MS").and_then(|v| v.trim().parse().ok()) {
+            self.settle_quiet_ms = n;
+        }
+        if let Some(n) = get("CU_MCP_SETTLE_REACTION_MS").and_then(|v| v.trim().parse().ok()) {
+            self.settle_reaction_ms = n;
         }
         if let Some(n) = get("CU_MCP_TREE_TOKENS").and_then(|v| v.trim().parse().ok()) {
             self.tree_token_budget = n;

@@ -104,7 +104,7 @@ pub fn resize_to_rgb(frame: &Frame, out_w: u32, out_h: u32, out: &mut Vec<u8>) {
         for y in 0..sh {
             let src = frame.row(y as u32);
             let dst = &mut out[y * ow * 3..(y + 1) * ow * 3];
-            for (d, s) in dst.chunks_exact_mut(3).zip(src.chunks_exact(4)) {
+            for (d, s) in dst.as_chunks_mut::<3>().0.iter_mut().zip(src.as_chunks::<4>().0) {
                 d[0] = s[ri];
                 d[1] = s[1];
                 d[2] = s[bi];
@@ -117,7 +117,9 @@ pub fn resize_to_rgb(frame: &Frame, out_w: u32, out_h: u32, out: &mut Vec<u8>) {
         for oy in 0..oh {
             let (r0, r1) = (frame.row(2 * oy as u32), frame.row(2 * oy as u32 + 1));
             let dst = &mut out[oy * ow * 3..(oy + 1) * ow * 3];
-            for ((d, a), b) in dst.chunks_exact_mut(3).zip(r0.chunks_exact(8)).zip(r1.chunks_exact(8)) {
+            for ((d, a), b) in
+                dst.as_chunks_mut::<3>().0.iter_mut().zip(r0.as_chunks::<8>().0).zip(r1.as_chunks::<8>().0)
+            {
                 for (c, si) in [(0, ri), (1, 1), (2, bi)] {
                     let s = u16::from(a[si]) + u16::from(a[si + 4]) + u16::from(b[si]) + u16::from(b[si + 4]);
                     d[c] = ((s + 2) >> 2) as u8;
@@ -143,7 +145,7 @@ pub fn resize_to_rgb(frame: &Frame, out_w: u32, out_h: u32, out: &mut Vec<u8>) {
             let row = frame.row(y as u32);
             for (ox, &(x0, x1)) in xspan.iter().enumerate() {
                 let (mut r, mut g, mut b) = (0u32, 0u32, 0u32);
-                for px in row[x0 * 4..x1 * 4].chunks_exact(4) {
+                for px in row[x0 * 4..x1 * 4].as_chunks::<4>().0 {
                     r += u32::from(px[ri]);
                     g += u32::from(px[1]);
                     b += u32::from(px[bi]);

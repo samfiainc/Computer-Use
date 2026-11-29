@@ -693,7 +693,7 @@ pub fn definitions(config: &Config) -> Vec<ToolDef> {
             ToolProfile::Both => true,
             ToolProfile::Minimal => MINIMAL.contains(&t.name),
         })
-        .filter(|t| config.allow.as_ref().map_or(true, |a| a.iter().any(|n| n == t.name)))
+        .filter(|t| config.allow.as_ref().is_none_or(|a| a.iter().any(|n| n == t.name)))
         .filter(|t| !config.deny.iter().any(|n| n == t.name))
         .filter(|t| !config.read_only || t.annotations.read_only)
         .map(|mut t| {

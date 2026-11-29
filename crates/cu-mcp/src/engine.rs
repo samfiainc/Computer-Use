@@ -2,6 +2,8 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(feature = "wait")]
+use std::sync::RwLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -16,8 +18,15 @@ use crate::observe::{ElementTable, Previous, Slot};
 use crate::tools::{ToolDef, ToolError};
 
 /// A cancellation flag shared between a transport and the handler serving one request.
+///
+/// With the `wait` feature it also carries a [`cu_wait::AbortSignal`], so cancelling wakes a
+/// settle or condition wait at once instead of at its next poll.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken {
+    flag: Arc<AtomicBool>,
+    #[cfg(feature = "wait")]
+    abort: cu_wait::AbortSignal,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
@@ -25,12 +34,21 @@ impl CancelToken {
     }
 
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.flag.store(true, Ordering::Release);
+        #[cfg(feature = "wait")]
+        self.abort.abort_with("request cancelled");
     }
 
     #[inline]
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.flag.load(Ordering::Acquire)
+    }
+
+    /// The abort signal cu-wait operations serving this request observe; it fires when the
+    /// request is cancelled.
+    #[cfg(feature = "wait")]
+    pub fn abort_signal(&self) -> &cu_wait::AbortSignal {
+        &self.abort
     }
 
     /// Sleep for `d`, waking early on cancellation. Returns `false` if cancelled.
@@ -135,6 +153,10 @@ pub(crate) struct Engine {
     state: Mutex<State>,
     /// Serializes input-producing tools so concurrent calls never interleave their events.
     action_lock: Mutex<()>,
+    /// Settles and condition waits run through this (a host can supply one with event
+    /// sources attached; see [`crate::Server::with_waiter`]).
+    #[cfg(feature = "wait")]
+    waiter: RwLock<cu_wait::Waiter>,
 }
 
 /// One captured-and-encoded screenshot plus the mapping it registered.
@@ -147,6 +169,8 @@ pub(crate) struct Shot {
 impl Engine {
     pub fn new(backend: Backend, config: Config, encoder: Arc<dyn ImageEncoder>) -> Self {
         let tools = crate::tools::definitions(&config);
+        #[cfg(feature = "wait")]
+        let backend_for_waiter = backend.clone();
         Self {
             backend,
             logger: Logger::new(config.log_level),
@@ -155,7 +179,22 @@ impl Engine {
             tools,
             state: Mutex::new(State::default()),
             action_lock: Mutex::new(()),
+            #[cfg(feature = "wait")]
+            waiter: RwLock::new(cu_wait::Waiter::new(backend_for_waiter)),
         }
+    }
+
+    /// Replace the waiter settles and condition waits run through.
+    #[cfg(feature = "wait")]
+    pub fn set_waiter(&self, waiter: cu_wait::Waiter) {
+        *self.waiter.write().unwrap_or_else(|e| e.into_inner()) = waiter;
+    }
+
+    /// The waiter for one request: the configured one, aborted when `cancel` fires.
+    #[cfg(feature = "wait")]
+    pub fn waiter(&self, cancel: &CancelToken) -> cu_wait::Waiter {
+        let waiter = self.waiter.read().unwrap_or_else(|e| e.into_inner()).clone();
+        waiter.with_abort(cancel.abort_signal().clone())
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {

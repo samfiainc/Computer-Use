@@ -48,11 +48,14 @@ mod transport;
 pub mod tree;
 
 pub use config::{Config, CoordinateSpace, ObserveMode, ToolProfile};
+#[cfg(feature = "wait")]
+pub use cu_wait;
 pub use engine::CancelToken;
 #[cfg(feature = "image")]
 pub use image::FastEncoder;
 pub use image::{DefaultEncoder, EncodeOptions, EncodedImage, ImageEncoder, ImageFormat};
 pub use log::LogLevel;
+pub use observe::Effect;
 pub use protocol::Version;
 pub use server::{Connection, Server};
 pub use tools::ToolDef;

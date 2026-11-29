@@ -114,6 +114,26 @@ impl Server {
         &self.engine.config
     }
 
+    /// Run settles and condition waits through `waiter` instead of a plain polling one over
+    /// the server's backend. A host with event sources (a [`cu_wait::ChangeHub`] fed by the
+    /// platform's notifications) passes a waiter watching that hub, which makes waits
+    /// event-driven; tests pass one with a [`cu_wait::ManualClock`]. Each request uses a
+    /// clone whose abort signal is replaced by the request's cancellation. Applies to every
+    /// clone of this server.
+    #[cfg(feature = "wait")]
+    pub fn with_waiter(self, waiter: cu_wait::Waiter) -> Self {
+        self.engine.set_waiter(waiter);
+        self
+    }
+
+    /// Like [`with_waiter`](Self::with_waiter) with a waiter over this server's backend that
+    /// watches `hub`.
+    #[cfg(feature = "wait")]
+    pub fn with_change_hub(self, hub: std::sync::Arc<cu_wait::ChangeHub>) -> Self {
+        let waiter = cu_wait::Waiter::new(self.engine.backend.clone()).with_hub(hub);
+        self.with_waiter(waiter)
+    }
+
     /// The exposed tools, in `tools/list` order.
     pub fn tools(&self) -> &[ToolDef] {
         &self.engine.tools

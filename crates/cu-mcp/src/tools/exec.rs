@@ -46,7 +46,7 @@ pub(crate) fn call(engine: &Engine, name: &str, args: Option<&Value>, ctx: &Ctx<
         None | Some(Value::Null) => &empty,
         Some(a) => a,
     };
-    let read_only = engine.tool(name).map_or(true, |t| t.annotations.read_only);
+    let read_only = engine.tool(name).is_none_or(|t| t.annotations.read_only);
     let _guard = (!read_only).then(|| engine.lock_actions());
     let started = Instant::now();
     let result = run(engine, name, args, ctx);
@@ -85,15 +85,15 @@ fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
             (Some(mode), Some(Value::Object(rest)))
         }
     };
-    let mut out = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx)?;
     // `wait` only observes on request: it is read-only and often used as a plain pause.
-    let mode = mode.unwrap_or(if name == "wait" || ctx.in_batch.get() {
-        ObserveMode::None
-    } else {
-        engine.config.observe
-    });
+    let waits = name == "wait" || name == "wait_for";
+    let mode =
+        mode.unwrap_or(if waits || ctx.in_batch.get() { ObserveMode::None } else { engine.config.observe });
+    // The screen before the action, so the settle can say whether it changed anything.
+    let baseline = (mode != ObserveMode::None && !waits).then(|| observe::before(engine, None)).flatten();
+    let mut out = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx)?;
     if !out.is_error {
-        observe::append(engine, ctx, mode, &mut out)?;
+        observe::append(engine, ctx, mode, &mut out, baseline)?;
     }
     Ok(out)
 }
@@ -690,7 +690,7 @@ fn find_elements(engine: &Engine, a: FindArgs) -> R {
         Some(sel) => Some(select(&t, sel)?),
     };
     let (lines, n, coords) = observe::find(engine, &t, limit, &|e| {
-        selected.as_ref().map_or(true, |ids| ids.iter().any(|p| std::ptr::eq(*p, e))) && q.matches(e)
+        selected.as_ref().is_none_or(|ids| ids.iter().any(|p| std::ptr::eq(*p, e))) && q.matches(e)
     })?;
     if n == 0 {
         return Ok(ToolOutput::text(format!("no elements match in pid {}", t.pid)));
@@ -768,7 +768,7 @@ fn list_windows(engine: &Engine, a: ListWindowsArgs) -> R {
         .apps
         .windows()?
         .iter()
-        .filter(|w| a.pid.map_or(true, |p| w.pid == p) && (a.include_offscreen || w.on_screen))
+        .filter(|w| a.pid.is_none_or(|p| w.pid == p) && (a.include_offscreen || w.on_screen))
         .map(|w| {
             json!({ "id": w.id.0, "pid": w.pid, "app": w.app_name, "title": w.title, "bounds": rect_json(&m, &w.bounds), "on_screen": w.on_screen })
         })
@@ -886,7 +886,7 @@ fn find_text(engine: &Engine, a: FindTextArgs) -> R {
     let limit = a.limit.unwrap_or(50).clamp(1, 500);
     let matches: Vec<Value> = regions
         .iter()
-        .filter(|r| needle.as_ref().map_or(true, |n| r.text.to_lowercase().contains(n.as_str())))
+        .filter(|r| needle.as_ref().is_none_or(|n| r.text.to_lowercase().contains(n.as_str())))
         .take(limit)
         .map(|r| {
             let b = m.rect_to_pixels(&r.bounds);
@@ -979,6 +979,8 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     }
     let stop_on_error = a.stop_on_error.unwrap_or(true);
     let pause = Duration::from_millis(u64::from(a.pause_ms.min(5000)));
+    let shot_size = if a.observe == Observe::Screenshot { a.max_dimension } else { None };
+    let baseline = (a.observe != Observe::None).then(|| observe::before(engine, shot_size)).flatten();
     let mut summary = String::new();
     let mut failed = false;
     for (i, step) in a.actions.iter().enumerate() {
@@ -1040,20 +1042,26 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     let mut content = Vec::new();
     match a.observe {
         Observe::None => {}
-        Observe::Screenshot => match observe::settled_screenshot(engine, ctx, a.max_dimension, a.format) {
-            Ok(shot) => {
-                summary.push_str(&format!(
-                    "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
-                    shot.mapping.id, shot.mapping.width, shot.mapping.height
-                ));
-                content.push(image_block(&shot));
+        Observe::Screenshot => {
+            match observe::settled_screenshot(engine, ctx, a.max_dimension, a.format, baseline) {
+                Ok((shot, effect)) => {
+                    push_effect(&mut summary, effect);
+                    summary.push_str(&format!(
+                        "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
+                        shot.mapping.id, shot.mapping.width, shot.mapping.height
+                    ));
+                    content.push(image_block(&shot));
+                }
+                Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
+                Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
             }
-            Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
-            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
-        },
+        }
         Observe::Tree | Observe::Diff => {
-            match observe::settled_tree(engine, ctx, a.observe == Observe::Diff) {
-                Ok(text) => content.push(text_block(text)),
+            match observe::settled_tree(engine, ctx, a.observe == Observe::Diff, baseline) {
+                Ok((text, effect)) => {
+                    push_effect(&mut summary, effect);
+                    content.push(text_block(text));
+                }
                 Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
                 Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
             }
@@ -1061,6 +1069,13 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     }
     content.insert(0, text_block(summary));
     Ok(ToolOutput { content, structured: None, is_error: failed })
+}
+
+/// The batch summary line for the steps' combined effect on the screen.
+fn push_effect(summary: &mut String, effect: Option<observe::Effect>) {
+    if let Some(effect) = effect {
+        summary.push_str(&format!("effect: {}\n", effect.text()));
+    }
 }
 
 #[cfg(test)]
