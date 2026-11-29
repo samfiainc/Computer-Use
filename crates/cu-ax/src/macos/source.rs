@@ -298,10 +298,12 @@ impl Source for AxSource<'_> {
     }
 
     fn finish(&self, handle: &AxElement, element: &mut Element, path: Option<&str>) {
-        if self.backend.config.actions.wants(&element.role) {
-            element.actions = handle.action_names().unwrap_or_default();
-        }
+        // Mint first: remembered actions live in the element's registry entry.
         element.id = Some(self.backend.mint_id(self.pid, handle, &element.role, path));
+        if self.backend.config.actions.wants(&element.role) {
+            element.actions =
+                self.backend.actions_of(handle, &element.role, self.backend.config.action_max_age);
+        }
     }
 
     fn rank(&self, handle: &AxElement) -> u8 {

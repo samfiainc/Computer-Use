@@ -786,6 +786,27 @@ impl AxBackend {
         id
     }
 
+    /// An element's action names: the ones read for it within `max_age`, if any (and it is
+    /// still an element of `role`), else asked for and remembered. `None` always asks. The
+    /// element must already be registered (minted) for the answer to be remembered.
+    fn actions_of(&self, element: &AxElement, role: &str, max_age: Option<Duration>) -> Vec<String> {
+        let role = id::role_hash(role);
+        if let Some(max_age) = max_age {
+            let known = lock(&self.registry).actions(element, role, max_age, Instant::now());
+            if let Some(names) = known {
+                return names.to_vec();
+            }
+        }
+        let asked = Instant::now();
+        match element.action_names() {
+            Ok(names) => {
+                lock(&self.registry).set_actions(element, names.as_slice().into(), asked, role);
+                names
+            }
+            Err(_) => Vec::new(),
+        }
+    }
+
     /// Read one element with its actions and id, children not populated. Without a `path` the
     /// id still gets one if the element was seen in a snapshot before, or if `climb` allows
     /// finding it out by walking up to the application.
@@ -799,7 +820,6 @@ impl AxBackend {
         let mut out = self
             .read_attributes(element, self.config.max_value_chars)
             .map_err(|c| self.error(c, "read element"))?;
-        out.actions = element.action_names().unwrap_or_default();
         let pid = element.pid().map_err(|c| self.error(c, "read element pid"))?;
         let known = || {
             let registry = lock(&self.registry);
@@ -811,6 +831,8 @@ impl AxBackend {
             None => known().or_else(|| self.climb(pid, element, Instant::now() + climb?)),
         };
         out.id = Some(self.mint_id(pid, element, &out.role, path.as_deref()));
+        // Always asked: a single read is how a caller checks what an element offers now.
+        out.actions = self.actions_of(element, &out.role, None);
         Ok(out)
     }
 

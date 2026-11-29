@@ -6,8 +6,16 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const NIL: u32 = u32::MAX;
+
+struct Actions {
+    names: Arc<[String]>,
+    read: Instant,
+    role: u16,
+}
 
 struct Entry<H> {
     handle: Option<H>,
@@ -15,6 +23,9 @@ struct Entry<H> {
     /// What the owner remembers about the element (see [`Registry::note`]).
     note: Option<Box<str>>,
     tag: u8,
+    /// The element's action names, when they were read and the role hash they were read for
+    /// (see [`Registry::set_actions`]).
+    actions: Option<Actions>,
     /// Towards more recently used.
     prev: u32,
     /// Towards less recently used.
@@ -112,6 +123,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
             e.generation = e.generation.wrapping_add(1);
             e.note = None;
             e.tag = 0;
+            e.actions = None;
             victim
         } else if let Some(slot) = self.free.pop() {
             slot
@@ -121,6 +133,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
                 generation: self.base_generation,
                 note: None,
                 tag: 0,
+                actions: None,
                 prev: NIL,
                 next: NIL,
             });
@@ -185,6 +198,23 @@ impl<H: Clone + Eq + Hash> Registry<H> {
         self.index.get(handle).map_or(0, |&slot| self.entries[slot as usize].tag)
     }
 
+    /// Remember a registered handle's action names, read at `read` for an element whose role
+    /// hashes to `role`. Does nothing for a handle that is not registered.
+    pub fn set_actions(&mut self, handle: &H, names: Arc<[String]>, read: Instant, role: u16) {
+        if let Some(&slot) = self.index.get(handle) {
+            self.entries[slot as usize].actions = Some(Actions { names, read, role });
+        }
+    }
+
+    /// The action names remembered for a registered handle, if they were read no longer than
+    /// `max_age` before `now` for an element of the same role. Does not count as a use.
+    pub fn actions(&self, handle: &H, role: u16, max_age: Duration, now: Instant) -> Option<Arc<[String]>> {
+        let slot = *self.index.get(handle)?;
+        let actions = self.entries[slot as usize].actions.as_ref()?;
+        (actions.role == role && now.saturating_duration_since(actions.read) <= max_age)
+            .then(|| actions.names.clone())
+    }
+
     /// Forget one entry (for example once its element is known to be dead).
     pub fn remove(&mut self, slot: u32, generation: u32) -> bool {
         let Some(e) = self.entries.get_mut(slot as usize) else { return false };
@@ -195,6 +225,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
         e.generation = e.generation.wrapping_add(1);
         e.note = None;
         e.tag = 0;
+        e.actions = None;
         self.index.remove(&old);
         self.unlink(slot);
         self.free.push(slot);
@@ -328,6 +359,32 @@ mod tests {
         assert!(r.remove(c.0, c.1));
         let d = r.intern(&"d");
         assert_eq!((d.0, r.note(d.0, d.1)), (c.0, None));
+    }
+
+    #[test]
+    fn remembered_actions_expire_follow_the_role_and_die_with_the_entry() {
+        let mut r = Registry::new(2, 0);
+        let t0 = Instant::now();
+        let age = Duration::from_secs(5);
+        let names: Arc<[String]> = vec!["AXPress".to_owned()].into();
+        r.set_actions(&"a", names.clone(), t0, 7);
+        assert_eq!(r.actions(&"a", 7, age, t0), None, "not registered: nothing stored");
+        let a = r.intern(&"a");
+        r.set_actions(&"a", names.clone(), t0, 7);
+        assert_eq!(r.actions(&"a", 7, age, t0 + age).as_deref(), Some(&names[..]));
+        assert_eq!(r.actions(&"a", 7, age, t0 + age + Duration::from_millis(1)), None, "too old");
+        assert_eq!(r.actions(&"a", 8, age, t0), None, "the element changed role");
+        assert_eq!(r.actions(&"a", 7, Duration::ZERO, t0).as_deref(), Some(&names[..]));
+        // Reading them is not a use: "a" is still the eviction victim.
+        let _b = r.intern(&"b");
+        let _ = r.actions(&"a", 7, age, t0);
+        let c = r.intern(&"c");
+        assert_eq!(c.0, a.0);
+        assert_eq!(r.actions(&"c", 7, age, t0), None, "a reused slot starts empty");
+        r.set_actions(&"c", names.clone(), t0, 7);
+        assert!(r.remove(c.0, c.1));
+        let d = r.intern(&"d");
+        assert_eq!((d.0, r.actions(&"d", 7, age, t0)), (c.0, None), "and so does a freed one");
     }
 
     #[test]

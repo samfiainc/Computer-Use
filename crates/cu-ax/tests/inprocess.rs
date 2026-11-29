@@ -295,6 +295,23 @@ mod fixture {
             );
         }
 
+        // --- Remembered action names: a repeat snapshot reuses them and reports the same. ---
+        let actions = |t: &Tree| t.root.iter().map(|(e, _)| e.actions.clone()).collect::<Vec<_>>();
+        let asking = AxBackend::with_config(AxConfig { action_max_age: None, ..Default::default() });
+        let remembering = AxBackend::new();
+        let _ = remembering.tree(&everything()).unwrap();
+        let (mut asked, mut reused) = (Duration::MAX, Duration::MAX);
+        for _ in 0..iterations {
+            let started = Instant::now();
+            let a = asking.tree(&everything()).unwrap();
+            asked = asked.min(started.elapsed());
+            let started = Instant::now();
+            let r = remembering.tree(&everything()).unwrap();
+            reused = reused.min(started.elapsed());
+            assert_eq!(actions(&r), actions(&a), "remembered actions differ from asked ones");
+        }
+        println!("inprocess: repeat snapshot, actions asked / remembered: {asked:?} / {reused:?}");
+
         // --- The change cache: unchanged => same Arc; after a change => a fresh walk. ---
         let cached = AxBackend::with_config(AxConfig {
             cache_max_age: Some(Duration::from_secs(30)),

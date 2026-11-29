@@ -126,6 +126,18 @@ pub struct AxConfig {
     pub threads: usize,
     /// Which elements get their action names read during tree snapshots.
     pub actions: ActionMode,
+    /// Reuse an element's action names read within this long, instead of asking again, in
+    /// tree snapshots (single-element reads always ask, and refresh what is remembered).
+    ///
+    /// Action names are a separate round trip per element, and the application answers it on
+    /// its main thread like everything else: measured, a third of a Finder snapshot and two
+    /// thirds of a Chromium one. They belong to the element object and in practice never
+    /// change while it lives (0 of ~30 000 re-reads across Finder, Dia, Discord, Messages and
+    /// System Settings differed); new UI comes with new element objects, which are always
+    /// asked. An element of a different role is asked again. The default is 10 seconds, so an
+    /// observe-act-observe loop pays for the actions of what it has seen once; `None` asks
+    /// every time.
+    pub action_max_age: Option<Duration>,
     /// How many elements the id registry keeps retained before evicting the least recently used.
     pub registry_capacity: usize,
     /// With `visible_only`, also descend into menus that are not currently open. Off by default:
@@ -183,6 +195,7 @@ impl Default for AxConfig {
             messaging_timeout: Duration::from_secs(1),
             threads: 0,
             actions: ActionMode::All,
+            action_max_age: Some(Duration::from_secs(10)),
             registry_capacity: 1 << 16,
             closed_menus: false,
             max_value_chars: None,
