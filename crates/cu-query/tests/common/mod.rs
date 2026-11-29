@@ -118,41 +118,55 @@ pub fn fixture() -> Tree {
             ])]),
             el("AXMenuBarItem").title("Edit"),
         ]),
-        el("AXWindow").title("Settings — Notes").ident("settings-window").frame(100.0, 100.0, 800.0, 600.0).kids(vec![
-            el("AXToolbar").ident("toolbar").frame(100.0, 100.0, 800.0, 40.0).kids(vec![
-                el("AXButton").title("Back").frame(110.0, 105.0, 30.0, 30.0).actions(press),
-                el("AXButton").title("Forward").frame(145.0, 105.0, 30.0, 30.0).disabled(),
-                el("AXTextField")
-                    .subrole("AXSearchField")
-                    .desc("Search")
-                    .ident("search")
-                    .value("")
-                    .frame(600.0, 105.0, 200.0, 30.0)
-                    .focused(),
+        el("AXWindow")
+            .title("Settings — Notes")
+            .ident("settings-window")
+            .frame(100.0, 100.0, 800.0, 600.0)
+            .kids(vec![
+                el("AXToolbar").ident("toolbar").frame(100.0, 100.0, 800.0, 40.0).kids(vec![
+                    el("AXButton").title("Back").frame(110.0, 105.0, 30.0, 30.0).actions(press),
+                    el("AXButton").title("Forward").frame(145.0, 105.0, 30.0, 30.0).disabled(),
+                    el("AXTextField")
+                        .subrole("AXSearchField")
+                        .desc("Search")
+                        .ident("search")
+                        .value("")
+                        .frame(600.0, 105.0, 200.0, 30.0)
+                        .focused(),
+                ]),
+                el("AXGroup").ident("sidebar").frame(100.0, 140.0, 200.0, 560.0).kids(vec![
+                    el("AXOutline").kids(vec![row("General").selected(), row("Accounts"), row("Advanced")])
+                ]),
+                el("AXGroup").ident("content").frame(300.0, 140.0, 600.0, 560.0).kids(vec![
+                    el("AXStaticText").value("Name").frame(320.0, 160.0, 80.0, 20.0),
+                    el("AXTextField").ident("name-field").value("Sam").frame(410.0, 160.0, 200.0, 20.0),
+                    el("AXStaticText").value("Email").frame(320.0, 190.0, 80.0, 20.0),
+                    el("AXTextField").value("sam@example.com").frame(410.0, 190.0, 200.0, 20.0),
+                    el("AXCheckBox")
+                        .title("Enable sync")
+                        .value("1")
+                        .frame(320.0, 220.0, 150.0, 20.0)
+                        .actions(press),
+                    el("AXCheckBox")
+                        .title("Send analytics")
+                        .value("0")
+                        .frame(320.0, 250.0, 150.0, 20.0)
+                        .actions(press),
+                    el("AXPopUpButton")
+                        .title("Theme")
+                        .value("Dark")
+                        .frame(320.0, 280.0, 150.0, 24.0)
+                        .actions(&["AXPress", "AXShowMenu"]),
+                    el("AXLink").title("Learn more…").frame(320.0, 310.0, 100.0, 20.0).actions(press),
+                    el("AXImage").desc("Avatar"),
+                    el("AXButton")
+                        .title("Cancel")
+                        .ident("cancel")
+                        .frame(680.0, 650.0, 90.0, 30.0)
+                        .actions(press),
+                    el("AXButton").title("Save").ident("save").frame(780.0, 650.0, 90.0, 30.0).actions(press),
+                ]),
             ]),
-            el("AXGroup").ident("sidebar").frame(100.0, 140.0, 200.0, 560.0).kids(vec![el("AXOutline").kids(vec![
-                row("General").selected(),
-                row("Accounts"),
-                row("Advanced"),
-            ])]),
-            el("AXGroup").ident("content").frame(300.0, 140.0, 600.0, 560.0).kids(vec![
-                el("AXStaticText").value("Name").frame(320.0, 160.0, 80.0, 20.0),
-                el("AXTextField").ident("name-field").value("Sam").frame(410.0, 160.0, 200.0, 20.0),
-                el("AXStaticText").value("Email").frame(320.0, 190.0, 80.0, 20.0),
-                el("AXTextField").value("sam@example.com").frame(410.0, 190.0, 200.0, 20.0),
-                el("AXCheckBox").title("Enable sync").value("1").frame(320.0, 220.0, 150.0, 20.0).actions(press),
-                el("AXCheckBox").title("Send analytics").value("0").frame(320.0, 250.0, 150.0, 20.0).actions(press),
-                el("AXPopUpButton")
-                    .title("Theme")
-                    .value("Dark")
-                    .frame(320.0, 280.0, 150.0, 24.0)
-                    .actions(&["AXPress", "AXShowMenu"]),
-                el("AXLink").title("Learn more…").frame(320.0, 310.0, 100.0, 20.0).actions(press),
-                el("AXImage").desc("Avatar"),
-                el("AXButton").title("Cancel").ident("cancel").frame(680.0, 650.0, 90.0, 30.0).actions(press),
-                el("AXButton").title("Save").ident("save").frame(780.0, 650.0, 90.0, 30.0).actions(press),
-            ]),
-        ]),
         el("AXWindow").title("Untitled").frame(50.0, 50.0, 400.0, 300.0).kids(vec![
             el("AXTextArea").ident("editor").value("Hello world\nSecond line"),
             el("AXButton").title("Save").frame(60.0, 300.0, 80.0, 30.0).actions(press),
@@ -255,7 +269,8 @@ pub const WORDS: &[&str] = &[
     "tab\there",
     "OK",
 ];
-pub const IDENTS: &[&str] = &["save", "cancel", "main", "_NS:42", "a.b", "has space", "x-1", "é", "", "dup", "dup"];
+pub const IDENTS: &[&str] =
+    &["save", "cancel", "main", "_NS:42", "a.b", "has space", "x-1", "é", "", "dup", "dup"];
 
 fn random_element(rng: &mut Rng) -> Element {
     let mut e = Element::new(rng.pick(ROLES));
@@ -275,7 +290,11 @@ fn random_element(rng: &mut Rng) -> Element {
         e.subrole = Some(rng.pick(&["AXCloseButton", "AXSearchField"]).to_string());
     }
     if rng.chance(70) {
-        let (w, h) = if rng.chance(10) { (0.0, 0.0) } else { (10.0 + rng.below(200) as f64, 10.0 + rng.below(60) as f64) };
+        let (w, h) = if rng.chance(10) {
+            (0.0, 0.0)
+        } else {
+            (10.0 + rng.below(200) as f64, 10.0 + rng.below(60) as f64)
+        };
         e.frame = Some(Rect::new(rng.below(800) as f64, rng.below(600) as f64, w, h));
     }
     e.enabled = !rng.chance(15);
@@ -310,14 +329,45 @@ pub fn random_tree(rng: &mut Rng, n: usize) -> Element {
     root
 }
 
-const STRINGS: &[&str] = &["Save", "save", "a", "Open", "é", "x\"y", "back\\slash", "new\nline", "tab\t", "", "İ", "1", "…", "'q'"];
+const STRINGS: &[&str] = &[
+    "Save",
+    "save",
+    "a",
+    "Open",
+    "é",
+    "x\"y",
+    "back\\slash",
+    "new\nline",
+    "tab\t",
+    "",
+    "İ",
+    "1",
+    "…",
+    "'q'",
+];
 const REGEXES: &[&str] = &["^Sa", "e$", "[A-Z]\\w+", "a|b", "\\d+", "(?i)SAVE", "."];
-const ROLE_NAMES: &[&str] = &["button", "AXButton", "text", "textfield", "group", "row", "AXStaticText", "link", "Check-Box", "custom_thing", "i", "s"];
+const ROLE_NAMES: &[&str] = &[
+    "button",
+    "AXButton",
+    "text",
+    "textfield",
+    "group",
+    "row",
+    "AXStaticText",
+    "link",
+    "Check-Box",
+    "custom_thing",
+    "i",
+    "s",
+];
 const HASHES: &[&str] = &["save", "cancel", "a.b", "x-1", "_NS.42", "dup", "9lives"];
 
 fn list(rng: &mut Rng, depth: usize, positional: bool) -> SelectorList {
     let n = 1 + usize::from(rng.chance(25)) + usize::from(rng.chance(5));
-    SelectorList { selectors: (0..n).map(|_| complex(rng, depth, positional)).collect(), span: Span::default() }
+    SelectorList {
+        selectors: (0..n).map(|_| complex(rng, depth, positional)).collect(),
+        span: Span::default(),
+    }
 }
 
 fn complex(rng: &mut Rng, depth: usize, positional: bool) -> ComplexSelector {

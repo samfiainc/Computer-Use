@@ -20,7 +20,8 @@ fn assert_round_trips(root: &Element) {
         assert_eq!(index.select_all(&sel), found, "`{sel}` through the index");
 
         let text = sel.to_string();
-        let reparsed = Selector::parse(&text).unwrap_or_else(|e| panic!("generated `{text}` does not parse:\n{e}"));
+        let reparsed =
+            Selector::parse(&text).unwrap_or_else(|e| panic!("generated `{text}` does not parse:\n{e}"));
         assert_eq!(reparsed, sel, "`{text}` changed meaning when reparsed");
         assert_eq!(reparsed.select_one(root).unwrap().path, path, "`{text}` after reparsing");
     }
@@ -103,11 +104,16 @@ fn awkward_identifiers_and_roles() {
 #[test]
 fn duplicates_fall_back_to_scoped_then_global_position() {
     let pane = |id: Option<&str>| {
-        let mut g = el("AXGroup").kids(vec![el("AXButton").title("Add"), el("AXButton").title("Add"), el("AXButton")]);
+        let mut g = el("AXGroup").kids(vec![
+            el("AXButton").title("Add"),
+            el("AXButton").title("Add"),
+            el("AXButton"),
+        ]);
         g.identifier = id.map(str::to_string);
         g
     };
-    let root = el("AXWindow").kids(vec![pane(Some("left")), pane(Some("right")), pane(None), pane(Some("left"))]);
+    let root =
+        el("AXWindow").kids(vec![pane(Some("left")), pane(Some("right")), pane(None), pane(Some("left"))]);
     let index = Index::new(&root);
     let generated = |path: &[usize]| index.selector_for(&ElementPath(path.to_vec())).unwrap().to_string();
     assert_eq!(generated(&[1]), "#right");

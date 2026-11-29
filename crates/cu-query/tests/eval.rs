@@ -60,7 +60,18 @@ const CASES: &[(&str, &[&str])] = &[
     ("[value=~\"world\\nSecond\"]", &["editor"]),
     (
         "[identifier]",
-        &["menu-save", "settings-window", "toolbar", "search", "sidebar", "content", "name-field", "cancel", "save", "editor"],
+        &[
+            "menu-save",
+            "settings-window",
+            "toolbar",
+            "search",
+            "sidebar",
+            "content",
+            "name-field",
+            "cancel",
+            "save",
+            "editor",
+        ],
     ),
     ("textfield[value]", &["name-field", "sam@example.com"]),
     ("[identifier=\"save\"]", &["save"]),
@@ -156,7 +167,21 @@ const CASES: &[(&str, &[&str])] = &[
     ("*:has(> row)", &["AXOutline"]),
     ("text:has(+ textfield)", &["Name", "Email"]),
     ("textfield:has(+ text)", &["name-field"]),
-    ("group > *:has(~ #save)", &["Name", "name-field", "Email", "sam@example.com", "Enable sync", "Send analytics", "Theme", "Learn more…", "Avatar", "cancel"]),
+    (
+        "group > *:has(~ #save)",
+        &[
+            "Name",
+            "name-field",
+            "Email",
+            "sam@example.com",
+            "Enable sync",
+            "Send analytics",
+            "Theme",
+            "Learn more…",
+            "Avatar",
+            "cancel",
+        ],
+    ),
     ("*:has(~ group checkbox)", &["toolbar", "sidebar"]),
     ("*:has(+ group checkbox)", &["sidebar"]),
     ("window:has(button, textarea)", &["settings-window", "Untitled"]),
@@ -235,7 +260,10 @@ fn paths_resolve_and_round_trip() {
     assert!("1/2".parse::<ElementPath>().is_err());
     assert!("/1/x".parse::<ElementPath>().is_err());
     assert!(std::ptr::eq(save.path.resolve(&tree.root).unwrap(), save.element));
-    assert_eq!(save.path.parent().unwrap().resolve(&tree.root).unwrap().identifier.as_deref(), Some("content"));
+    assert_eq!(
+        save.path.parent().unwrap().resolve(&tree.root).unwrap().identifier.as_deref(),
+        Some("content")
+    );
     assert_eq!(save.path.depth(), 3);
     assert_eq!(ElementPath::root().parent(), None);
     assert!(ElementPath(vec![9]).resolve(&tree.root).is_none());
@@ -325,7 +353,10 @@ fn select_one_reports_ambiguity_with_candidates() {
     assert_eq!(candidates[0].selector.as_deref(), Some("button[title=\"Back\"]"));
     assert_eq!(candidates[3].selector.as_deref(), Some("#save"));
     let text = err.to_string();
-    assert!(text.starts_with("`button` is ambiguous: it matches 5 elements\n  - AXButton \"Back\""), "{text}");
+    assert!(
+        text.starts_with("`button` is ambiguous: it matches 5 elements\n  - AXButton \"Back\""),
+        "{text}"
+    );
     assert!(text.contains("at /1/2/10 — use `#save`"), "{text}");
 
     // Long candidate lists are truncated.
@@ -360,12 +391,18 @@ fn select_one_explains_why_nothing_matched() {
         hint("button:enabled[title=\"Forward\"]"),
         "`button:enabled` matches 4 element(s), but none of them match `[title=\"Forward\"]`"
     );
-    assert_eq!(hint("#toolbar > text"), "`#toolbar` matches 1 element(s), but `#toolbar > text` matches none");
+    assert_eq!(
+        hint("#toolbar > text"),
+        "`#toolbar` matches 1 element(s), but `#toolbar > text` matches none"
+    );
     assert_eq!(hint("#nope button"), "nothing matches `#nope`");
     assert_eq!(hint("window #nope"), "nothing matches `#nope` after `window` (2 match(es))");
     assert_eq!(hint("#a, #b"), "");
     let err = select_one(&tree, "buton").unwrap_err();
-    assert_eq!(err.to_string(), "no element matches `buton` (no element has role `buton`; did you mean `button`?)");
+    assert_eq!(
+        err.to_string(),
+        "no element matches `buton` (no element has role `buton`; did you mean `button`?)"
+    );
     assert_eq!(select_one(&tree, "#a, #b").unwrap_err().to_string(), "no element matches `#a, #b`");
 }
 
@@ -373,8 +410,15 @@ fn select_one_explains_why_nothing_matched() {
 fn case_and_prefix_insensitive_roles_in_the_tree() {
     // Backends that report roles without the AX prefix, or in another case, still match.
     use common::{el, Build};
-    let root = el("Window").kids(vec![el("button").title("a"), el("AXBUTTON").title("b"), el("AXButton").title("c")]);
-    assert_eq!(common::check_consistent(&root, &Selector::parse("window > button").unwrap()), ["a", "b", "c"]);
+    let root = el("Window").kids(vec![
+        el("button").title("a"),
+        el("AXBUTTON").title("b"),
+        el("AXButton").title("c"),
+    ]);
+    assert_eq!(
+        common::check_consistent(&root, &Selector::parse("window > button").unwrap()),
+        ["a", "b", "c"]
+    );
     assert_eq!(common::check_consistent(&root, &Selector::parse("[role=\"button\"]").unwrap()), ["a"]);
     assert_eq!(common::check_consistent(&root, &Selector::parse("AXButton:last").unwrap()), ["c"]);
 }
@@ -383,8 +427,14 @@ fn case_and_prefix_insensitive_roles_in_the_tree() {
 fn single_element_tree() {
     use common::el;
     let root = el("AXButton");
-    for (selector, want) in [("button", 1), ("*", 1), ("* *", 0), ("* > *", 0), (":has(*)", 0), ("button:last", 1), ("* + *", 0)] {
-        assert_eq!(common::check_consistent(&root, &Selector::parse(selector).unwrap()).len(), want, "{selector}");
+    for (selector, want) in
+        [("button", 1), ("*", 1), ("* *", 0), ("* > *", 0), (":has(*)", 0), ("button:last", 1), ("* + *", 0)]
+    {
+        assert_eq!(
+            common::check_consistent(&root, &Selector::parse(selector).unwrap()).len(),
+            want,
+            "{selector}"
+        );
     }
 }
 

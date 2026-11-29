@@ -84,10 +84,14 @@ impl fmt::Display for ParseError {
                 .iter()
                 .map(|&(_, c)| if c.is_whitespace() || c.is_control() { ' ' } else { c })
                 .collect();
-            let (lead, trail) =
-                (if from > 0 { "…" } else { "" }, if to < chars.len() { "…" } else { "" });
+            let (lead, trail) = (if from > 0 { "…" } else { "" }, if to < chars.len() { "…" } else { "" });
             let pad = col - from + lead.chars().count();
-            write!(f, "\n  {lead}{shown}{trail}\n  {}{}", " ".repeat(pad), "^".repeat(width.min(to - col + 1)))?;
+            write!(
+                f,
+                "\n  {lead}{shown}{trail}\n  {}{}",
+                " ".repeat(pad),
+                "^".repeat(width.min(to - col + 1))
+            )?;
         }
         if let Some(s) = &self.suggestion {
             write!(f, "\n  help: {s}")?;
@@ -186,7 +190,9 @@ impl From<QueryError> for cu_core::Error {
     fn from(e: QueryError) -> Self {
         match &e {
             QueryError::NotFound { .. } => cu_core::Error::NotFound(e.to_string()),
-            QueryError::Parse(_) | QueryError::Ambiguous { .. } => cu_core::Error::InvalidArgument(e.to_string()),
+            QueryError::Parse(_) | QueryError::Ambiguous { .. } => {
+                cu_core::Error::InvalidArgument(e.to_string())
+            }
         }
     }
 }
@@ -200,23 +206,42 @@ impl From<ParseError> for cu_core::Error {
 /// Edit distance over characters, counting a swap of two adjacent characters as one edit
 /// (optimal string alignment) — transpositions are the most common typo.
 pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let width = b.len() + 1;
-    // Three rolling rows: two back, previous, current.
-    let mut rows = [vec![0usize; width], (0..width).collect::<Vec<_>>(), vec![0usize; width]];
-    for i in 1..=a.len() {
-        rows[2][0] = i;
-        for j in 1..=b.len() {
-            let substitution = rows[1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
-            let mut best = substitution.min(rows[1][j] + 1).min(rows[2][j - 1] + 1);
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(rows[0][j - 2] + 1);
-            }
-            rows[2][j] = best;
-        }
-        rows.rotate_left(1);
+    if a.is_ascii() && b.is_ascii() {
+        return alignment_distance(a.as_bytes(), b.as_bytes());
     }
-    rows[1][b.len()]
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    alignment_distance(&a, &b)
+}
+
+fn alignment_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+    const ON_STACK: usize = 3 * 32;
+    let width = b.len() + 1;
+    // Three rolling rows (two back, previous, current) in one buffer; short words stay off the heap.
+    let mut stack = [0usize; ON_STACK];
+    let mut heap = Vec::new();
+    let buf: &mut [usize] = if 3 * width <= ON_STACK {
+        &mut stack[..3 * width]
+    } else {
+        heap.resize(3 * width, 0);
+        &mut heap
+    };
+    let (mut older, mut prev, mut cur) = (0, width, 2 * width);
+    for (j, cell) in buf[prev..prev + width].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        buf[cur] = i;
+        for j in 1..=b.len() {
+            let substitution = buf[prev + j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = substitution.min(buf[prev + j] + 1).min(buf[cur + j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(buf[older + j - 2] + 1);
+            }
+            buf[cur + j] = best;
+        }
+        (older, prev, cur) = (prev, cur, older);
+    }
+    buf[prev + b.len()]
 }
 
 /// The candidate closest to `name`, if it is close enough to be a plausible typo.
@@ -249,6 +274,12 @@ mod tests {
             ("ab", "ba", 1),
             ("abc", "cab", 2),
             ("é", "e", 1),
+            ("naïve", "naive", 1),
+            (
+                "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+                "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxzy",
+                1,
+            ),
         ] {
             assert_eq!(edit_distance(a, b), d, "{a} / {b}");
             assert_eq!(edit_distance(b, a), d, "{b} / {a}");

@@ -25,23 +25,17 @@ pub(crate) trait Nav<'t>: Sized {
     fn path(&self, c: Self::Cur) -> ElementPath;
 }
 
+/// A visitor over the elements of a [`Source`]; returning true stops the scan.
+pub(crate) type Visit<'a, 't, N> = dyn FnMut(&N, <N as Nav<'t>>::Cur) -> bool + 'a;
+
 /// Something a compiled selector can be run against.
 pub(crate) trait Source<'t> {
     type N: Nav<'t>;
     /// Call `f`, in document order, with every element matching any of `chains`, until it
     /// returns true.
-    fn scan(
-        &self,
-        chains: &[Chain],
-        bound: &[Slot<'t>],
-        f: &mut dyn FnMut(&Self::N, <Self::N as Nav<'t>>::Cur) -> bool,
-    );
+    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, Self::N>);
     /// Run `f` on the element at `path`, if there is one.
-    fn at(
-        &self,
-        path: &[usize],
-        f: &mut dyn FnMut(&Self::N, <Self::N as Nav<'t>>::Cur) -> bool,
-    ) -> Option<bool>;
+    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, Self::N>) -> Option<bool>;
 }
 
 /// The value a [`SlotDef`] resolved to for one evaluation.
@@ -67,7 +61,12 @@ pub(crate) fn chain_matches<'t, N: Nav<'t>>(nav: &N, chain: &Chain, cur: N::Cur,
     compound_matches(nav, &chain.subject, cur, ctx) && left_matches(nav, &chain.left, cur, ctx)
 }
 
-fn left_matches<'t, N: Nav<'t>>(nav: &N, left: &[(Combinator, Compound)], cur: N::Cur, ctx: Ctx<'_, 't>) -> bool {
+fn left_matches<'t, N: Nav<'t>>(
+    nav: &N,
+    left: &[(Combinator, Compound)],
+    cur: N::Cur,
+    ctx: Ctx<'_, 't>,
+) -> bool {
     let Some(((combinator, compound), rest)) = left.split_first() else { return true };
     let step = |c: N::Cur| compound_matches(nav, compound, c, ctx) && left_matches(nav, rest, c, ctx);
     match combinator {
@@ -113,10 +112,18 @@ pub(crate) fn visible_frame(el: &Element) -> Option<Rect> {
     el.frame.filter(|f| f.width > 0.0 && f.height > 0.0)
 }
 
-fn test_matches<'t, N: Nav<'t>>(nav: &N, test: &Test, cur: N::Cur, el: &'t Element, ctx: Ctx<'_, 't>) -> bool {
+fn test_matches<'t, N: Nav<'t>>(
+    nav: &N,
+    test: &Test,
+    cur: N::Cur,
+    el: &'t Element,
+    ctx: Ctx<'_, 't>,
+) -> bool {
     match test {
         Test::Scope => ctx.scope.is_some_and(|s| std::ptr::eq(s, el)),
-        Test::Is(slot) => matches!(ctx.bound.get(*slot), Some(Slot::Element(Some(e))) if std::ptr::eq(*e, el)),
+        Test::Is(slot) => {
+            matches!(ctx.bound.get(*slot), Some(Slot::Element(Some(e))) if std::ptr::eq(*e, el))
+        }
         Test::Enabled(want) => el.enabled == *want,
         Test::Focused => el.focused,
         Test::Selected => el.selected,
@@ -132,13 +139,15 @@ fn test_matches<'t, N: Nav<'t>>(nav: &N, test: &Test, cur: N::Cur, el: &'t Eleme
         }
         Test::Within(rect) => visible_frame(el).is_some_and(|f| rect.contains_rect(&f)),
         Test::Near(slot, max) => {
-            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot)) else {
+            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot))
+            else {
                 return false;
             };
             anchors.iter().any(|(a, r)| !std::ptr::eq(*a, el) && gap(&frame, r) <= *max)
         }
         Test::Direction(slot, dir) => {
-            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot)) else {
+            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot))
+            else {
                 return false;
             };
             anchors.iter().any(|(a, r)| !std::ptr::eq(*a, el) && is_direction(&frame, r, *dir))
@@ -244,7 +253,11 @@ pub(crate) fn run<'t, S: Source<'t>>(src: &S, program: &Program, f: &mut dyn FnM
 }
 
 /// Like [`run`], without building paths.
-pub(crate) fn run_elements<'t, S: Source<'t>>(src: &S, program: &Program, f: &mut dyn FnMut(&'t Element) -> bool) {
+pub(crate) fn run_elements<'t, S: Source<'t>>(
+    src: &S,
+    program: &Program,
+    f: &mut dyn FnMut(&'t Element) -> bool,
+) {
     let bound = bind(src, program);
     src.scan(&program.chains, &bound, &mut |n, c| f(n.el(c)));
 }
@@ -348,18 +361,19 @@ impl<'t> Nav<'t> for WalkNav<'t> {
 impl<'t> Source<'t> for Walk<'t> {
     type N = WalkNav<'t>;
 
-    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut dyn FnMut(&WalkNav<'t>, WalkCur<'t>) -> bool) {
+    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, WalkNav<'t>>) {
         let ctx = Ctx::new(bound);
         let mut nav = WalkNav { stack: Vec::with_capacity(32) };
         let root = WalkCur { el: self.0, depth: 0, idx: 0 };
-        let mut visit =
-            |n: &WalkNav<'t>, c: WalkCur<'t>| chains.iter().any(|chain| chain_matches(n, chain, c, ctx)) && f(n, c);
+        let mut visit = |n: &WalkNav<'t>, c: WalkCur<'t>| {
+            chains.iter().any(|chain| chain_matches(n, chain, c, ctx)) && f(n, c)
+        };
         if !visit(&nav, root) {
             nav.descend(root, &mut visit);
         }
     }
 
-    fn at(&self, path: &[usize], f: &mut dyn FnMut(&WalkNav<'t>, WalkCur<'t>) -> bool) -> Option<bool> {
+    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, WalkNav<'t>>) -> Option<bool> {
         let mut nav = WalkNav { stack: Vec::with_capacity(path.len()) };
         let mut cur = WalkCur { el: self.0, depth: 0, idx: 0 };
         for &i in path {

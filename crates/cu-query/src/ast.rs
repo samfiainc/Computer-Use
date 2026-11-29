@@ -151,8 +151,15 @@ pub enum Attr {
 
 impl Attr {
     /// Every attribute, for error messages.
-    pub const ALL: [Attr; 7] =
-        [Attr::Title, Attr::Value, Attr::Description, Attr::Identifier, Attr::Role, Attr::Subrole, Attr::Label];
+    pub const ALL: [Attr; 7] = [
+        Attr::Title,
+        Attr::Value,
+        Attr::Description,
+        Attr::Identifier,
+        Attr::Role,
+        Attr::Subrole,
+        Attr::Label,
+    ];
 
     /// The canonical name used in selectors.
     pub fn name(self) -> &'static str {
@@ -183,7 +190,7 @@ impl Attr {
 
     /// Read this attribute from an element.
     #[inline]
-    pub fn get<'t>(self, el: &'t Element) -> Option<&'t str> {
+    pub fn get(self, el: &Element) -> Option<&str> {
         match self {
             Attr::Title => el.title.as_deref(),
             Attr::Value => el.value.as_deref(),

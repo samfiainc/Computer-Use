@@ -67,9 +67,9 @@ impl<'s> Parser<'s> {
             Tok::Op(_) => Some("attribute comparisons go inside brackets: `[title=\"Save\"]`"),
             Tok::RBracket => Some("remove the `]`, or add the matching `[`"),
             Tok::Num(_) => Some("numbers are only valid as pseudo-class arguments, e.g. `:nth(2)`"),
-            Tok::Ident(_) | Tok::Star if !t.ws => {
-                Some("the role comes first in a compound (`button\"Save\"`); add a space to select a descendant")
-            }
+            Tok::Ident(_) | Tok::Star if !t.ws => Some(
+                "the role comes first in a compound (`button\"Save\"`); add a space to select a descendant",
+            ),
             _ => None,
         };
         self.err(t.span, format!("unexpected {}; expected {expected}", t.tok.describe()), suggestion)
@@ -112,7 +112,8 @@ impl<'s> Parser<'s> {
             if combinator != Combinator::Descendant {
                 self.bump();
                 let next = self.peek();
-                if matches!(next.tok, Tok::Comma | Tok::RParen | Tok::Eof | Tok::Gt | Tok::Plus | Tok::Tilde) {
+                if matches!(next.tok, Tok::Comma | Tok::RParen | Tok::Eof | Tok::Gt | Tok::Plus | Tok::Tilde)
+                {
                     return Err(self.err(
                         t.span,
                         format!("combinator `{}` must be followed by a selector", combinator.symbol()),
@@ -181,7 +182,9 @@ impl<'s> Parser<'s> {
             parts.push(Part { kind, span });
         }
         if role.is_none() && parts.is_empty() {
-            return Err(self.unexpected("a selector (a role, `*`, `#id`, `\"label\"`, `[attribute]` or `:pseudo`)"));
+            return Err(
+                self.unexpected("a selector (a role, `*`, `#id`, `\"label\"`, `[attribute]` or `:pseudo`)")
+            );
         }
         Ok(CompoundSelector { role, parts, span: Span::new(start, self.prev_end()) })
     }
@@ -202,7 +205,8 @@ impl<'s> Parser<'s> {
                 "name" | "text" | "aria-label" | "axlabel" => Some("did you mean `label`?".to_string()),
                 "class" | "type" | "kind" => Some("did you mean `role` or `subrole`?".to_string()),
                 "help" | "placeholder" => Some("did you mean `description`?".to_string()),
-                _ => closest(&lower, Attr::ALL.iter().map(|a| a.name())).map(|s| format!("did you mean `{s}`?")),
+                _ => closest(&lower, Attr::ALL.iter().map(|a| a.name()))
+                    .map(|s| format!("did you mean `{s}`?")),
             }
             .unwrap_or_else(|| {
                 "attributes are title, value, description, identifier, role, subrole and label".to_string()
@@ -222,7 +226,10 @@ impl<'s> Parser<'s> {
             _ => {
                 return Err(self.err(
                     self.peek().span,
-                    format!("expected an operator or `]` after `{name}`, found {}", self.peek().tok.describe()),
+                    format!(
+                        "expected an operator or `]` after `{name}`, found {}",
+                        self.peek().tok.describe()
+                    ),
                     Some("operators are `=`, `!=`, `*=`, `^=`, `$=`, `~=` and `=~`"),
                 ))
             }
@@ -231,7 +238,9 @@ impl<'s> Parser<'s> {
         let value_tok = self.bump();
         let value = match value_tok.tok {
             Tok::Str(s) => s,
-            Tok::Ident(_) | Tok::Num(_) | Tok::Hash(_) => self.src[value_tok.span.start..value_tok.span.end].to_string(),
+            Tok::Ident(_) | Tok::Num(_) | Tok::Hash(_) => {
+                self.src[value_tok.span.start..value_tok.span.end].to_string()
+            }
             Tok::Op(_) => {
                 return Err(self.err(
                     value_tok.span,
@@ -285,7 +294,11 @@ impl<'s> Parser<'s> {
             return Err(self.err(open, format!("selector nesting is deeper than {MAX_DEPTH} levels"), None));
         }
         if matches!(self.peek().tok, Tok::Eof) {
-            return Err(self.err(open, "unclosed `(`", Some(&format!("add an argument and `)` to finish `:{name}(`"))));
+            return Err(self.err(
+                open,
+                "unclosed `(`",
+                Some(&format!("add an argument and `)` to finish `:{name}(`")),
+            ));
         }
         if matches!(self.peek().tok, Tok::RParen) {
             return Err(self.err(
@@ -359,7 +372,11 @@ impl<'s> Parser<'s> {
         };
         if let Some(p) = simple {
             if has_args {
-                return Err(self.err(self.peek().span, format!("`:{lower}` takes no arguments"), Some("remove the parentheses")));
+                return Err(self.err(
+                    self.peek().span,
+                    format!("`:{lower}` takes no arguments"),
+                    Some("remove the parentheses"),
+                ));
             }
             return Ok(p);
         }
@@ -379,7 +396,9 @@ impl<'s> Parser<'s> {
                 let suggestion = match lower.as_str() {
                     "first-child" | "first-of-type" => "did you mean `:first`?".to_string(),
                     "last-child" | "last-of-type" => "did you mean `:last`?".to_string(),
-                    "nth-child" | "nth-of-type" | "nth-match" | "eq" => "did you mean `:nth(n)`? (0-based)".to_string(),
+                    "nth-child" | "nth-of-type" | "nth-match" | "eq" => {
+                        "did you mean `:nth(n)`? (0-based)".to_string()
+                    }
                     "contains" | "has-text" | "text-is" | "text-matches" => {
                         "did you mean `:text(\"...\")`? (or `[label=~\"regex\"]`)".to_string()
                     }
@@ -387,8 +406,12 @@ impl<'s> Parser<'s> {
                     "focus" | "focus-within" | "active" => "did you mean `:focused`?".to_string(),
                     "checked" => "did you mean `:selected`, or `[value=\"1\"]` for checkboxes?".to_string(),
                     "is" | "where" | "matches" => "use a selector list instead: `a, b`".to_string(),
-                    "clickable" | "pressable" => "did you mean `:actionable` or `:has-action(AXPress)`?".to_string(),
-                    "inside" | "in" => "did you mean `:within(x, y, w, h)`, or a descendant selector?".to_string(),
+                    "clickable" | "pressable" => {
+                        "did you mean `:actionable` or `:has-action(AXPress)`?".to_string()
+                    }
+                    "inside" | "in" => {
+                        "did you mean `:within(x, y, w, h)`, or a descendant selector?".to_string()
+                    }
                     _ => closest(&lower, Pseudo::NAMES)
                         .map(|s| format!("did you mean `:{s}`?"))
                         .unwrap_or_else(|| format!("pseudo-classes are {}", pseudo_names())),
@@ -397,7 +420,11 @@ impl<'s> Parser<'s> {
             }
         };
         if !has_args {
-            return Err(self.err(span, format!("`:{lower}` requires an argument"), Some(&format!("for example `{example}`"))));
+            return Err(self.err(
+                span,
+                format!("`:{lower}` requires an argument"),
+                Some(&format!("for example `{example}`")),
+            ));
         }
         let name: &str = &lower;
         self.parens(name, |p| match name {
@@ -417,7 +444,11 @@ impl<'s> Parser<'s> {
                 let t = p.peek().clone();
                 let n = p.number("an index")?;
                 if n.fract() != 0.0 || n.abs() > 1e9 {
-                    return Err(p.err(t.span, "`:nth` takes a whole number", Some("indices are 0-based; negative counts from the end")));
+                    return Err(p.err(
+                        t.span,
+                        "`:nth` takes a whole number",
+                        Some("indices are 0-based; negative counts from the end"),
+                    ));
                 }
                 Ok(Pseudo::Nth(n as i64))
             }
@@ -425,7 +456,9 @@ impl<'s> Parser<'s> {
                 let t = p.bump();
                 match t.tok {
                     Tok::Str(s) => Ok(Pseudo::Text(s)),
-                    Tok::Ident(_) | Tok::Num(_) => Ok(Pseudo::Text(p.src[t.span.start..t.span.end].to_string())),
+                    Tok::Ident(_) | Tok::Num(_) => {
+                        Ok(Pseudo::Text(p.src[t.span.start..t.span.end].to_string()))
+                    }
                     other => Err(p.err(
                         t.span,
                         format!("expected a quoted string, found {}", other.describe()),

@@ -157,7 +157,10 @@ fn one<'t>(
 ) -> Result<Match<'t>, QueryError> {
     match matches.len() {
         1 => Ok(matches.pop().expect("length checked")),
-        0 => Err(QueryError::NotFound { selector: selector.to_string(), hint: not_found_hint(selector, count) }),
+        0 => Err(QueryError::NotFound {
+            selector: selector.to_string(),
+            hint: not_found_hint(selector, count),
+        }),
         n => {
             // Error path only: an index makes generating a selector per candidate cheap.
             let built;
@@ -217,9 +220,15 @@ fn not_found_hint(selector: &Selector, count: &mut dyn FnMut(&Selector) -> usize
             for part in &compound.parts {
                 match &part.kind {
                     PartKind::Pseudo(
-                        Pseudo::Not(l) | Pseudo::Below(l) | Pseudo::Above(l) | Pseudo::LeftOf(l) | Pseudo::RightOf(l),
+                        Pseudo::Not(l)
+                        | Pseudo::Below(l)
+                        | Pseudo::Above(l)
+                        | Pseudo::LeftOf(l)
+                        | Pseudo::RightOf(l),
                     ) => l.selectors.iter().for_each(|s| roles_in(s, out)),
-                    PartKind::Pseudo(Pseudo::Has(rels)) => rels.iter().for_each(|r| roles_in(&r.selector, out)),
+                    PartKind::Pseudo(Pseudo::Has(rels)) => {
+                        rels.iter().for_each(|r| roles_in(&r.selector, out))
+                    }
                     PartKind::Pseudo(Pseudo::Near { anchor, .. }) => roles_in(anchor, out),
                     _ => {}
                 }
@@ -271,7 +280,10 @@ fn not_found_hint(selector: &Selector, count: &mut dyn FnMut(&Selector) -> usize
                 return Some(if keep == 0 && compound.role.is_none() {
                     format!("nothing matches `{culprit}`{}", after(&matched_before))
                 } else {
-                    format!("`{before}` matches {} element(s), but none of them match `{culprit}`", count(&before))
+                    format!(
+                        "`{before}` matches {} element(s), but none of them match `{culprit}`",
+                        count(&before)
+                    )
                 });
             }
         }
@@ -345,12 +357,18 @@ impl<'de> Deserialize<'de> for Selector {
 }
 
 /// Parse `selector` and return every match in `tree`, in document order.
-pub fn select_all<'t>(tree: &'t (impl AsRoot + ?Sized), selector: &str) -> Result<Vec<Match<'t>>, QueryError> {
+pub fn select_all<'t>(
+    tree: &'t (impl AsRoot + ?Sized),
+    selector: &str,
+) -> Result<Vec<Match<'t>>, QueryError> {
     Ok(Selector::parse(selector)?.select_all(tree))
 }
 
 /// Parse `selector` and return the first match in `tree`, or `None`.
-pub fn select_first<'t>(tree: &'t (impl AsRoot + ?Sized), selector: &str) -> Result<Option<Match<'t>>, QueryError> {
+pub fn select_first<'t>(
+    tree: &'t (impl AsRoot + ?Sized),
+    selector: &str,
+) -> Result<Option<Match<'t>>, QueryError> {
     Ok(Selector::parse(selector)?.select_first(tree))
 }
 
@@ -360,6 +378,10 @@ pub fn select_one<'t>(tree: &'t (impl AsRoot + ?Sized), selector: &str) -> Resul
 }
 
 /// Parse `selector` and test the element at `path`; see [`Selector::matches`].
-pub fn matches(tree: &(impl AsRoot + ?Sized), path: &ElementPath, selector: &str) -> Result<bool, QueryError> {
+pub fn matches(
+    tree: &(impl AsRoot + ?Sized),
+    path: &ElementPath,
+    selector: &str,
+) -> Result<bool, QueryError> {
     Ok(Selector::parse(selector)?.matches(tree, path))
 }

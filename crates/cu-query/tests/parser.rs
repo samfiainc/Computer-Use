@@ -98,7 +98,11 @@ fn ast_shape() {
         first.first.parts[0].kind,
         PartKind::Attr(AttrTest {
             attr: Attr::Title,
-            matcher: Some(AttrMatcher { op: AttrOp::IContains, value: "Settings".into(), case_insensitive: false }),
+            matcher: Some(AttrMatcher {
+                op: AttrOp::IContains,
+                value: "Settings".into(),
+                case_insensitive: false
+            }),
         })
     );
     let (comb, button) = &first.rest[0];
@@ -151,7 +155,11 @@ fn role_aliases_resolve() {
         ("SomethingNew", "somethingnew"),
     ] {
         let ast = parse(written).unwrap();
-        assert_eq!(ast.selectors[0].first.role.as_ref().unwrap().canonical().as_deref(), Some(canonical), "{written}");
+        assert_eq!(
+            ast.selectors[0].first.role.as_ref().unwrap().canonical().as_deref(),
+            Some(canonical),
+            "{written}"
+        );
     }
 }
 
@@ -251,12 +259,20 @@ fn errors_point_at_the_offending_column() {
             Ok(ast) => panic!("{input:?} should not parse, got `{ast}`"),
             Err(e) => e,
         };
-        assert!(err.message.contains(message), "{input:?}: message {:?} should contain {message:?}", err.message);
+        assert!(
+            err.message.contains(message),
+            "{input:?}: message {:?} should contain {message:?}",
+            err.message
+        );
         assert_eq!(err.column(), column, "{input:?}: column ({})", err.message);
         let suggestion = err.suggestion.clone().unwrap_or_default();
         assert!(suggestion.contains(help), "{input:?}: help {suggestion:?} should contain {help:?}");
         assert_eq!(err.source, input);
-        assert!(err.span.start <= err.span.end && err.span.end <= input.len(), "{input:?}: span {:?}", err.span);
+        assert!(
+            err.span.start <= err.span.end && err.span.end <= input.len(),
+            "{input:?}: span {:?}",
+            err.span
+        );
         assert!(input.is_char_boundary(err.span.start) && input.is_char_boundary(err.span.end));
     }
 }
@@ -316,7 +332,9 @@ fn selector_type_conversions_and_serde() {
         target: Selector,
         fallbacks: Vec<Selector>,
     }
-    let step: Step = serde_json::from_str(r##"{"target": "#save", "fallbacks": ["button\"Save\"", "\"Save\""]}"##).unwrap();
+    let step: Step =
+        serde_json::from_str(r##"{"target": "#save", "fallbacks": ["button\"Save\"", "\"Save\""]}"##)
+            .unwrap();
     assert_eq!(step.target.to_string(), "#save");
     assert_eq!(serde_json::from_str::<Step>(&serde_json::to_string(&step).unwrap()).unwrap(), step);
     // Also from an owned (non-borrowed) string source.

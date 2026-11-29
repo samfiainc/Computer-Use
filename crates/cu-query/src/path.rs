@@ -68,12 +68,15 @@ impl FromStr for ElementPath {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let body = s.trim().strip_prefix('/').ok_or_else(|| format!("element path {s:?} must start with `/`"))?;
+        let body =
+            s.trim().strip_prefix('/').ok_or_else(|| format!("element path {s:?} must start with `/`"))?;
         if body.is_empty() {
             return Ok(Self::root());
         }
         body.split('/')
-            .map(|part| part.parse::<usize>().map_err(|_| format!("bad index {part:?} in element path {s:?}")))
+            .map(|part| {
+                part.parse::<usize>().map_err(|_| format!("bad index {part:?} in element path {s:?}"))
+            })
             .collect::<Result<Vec<_>, _>>()
             .map(Self)
     }

@@ -81,7 +81,10 @@ fn ranking_is_sensible() {
 
     // Role-only queries list that role in document order.
     let buttons = best("button");
-    assert_eq!(buttons.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Back", "cancel", "save", "Save", "Forward"]);
+    assert_eq!(
+        buttons.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+        ["Back", "cancel", "save", "Save", "Forward"]
+    );
     assert!(buttons.iter().all(|(_, s)| (0.5..=0.6).contains(s)), "{buttons:?}");
 
     // Scores are sorted and within range.

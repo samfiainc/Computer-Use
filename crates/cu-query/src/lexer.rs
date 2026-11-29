@@ -58,7 +58,12 @@ pub(crate) struct Token<'s> {
     pub ws: bool,
 }
 
-pub(crate) fn error(src: &str, span: Span, message: impl Into<String>, suggestion: Option<&str>) -> ParseError {
+pub(crate) fn error(
+    src: &str,
+    span: Span,
+    message: impl Into<String>,
+    suggestion: Option<&str>,
+) -> ParseError {
     ParseError {
         message: message.into(),
         span,
@@ -294,31 +299,23 @@ mod tests {
 
     #[test]
     fn idents_hashes_numbers() {
-        assert_eq!(toks("AXButton text-field _x"), [
-            Tok::Ident("AXButton"),
-            Tok::Ident("text-field"),
-            Tok::Ident("_x"),
-            Tok::Eof
-        ]);
+        assert_eq!(
+            toks("AXButton text-field _x"),
+            [Tok::Ident("AXButton"), Tok::Ident("text-field"), Tok::Ident("_x"), Tok::Eof]
+        );
         assert_eq!(toks("#save-btn#_NS.8"), [Tok::Hash("save-btn"), Tok::Hash("_NS.8"), Tok::Eof]);
-        assert_eq!(toks("12 -3 4.5 -0.25 50px"), [
-            Tok::Num(12.0),
-            Tok::Num(-3.0),
-            Tok::Num(4.5),
-            Tok::Num(-0.25),
-            Tok::Num(50.0),
-            Tok::Eof
-        ]);
+        assert_eq!(
+            toks("12 -3 4.5 -0.25 50px"),
+            [Tok::Num(12.0), Tok::Num(-3.0), Tok::Num(4.5), Tok::Num(-0.25), Tok::Num(50.0), Tok::Eof]
+        );
     }
 
     #[test]
     fn strings_and_escapes() {
-        assert_eq!(toks(r#""Save" 'it''s'"#), [
-            Tok::Str("Save".into()),
-            Tok::Str("it".into()),
-            Tok::Str("s".into()),
-            Tok::Eof
-        ]);
+        assert_eq!(
+            toks(r#""Save" 'it''s'"#),
+            [Tok::Str("Save".into()), Tok::Str("it".into()), Tok::Str("s".into()), Tok::Eof]
+        );
         assert_eq!(toks(r#""a\"b\\c\n\t\u{2026}\d+\'""#), [Tok::Str("a\"b\\c\n\t…\\d+'".into()), Tok::Eof]);
         assert_eq!(toks(r#""trailing\\""#), [Tok::Str("trailing\\".into()), Tok::Eof]);
     }

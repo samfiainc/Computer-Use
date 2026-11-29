@@ -101,7 +101,11 @@ impl Index<'_> {
         let eq = |attr: Attr, value: &str| {
             PartKind::Attr(AttrTest {
                 attr,
-                matcher: Some(AttrMatcher { op: AttrOp::Eq, value: value.to_string(), case_insensitive: false }),
+                matcher: Some(AttrMatcher {
+                    op: AttrOp::Eq,
+                    value: value.to_string(),
+                    case_insensitive: false,
+                }),
             })
         };
         if let Some(id) = el.identifier.as_deref().filter(|s| usable(s)) {
@@ -138,7 +142,12 @@ impl Index<'_> {
     }
 
     /// `anchor compound:nth(k)`, where `k` is `node`'s position among the matches.
-    fn positional(&self, anchor: Option<&CompoundSelector>, compound: &CompoundSelector, node: u32) -> Option<Selector> {
+    fn positional(
+        &self,
+        anchor: Option<&CompoundSelector>,
+        compound: &CompoundSelector,
+        node: u32,
+    ) -> Option<Selector> {
         let target = self.el(node);
         let (mut position, mut found) = (0i64, false);
         eval::run_elements(self, build(anchor, compound.clone()).program(), &mut |el| {

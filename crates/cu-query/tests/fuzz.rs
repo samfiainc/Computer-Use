@@ -8,12 +8,91 @@ use cu_query::{find_best, parse, Index, Selector};
 
 /// Fragments biased toward the selector grammar, plus things that tend to break lexers.
 const FRAGMENTS: &[&str] = &[
-    "button", "AXButton", "text", "*", "#id", "#", "\"Save\"", "'x'", "\"", "'", "[", "]", "(", ")", ":", "::", ",",
-    ">", "+", "~", " ", "  ", "\t", "\n", "=", "!=", "*=", "^=", "$=", "~=", "=~", "!", "^", "$", "title", "value",
-    "label", "[title=\"x\"]", "[title", "[title=", ":enabled", ":nth(", ":nth(1)", ":nth(-1)", ":has(", ":not(",
-    ":near(", ":below(", ":within(", ":text(", ":has-action(", ":first", ":last", "1", "-1", "2.5", "1e9", "99999999999999999999",
-    "px", "i", "\\", "\\\"", "\\u{", "\\u{41}", "\\u{110000}", "é", "…", "😀", "\u{0}", "\u{feff}", ".", "/", "@", "|", "-", "--", "_",
-    "a-b", "a_b", ":not(:not(:not(", ")))", "[title=~\"(\"]", "[title=~\"a{1000}{1000}\"]", ", ,", "> >",
+    "button",
+    "AXButton",
+    "text",
+    "*",
+    "#id",
+    "#",
+    "\"Save\"",
+    "'x'",
+    "\"",
+    "'",
+    "[",
+    "]",
+    "(",
+    ")",
+    ":",
+    "::",
+    ",",
+    ">",
+    "+",
+    "~",
+    " ",
+    "  ",
+    "\t",
+    "\n",
+    "=",
+    "!=",
+    "*=",
+    "^=",
+    "$=",
+    "~=",
+    "=~",
+    "!",
+    "^",
+    "$",
+    "title",
+    "value",
+    "label",
+    "[title=\"x\"]",
+    "[title",
+    "[title=",
+    ":enabled",
+    ":nth(",
+    ":nth(1)",
+    ":nth(-1)",
+    ":has(",
+    ":not(",
+    ":near(",
+    ":below(",
+    ":within(",
+    ":text(",
+    ":has-action(",
+    ":first",
+    ":last",
+    "1",
+    "-1",
+    "2.5",
+    "1e9",
+    "99999999999999999999",
+    "px",
+    "i",
+    "\\",
+    "\\\"",
+    "\\u{",
+    "\\u{41}",
+    "\\u{110000}",
+    "é",
+    "…",
+    "😀",
+    "\u{0}",
+    "\u{feff}",
+    ".",
+    "/",
+    "@",
+    "|",
+    "-",
+    "--",
+    "_",
+    "a-b",
+    "a_b",
+    ":not(:not(:not(",
+    ")))",
+    "[title=~\"(\"]",
+    "[title=~\"a{1000}{1000}\"]",
+    ", ,",
+    "> >",
 ];
 
 #[test]
@@ -28,13 +107,17 @@ fn parser_never_panics_on_garbage() {
                 accepted += 1;
                 // Whatever parses must print and reparse to the same tree.
                 let text = ast.to_string();
-                let again = parse(&text).unwrap_or_else(|e| panic!("{input:?} printed as {text:?}, which fails:\n{e}"));
+                let again = parse(&text)
+                    .unwrap_or_else(|e| panic!("{input:?} printed as {text:?}, which fails:\n{e}"));
                 assert_eq!(again, ast, "{input:?} → {text:?}");
             }
             Err(e) => {
                 // Errors must be well-formed and renderable.
                 assert!(e.span.start <= e.span.end && e.span.end <= input.len(), "{input:?}: {:?}", e.span);
-                assert!(input.is_char_boundary(e.span.start) && input.is_char_boundary(e.span.end), "{input:?}");
+                assert!(
+                    input.is_char_boundary(e.span.start) && input.is_char_boundary(e.span.end),
+                    "{input:?}"
+                );
                 assert!(!e.message.is_empty());
                 assert!(e.column() >= 1);
                 let rendered = e.to_string();
@@ -134,7 +217,22 @@ fn select_one_never_panics_and_candidates_are_exact() {
 
 #[test]
 fn fuzzy_finder_never_panics() {
-    let words = ["save", "button", "text field", "the", "open file", "é", "İstanbul", "x", "", " ", "\"", "tab", "naïve café", "dup"];
+    let words = [
+        "save",
+        "button",
+        "text field",
+        "the",
+        "open file",
+        "é",
+        "İstanbul",
+        "x",
+        "",
+        " ",
+        "\"",
+        "tab",
+        "naïve café",
+        "dup",
+    ];
     for seed in 0..100 {
         let mut rng = Rng::new(seed + 99);
         let size = 1 + rng.below(120);

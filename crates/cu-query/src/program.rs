@@ -163,8 +163,8 @@ fn compile_complex(sel: &ComplexSelector, scope: Option<Combinator>, slots: &mut
         // compound, below.
         done.push((Combinator::Descendant, Compound { role: None, tests: vec![Test::Scope] }));
     }
-    let items =
-        std::iter::once((scope.unwrap_or(Combinator::Descendant), &sel.first)).chain(sel.rest.iter().map(|(c, s)| (*c, s)));
+    let items = std::iter::once((scope.unwrap_or(Combinator::Descendant), &sel.first))
+        .chain(sel.rest.iter().map(|(c, s)| (*c, s)));
     for (comb, compound) in items {
         let (mut compiled, positional) = compile_compound(compound, slots);
         if let Some(nth) = positional {

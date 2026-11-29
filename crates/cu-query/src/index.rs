@@ -6,7 +6,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use cu_core::Element;
 
 use crate::ast::{Attr, AttrOp};
-use crate::eval::{chain_matches, Ctx, Nav, Slot, Source};
+use crate::eval::{chain_matches, Ctx, Nav, Slot, Source, Visit};
 use crate::path::{AsRoot, ElementPath};
 use crate::program::{Chain, Compound, Test};
 use crate::roles;
@@ -67,6 +67,8 @@ pub struct Index<'t> {
     child_idx: Vec<u32>,
     /// Node ids per distinct role string, each ascending.
     roles: Vec<(&'t str, Vec<u32>)>,
+    /// The same for subroles (most elements have none).
+    subroles: Vec<(&'t str, Vec<u32>)>,
     ids: FxMap<&'t str, Vec<u32>>,
     /// Node ids per lowercased word of title / description / value / identifier.
     pub(crate) tokens: FxMap<Box<str>, Vec<u32>>,
@@ -77,6 +79,7 @@ impl std::fmt::Debug for Index<'_> {
         f.debug_struct("Index")
             .field("elements", &self.nodes.len())
             .field("roles", &self.roles.len())
+            .field("subroles", &self.subroles.len())
             .field("identifiers", &self.ids.len())
             .field("tokens", &self.tokens.len())
             .finish()
@@ -101,6 +104,7 @@ impl<'t> Index<'t> {
             prev: Vec::new(),
             child_idx: Vec::new(),
             roles: Vec::new(),
+            subroles: Vec::new(),
             ids: FxMap::default(),
             tokens: FxMap::default(),
         };
@@ -159,6 +163,13 @@ impl<'t> Index<'t> {
         });
         roles[slot].1.push(id);
 
+        if let Some(subrole) = el.subrole.as_deref() {
+            // Few distinct subroles exist, so a linear search beats hashing.
+            match self.subroles.iter_mut().find(|(s, _)| *s == subrole) {
+                Some((_, list)) => list.push(id),
+                None => self.subroles.push((subrole, vec![id])),
+            }
+        }
         if let Some(identifier) = el.identifier.as_deref() {
             self.ids.entry(identifier).or_default().push(id);
         }
@@ -259,6 +270,14 @@ impl<'t> Index<'t> {
         }
     }
 
+    /// Node ids of the elements whose subrole matches a canonical name (`closebutton`).
+    pub(crate) fn with_subrole<'a>(&'a self, canonical: &'a str) -> impl Iterator<Item = u32> + 'a {
+        self.subroles
+            .iter()
+            .filter(move |(s, _)| roles::matches(s, canonical))
+            .flat_map(|(_, l)| l.iter().copied())
+    }
+
     /// The smallest token list that every element equal to `value` must be on.
     fn with_text(&self, value: &str, scratch: &mut String) -> Option<&[u32]> {
         if value.len() > MAX_INDEXED_LEN {
@@ -300,6 +319,14 @@ impl<'t> Index<'t> {
                     let exact = m.needle.is_none();
                     let foldable = m.needle.as_ref().is_some_and(|n| n.is_ascii());
                     match attr {
+                        Attr::Subrole if exact => {
+                            let list = self
+                                .subroles
+                                .iter()
+                                .find(|(s, _)| *s == &*m.value)
+                                .map(|(_, l)| l.as_slice());
+                            consider(list.unwrap_or(&[]), &mut best)
+                        }
                         Attr::Identifier if exact => {
                             consider(self.ids.get(&*m.value).map_or(&[][..], Vec::as_slice), &mut best)
                         }
@@ -374,7 +401,7 @@ impl<'t> Nav<'t> for Index<'t> {
 impl<'t> Source<'t> for Index<'t> {
     type N = Index<'t>;
 
-    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut dyn FnMut(&Index<'t>, u32) -> bool) {
+    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, Index<'t>>) {
         let ctx = Ctx::new(bound);
         if let [chain] = chains {
             self.scan_chain(chain, ctx, &mut |n| f(self, n));
@@ -397,7 +424,7 @@ impl<'t> Source<'t> for Index<'t> {
         }
     }
 
-    fn at(&self, path: &[usize], f: &mut dyn FnMut(&Index<'t>, u32) -> bool) -> Option<bool> {
+    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, Index<'t>>) -> Option<bool> {
         self.node_at(path).map(|n| f(self, n))
     }
 }

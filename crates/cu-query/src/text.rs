@@ -112,7 +112,9 @@ mod tests {
     #[test]
     fn unicode_needles() {
         let n = Needle::new("ÉCOLE");
-        assert!(n.eq("école") && n.contained_in("Une école") && n.prefix_of("École 2") && n.suffix_of("l'ÉCOLE"));
+        assert!(
+            n.eq("école") && n.contained_in("Une école") && n.prefix_of("École 2") && n.suffix_of("l'ÉCOLE")
+        );
         assert!(!n.eq("ecole"));
     }
 

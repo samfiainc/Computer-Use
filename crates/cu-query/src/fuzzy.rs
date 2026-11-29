@@ -8,7 +8,7 @@ use crate::eval::visible_frame;
 use crate::index::{Candidates, Index};
 use crate::path::{AsRoot, ElementPath};
 use crate::roles;
-use crate::text::{tokens, MAX_INDEXED_LEN};
+use crate::text::{for_each_token, tokens, MAX_INDEXED_LEN};
 
 /// An element proposed by the fuzzy finder.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,7 +51,11 @@ pub fn find_best<'t>(tree: &'t (impl AsRoot + ?Sized), query: &str) -> Vec<Candi
 }
 
 /// [`find_best`] with explicit limits.
-pub fn find_best_with<'t>(tree: &'t (impl AsRoot + ?Sized), query: &str, options: &FuzzyOptions) -> Vec<Candidate<'t>> {
+pub fn find_best_with<'t>(
+    tree: &'t (impl AsRoot + ?Sized),
+    query: &str,
+    options: &FuzzyOptions,
+) -> Vec<Candidate<'t>> {
     Index::new(tree).find_best_with(query, options)
 }
 
@@ -68,33 +72,32 @@ impl<'t> Index<'t> {
             return Vec::new();
         }
 
-        // Only elements sharing a (similar) word with the query, or having a hinted role, can
-        // score above zero.
+        // Only elements sharing a (similar) word with the query can score above zero — unless
+        // the query is nothing but role words, in which case every element of that role does.
         let mut nodes: Vec<u32> = Vec::new();
         for (token, list) in &self.tokens {
             if query.words.iter().any(|w| word_similarity(w, token) > 0.0) {
                 nodes.extend_from_slice(list);
             }
         }
-        for role in &query.roles {
-            match self.with_role(role) {
-                Candidates::Some(list) => nodes.extend_from_slice(list),
-                Candidates::Merged(list) => nodes.extend(list),
-                Candidates::All => {}
+        if query.label_words.is_empty() {
+            for role in &query.roles {
+                match self.with_role(role) {
+                    Candidates::Some(list) => nodes.extend_from_slice(list),
+                    Candidates::Merged(list) => nodes.extend(list),
+                    Candidates::All => {}
+                }
+                nodes.extend(self.with_subrole(role));
             }
-        }
-        if !query.roles.is_empty() {
-            // Subroles are not indexed; they are rare enough to check directly.
-            let by_subrole = |el: &Element| el.subrole.as_deref().is_some_and(|s| query.names_role(s));
-            nodes.extend((0..self.nodes.len() as u32).filter(|&n| by_subrole(self.nodes[n as usize])));
         }
         nodes.sort_unstable();
         nodes.dedup();
 
+        let mut scratch = TokenBuf::default();
         let mut scored: Vec<(f32, bool, u32)> = nodes
             .into_iter()
             .filter_map(|n| {
-                let (score, role_matched) = query.score(self.nodes[n as usize]);
+                let (score, role_matched) = query.score(self.nodes[n as usize], &mut scratch);
                 (score >= options.min_score && score > 0.0).then_some((score, role_matched, n))
             })
             .collect();
@@ -141,7 +144,10 @@ const SYNONYMS: &[(&str, &[&str])] = &[
 ];
 
 /// Words that carry no information about the target.
-const STOP_WORDS: &[&str] = &["the", "a", "an", "to", "of", "for", "on", "in", "that", "says", "labeled", "labelled", "named", "called", "with"];
+const STOP_WORDS: &[&str] = &[
+    "the", "a", "an", "to", "of", "for", "on", "in", "that", "says", "labeled", "labelled", "named",
+    "called", "with",
+];
 
 /// The roles a word (or several words run together, like "textfield") names, if any.
 fn roles_for(word: &str) -> Option<Vec<&'static str>> {
@@ -172,7 +178,8 @@ struct Query {
 impl Query {
     fn new(text: &str) -> Self {
         let all = tokens(text);
-        let meaningful: Vec<String> = all.iter().filter(|w| !STOP_WORDS.contains(&w.as_str())).cloned().collect();
+        let meaningful: Vec<String> =
+            all.iter().filter(|w| !STOP_WORDS.contains(&w.as_str())).cloned().collect();
         // A query made only of stop words ("on", "the to") is taken literally.
         let words = if meaningful.is_empty() { all } else { meaningful };
         let mut roles: Vec<&'static str> = Vec::new();
@@ -201,45 +208,44 @@ impl Query {
         self.roles.iter().any(|r| roles::matches(role, r))
     }
 
-    /// `(score, role matched)` for one element.
-    fn score(&self, el: &Element) -> (f32, bool) {
+    /// `(score, role matched)` for one element. `scratch` holds token buffers reused across
+    /// calls.
+    fn score(&self, el: &Element, scratch: &mut TokenBuf) -> (f32, bool) {
         let role_matched = !self.roles.is_empty()
             && (self.names_role(&el.role) || el.subrole.as_deref().is_some_and(|s| self.names_role(s)));
-        let fields: Vec<(Vec<String>, f32)> = [(&el.title, 1.0), (&el.description, 1.0), (&el.value, 1.0), (&el.identifier, 0.85)]
-            .into_iter()
-            .filter_map(|(text, weight)| {
-                let text = text.as_deref().filter(|t| !t.is_empty() && t.len() <= MAX_INDEXED_LEN)?;
-                Some((tokens(text), weight))
-            })
-            .collect();
-        let best = |score: &dyn Fn(&[String]) -> f32| {
-            fields.iter().map(|(toks, weight)| score(toks) * weight).fold(0.0f32, f32::max)
-        };
 
-        // Reading A: role words are hints, the rest is the label. A role word that also occurs
-        // in the element's text ("close tab button" / "Close Tab") counts as a label word there.
+        // Per field, two readings of the query; the best field wins each.
+        //  - hinted: role words are hints, the rest is the label. A role word that also occurs
+        //    in the text ("close tab button" / "Close Tab") counts as a label word there.
+        //  - literal: the whole query is the label ("Close Window" is a button, not a window).
+        let (mut label, mut literal) = (0.0f32, 0.0f32);
+        for (text, weight) in
+            [(&el.title, 1.0), (&el.description, 1.0), (&el.value, 1.0), (&el.identifier, 0.85)]
+        {
+            let Some(text) = text.as_deref().filter(|t| !t.is_empty() && t.len() <= MAX_INDEXED_LEN) else {
+                continue;
+            };
+            let toks = scratch.fill(text);
+            if !self.label_words.is_empty() {
+                label = label.max(weight * text_similarity(&self.label_words, &self.role_words, toks));
+            }
+            if !self.roles.is_empty() {
+                literal = literal.max(weight * text_similarity(&self.words, &[], toks));
+            }
+        }
         let hinted = if self.label_words.is_empty() {
             if role_matched {
                 0.6
             } else {
                 0.0
             }
+        } else if label <= 0.0 || self.roles.is_empty() {
+            label
         } else {
-            let label = best(&|toks| {
-                let echoed = self.role_words.iter().filter(|w| toks.iter().any(|t| word_similarity(w, t) > 0.0));
-                let words: Vec<String> = self.label_words.iter().chain(echoed).cloned().collect();
-                text_similarity(&words, toks)
-            });
-            match label {
-                l if l <= 0.0 => 0.0,
-                l if self.roles.is_empty() => l,
-                l => 0.7 * l + if role_matched { 0.3 } else { 0.0 },
-            }
+            0.7 * label + if role_matched { 0.3 } else { 0.0 }
         };
-        // Reading B: the whole query is the label ("Close Window" is a button, not a window).
-        let literal = if self.roles.is_empty() { 0.0 } else { 0.9 * best(&|toks| text_similarity(&self.words, toks)) };
 
-        let mut score = hinted.max(literal);
+        let mut score = hinted.max(0.9 * literal);
         if !el.enabled {
             score *= 0.9;
         }
@@ -250,27 +256,58 @@ impl Query {
     }
 }
 
-/// How well `query` words are covered by an element's `tokens`, in `0.0..=1.0`: the average of
-/// each word's best match, discounted when the element has many unrelated words.
-fn text_similarity(query: &[String], tokens: &[String]) -> f32 {
-    if query.is_empty() || tokens.is_empty() {
+/// Reusable storage for the tokens of one text field.
+#[derive(Default)]
+struct TokenBuf {
+    tokens: Vec<String>,
+    scratch: String,
+}
+
+impl TokenBuf {
+    /// Tokenize `text`, recycling the strings of the previous call.
+    fn fill(&mut self, text: &str) -> &[String] {
+        let mut len = 0;
+        let tokens = &mut self.tokens;
+        for_each_token(text, &mut self.scratch, |token| {
+            match tokens.get_mut(len) {
+                Some(slot) => {
+                    slot.clear();
+                    slot.push_str(token);
+                }
+                None => tokens.push(token.to_string()),
+            }
+            len += 1;
+        });
+        &self.tokens[..len]
+    }
+}
+
+/// How well the query words are covered by an element's `tokens`, in `0.0..=1.0`: the average
+/// of each word's best match, discounted when the element has many unrelated words.
+///
+/// Every `required` word counts; an `optional` word only counts when it matches something.
+fn text_similarity(required: &[String], optional: &[String], tokens: &[String]) -> f32 {
+    if required.is_empty() || tokens.is_empty() {
         return 0.0;
     }
-    let mut used = vec![false; tokens.len()];
-    let mut total = 0.0;
-    for word in query {
+    // Which tokens some word matched; fields are short, so 128 bits cover them in practice.
+    let mut used = 0u128;
+    let (mut total, mut counted) = (0.0f32, required.len());
+    for (word, is_required) in required.iter().map(|w| (w, true)).chain(optional.iter().map(|w| (w, false))) {
         let best = tokens
             .iter()
             .enumerate()
             .map(|(i, t)| (word_similarity(word, t), i))
             .fold((0.0f32, usize::MAX), |best, cur| if cur.0 > best.0 { cur } else { best });
         if best.0 > 0.0 {
-            used[best.1] = true;
+            used |= 1u128.checked_shl(best.1 as u32).unwrap_or(0);
             total += best.0;
+            counted += usize::from(!is_required);
         }
     }
-    let coverage = total / query.len() as f32;
-    let precision = used.iter().filter(|&&u| u).count() as f32 / tokens.len() as f32;
+    let coverage = total / counted as f32;
+    let matched = (used.count_ones() as usize).min(tokens.len());
+    let precision = matched as f32 / tokens.len().min(128) as f32;
     coverage * (0.75 + 0.25 * precision)
 }
 
@@ -289,7 +326,9 @@ fn word_similarity(query: &str, token: &str) -> f32 {
     if q >= 3 && token.contains(query) {
         return 0.75;
     }
-    if q >= 4 && q.abs_diff(t) <= 2 {
+    // Typos rarely hit the first letter; requiring it to match rejects almost every unrelated
+    // word before the (comparatively expensive) edit distance.
+    if q >= 4 && q.abs_diff(t) <= 2 && query.as_bytes()[0] == token.as_bytes()[0] {
         match edit_distance(query, token) {
             1 => return 0.8,
             2 if q >= 7 => return 0.65,
@@ -336,11 +375,16 @@ mod tests {
     #[test]
     fn text_scores_prefer_tight_matches() {
         let q = vec!["save".to_string()];
-        let exact = text_similarity(&q, &tokens("Save"));
-        let longer = text_similarity(&q, &tokens("Save As…"));
-        let wordy = text_similarity(&q, &tokens("Don't save changes to this document"));
+        let exact = text_similarity(&q, &[], &tokens("Save"));
+        let longer = text_similarity(&q, &[], &tokens("Save As…"));
+        let wordy = text_similarity(&q, &[], &tokens("Don't save changes to this document"));
         assert_eq!(exact, 1.0);
         assert!(exact > longer && longer > wordy && wordy > 0.0);
-        assert_eq!(text_similarity(&q, &tokens("Cancel")), 0.0);
+        assert_eq!(text_similarity(&q, &[], &tokens("Cancel")), 0.0);
+        // Optional words help when present and cost nothing when absent.
+        let tab = vec!["tab".to_string()];
+        assert_eq!(text_similarity(&q, &tab, &tokens("Save")), 1.0);
+        assert_eq!(text_similarity(&q, &tab, &tokens("Save Tab")), 1.0);
+        assert!(text_similarity(&q, &[], &tokens("Save Tab")) < 1.0);
     }
 }
