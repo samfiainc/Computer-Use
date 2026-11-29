@@ -61,8 +61,16 @@ pub struct ComputerBuilder {
     observe: ObserveOptions,
     settle: SettleOptions,
     auto_settle: bool,
-    poll_interval: Duration,
+    poll_interval: Option<Duration>,
+    event_fallback: Duration,
+    event_driven: bool,
+    #[cfg(feature = "wait")]
+    clock: Option<std::sync::Arc<dyn cu_wait::Clock>>,
     drag_duration: Duration,
+    #[cfg(feature = "kill-switch")]
+    watch: Option<cu_safety::WatchConfig>,
+    #[cfg(feature = "record")]
+    keep_text: Option<bool>,
     #[cfg(feature = "safety")]
     policy: Option<cu_safety::Policy>,
     #[cfg(feature = "safety")]
@@ -86,8 +94,16 @@ impl Default for ComputerBuilder {
             observe: ObserveOptions::default(),
             settle: SettleOptions::default(),
             auto_settle: false,
-            poll_interval: Duration::from_millis(50),
+            poll_interval: None,
+            event_fallback: Duration::from_millis(250),
+            event_driven: true,
+            #[cfg(feature = "wait")]
+            clock: None,
             drag_duration: Duration::ZERO,
+            #[cfg(feature = "kill-switch")]
+            watch: None,
+            #[cfg(feature = "record")]
+            keep_text: None,
             #[cfg(feature = "safety")]
             policy: None,
             #[cfg(feature = "safety")]
@@ -243,9 +259,42 @@ impl ComputerBuilder {
         self
     }
 
-    /// How often the `wait_*` methods re-check. Default 50 ms.
+    /// Make the `wait_*` methods re-check at this fixed interval when no change event drives
+    /// them. By default they back off adaptively, from 8 ms up to 64 ms between looks (with
+    /// the `wait` feature; 50 ms fixed without it).
     pub fn poll_interval(mut self, interval: Duration) -> Self {
-        self.poll_interval = interval;
+        self.poll_interval = Some(interval);
+        self
+    }
+
+    /// Whether the real machine's change notifications drive waits (default true): the
+    /// capture stream's new-frame events, an accessibility observer on the frontmost
+    /// application, and the app and window monitor. They are subscribed by the first wait,
+    /// settle or step — never by [`build`](Self::build) — and from then on a capture stream
+    /// stays running and the window list is watched in the background.
+    ///
+    /// Turn this off to keep an idle process completely idle; waits then poll, exactly as
+    /// they do for a mock, a daemon client or a custom backend. Events pushed through
+    /// [`Computer::change_feed`] are unaffected.
+    pub fn event_driven(mut self, on: bool) -> Self {
+        self.event_driven = on;
+        self
+    }
+
+    /// How often an event-driven wait looks anyway, in case a notification was lost (default
+    /// 250 ms). Applications do not announce every change through accessibility, so this is
+    /// the upper bound on how late such a wait can notice one that also drew nothing.
+    pub fn event_fallback(mut self, interval: Duration) -> Self {
+        self.event_fallback = interval;
+        self
+    }
+
+    /// The time source of settles and waits. The default is the real clock; a
+    /// [`cu_wait::ManualClock`] makes them deterministic in tests (time then moves only when
+    /// something waits), together with [`Computer::change_feed`] for scripted change events.
+    #[cfg(feature = "wait")]
+    pub fn clock(mut self, clock: std::sync::Arc<dyn cu_wait::Clock>) -> Self {
+        self.clock = Some(clock);
         self
     }
 
@@ -300,10 +349,46 @@ impl ComputerBuilder {
         self
     }
 
+    /// Watch for the *user* taking over, and trip the kill switch when they do: by default
+    /// when they press Escape, and optionally when they move the mouse or press another key
+    /// ([`cu_safety::WatchConfig`]). Every action then fails fast, held keys and buttons are
+    /// released, and running waits return [`cu_core::Error::Cancelled`]. Implies
+    /// [`guarded`](Self::guarded) when no policy was set. The watcher runs until the last
+    /// clone of the computer is dropped.
+    ///
+    /// This is opt-in because it observes the person at the keyboard, whatever the computer's
+    /// source (a mock or daemon client is watched from *this* machine all the same):
+    ///
+    /// * `WatchMode::Poll` (the default) samples the hardware key state and the time since
+    ///   the last mouse event a few dozen times a second. It needs **no permission**, and
+    ///   cannot tell the agent's own Escape presses from the user's except by timing.
+    /// * `WatchMode::EventTap` installs a listen-only event tap, which reacts within the
+    ///   event and tells hardware input from synthetic input exactly. It needs the **Input
+    ///   Monitoring** permission. Neither this method nor [`build`](Self::build) asks for it:
+    ///   without the permission `build` fails with
+    ///   `PermissionDenied(InputMonitoring)`. To ask, call
+    ///   [`Computer::request_permission`]`(Permission::InputMonitoring)` on a computer built
+    ///   without the watcher — macOS then shows its "would like to receive keystrokes from any
+    ///   application" prompt, once, and the grant usually applies after the responsible app
+    ///   restarts.
+    ///
+    /// Neither mode can alter or delay the user's input. `build` fails with
+    /// [`cu_core::Error::Unsupported`] off macOS.
+    #[cfg(feature = "kill-switch")]
+    pub fn watch_for_user(mut self, config: cu_safety::WatchConfig) -> Self {
+        self.watch = Some(config);
+        self
+    }
+
     // --------------------------------------------------------------- recording
 
     /// Record everything that goes through this computer — calls, results, timing, frames
     /// and trees — as a trajectory. Finish it with [`Computer::finish_recording`].
+    ///
+    /// Recordings are private by default: typed text and values set through accessibility
+    /// are stored as salted hashes, and the contents of secure fields are never stored. Such
+    /// a recording shows what happened but cannot re-type the text when replayed; see
+    /// [`keep_text`](Self::keep_text) for recordings that must.
     #[cfg(feature = "record")]
     pub fn record_to(self, sink: cu_record::Sink) -> Self {
         self.record_with(sink, cu_record::RecordOptions::default())
@@ -314,6 +399,19 @@ impl ComputerBuilder {
     #[cfg(feature = "record")]
     pub fn record_with(mut self, sink: cu_record::Sink, options: cu_record::RecordOptions) -> Self {
         self.record = Some((sink, options));
+        self
+    }
+
+    /// Whether the recording stores typed text and set values verbatim. Off by default (they
+    /// are stored as salted hashes); turn it on for recordings that must be re-executable —
+    /// scripts, fixtures of synthetic sessions — and contain nothing private. Secure fields
+    /// stay protected either way.
+    ///
+    /// This overrides the text policy of options given to
+    /// [`record_with`](Self::record_with); leave it unset to use those options as they are.
+    #[cfg(feature = "record")]
+    pub fn keep_text(mut self, on: bool) -> Self {
+        self.keep_text = Some(on);
         self
     }
 
@@ -330,6 +428,7 @@ impl ComputerBuilder {
         #[cfg(all(feature = "daemon", unix))]
         let mut client = None;
 
+        let background_input = self.system.input;
         let (mode, base) = match self.source {
             Source::System => {
                 let sys = System::with_config(self.system)?;
@@ -353,7 +452,11 @@ impl ComputerBuilder {
         };
         // Reassigned by whichever layers are compiled in and asked for.
         #[allow(unused_mut)]
-        let mut backend = base;
+        let mut backend = base.clone();
+        #[cfg(feature = "safety")]
+        let confirmer = self.confirmer.clone();
+        #[cfg(feature = "kill-switch")]
+        let watch = self.watch;
 
         // Innermost wrapper: the guard, so a recording shows exactly what was attempted and
         // what the policy answered, and recorded screenshots are already redacted.
@@ -363,6 +466,8 @@ impl ComputerBuilder {
                 || self.confirmer.is_some()
                 || self.dry_run.is_some()
                 || self.abort.is_some();
+            #[cfg(feature = "kill-switch")]
+            let wanted = wanted || watch.is_some();
             if wanted {
                 let accessibility = backend.accessibility.clone();
                 let mut guard =
@@ -389,7 +494,20 @@ impl ComputerBuilder {
 
         #[cfg(feature = "record")]
         let recorder = match self.record {
-            Some((sink, options)) => {
+            Some((sink, mut options)) => {
+                match self.keep_text {
+                    Some(true) => {
+                        let text = cu_record::Redaction::keep_text();
+                        options.redaction.typed_text = text.typed_text;
+                        options.redaction.set_values = text.set_values;
+                    }
+                    Some(false) => {
+                        let private = cu_record::Redaction::default();
+                        options.redaction.typed_text = private.typed_text;
+                        options.redaction.set_values = private.set_values;
+                    }
+                    None => {}
+                }
                 let (recording, recorder) = cu_record::RecordingBackend::wrap(backend, sink, options)?;
                 backend = recording;
                 Some(recorder)
@@ -398,9 +516,14 @@ impl ComputerBuilder {
         };
 
         // Waits run through the finished stack, and stop when the kill switch fires.
+        let events = crate::events::Events::new(self.event_driven);
         #[cfg(feature = "wait")]
         let waiter = {
-            let waiter = cu_wait::Waiter::new(backend.clone());
+            let waiter = cu_wait::Waiter::new(backend.clone()).with_hub(events.hub().clone());
+            let waiter = match self.clock {
+                Some(clock) => waiter.with_clock(clock),
+                None => waiter,
+            };
             #[cfg(feature = "safety")]
             let waiter = match &guard {
                 Some(guard) => {
@@ -414,7 +537,27 @@ impl ComputerBuilder {
             waiter
         };
 
+        // Started last, so a build that fails for another reason never leaves it running.
+        #[cfg(feature = "kill-switch")]
+        let watcher = match (watch, &guard) {
+            (Some(config), Some(guard)) => {
+                Some(cu_safety::KillSwitchWatcher::spawn(guard.abort_handle(), config)?)
+            }
+            _ => None,
+        };
+
         Ok(Computer::from_inner(Inner {
+            base,
+            events,
+            observer: Mutex::new(cu_observe::Observer::new(self.observe.clone())),
+            background_input,
+            #[cfg(feature = "safety")]
+            confirmer,
+            #[cfg(feature = "kill-switch")]
+            watcher: Mutex::new(watcher),
+            #[cfg(feature = "ocr")]
+            text_tracker: std::sync::OnceLock::new(),
+            event_fallback: self.event_fallback,
             backend,
             mode,
             system,

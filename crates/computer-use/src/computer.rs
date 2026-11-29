@@ -14,6 +14,7 @@ use cu_observe::{Observation, ObserveOptions};
 use cu_query::Selector;
 
 use crate::builder::ComputerBuilder;
+use crate::events::{EventStatus, Events};
 use crate::permissions::{PermissionScope, PermissionState, Permissions};
 use crate::screenshot::Screenshot;
 use crate::settle::{SettleOptions, Settled};
@@ -46,6 +47,18 @@ pub(crate) struct Inner {
     pub(crate) recorder: Mutex<Option<cu_record::Recorder>>,
     #[cfg(feature = "wait")]
     pub(crate) waiter: cu_wait::Waiter,
+    /// The backend below the safety guard and the recording.
+    pub(crate) base: Backend,
+    pub(crate) events: Arc<Events>,
+    pub(crate) observer: Mutex<cu_observe::Observer>,
+    /// Input configuration for window-targeted delivery ([`Computer::for_window`]).
+    pub(crate) background_input: cu_input::InputConfig,
+    #[cfg(feature = "safety")]
+    pub(crate) confirmer: Option<Arc<dyn cu_safety::Confirmer>>,
+    #[cfg(feature = "kill-switch")]
+    pub(crate) watcher: Mutex<Option<cu_safety::KillSwitchWatcher>>,
+    #[cfg(feature = "ocr")]
+    pub(crate) text_tracker: std::sync::OnceLock<Option<cu_ocr::TextTracker>>,
     pub(crate) encoder: Mutex<cu_image::Encoder>,
     pub(crate) capture_options: CaptureOptions,
     pub(crate) encode: EncodeOptions,
@@ -53,12 +66,15 @@ pub(crate) struct Inner {
     pub(crate) observe: ObserveOptions,
     pub(crate) settle: SettleOptions,
     pub(crate) auto_settle: bool,
-    pub(crate) poll_interval: Duration,
+    /// A fixed poll interval the caller asked for; `None` polls adaptively.
+    pub(crate) poll_interval: Option<Duration>,
+    /// How often an event-driven wait looks anyway, in case a notification was lost.
+    pub(crate) event_fallback: Duration,
     pub(crate) drag_duration: Duration,
     pub(crate) last_observation: Mutex<Option<Arc<Observation>>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -93,7 +109,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// [`Screenshot::to_point`] to go from one to the other.
 #[derive(Clone)]
 pub struct Computer {
-    inner: Arc<Inner>,
+    pub(crate) inner: Arc<Inner>,
 }
 
 impl std::fmt::Debug for Computer {
@@ -189,19 +205,31 @@ impl Computer {
     ///
     /// For the real machine these are macOS's answers for this process. A mock grants
     /// everything (minus Accessibility if it was told to revoke it). For a daemon or custom
-    /// backend only the Accessibility answer is known; the rest is
+    /// backend the Accessibility answer is the backend's, Screen Recording is whatever its
+    /// capturer reports ([`can_capture`](Self::can_capture)), and the rest is
     /// [`PermissionState::Unknown`].
     pub fn permissions(&self) -> Permissions {
-        match self.inner.mode {
-            Mode::System => Permissions::of_this_process(),
-            Mode::Mock => {
-                Permissions::delegated(PermissionScope::Mock, self.inner.backend.accessibility.is_trusted())
-            }
-            Mode::Daemon | Mode::Custom => Permissions::delegated(
-                PermissionScope::Delegated,
-                self.inner.backend.accessibility.is_trusted(),
-            ),
+        let scope = match self.inner.mode {
+            Mode::System => return Permissions::of_this_process(),
+            Mode::Mock => PermissionScope::Mock,
+            Mode::Daemon | Mode::Custom => PermissionScope::Delegated,
+        };
+        let mut report = Permissions::delegated(scope, self.inner.backend.accessibility.is_trusted());
+        match self.can_capture() {
+            Some(true) => report.screen_recording = PermissionState::Granted,
+            Some(false) => report.screen_recording = PermissionState::Denied,
+            None => {}
         }
+        report
+    }
+
+    /// Whether the backend may capture the screen, as its capturer reports it
+    /// ([`core::ScreenCapture::has_permission`](cu_core::ScreenCapture::has_permission)),
+    /// without prompting and without capturing. `None` when the backend cannot tell — a
+    /// daemon client, or a capturer that does not implement the check. Settles use this to
+    /// skip straight to a blind pause instead of attempting a capture that must fail.
+    pub fn can_capture(&self) -> Option<bool> {
+        self.inner.backend.screen.has_permission()
     }
 
     /// Ask macOS for a permission on behalf of this process. **This can show a system
@@ -619,8 +647,44 @@ impl Computer {
     }
 
     /// Every match for `query` among the text on screen, best first.
+    ///
+    /// On the real machine (unguarded and unrecorded) the text comes from a
+    /// [`TextTracker`](cu_ocr::TextTracker): the first call recognises the whole screen, later
+    /// calls re-read only the tiles whose pixels changed, and a hit's bounds are those of the
+    /// matched words as Vision measured them rather than a share of the line box. With a
+    /// safety guard or a recording, and for every other backend, the text is read through the
+    /// backend (so read rules and the trajectory see it) and word boxes are interpolated.
     pub fn find_all_text(&self, query: &str) -> Result<Vec<TextHit>> {
+        #[cfg(feature = "ocr")]
+        if let Some(tracker) = self.text_tracker() {
+            let frame = self.capture(&self.inner.capture_options)?;
+            let update = tracker.update(&frame)?;
+            return Ok(search_lines(&update.result.lines, query));
+        }
         Ok(search_text(&self.read_text()?, query))
+    }
+
+    /// The incremental recogniser behind [`find_text`](Self::find_text) on the real machine,
+    /// created on first use: `latest()` is the text of the last frame searched, `reset()`
+    /// forces a full pass. `None` for other backends, without OCR, and while a safety guard
+    /// or a recording wraps the backend (text is then read through them).
+    #[cfg(feature = "ocr")]
+    pub fn text_tracker(&self) -> Option<&cu_ocr::TextTracker> {
+        if self.is_guarded() || self.is_recording() {
+            return None;
+        }
+        self.inner
+            .text_tracker
+            .get_or_init(|| {
+                let ocr = self.inner.system.as_ref()?.ocr.clone()?;
+                // Measured word boxes are what make a hit's bounds exact.
+                let options = cu_ocr::OcrOptions { word_boxes: true, ..ocr.options().clone() };
+                Some(cu_ocr::TextTracker::new(
+                    ocr,
+                    cu_ocr::TrackerOptions { ocr: Some(options), ..cu_ocr::TrackerOptions::default() },
+                ))
+            })
+            .as_ref()
     }
 
     /// Click text on screen. Shorthand for `click(Target::text(query))`.
@@ -633,7 +697,13 @@ impl Computer {
 fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
     let lines: Vec<cu_ocr::TextLine> =
         regions.iter().map(|r| cu_ocr::TextLine::new(r.text.as_str(), r.bounds, r.confidence)).collect();
-    cu_ocr::find_in_lines(&lines, query, &cu_ocr::FindOptions::fuzzy())
+    search_lines(&lines, query)
+}
+
+/// Fuzzy search over recognised lines; a hit's bounds span the word boxes it covers.
+#[cfg(feature = "ocr")]
+fn search_lines(lines: &[cu_ocr::TextLine], query: &str) -> Vec<TextHit> {
+    cu_ocr::find_in_lines(lines, query, &cu_ocr::FindOptions::fuzzy())
         .into_iter()
         .map(|m| TextHit {
             text: m.text,
@@ -736,59 +806,127 @@ fn located_element(element: &Element, id: Option<ElementId>) -> Located {
 
 // -------------------------------------------------------------------- waiting
 
+/// What a facade wait depends on: which change events can make it come true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Watch {
+    /// Nothing that announces itself: poll.
+    Nothing,
+    /// The accessibility tree of the frontmost application, and whatever replaces it.
+    Ui,
+    /// Pixels.
+    Screen,
+    /// The window list.
+    Windows,
+}
+
+impl Watch {
+    fn of(target: &Target) -> Self {
+        match target {
+            Target::Selector(_) | Target::Element(_) => Watch::Ui,
+            Target::Text(_) => Watch::Screen,
+            // A point is always there, and a mark belongs to an observation already made.
+            Target::Point(_) | Target::Mark(_) => Watch::Nothing,
+        }
+    }
+}
+
 impl Computer {
-    /// Wait until a target can be located, re-checking every
-    /// [poll interval](ComputerBuilder::poll_interval), and return where it is.
+    /// Which change notifications are live, and how many have arrived.
+    ///
+    /// On the real machine the sources are subscribed by the first wait, settle or step (never
+    /// by construction): the capture stream's frame notifications need Screen Recording, the
+    /// accessibility observer needs Accessibility, and the app and window monitor needs
+    /// nothing. Whatever is missing, and every other kind of backend, falls back to polling.
+    pub fn event_status(&self) -> EventStatus {
+        self.inner.events.status()
+    }
+
+    /// A handle for pushing change events into this computer from outside — how a custom
+    /// backend or a test makes these waits event-driven. See [`ChangeFeed`](crate::ChangeFeed).
+    #[cfg(feature = "wait")]
+    pub fn change_feed(&self) -> crate::events::ChangeFeed {
+        crate::events::ChangeFeed::new(self.inner.events.clone())
+    }
+
+    /// Bring the real machine's event sources up to date before a wait: subscribe what is not
+    /// subscribed, restart a stream that stopped, follow the frontmost application. Does
+    /// nothing for a mock, a daemon client or a custom backend.
+    pub(crate) fn sync_events(&self) {
+        if let Some(system) = &self.inner.system {
+            self.inner.events.connect(system, &self.inner.capture_options);
+        }
+    }
+
+    /// Wait until a target can be located, and return where it is.
+    ///
+    /// The wait sleeps until something relevant changes — an accessibility notification, a
+    /// new frame, a window appearing — when the backend announces such changes (the real
+    /// machine, with its permissions granted), and polls with adaptive back-off otherwise.
+    /// It ends early with [`Error::Cancelled`] when the kill switch trips.
     ///
     /// "Not there yet" ([`Error::NotFound`], [`Error::StaleElement`]) keeps waiting; anything
     /// else — a malformed or ambiguous selector, a missing permission — fails immediately.
     /// After `timeout` the result is [`Error::Timeout`] carrying the last reason.
     pub fn wait_for(&self, target: impl Into<Target>, timeout: Duration) -> Result<Located> {
         let target = target.into();
-        let start = Instant::now();
-        loop {
-            let reason = match self.locate(&target) {
-                Ok(located) => return Ok(located),
-                Err(e @ (Error::NotFound(_) | Error::StaleElement(_))) => e,
-                Err(e) => return Err(e),
-            };
-            self.pause_or_time_out(start, timeout, || format!("waiting for {target}: {reason}"))?;
-        }
+        let reason = std::cell::RefCell::new(String::new());
+        self.wait_on(
+            timeout,
+            Watch::of(&target),
+            || format!("waiting for {target}: {}", reason.borrow()),
+            || match self.locate(&target) {
+                Ok(located) => Ok(Some(located)),
+                Err(e @ (Error::NotFound(_) | Error::StaleElement(_))) => {
+                    *reason.borrow_mut() = e.to_string();
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            },
+        )
     }
 
     /// Wait until a target can no longer be located (a dialog closed, a spinner went away).
     pub fn wait_gone(&self, target: impl Into<Target>, timeout: Duration) -> Result<()> {
         let target = target.into();
-        let start = Instant::now();
-        loop {
-            match self.locate(&target) {
-                Err(Error::NotFound(_) | Error::StaleElement(_)) => return Ok(()),
-                Err(e) => return Err(e),
-                Ok(_) => {}
-            }
-            self.pause_or_time_out(start, timeout, || format!("waiting for {target} to disappear"))?;
-        }
+        self.wait_on(
+            timeout,
+            Watch::of(&target),
+            || format!("waiting for {target} to disappear"),
+            || match self.locate(&target) {
+                Err(Error::NotFound(_) | Error::StaleElement(_)) => Ok(Some(())),
+                Err(e) => Err(e),
+                Ok(_) => Ok(None),
+            },
+        )
     }
 
-    /// Wait until text appears on screen (by OCR) and return where it is.
+    /// Wait until text appears on screen (by OCR) and return where it is. Event-driven waits
+    /// recognise again only when a new frame arrives.
     pub fn wait_for_text(&self, query: &str, timeout: Duration) -> Result<Located> {
         self.wait_for(Target::text(query), timeout)
     }
 
     /// Wait until a window whose title or app name contains `title` is on screen.
     pub fn wait_for_window(&self, title: &str, timeout: Duration) -> Result<WindowInfo> {
-        let start = Instant::now();
-        loop {
-            let reason = match self.window(title) {
-                Ok(window) => return Ok(window),
-                Err(e @ Error::NotFound(_)) => e,
-                Err(e) => return Err(e),
-            };
-            self.pause_or_time_out(start, timeout, || format!("waiting for a window: {reason}"))?;
-        }
+        let reason = std::cell::RefCell::new(String::new());
+        self.wait_on(
+            timeout,
+            Watch::Windows,
+            || format!("waiting for a window: {}", reason.borrow()),
+            || match self.window(title) {
+                Ok(window) => Ok(Some(window)),
+                Err(e @ Error::NotFound(_)) => {
+                    *reason.borrow_mut() = e.to_string();
+                    Ok(None)
+                }
+                Err(e) => Err(e),
+            },
+        )
     }
 
     /// Wait until `condition` returns `Ok(true)`. An error from the condition ends the wait.
+    /// An arbitrary condition cannot say what would make it true, so it is polled (with
+    /// adaptive back-off, or at the [fixed interval](ComputerBuilder::poll_interval)).
     ///
     /// ```
     /// use std::time::Duration;
@@ -801,41 +939,131 @@ impl Computer {
         timeout: Duration,
         mut condition: impl FnMut(&Computer) -> Result<bool>,
     ) -> Result<()> {
-        let start = Instant::now();
-        loop {
-            if condition(self)? {
-                return Ok(());
+        self.wait_on(
+            timeout,
+            Watch::Nothing,
+            || "waiting for a condition".to_string(),
+            || Ok(condition(self)?.then_some(())),
+        )
+    }
+
+    /// The cadence of the `wait_*` methods: adaptive unless a fixed interval was asked for.
+    #[cfg(feature = "wait")]
+    fn poll_policy(&self) -> cu_wait::PollPolicy {
+        let base = match self.inner.poll_interval {
+            Some(interval) => cu_wait::PollPolicy::fixed(interval),
+            None => cu_wait::PollPolicy::default(),
+        };
+        cu_wait::PollPolicy { event_fallback: self.inner.event_fallback, ..base }
+    }
+
+    /// Run `check` until it yields a value: on `cu-wait`, so the wait is cancellable, backs
+    /// off adaptively, and sleeps on change events whenever everything `watch` names is
+    /// announced by the backend.
+    #[cfg(feature = "wait")]
+    fn wait_on<T>(
+        &self,
+        timeout: Duration,
+        watch: Watch,
+        describe: impl Fn() -> String,
+        check: impl FnMut() -> Result<Option<T>>,
+    ) -> Result<T> {
+        use cu_wait::ChangeKinds as Kinds;
+
+        struct Check<'a, C, D> {
+            computer: &'a Computer,
+            interest: Kinds,
+            check: C,
+            describe: D,
+        }
+
+        impl<T, C: FnMut() -> Result<Option<T>>, D: Fn() -> String> cu_wait::Probe for Check<'_, C, D> {
+            type Output = T;
+
+            fn check(&mut self, _: &Backend) -> Result<Option<T>> {
+                // The frontmost application may have changed since the last look.
+                self.computer.sync_events();
+                (self.check)()
             }
-            self.pause_or_time_out(start, timeout, || "waiting for a condition".to_string())?;
+
+            fn interest(&self) -> Kinds {
+                self.interest
+            }
+
+            fn describe(&self) -> String {
+                (self.describe)()
+            }
+        }
+
+        let interest = match watch {
+            Watch::Nothing => Kinds::NONE,
+            // Applications do not announce every change through accessibility, but a change
+            // worth waiting for is almost always drawn, so new frames count too.
+            Watch::Ui => Kinds::ACCESSIBILITY | Kinds::SCREEN | Kinds::WINDOWS | Kinds::FRONTMOST_APP,
+            Watch::Screen => Kinds::SCREEN,
+            // The window monitor does not report title changes; the redraw does.
+            Watch::Windows => Kinds::WINDOWS | Kinds::FRONTMOST_APP | Kinds::SCREEN,
+        };
+        let options = cu_wait::WaitOptions { timeout, poll: self.poll_policy() };
+        match self.inner.waiter.wait_for(Check { computer: self, interest, check, describe }, &options) {
+            Ok(waited) => Ok(waited.value),
+            // Report the deadline that was asked for, not the time the last check ended.
+            Err(Error::Timeout(_, what)) => Err(Error::Timeout(timeout, what)),
+            Err(e) => Err(e),
         }
     }
 
-    fn pause_or_time_out(
+    /// Without `cu-wait`: check, sleep the poll interval, check again.
+    #[cfg(not(feature = "wait"))]
+    fn wait_on<T>(
         &self,
-        start: Instant,
         timeout: Duration,
-        what: impl FnOnce() -> String,
-    ) -> Result<()> {
-        let elapsed = start.elapsed();
-        if elapsed >= timeout {
-            return Err(Error::Timeout(timeout, what()));
+        _watch: Watch,
+        describe: impl Fn() -> String,
+        mut check: impl FnMut() -> Result<Option<T>>,
+    ) -> Result<T> {
+        let interval = self.inner.poll_interval.unwrap_or(Duration::from_millis(50));
+        let start = Instant::now();
+        loop {
+            if let Some(value) = check()? {
+                return Ok(value);
+            }
+            let elapsed = start.elapsed();
+            if elapsed >= timeout {
+                return Err(Error::Timeout(timeout, describe()));
+            }
+            std::thread::sleep(interval.min(timeout - elapsed));
         }
-        std::thread::sleep(self.inner.poll_interval.min(timeout - elapsed));
-        Ok(())
     }
 
     /// Wait for the screen to stop changing, with the default
     /// [settle options](ComputerBuilder::settle).
     ///
+    /// On the real machine the wait is driven by the capture stream: it sleeps until a frame
+    /// with new pixels is delivered and samples only to confirm, so a still screen costs two
+    /// captures and no polling. Everywhere else it samples with adaptive back-off.
+    ///
     /// Returns `Ok` whether or not the screen settled — check [`Settled::settled`]. Without
     /// Screen Recording the wait is a fixed pause ([`SettleOptions::blind_wait`]).
     pub fn settle(&self) -> Result<Settled> {
-        self.settle_from(None, &self.inner.settle, false)
+        self.settle_from(None, &self.inner.settle, false, None)
     }
 
     /// [`settle`](Self::settle) with explicit options.
     pub fn settle_with(&self, options: &SettleOptions) -> Result<Settled> {
-        self.settle_from(None, options, false)
+        self.settle_from(None, options, false, None)
+    }
+
+    /// Wait for one region of the screen (global points) to stop changing, whatever the rest
+    /// of the screen does: a video playing in another window does not keep this from
+    /// settling.
+    ///
+    /// Only the region is captured and compared. When frame notifications are live and the
+    /// window server reports dirty rectangles, frames that redraw only other parts of the
+    /// screen do not even wake the wait. Fails with [`Error::InvalidArgument`] when the
+    /// region lies outside what is captured.
+    pub fn settle_region(&self, region: Rect, options: &SettleOptions) -> Result<Settled> {
+        self.settle_from(None, options, false, Some(region))
     }
 
     /// Act, then return the moment the screen is stable: run `action`, wait for the UI to
@@ -849,22 +1077,37 @@ impl Computer {
     /// # Ok::<(), computer_use::core::Error>(())
     /// ```
     pub fn act<T>(&self, action: impl FnOnce(&Computer) -> Result<T>) -> Result<(T, Settled)> {
+        self.act_with(&self.inner.settle, action)
+    }
+
+    /// [`act`](Self::act) with explicit settle options.
+    pub fn act_with<T>(
+        &self,
+        options: &SettleOptions,
+        action: impl FnOnce(&Computer) -> Result<T>,
+    ) -> Result<(T, Settled)> {
+        // Subscribe before the action, so the change it causes is announced.
+        self.sync_events();
         let before = self.capture(&self.fresh_capture()).ok();
         let value = action(self)?;
-        let settled = self.settle_from(before, &self.inner.settle, true)?;
+        let settled = self.settle_from(before, options, true, None)?;
         Ok((value, settled))
     }
 
     /// The `cu-wait` waiter behind [`settle`](Self::settle) and [`act`](Self::act), for its
     /// richer waits: an element becoming enabled, a window or app appearing or going away,
     /// focus moving, the screen changing in a region. It shares this computer's backend (so
-    /// the safety guard and recording apply) and its kill switch.
+    /// the safety guard and recording apply), its kill switch and its change events.
+    ///
+    /// The real machine's event sources are subscribed by this computer's own waits; call
+    /// [`settle`](Self::settle) or any `wait_*` method once (or check
+    /// [`event_status`](Self::event_status)) before relying on them here.
     #[cfg(feature = "wait")]
     pub fn waiter(&self) -> &cu_wait::Waiter {
         &self.inner.waiter
     }
 
-    fn fresh_capture(&self) -> CaptureOptions {
+    pub(crate) fn fresh_capture(&self) -> CaptureOptions {
         CaptureOptions { max_age_ms: 0, ..self.inner.capture_options }
     }
 
@@ -872,21 +1115,28 @@ impl Computer {
     /// failure to watch the screen must not turn its success into an error.
     fn settle_after_action(&self) {
         if self.inner.auto_settle {
-            let _ = self.settle_from(None, &self.inner.settle, true);
+            let _ = self.settle_from(None, &self.inner.settle, true, None);
         }
     }
 
     /// `after_action` applies the reaction window; `baseline` is the screen before whatever
-    /// is being settled.
-    fn settle_from(
+    /// is being settled; `region` limits what is watched.
+    pub(crate) fn settle_from(
         &self,
         baseline: Option<Frame>,
         options: &SettleOptions,
         after_action: bool,
+        region: Option<Rect>,
     ) -> Result<Settled> {
         let start = Instant::now();
+        self.sync_events();
         let reaction_window = if after_action { options.reaction_window } else { Duration::ZERO };
-        match self.settle_engine(baseline, options, reaction_window) {
+        // A backend that knows capture is not permitted is not asked to try.
+        let outcome = match self.inner.backend.screen.has_permission() {
+            Some(false) => Err(Error::PermissionDenied(Permission::ScreenRecording)),
+            _ => self.settle_engine(baseline, options, reaction_window, region),
+        };
+        match outcome {
             // The screen cannot be watched: pause instead, and say so.
             Err(Error::PermissionDenied(_) | Error::Unsupported(_)) => {
                 let pause = options.blind_wait.max(options.min_wait).saturating_sub(start.elapsed());
@@ -910,17 +1160,23 @@ impl Computer {
         baseline: Option<Frame>,
         options: &SettleOptions,
         reaction_window: Duration,
+        region: Option<Rect>,
     ) -> Result<Settled> {
         let options = cu_wait::SettleOptions {
             quiet: options.quiet,
             min_wait: options.min_wait,
             max_wait: options.timeout,
             reaction_window,
+            region,
             capture: self.fresh_capture(),
             baseline,
             ..cu_wait::SettleOptions::default()
         };
-        let report = self.inner.waiter.settle(&options)?;
+        // A region settle listens only to the frames whose dirty rectangles touch it.
+        let regional = region
+            .and_then(|region| self.inner.events.region_hub(region))
+            .map(|hub| self.inner.waiter.clone().with_hub(hub));
+        let report = regional.as_ref().unwrap_or(&self.inner.waiter).settle(&options)?;
         Ok(Settled {
             settled: report.is_stable(),
             changed: report.changed,
@@ -939,6 +1195,7 @@ impl Computer {
         baseline: Option<Frame>,
         options: &SettleOptions,
         reaction_window: Duration,
+        region: Option<Rect>,
     ) -> Result<Settled> {
         /// The share of tiles a blinking caret or a ticking clock touches.
         const NOISE: f64 = 0.001;
@@ -953,7 +1210,11 @@ impl Computer {
             }
         };
         let start = Instant::now();
-        let capture = self.fresh_capture();
+        let mut capture = self.fresh_capture();
+        // A baseline fixes the geometry; without one, a region is captured on its own.
+        if let (Some(region), None) = (region, &baseline) {
+            capture.target = CaptureTarget::Region(region);
+        }
         let mut previous = baseline;
         let (mut frames, mut changed, mut last_change) = (0u32, false, start);
         loop {
@@ -1220,9 +1481,21 @@ impl Computer {
 
     /// Bind a daemon that serves this computer to other processes. Call `run()` to serve on
     /// this thread or `spawn()` to serve in the background.
+    ///
+    /// The server is told about changes as they happen
+    /// ([`ServerHandle::notify`](cu_daemon::ServerHandle::notify)), so its subscribers hear
+    /// of new frames, focus changes and app launches at once instead of at their next poll:
+    /// from the capture stream and the app monitor on the real machine (subscribed here,
+    /// without starting a stream), and from [`change_feed`](Self::change_feed) for any other
+    /// backend. A backend that announces nothing is polled by the server, as before.
     #[cfg(all(feature = "daemon", unix))]
     pub fn daemon_server(&self, config: cu_daemon::ServerConfig) -> Result<cu_daemon::Server> {
-        cu_daemon::Server::bind(self.inner.backend.clone(), config)
+        let server = cu_daemon::Server::bind(self.inner.backend.clone(), config)?;
+        if let Some(system) = &self.inner.system {
+            self.inner.events.connect_passive(system);
+        }
+        self.inner.events.add_server(server.handle());
+        Ok(server)
     }
 
     /// An executor that runs model tool calls (Anthropic, OpenAI, Gemini schemas) against

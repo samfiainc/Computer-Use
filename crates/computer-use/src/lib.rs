@@ -66,6 +66,7 @@
 
 mod builder;
 mod computer;
+mod events;
 mod permissions;
 mod screenshot;
 mod settle;
@@ -126,6 +127,9 @@ pub use cu_agent as agent;
 
 pub use builder::ComputerBuilder;
 pub use computer::{Computer, Mode};
+#[cfg(feature = "wait")]
+pub use events::ChangeFeed;
+pub use events::EventStatus;
 pub use permissions::{explain, permission_help, permissions, PermissionScope, PermissionState, Permissions};
 pub use screenshot::Screenshot;
 pub use settle::{SettleOptions, Settled};
