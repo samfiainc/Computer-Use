@@ -65,19 +65,21 @@ impl Format {
     }
 }
 
-/// PNG scanline filter. Filters trade encode time for size; for screenshots at fast deflate
-/// levels, [`PngFilter::None`] is both the fastest and usually within a few percent of the
-/// smallest, because UI content is dominated by exact repeats that deflate finds unfiltered.
+/// PNG scanline filter, applied to every row (except [`PngFilter::Adaptive`]).
+///
+/// [`PngFilter::Up`] is the default: it is a single vectorised subtraction per row, turns
+/// vertically flat regions and gradients into zeros, and at fast deflate levels makes the
+/// output both smaller *and* quicker to produce than no filter at all (see `BENCHMARKS.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PngFilter {
-    #[default]
     None,
     Sub,
+    #[default]
     Up,
     Average,
     Paeth,
-    /// Pick per row by the minimum-sum-of-absolute-differences heuristic. Slowest; helps on
-    /// photographic content.
+    /// Pick per row by the minimum-sum-of-absolute-differences heuristic. Slowest, and on
+    /// screen content rarely better than `Up`.
     Adaptive,
 }
 
@@ -92,7 +94,7 @@ pub struct PngOptions {
 
 impl Default for PngOptions {
     fn default() -> Self {
-        Self { level: 1, filter: PngFilter::None }
+        Self { level: 1, filter: PngFilter::Up }
     }
 }
 
@@ -272,7 +274,7 @@ impl Encoder {
         let view = if (w, h) == (frame.width, frame.height) {
             source
         } else {
-            resize_view_into(source, w as usize, h as usize, options.filter, &mut self.scaled);
+            resize_view_into(source, w as usize, h as usize, options.filter, &mut self.scaled, &mut self.packed);
             View::tight(&self.scaled, w as usize, h as usize, frame.format)
         };
         match options.format {

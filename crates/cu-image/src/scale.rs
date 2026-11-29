@@ -17,8 +17,10 @@ use crate::util::{arc_bytes, derive_frame, set_len, View, PAR_MIN_PIXELS};
 /// Resampling kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Filter {
-    /// [`Filter::Box`] when shrinking by a whole factor in both axes (exact and fastest),
-    /// otherwise [`Filter::CatmullRom`].
+    /// The fastest good-looking path, and the default: while the image is more than twice
+    /// the target size it is halved with an exact 2×2 box; what remains is done with
+    /// [`Filter::Box`] if it is a whole factor, otherwise [`Filter::CatmullRom`]. (When a
+    /// halving step meets an odd dimension, the last source row/column is dropped.)
     #[default]
     Auto,
     /// Area average. Exact for integer factors; slightly soft otherwise.
@@ -327,19 +329,31 @@ fn box2_into(src: View<'_>, dst: &mut [u8]) {
 }
 
 /// Resample `src` into a tightly packed `dw` × `dh` buffer of the same pixel format.
-pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, dst: &mut [u8]) {
+/// `scratch` is working memory for [`Filter::Auto`]'s pre-halving; pass a long-lived buffer
+/// to avoid reallocating it.
+pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, dst: &mut [u8], scratch: &mut Vec<u8>) {
     assert!(src.width > 0 && src.height > 0 && dw > 0 && dh > 0);
     assert_eq!(dst.len(), dw * dh * 4);
-    let filter = filter.resolve(src.width, src.height, dw, dh);
     if dw == src.width && dh == src.height {
         for (y, out) in dst.chunks_exact_mut(dw * 4).enumerate() {
             out.copy_from_slice(src.row(y));
         }
         return;
     }
-    if filter == Filter::Box && src.width == dw * 2 && src.height == dh * 2 {
+    let exact_half = src.width == dw * 2 && src.height == dh * 2;
+    if exact_half && matches!(filter, Filter::Auto | Filter::Box) {
         return box2_into(src, dst);
     }
+    if filter == Filter::Auto && src.width >= dw * 2 && src.height >= dh * 2 {
+        // Shrinking by more than 2x: halve with the cheap exact box first, so the expensive
+        // filter runs over a quarter of the pixels with a quarter of the taps.
+        let (hw, hh) = (src.width / 2, src.height / 2);
+        set_len(scratch, hw * hh * 4);
+        box2_into(src, scratch);
+        let half = View::tight(scratch, hw, hh, src.format);
+        return resize_view(half, dw, dh, Filter::Auto, dst, &mut Vec::new());
+    }
+    let filter = filter.resolve(src.width, src.height, dw, dh);
     let hc = Coeffs::new(src.width, dw, filter);
     let vc = Coeffs::new(src.height, dh, filter);
     let row_bytes = dw * 4;
@@ -363,9 +377,9 @@ pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, d
 }
 
 /// Like [`resize_view`] but sizing (and reusing) `out`.
-pub(crate) fn resize_view_into(src: View<'_>, dw: usize, dh: usize, filter: Filter, out: &mut Vec<u8>) {
+pub(crate) fn resize_view_into(src: View<'_>, dw: usize, dh: usize, filter: Filter, out: &mut Vec<u8>, scratch: &mut Vec<u8>) {
     set_len(out, dw * dh * 4);
-    resize_view(src, dw, dh, filter, out);
+    resize_view(src, dw, dh, filter, out, scratch);
 }
 
 fn scaled_frame(frame: &Frame, width: u32, height: u32, data: std::sync::Arc<[u8]>) -> Frame {
@@ -386,7 +400,7 @@ pub fn resize(frame: &Frame, width: u32, height: u32, filter: Filter) -> Result<
         return Ok(frame.clone());
     }
     let data = arc_bytes(width as usize * height as usize * 4, |dst| {
-        resize_view(View::of(frame), width as usize, height as usize, filter, dst)
+        resize_view(View::of(frame), width as usize, height as usize, filter, dst, &mut Vec::new())
     });
     Ok(scaled_frame(frame, width, height, data))
 }
@@ -716,6 +730,30 @@ mod tests {
                 let got = r.rgba(x, 12)[0] as f64;
                 assert!((got - want).abs() <= 1.6, "{filter:?} x={x}: {got} vs {want}");
             }
+        }
+    }
+
+    #[test]
+    fn auto_pre_halves_large_reductions() {
+        // 4x in both axes: two exact halvings, i.e. a 4x4 box average.
+        let f = frame_from(64, 32, 4, noise);
+        let auto = resize(&f, 16, 8, Filter::Auto).unwrap();
+        let twice = downscale_2x(&downscale_2x(&f).unwrap()).unwrap();
+        assert_eq!(auto.data, twice.data);
+        // 3.3x: one halving, then Catmull-Rom over the half-size image.
+        let g = frame_from(330, 198, 0, |x, y| [(x / 2) as u8, y as u8, ((x + y) / 3) as u8, 255]);
+        let auto = resize(&g, 100, 60, Filter::Auto).unwrap();
+        let manual = resize(&downscale_2x(&g).unwrap(), 100, 60, Filter::CatmullRom).unwrap();
+        assert_eq!(auto.data, manual.data);
+        // ...which on smooth content is indistinguishable from the single-pass filter.
+        let single = resize(&g, 100, 60, Filter::CatmullRom).unwrap();
+        let worst = auto.data.iter().zip(single.data.iter()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(worst <= 3, "pre-halving drifted by {worst}");
+        // Odd sizes and anisotropic reductions stay in bounds.
+        let odd = frame_from(101, 37, 0, noise);
+        for (w, h) in [(50, 18), (33, 37), (10, 3), (1, 1), (50, 5)] {
+            let r = resize(&odd, w, h, Filter::Auto).unwrap();
+            assert_eq!((r.width, r.height), (w, h));
         }
     }
 

@@ -293,8 +293,9 @@ fn golden_png_decodes_to_known_pixels() {
     let bgra = decode_as(&PNG, PixelFormat::Bgra8).unwrap();
     assert_eq!(bgra.rgba(0, 0), [255, 0, 0, 255]);
     assert_eq!(&bgra.data[..4], &[0, 0, 255, 255]);
-    // And our encoder's output for the same pixels carries the same scanlines.
-    let ours = encode(&f, &EncodeOptions::png()).unwrap();
+    // And our encoder's unfiltered output for the same pixels carries the same scanlines.
+    let none = PngOptions { level: 1, filter: PngFilter::None };
+    let ours = encode(&f, &EncodeOptions { png: none, ..EncodeOptions::png() }).unwrap();
     assert_eq!(validate_png(&ours), validate_png(&PNG));
 }
 

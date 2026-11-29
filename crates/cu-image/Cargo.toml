@@ -22,3 +22,7 @@ crc32fast = "1.4"
 criterion = { version = "0.8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 qoi = { version = "0.4", features = ["reference"] }
+
+[[bench]]
+name = "image"
+harness = false
