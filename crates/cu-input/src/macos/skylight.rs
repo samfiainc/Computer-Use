@@ -7,7 +7,7 @@
 //!   them in any macOS release, including point releases. Apps using them are **not App Store
 //!   compatible**.
 //! * **Resolved at runtime.** Symbols are looked up once with `dlopen`/`dlsym`. When
-//!   `SLEventPostToPid` is missing, [`post_to_pid`] returns `false` and the sink falls back to
+//!   `SLEventPostToPid` is missing, `post_to_pid` returns `false` and the sink falls back to
 //!   the public `CGEventPostToPid` — the route actually used is reported by
 //!   [`CgSink::last_route`](crate::CgSink::last_route).
 //! * **Unverified here.** This crate's tests never post events, so delivery through this route
@@ -21,7 +21,7 @@
 //! `SLEventPostToPid(pid, event)` goes `SLEventPostToPSN` → `CGSTickleActivityMonitor` →
 //! `SLSUpdateSystemActivityWithLocation` → `IOHIDPostEvent`. The public `CGEventPostToPid`
 //! skips the activity-monitor step, and Chromium and Mac Catalyst windows reportedly ignore
-//! events that did not go through it. Before posting, [`post_to_pid`]:
+//! events that did not go through it. Before posting, `post_to_pid`:
 //!
 //! 1. stamps the window-routing fields through `SLEventSetIntegerValueField` when present
 //!    (field 40 target pid; 51, 91, 92 the window id) — the public setter has already written

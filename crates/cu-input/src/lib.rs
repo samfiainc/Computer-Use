@@ -30,11 +30,21 @@
 //!   as `NX_SYSDEFINED` events, chords as real modifier-key sequences with left/right device
 //!   flags, `Key::Char` resolved against the *current* layout (cached, auto-invalidated) with a
 //!   Unicode fallback.
-//! * **Text**: Unicode payload events in grapheme-safe chunks of up to 20 UTF-16 units
-//!   (see [`text`]).
-//! * **Safety**: operations are transactional (release-on-error), held inputs are tracked
-//!   ([`Driver::held`], [`Driver::release_all`]) and released on drop, and missing permission
-//!   yields [`cu_core::Error::PermissionDenied`].
+//! * **Keypad and held keys**: `kp_*` names via [`keycode::parse_key`] /
+//!   [`keycode::parse_chord`]; [`Driver::hold_key`] with auto-repeat.
+//! * **Text**: Unicode payload events in grapheme-safe chunks of up to 20 UTF-16 units with an
+//!   ASCII fast path (see [`text`]); optional layout keycodes; optional paste strategy with
+//!   clipboard save/restore ([`TextStrategy::Paste`], [`pasteboard`]); per-app quirks
+//!   ([`quirks`]).
+//! * **Background delivery** to one app window without moving the cursor or activating the app
+//!   ([`SystemInput::for_window`], [`background`]); the private SkyLight route behind the
+//!   `skylight` feature.
+//! * **Delivery confirmation**: a ticket per posted event for an optional observer fed by the
+//!   caller's own listen-only tap ([`confirm`]).
+//! * **Safety**: operations are transactional (release-on-error and release-on-panic), held
+//!   inputs are tracked ([`Driver::held`]), [`Driver::release_all`] cancels in-flight work from
+//!   any thread, everything is released on drop, and missing permission yields
+//!   [`cu_core::Error::PermissionDenied`].
 //! * **Speed**: zero delays by default except a 2 ms gap between text events; no allocation on
 //!   the per-event path; a single reusable event source.
 
