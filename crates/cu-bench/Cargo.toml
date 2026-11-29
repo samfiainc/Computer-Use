@@ -8,4 +8,23 @@ repository.workspace = true
 
 [dependencies]
 cu-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 computer-use = { path = "../computer-use", version = "0.1.0" }
+cu-apps = { path = "../cu-apps", version = "0.1.0" }
+cu-capture = { path = "../cu-capture", version = "0.1.0" }
+cu-daemon = { path = "../cu-daemon", version = "0.1.0" }
+cu-image = { path = "../cu-image", version = "0.1.0" }
+cu-input = { path = "../cu-input", version = "0.1.0" }
+cu-mcp = { path = "../cu-mcp", version = "0.1.0" }
+cu-observe = { path = "../cu-observe", version = "0.1.0" }
+cu-ocr = { path = "../cu-ocr", version = "0.1.0" }
+cu-query = { path = "../cu-query", version = "0.1.0" }
+libc = "0.2"
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "stats"
+harness = false
