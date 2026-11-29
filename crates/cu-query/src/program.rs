@@ -9,6 +9,7 @@
 use cu_core::Rect;
 
 use crate::ast::*;
+use crate::literal::required_literals;
 use crate::roles;
 use crate::text::TextMatcher;
 
@@ -164,6 +165,8 @@ pub(crate) struct Matcher {
     pub op: AttrOp,
     pub text: TextMatcher,
     pub regex: Option<regex_lite::Regex>,
+    /// Substrings every match of `regex` contains, checked first (see `literal.rs`).
+    pub prefilter: Vec<TextMatcher>,
 }
 
 impl Matcher {
@@ -176,7 +179,13 @@ impl Matcher {
             regex_lite::Regex::new(&pattern)
                 .unwrap_or_else(|_| regex_lite::Regex::new(r"[^\s\S]").expect("static pattern"))
         });
-        Self { op: m.op, text: TextMatcher::new(&m.value, ci, false), regex }
+        let prefilter = match &regex {
+            Some(_) => required_literals(&m.value, m.case_insensitive)
+                .map(|(lits, ci)| lits.iter().map(|l| TextMatcher::new(l, ci, false)).collect())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Self { op: m.op, text: TextMatcher::new(&m.value, ci, false), regex, prefilter }
     }
 
     /// `=` without case folding: selective, and indexable.
@@ -188,7 +197,10 @@ impl Matcher {
     pub(crate) fn matches(&self, actual: Option<&str>) -> bool {
         let Some(s) = actual else { return self.op == AttrOp::Ne };
         match self.op {
-            AttrOp::Regex => self.regex.as_ref().is_some_and(|r| r.is_match(s)),
+            AttrOp::Regex => {
+                self.prefilter.iter().all(|l| l.contained_in(s))
+                    && self.regex.as_ref().is_some_and(|r| r.is_match(s))
+            }
             AttrOp::Eq => self.text.eq(s),
             AttrOp::Ne => !self.text.eq(s),
             AttrOp::Contains | AttrOp::IContains => self.text.contained_in(s),

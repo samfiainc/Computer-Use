@@ -151,8 +151,27 @@ pub(crate) struct Ctx<'a, 't> {
 
 #[inline]
 pub(crate) fn chain_matches<'t, N: Nav<'t>>(nav: &N, chain: &Chain, cur: N::Cur, ctx: Ctx<'_, 't>) -> bool {
-    compound_matches(nav, &chain.subject, cur, ctx)
-        && (chain.left.is_empty() || left_matches(nav, &chain.left, cur, ctx) == Outcome::Matched)
+    if !compound_matches(nav, &chain.subject, cur, ctx) {
+        return false;
+    }
+    // Child and next-sibling links have exactly one candidate each: follow them directly. Only
+    // the first link that searches (descendant, subsequent sibling) needs the general machinery.
+    let mut at = cur;
+    for (k, link) in chain.left.iter().enumerate() {
+        match link.comb {
+            Combinator::Child | Combinator::NextSibling => {
+                let Some(next) = link_step(nav, link.comb, at) else { return false };
+                if !compound_matches(nav, &link.compound, next, ctx) {
+                    return false;
+                }
+                at = next;
+            }
+            Combinator::Descendant | Combinator::SubsequentSibling => {
+                return left_matches(nav, &chain.left[k..], at, ctx) == Outcome::Matched;
+            }
+        }
+    }
+    true
 }
 
 /// The result of matching the part of a chain to the left of some element. The failures say
@@ -637,8 +656,12 @@ impl<'t> Hit<'t> for WalkHit<'_, 't> {
 }
 
 /// Steps a walk may take beyond a constant per visited element before switching to an index.
-fn walk_budget(visited: u64) -> u64 {
-    threshold_override().unwrap_or(8 * visited + 65_536)
+/// `(per element visited, constant)`.
+fn walk_budget() -> (u64, u64) {
+    match threshold_override() {
+        Some(steps) => (0, steps),
+        None => (8, 65_536),
+    }
 }
 
 impl<'t> Source<'t> for Walk<'t> {
@@ -650,21 +673,26 @@ impl<'t> Source<'t> for Walk<'t> {
         let mut nav = WalkNav { stack: Vec::with_capacity(32) };
         let mut cur = WalkCur { el: self.root, depth: 0, idx: 0 };
         let start = ctx.memo.steps();
-        let mut visited: u64 = 0;
+        let (per_element, base) = walk_budget();
+        let mut budget = base;
+        let single = if let [chain] = chains { Some(chain) } else { None };
+        let mut visited: u32 = 0;
         loop {
-            if chains.iter().any(|chain| chain_matches(&nav, chain, cur, ctx))
-                && f(&WalkHit { nav: &nav, cur })
-            {
+            let hit = match single {
+                Some(chain) => chain_matches(&nav, chain, cur, ctx),
+                None => chains.iter().any(|chain| chain_matches(&nav, chain, cur, ctx)),
+            };
+            if hit && f(&WalkHit { nav: &nav, cur }) {
                 return;
             }
-            visited += 1;
-            if ctx.memo.steps() - start > walk_budget(visited) {
+            visited = visited.saturating_add(1);
+            budget += per_element;
+            if ctx.memo.steps() - start > budget {
                 // Long searches along chains: finish through an index, whose memo tables make
                 // them linear. Node ids are pre-order positions, so the walk resumes exactly.
                 let index = self.fallback.get_or_init(|| Index::new(self.root));
                 let memo = Memo::new(ctx.memo.memos(), index.len());
-                let from = u32::try_from(visited).unwrap_or(u32::MAX);
-                index.scan_from(chains, Ctx { bound: ctx.bound, memo: &memo }, from, f);
+                index.scan_from(chains, Ctx { bound: ctx.bound, memo: &memo }, visited, f);
                 return;
             }
             if let Some(child) = cur.el.children.first() {

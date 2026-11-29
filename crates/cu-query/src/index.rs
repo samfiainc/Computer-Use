@@ -86,6 +86,11 @@ pub struct Index<'t> {
     end: Vec<u32>,
     prev: Vec<u32>,
     child_idx: Vec<u32>,
+    /// Whether queries may build and use lookup tables. Off for the throwaway index a single
+    /// query builds over a plain tree, where one pass of matching is cheaper than hashing.
+    lookups: bool,
+    /// Node ids per distinct role string, each ascending.
+    roles: OnceLock<Vec<(&'t str, Vec<u32>)>>,
     tables: OnceLock<Tables<'t>>,
     /// Node ids per lowercased word of title / description / value / identifier.
     tokens: OnceLock<FxMap<Box<str>, Vec<u32>>>,
@@ -94,9 +99,7 @@ pub struct Index<'t> {
 /// Lookup tables by exact attribute value, built on first use.
 #[derive(Default)]
 struct Tables<'t> {
-    /// Node ids per distinct role string, each ascending.
-    roles: Vec<(&'t str, Vec<u32>)>,
-    /// The same for subroles (most elements have none).
+    /// Node ids per subrole (most elements have none).
     subroles: Vec<(&'t str, Vec<u32>)>,
     ids: FxMap<&'t str, Vec<u32>>,
 }
@@ -105,6 +108,7 @@ impl std::fmt::Debug for Index<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Index")
             .field("elements", &self.nodes.len())
+            .field("roles_built", &self.roles.get().is_some())
             .field("tables_built", &self.tables.get().is_some())
             .field("tokens_built", &self.tokens.get().is_some())
             .finish()
@@ -153,10 +157,19 @@ impl<'t> Index<'t> {
             end: Vec::new(),
             prev: Vec::new(),
             child_idx: Vec::new(),
+            lookups: true,
+            roles: OnceLock::new(),
             tables: OnceLock::new(),
             tokens: OnceLock::new(),
         };
         index.build(tree.as_root());
+        index
+    }
+
+    /// Structure only, for one query: candidates are never looked up in tables.
+    pub(crate) fn structural(root: &'t Element) -> Self {
+        let mut index = Index::new(root);
+        index.lookups = false;
         index
     }
 
@@ -166,7 +179,7 @@ impl<'t> Index<'t> {
     /// application's tree): the structural arrays are refilled in place rather than
     /// reallocated, and lookup tables are rebuilt lazily as usual.
     pub fn update<'n>(self, tree: &'n (impl AsRoot + ?Sized)) -> Index<'n> {
-        let Index { nodes, mut parent, mut end, mut prev, mut child_idx, .. } = self;
+        let Index { nodes, mut parent, mut end, mut prev, mut child_idx, lookups, .. } = self;
         parent.clear();
         end.clear();
         prev.clear();
@@ -177,6 +190,8 @@ impl<'t> Index<'t> {
             end,
             prev,
             child_idx,
+            lookups,
+            roles: OnceLock::new(),
             tables: OnceLock::new(),
             tokens: OnceLock::new(),
         };
@@ -221,18 +236,33 @@ impl<'t> Index<'t> {
         self.end.push(id + 1);
     }
 
+    fn role_lists(&self) -> &[(&'t str, Vec<u32>)] {
+        self.roles.get_or_init(|| {
+            let mut roles: Vec<(&'t str, Vec<u32>)> = Vec::new();
+            let mut slots: FxMap<&'t str, usize> = FxMap::default();
+            // Consecutive elements often share a role string; skip the hash for those.
+            let mut last: Option<(&'t str, usize)> = None;
+            for (id, el) in self.nodes.iter().enumerate() {
+                let role = el.role.as_str();
+                let slot = match last {
+                    Some((r, slot)) if r == role => slot,
+                    _ => *slots.entry(role).or_insert_with(|| {
+                        roles.push((role, Vec::new()));
+                        roles.len() - 1
+                    }),
+                };
+                last = Some((role, slot));
+                roles[slot].1.push(id as u32);
+            }
+            roles
+        })
+    }
+
     fn tables(&self) -> &Tables<'t> {
         self.tables.get_or_init(|| {
             let mut t = Tables::default();
-            let mut role_slots: FxMap<&'t str, usize> = FxMap::default();
             for (id, el) in self.nodes.iter().enumerate() {
                 let id = id as u32;
-                let roles = &mut t.roles;
-                let slot = *role_slots.entry(el.role.as_str()).or_insert_with(|| {
-                    roles.push((el.role.as_str(), Vec::new()));
-                    roles.len() - 1
-                });
-                roles[slot].1.push(id);
                 if let Some(subrole) = el.subrole.as_deref() {
                     // Few distinct subroles exist, so a linear search beats hashing.
                     match t.subroles.iter_mut().find(|(s, _)| *s == subrole) {
@@ -341,7 +371,7 @@ impl<'t> Index<'t> {
     /// Node ids of the elements whose role matches a canonical role name.
     pub(crate) fn with_role(&self, canonical: &str) -> Candidates<'_> {
         let mut lists =
-            self.tables().roles.iter().filter(|(role, _)| roles::matches(role, canonical)).map(|(_, l)| l);
+            self.role_lists().iter().filter(|(role, _)| roles::matches(role, canonical)).map(|(_, l)| l);
         match (lists.next(), lists.next()) {
             (None, _) => Candidates::Some(&[]),
             (Some(only), None) => Candidates::Some(only),
@@ -385,6 +415,9 @@ impl<'t> Index<'t> {
     /// Pick the narrowest precomputed list that is guaranteed to contain every match of
     /// `compound`.
     pub(crate) fn candidates(&self, compound: &Compound) -> Candidates<'_> {
+        if !self.lookups {
+            return Candidates::All;
+        }
         let mut scratch = String::new();
         let mut best: Option<&[u32]> = None;
         fn consider<'a>(list: &'a [u32], best: &mut Option<&'a [u32]>) {

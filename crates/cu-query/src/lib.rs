@@ -42,6 +42,7 @@ mod fuzzy;
 mod generate;
 mod index;
 mod lexer;
+mod literal;
 mod parser;
 mod path;
 mod program;

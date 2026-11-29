@@ -104,7 +104,7 @@ impl Selector {
 /// the program looks below elements (`:has`), which an index answers in linear time.
 fn source<'t>(root: &'t Element, program: &Program) -> Box<dyn Source<'t> + 't> {
     if program.looks_down {
-        Box::new(Index::new(root))
+        Box::new(Index::structural(root))
     } else {
         Box::new(Walk::new(root))
     }
