@@ -9,16 +9,23 @@
 //! * [`env`] — machine metadata (model, OS, load, permissions) and the uptime clock;
 //! * [`results`], [`report`], [`compare`] — result directories, Markdown / HTML reports and
 //!   CI-ready regression checks;
+//! * [`suite`], [`ops`], [`child`] — the non-live cases at every tier (in-process, daemon and
+//!   MCP children, process per call, cold first call);
+//! * [`baselines`] — other tools invoked fairly, auto-skipped when absent or not permitted;
 //! * [`safe`] — the read-only backend wrapper every non-live system case goes through;
 //!
 //! Results are only as good as their labels: every case carries its tier (in-process,
 //! resident server, spawn per call), its mode (cold or warm) and what data it ran on.
 
+pub mod baselines;
+pub mod child;
 pub mod compare;
 pub mod env;
+pub mod ops;
 pub mod report;
 pub mod results;
 pub mod runner;
 pub mod safe;
 pub mod schema;
 pub mod stats;
+pub mod suite;
