@@ -18,6 +18,35 @@ pub fn normalize(s: &str) -> String {
     out
 }
 
+/// Whether [`normalize`] would give the same string for `a` and `b`, without building either.
+pub fn normalized_eq(a: &str, b: &str) -> bool {
+    /// The characters `normalize` would emit, one at a time.
+    fn stream(s: &str) -> impl Iterator<Item = char> + '_ {
+        let mut space = false;
+        let mut started = false;
+        s.chars().flat_map(move |c| {
+            let mut out = [None, None, None, None];
+            if c.is_alphanumeric() {
+                let mut i = 0;
+                if space && started {
+                    out[0] = Some(' ');
+                    i = 1;
+                }
+                space = false;
+                started = true;
+                // Lowercasing can expand to up to three characters.
+                for (slot, l) in out[i..].iter_mut().zip(c.to_lowercase()) {
+                    *slot = Some(l);
+                }
+            } else {
+                space = true;
+            }
+            out.into_iter().flatten()
+        })
+    }
+    stream(a).eq(stream(b))
+}
+
 /// Sorted character bigrams of each word (single-character words count as one gram), so grams
 /// never span a word boundary.
 fn bigrams(s: &str) -> Vec<(char, char)> {
@@ -93,6 +122,22 @@ impl Prepared {
             return 0.0;
         }
         shared(&self.grams, &haystack.grams) as f64 / self.grams.len() as f64
+    }
+}
+
+#[cfg(test)]
+mod normalized_eq_tests {
+    use super::*;
+
+    #[test]
+    fn agrees_with_normalize() {
+        let samples =
+            ["Save As…", "save  as", " SAVE-AS ", "Save", "", "  ", "İstanbul", "ǅ x", "a1 b2", "A1B2", "x"];
+        for a in samples {
+            for b in samples {
+                assert_eq!(normalized_eq(a, b), normalize(a) == normalize(b), "{a:?} vs {b:?}");
+            }
+        }
     }
 }
 

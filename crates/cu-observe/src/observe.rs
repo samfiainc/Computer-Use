@@ -18,7 +18,7 @@ use crate::crops::{crop_suggestions, CropOptions, CropSuggestion};
 use crate::diff::{diff_marks, stabilize, Delta, MatchOptions};
 use crate::fuse::{fuse, FuseOptions, FuseStats};
 use crate::marks::{self, extract, Mark, MarkOptions, OverlayBox, Target};
-use crate::prune::{prune_report, Profile, PruneOptions, PruneStats};
+use crate::prune::{prune_owned, prune_report, Profile, PruneOptions, PruneStats};
 use crate::render::{render, RenderOptions, Rendered};
 use crate::role::short_role;
 
@@ -289,7 +289,9 @@ pub(crate) fn complete(
     start: Instant,
 ) -> (Observation, Option<Frame>) {
     let focused = parts.focused.take();
-    let mut pending = Pending::new(&parts, options);
+    // The backend's tree is ours to consume: pruning moves what it keeps instead of copying.
+    let tree = parts.tree.take();
+    let mut pending = Pending::new(&parts, tree, options);
     let want_ocr = match options.ocr {
         OcrMode::Off => false,
         OcrMode::Always => true,
@@ -341,7 +343,8 @@ struct Pending {
 }
 
 impl Pending {
-    fn new(parts: &Parts, options: &ObserveOptions) -> Self {
+    /// `owned` is the tree to consume; when `None`, `parts.tree` is pruned by reference.
+    fn new(parts: &Parts, owned: Option<Tree>, options: &ObserveOptions) -> Self {
         let mut obs = Observation {
             app: parts.app.as_ref().map(|a| AppSummary {
                 pid: a.pid,
@@ -351,7 +354,8 @@ impl Pending {
             screenshot: parts.screenshot.clone(),
             ..Default::default()
         };
-        let front_pid = parts.app.as_ref().map(|a| a.pid).or(parts.tree.as_ref().map(|t| t.pid));
+        let meta = owned.as_ref().or(parts.tree.as_ref()).map(|t| (t.pid, t.truncated));
+        let front_pid = parts.app.as_ref().map(|a| a.pid).or(meta.map(|m| m.0));
         obs.windows = parts
             .windows
             .iter()
@@ -366,23 +370,27 @@ impl Pending {
             })
             .collect();
         if obs.app.is_none() {
-            if let Some(t) = &parts.tree {
+            if let Some(t) = owned.as_ref().or(parts.tree.as_ref()) {
                 obs.app = Some(AppSummary { pid: t.pid, name: t.app_name.clone(), bundle_id: None });
             }
         }
         let viewport = options.prune.viewport.or(parts.viewport);
         let mut pruned = None;
-        if let Some(tree) = &parts.tree {
-            let t = Instant::now();
-            let prune_opts = PruneOptions { viewport, ..options.prune.clone() };
-            let crate::prune::Pruned { root, stats, opaque } = prune_report(&tree.root, &prune_opts);
+        let prune_opts = PruneOptions { viewport, ..options.prune.clone() };
+        let t = Instant::now();
+        let report = match (owned, &parts.tree) {
+            (Some(tree), _) => Some(prune_owned(tree.root, &prune_opts)),
+            (None, Some(tree)) => Some(prune_report(&tree.root, &prune_opts)),
+            (None, None) => None,
+        };
+        if let (Some(crate::prune::Pruned { root, stats, opaque }), Some((_, truncated))) = (report, meta) {
             obs.opaque = opaque;
             obs.timings.prune_us = micros(t);
             obs.stats.raw_nodes = stats.input_nodes;
             obs.stats.pruned_nodes = stats.output_nodes;
             obs.stats.prune = stats;
-            obs.stats.tree_truncated = tree.truncated;
-            if tree.truncated {
+            obs.stats.tree_truncated = truncated;
+            if truncated {
                 obs.notes.push("accessibility tree was truncated by a depth, node or time limit".into());
             }
             let t = Instant::now();
@@ -462,14 +470,19 @@ impl Pending {
 impl Observation {
     /// Build an observation from raw parts (no backend calls). OCR regions in `parts` are
     /// always fused. Timings cover only the processing stages.
-    pub fn from_parts(parts: Parts, options: &ObserveOptions) -> Observation {
-        Self::from_parts_ref(&parts, options)
+    pub fn from_parts(mut parts: Parts, options: &ObserveOptions) -> Observation {
+        let tree = parts.tree.take();
+        let mut pending = Pending::new(&parts, tree, options);
+        if let Some(regions) = &parts.ocr {
+            pending.fuse(regions, options);
+        }
+        pending.finish(parts.focused.as_ref(), options)
     }
 
     /// [`Observation::from_parts`] without taking ownership, for callers that keep the raw
     /// tree (nothing in `parts` is cloned except what ends up in the observation).
     pub fn from_parts_ref(parts: &Parts, options: &ObserveOptions) -> Observation {
-        let mut pending = Pending::new(parts, options);
+        let mut pending = Pending::new(parts, None, options);
         if let Some(regions) = &parts.ocr {
             pending.fuse(regions, options);
         }

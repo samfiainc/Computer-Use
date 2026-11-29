@@ -45,6 +45,7 @@ pub mod diff;
 pub mod fixtures;
 pub mod fuse;
 pub mod fuzzy;
+mod hash;
 pub mod marks;
 pub mod observe;
 pub mod observer;
@@ -64,7 +65,8 @@ pub use observe::{
 };
 pub use observer::{Observer, TurnText};
 pub use prune::{
-    prune, prune_report, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats, Pruned,
+    prune, prune_owned, prune_report, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats,
+    Pruned,
 };
 pub use render::{render, Coords, Format, RenderOptions, Rendered};
 pub use role::{interaction, short_role, Interaction, Kind, Strength};

@@ -83,60 +83,62 @@ impl Kind {
             Some("AXOutlineRow" | "AXTableRow") if role == "AXRow" => return Kind::Row,
             _ => {}
         }
-        match role {
-            "AXButton" | "AXMenuButton" | "AXDockItem" => Kind::Button,
-            "AXLink" => Kind::Link,
-            "AXTextField" | "AXSecureTextField" | "AXDateField" | "AXTimeField" => Kind::TextField,
-            "AXTextArea" => Kind::TextArea,
-            "AXSearchField" => Kind::SearchField,
-            "AXCheckBox" => Kind::CheckBox,
-            "AXSwitch" | "AXToggle" => Kind::Switch,
-            "AXRadioButton" => Kind::Radio,
-            "AXTab" => Kind::Tab,
-            "AXPopUpButton" => Kind::PopUp,
-            "AXComboBox" => Kind::ComboBox,
-            "AXSlider" => Kind::Slider,
-            "AXIncrementor" | "AXStepper" => Kind::Stepper,
-            "AXMenuItem" => Kind::MenuItem,
-            "AXMenuBarItem" => Kind::MenuBarItem,
-            "AXDisclosureTriangle" => Kind::Disclosure,
-            "AXColorWell" => Kind::ColorWell,
-            "AXRow" => Kind::Row,
-            "AXCell" => Kind::Cell,
-            "AXStaticText" => Kind::Text,
-            "AXHeading" => Kind::Heading,
-            "AXImage" => Kind::Image,
-            "AXApplication" => Kind::Application,
-            "AXWindow" | "AXDrawer" | "AXPopover" => Kind::Window,
-            "AXSheet" => Kind::Sheet,
-            "AXDialog" => Kind::Dialog,
-            "AXToolbar" => Kind::Toolbar,
-            "AXTabGroup" => Kind::TabGroup,
-            "AXList" | "AXRadioGroup" => Kind::List,
-            "AXTable" | "AXGrid" => Kind::Table,
-            "AXOutline" | "AXBrowser" => Kind::Outline,
-            "AXMenu" => Kind::Menu,
-            "AXMenuBar" => Kind::MenuBar,
-            "AXWebArea" => Kind::WebArea,
-            "AXGroup"
-            | "AXLayoutArea"
-            | "AXLayoutItem"
-            | "AXUnknown"
-            | "AXMatte"
-            | "AXRuler"
-            | "AXRulerMarker"
-            | "AXLevelIndicator"
-            | "AXRelevanceIndicator"
-            | "AXBusyIndicator"
-            | "AXProgressIndicator"
-            | "" => Kind::Group,
-            "AXScrollArea" => Kind::ScrollArea,
-            "AXSplitGroup" => Kind::SplitGroup,
-            "AXScrollBar" => Kind::ScrollBar,
-            "AXSplitter" => Kind::Splitter,
-            "AXValueIndicator" => Kind::ValueIndicator,
-            "AXGrowArea" | "AXHandle" => Kind::GrowArea,
-            "AXColumn" => Kind::Column,
+        // Byte patterns compile to a decision tree on length and content, where string patterns
+        // are compared one after another.
+        match role.as_bytes() {
+            b"AXButton" | b"AXMenuButton" | b"AXDockItem" => Kind::Button,
+            b"AXLink" => Kind::Link,
+            b"AXTextField" | b"AXSecureTextField" | b"AXDateField" | b"AXTimeField" => Kind::TextField,
+            b"AXTextArea" => Kind::TextArea,
+            b"AXSearchField" => Kind::SearchField,
+            b"AXCheckBox" => Kind::CheckBox,
+            b"AXSwitch" | b"AXToggle" => Kind::Switch,
+            b"AXRadioButton" => Kind::Radio,
+            b"AXTab" => Kind::Tab,
+            b"AXPopUpButton" => Kind::PopUp,
+            b"AXComboBox" => Kind::ComboBox,
+            b"AXSlider" => Kind::Slider,
+            b"AXIncrementor" | b"AXStepper" => Kind::Stepper,
+            b"AXMenuItem" => Kind::MenuItem,
+            b"AXMenuBarItem" => Kind::MenuBarItem,
+            b"AXDisclosureTriangle" => Kind::Disclosure,
+            b"AXColorWell" => Kind::ColorWell,
+            b"AXRow" => Kind::Row,
+            b"AXCell" => Kind::Cell,
+            b"AXStaticText" => Kind::Text,
+            b"AXHeading" => Kind::Heading,
+            b"AXImage" => Kind::Image,
+            b"AXApplication" => Kind::Application,
+            b"AXWindow" | b"AXDrawer" | b"AXPopover" => Kind::Window,
+            b"AXSheet" => Kind::Sheet,
+            b"AXDialog" => Kind::Dialog,
+            b"AXToolbar" => Kind::Toolbar,
+            b"AXTabGroup" => Kind::TabGroup,
+            b"AXList" | b"AXRadioGroup" => Kind::List,
+            b"AXTable" | b"AXGrid" => Kind::Table,
+            b"AXOutline" | b"AXBrowser" => Kind::Outline,
+            b"AXMenu" => Kind::Menu,
+            b"AXMenuBar" => Kind::MenuBar,
+            b"AXWebArea" => Kind::WebArea,
+            b"AXGroup"
+            | b"AXLayoutArea"
+            | b"AXLayoutItem"
+            | b"AXUnknown"
+            | b"AXMatte"
+            | b"AXRuler"
+            | b"AXRulerMarker"
+            | b"AXLevelIndicator"
+            | b"AXRelevanceIndicator"
+            | b"AXBusyIndicator"
+            | b"AXProgressIndicator"
+            | b"" => Kind::Group,
+            b"AXScrollArea" => Kind::ScrollArea,
+            b"AXSplitGroup" => Kind::SplitGroup,
+            b"AXScrollBar" => Kind::ScrollBar,
+            b"AXSplitter" => Kind::Splitter,
+            b"AXValueIndicator" => Kind::ValueIndicator,
+            b"AXGrowArea" | b"AXHandle" => Kind::GrowArea,
+            b"AXColumn" => Kind::Column,
             _ => Kind::Other,
         }
     }

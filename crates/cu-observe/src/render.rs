@@ -796,6 +796,35 @@ fn indent(out: &mut String, depth: usize) {
     }
 }
 
+/// Append `s` — line breaks and tabs as spaces, cut to `max` characters with a trailing `…`
+/// exactly as [`clip`] cuts — passing each character through `put`. No allocation.
+fn push_clipped(out: &mut String, s: &str, max: usize, mut put: impl FnMut(&mut String, char)) {
+    let cut = if s.len() <= max { None } else { s.char_indices().nth(max.saturating_sub(1)).map(|(i, _)| i) };
+    let body = match cut {
+        _ if max == 0 => "",
+        Some(i) => s[..i].trim_end(),
+        None => s,
+    };
+    for c in body.chars() {
+        put(out, if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c });
+    }
+    if cut.is_some() && max > 0 {
+        out.push('…');
+    }
+}
+
+/// `"s"`, clipped to `max` characters, with `"` and `\` escaped.
+fn quote_clipped(out: &mut String, s: &str, max: usize) {
+    out.push('"');
+    push_clipped(out, s, max, |out, c| {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    });
+    out.push('"');
+}
+
 fn clip(s: &str, max: usize) -> String {
     let mut s = s.replace(['\n', '\r', '\t'], " ");
     truncate_in_place(&mut s, max);
@@ -908,7 +937,7 @@ fn outline_item(out: &mut String, it: &Item<'_>, o: &RenderOptions) {
             let _ = write!(out, "[{}] {}", m.index, m.role);
             if let Some(l) = &m.label {
                 out.push(' ');
-                quote(out, &clip(l, o.max_label));
+                quote_clipped(out, l, o.max_label);
             }
             if let Some((v, total)) = mark_value(m, o) {
                 out.push_str(" = ");
@@ -924,7 +953,7 @@ fn outline_item(out: &mut String, it: &Item<'_>, o: &RenderOptions) {
         }
         ItemKind::Text(e, kind) => {
             out.push_str(if kind == Kind::Heading { "heading " } else { "text " });
-            quote(out, &element_label(e, o).unwrap_or_default());
+            quote_clipped(out, e.label().unwrap_or_default(), o.max_label);
             states(out, &element_states(e));
             if let Some(c) = coords(None, e.frame, o) {
                 let _ = write!(out, " @{c}");

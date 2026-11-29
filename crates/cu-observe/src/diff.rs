@@ -17,12 +17,12 @@
 //! [`stabilize`] goes further and keeps each surviving element's index from the previous
 //! snapshot, so an agent's references stay valid across turns.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use cu_core::{Element, Rect};
 use serde::{Deserialize, Serialize};
 
+use crate::hash::FxMap as HashMap;
 use crate::marks::{Mark, States};
 use crate::prune::truncate_in_place;
 use crate::role::Kind;
@@ -55,7 +55,7 @@ pub fn match_marks(prev: &[Mark], next: &[Mark], options: &MatchOptions) -> Vec<
 
     // 1. Element id; 2. developer identifier.
     for key in [0u8, 1] {
-        let mut index: HashMap<(&str, Kind), usize> = HashMap::new();
+        let mut index: HashMap<(&str, Kind), usize> = HashMap::default();
         for (i, m) in prev.iter().enumerate() {
             let k = if key == 0 { m.id.as_ref().map(|id| id.as_str()) } else { m.identifier.as_deref() };
             if let (Some(k), false) = (k.filter(|k| !k.is_empty()), prev_used[i]) {
@@ -91,7 +91,7 @@ pub fn match_marks(prev: &[Mark], next: &[Mark], options: &MatchOptions) -> Vec<
 
     // 3. Kind + label + nearby; 4. kind + same place and size (label changed).
     for pass in 0..2 {
-        let mut by_key: HashMap<(Kind, Option<&str>), Vec<usize>> = HashMap::new();
+        let mut by_key: HashMap<(Kind, Option<&str>), Vec<usize>> = HashMap::default();
         for (i, m) in prev.iter().enumerate().filter(|(i, _)| !prev_used[*i]) {
             let label = if pass == 0 { m.label.as_deref() } else { None };
             by_key.entry((m.kind, label)).or_default().push(i);
@@ -120,13 +120,13 @@ pub fn match_marks(prev: &[Mark], next: &[Mark], options: &MatchOptions) -> Vec<
     }
 
     // 5. Kind + label anywhere, when unique on both sides.
-    let mut prev_by: HashMap<(Kind, &str), Vec<usize>> = HashMap::new();
+    let mut prev_by: HashMap<(Kind, &str), Vec<usize>> = HashMap::default();
     for (i, m) in prev.iter().enumerate().filter(|(i, _)| !prev_used[*i]) {
         if let Some(l) = m.label.as_deref() {
             prev_by.entry((m.kind, l)).or_default().push(i);
         }
     }
-    let mut next_by: HashMap<(Kind, &str), Vec<usize>> = HashMap::new();
+    let mut next_by: HashMap<(Kind, &str), Vec<usize>> = HashMap::default();
     for (j, m) in next.iter().enumerate().filter(|(j, _)| !next_used[*j]) {
         if let Some(l) = m.label.as_deref() {
             next_by.entry((m.kind, l)).or_default().push(j);
@@ -254,29 +254,30 @@ pub fn diff_marks(
 
     if let (Some(a), Some(b)) = (prev_tree, next_tree) {
         let (ta, tb) = (texts(a), texts(b));
-        let mut count: HashMap<&str, isize> = HashMap::new();
-        for t in &ta {
-            *count.entry(t).or_default() -= 1;
-        }
-        for t in &tb {
-            *count.entry(t).or_default() += 1;
-        }
-        let mut seen: HashMap<&str, isize> = HashMap::new();
-        for t in &tb {
-            let c = count[t.as_str()];
-            let s = seen.entry(t).or_default();
-            if c > *s {
-                *s += 1;
-                delta.text_appeared.push(t.clone());
+        // The usual case — the same text in the same order — needs no bookkeeping.
+        if ta != tb {
+            let mut count: HashMap<&str, isize> = HashMap::default();
+            for t in &ta {
+                *count.entry(t).or_default() -= 1;
             }
-        }
-        let mut seen: HashMap<&str, isize> = HashMap::new();
-        for t in &ta {
-            let c = -count[t.as_str()];
-            let s = seen.entry(t).or_default();
-            if c > *s {
-                *s += 1;
-                delta.text_disappeared.push(t.clone());
+            for t in &tb {
+                *count.entry(t).or_default() += 1;
+            }
+            let mut seen: HashMap<&str, isize> = HashMap::default();
+            for t in &tb {
+                let s = seen.entry(t).or_default();
+                if count[t] > *s {
+                    *s += 1;
+                    delta.text_appeared.push((*t).to_owned());
+                }
+            }
+            let mut seen: HashMap<&str, isize> = HashMap::default();
+            for t in &ta {
+                let s = seen.entry(t).or_default();
+                if -count[t] > *s {
+                    *s += 1;
+                    delta.text_disappeared.push((*t).to_owned());
+                }
             }
         }
     }
@@ -284,11 +285,11 @@ pub fn diff_marks(
 }
 
 /// Non-interactive text in a pruned tree, in order.
-fn texts(root: &Element) -> Vec<String> {
+fn texts(root: &Element) -> Vec<&str> {
     root.iter()
         // Leaf text, and passages whose only children are their inline links.
         .filter(|(e, _)| Kind::of(e).is_text() && e.children.iter().all(|c| Kind::of(c) == Kind::Link))
-        .filter_map(|(e, _)| e.label().map(str::to_owned))
+        .filter_map(|(e, _)| e.label())
         .collect()
 }
 

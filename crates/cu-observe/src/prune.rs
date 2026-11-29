@@ -17,12 +17,12 @@
 //!
 //! [`Profile`] picks sensible defaults; every rule can be toggled on [`PruneOptions`].
 
-use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
 use cu_core::{Element, Rect, Tree};
 use serde::{Deserialize, Serialize};
 
+use crate::hash::{hash_str, Fx, FxSet};
 use crate::role::{interaction_in, interaction_of, is_secure, landmark, Kind, Strength, SECURE_PLACEHOLDER};
 
 /// Preset pruning aggressiveness.
@@ -186,10 +186,21 @@ pub fn prune(root: &Element, options: &PruneOptions) -> (Element, PruneStats) {
 
 /// [`prune()`], also reporting the regions the tree says nothing about.
 pub fn prune_report(root: &Element, options: &PruneOptions) -> Pruned {
+    run::<Borrowed>(root, options)
+}
+
+/// [`prune_report`] for a tree the caller is done with: labels, ids and roles are moved into
+/// the result instead of copied, which makes pruning allocation-free for everything it keeps.
+/// This is what [`crate::observe()`] uses on the tree the backend hands it.
+pub fn prune_owned(mut root: Element, options: &PruneOptions) -> Pruned {
+    run::<Owned>(&mut root, options)
+}
+
+fn run<S: Source>(root: S::El<'_>, options: &PruneOptions) -> Pruned {
     let mut p = Pruner {
         opaque: Vec::new(),
         o: options,
-        stats: PruneStats { input_nodes: count(root), ..Default::default() },
+        stats: PruneStats { input_nodes: count(&root), ..Default::default() },
         dropped: None,
         bar: None,
         hints: 0,
@@ -203,11 +214,14 @@ pub fn prune_report(root: &Element, options: &PruneOptions) -> Pruned {
         scrolls: false,
         closed_menu: false,
     };
-    p.walk(root, cx, &mut out);
-    let root = if out.len() == 1 && out[0].role == root.role {
+    // Kept in case the root itself is dropped (chrome, off-screen, zero-size) and its surviving
+    // children need something to hang from.
+    let fallback = shallow(&root);
+    p.walk::<S>(root, cx, &mut out);
+    let root = if out.len() == 1 && out[0].role == fallback.role {
         out.pop().unwrap_or_default()
     } else {
-        let mut wrapper = shallow(root);
+        let mut wrapper = fallback;
         wrapper.children = out;
         wrapper
     };
@@ -224,6 +238,69 @@ fn count(e: &Element) -> usize {
 pub fn prune_tree(tree: &Tree, options: &PruneOptions) -> (Tree, PruneStats) {
     let (root, stats) = prune(&tree.root, options);
     (Tree { pid: tree.pid, app_name: tree.app_name.clone(), root, truncated: tree.truncated }, stats)
+}
+
+/// How the walk reads its input: borrowed (fields are cloned into the output) or owned (fields
+/// are moved, so pruning a tree the caller no longer needs allocates almost nothing).
+trait Source {
+    type El<'a>: std::ops::Deref<Target = Element>;
+
+    /// Call `f` with each child.
+    fn each_child<'a>(e: &'a mut Self::El<'_>, f: impl FnMut(Self::El<'a>));
+
+    /// Clone or take one field.
+    fn field<T: Clone + Default>(
+        e: &mut Self::El<'_>,
+        get: impl FnOnce(&Element) -> &T,
+        get_mut: impl FnOnce(&mut Element) -> &mut T,
+    ) -> T;
+}
+
+struct Borrowed;
+
+impl Source for Borrowed {
+    type El<'a> = &'a Element;
+
+    fn each_child<'a>(e: &'a mut &Element, mut f: impl FnMut(&'a Element)) {
+        for c in &e.children {
+            f(c);
+        }
+    }
+
+    fn field<T: Clone + Default>(
+        e: &mut &Element,
+        get: impl FnOnce(&Element) -> &T,
+        _: impl FnOnce(&mut Element) -> &mut T,
+    ) -> T {
+        get(e).clone()
+    }
+}
+
+struct Owned;
+
+impl Source for Owned {
+    type El<'a> = &'a mut Element;
+
+    fn each_child<'a>(e: &'a mut &mut Element, mut f: impl FnMut(&'a mut Element)) {
+        for c in &mut e.children {
+            f(c);
+        }
+    }
+
+    fn field<T: Clone + Default>(
+        e: &mut &mut Element,
+        _: impl FnOnce(&Element) -> &T,
+        get_mut: impl FnOnce(&mut Element) -> &mut T,
+    ) -> T {
+        std::mem::take(get_mut(e))
+    }
+}
+
+/// `S::field` for the named field of `e`.
+macro_rules! take {
+    ($S:ty, $e:expr, $field:ident) => {
+        <$S>::field($e, |x| &x.$field, |x| &mut x.$field)
+    };
 }
 
 /// What the walk knows about where it is.
@@ -275,12 +352,12 @@ struct Pruner<'a> {
 impl Pruner<'_> {
     /// Push the pruned form of `e` (zero, one or several elements) onto `out`. Returns whether
     /// anything pushed is, or contains, an interactive element.
-    fn walk(&mut self, e: &Element, cx: Ctx, out: &mut Vec<Element>) -> bool {
+    fn walk<S: Source>(&mut self, mut e: S::El<'_>, cx: Ctx, out: &mut Vec<Element>) -> bool {
         if cx.depth > self.o.max_depth {
             self.stats.too_deep += 1;
             return false;
         }
-        let kind = Kind::of(e);
+        let kind = Kind::of(&e);
         // List bullets and rulers (line numbers, tab stops) are decoration.
         let decoration = matches!(e.role.as_str(), "AXListMarker" | "AXRuler" | "AXRulerMarker");
         if self.o.drop_chrome && (kind.is_chrome() || decoration) {
@@ -325,7 +402,7 @@ impl Pruner<'_> {
             scrolls = matches!(kind, Kind::ScrollArea | Kind::WebArea);
         }
 
-        let mut inter = interaction_in(kind, e, cx.in_row);
+        let mut inter = interaction_in(kind, &e, cx.in_row);
         if cx.in_control && matches!(inter, Some((_, Strength::Weak))) {
             inter = None;
         }
@@ -344,8 +421,10 @@ impl Pruner<'_> {
         let mut kids_interactive = false;
         let mut tally = Tally::default();
         let mut bar = None;
-        for c in &e.children {
-            kids_interactive |= self.walk(c, child_cx, &mut kids);
+        // Read before the children are walked: an owned walk moves their fields out.
+        let has_submenu = kind == Kind::MenuItem && e.children.iter().any(|c| Kind::of(c) == Kind::Menu);
+        S::each_child(&mut e, |c| {
+            kids_interactive |= self.walk::<S>(c, child_cx, &mut kids);
             if let Some(d) = self.dropped.take() {
                 if d.before {
                     tally.before += 1;
@@ -357,7 +436,7 @@ impl Pruner<'_> {
                 tally.selected += usize::from(d.selected);
             }
             bar = self.bar.take().or(bar);
-        }
+        });
         // Weak (action-only) interactivity goes to the innermost candidate.
         if matches!(inter, Some((_, Strength::Weak))) && (kids_interactive || zero) {
             inter = None;
@@ -374,7 +453,8 @@ impl Pruner<'_> {
             return false;
         }
 
-        let mut node = self.shallow_clean(e, kind, inter.is_some());
+        let region = e.subrole.as_deref().and_then(landmark).is_some();
+        let mut node = self.shallow_clean::<S>(&mut e, kind, inter.is_some());
         if self.o.sort_reading_order {
             sort_reading_order(&mut kids);
             // Rows scroll underneath a table's header, so geometry alone interleaves them.
@@ -383,7 +463,7 @@ impl Pruner<'_> {
             }
         }
         // A menu item whose (closed) submenu was dropped still leads somewhere.
-        if kind == Kind::MenuItem && kids.is_empty() && e.children.iter().any(|c| Kind::of(c) == Kind::Menu) {
+        if has_submenu && kids.is_empty() {
             if let Some(t) = node.title.as_mut().or(node.description.as_mut()) {
                 t.push_str(" ▸");
             }
@@ -444,7 +524,6 @@ impl Pruner<'_> {
         }
         let interactive = inter.is_some() || (kids_interactive && !kids.is_empty());
         // Selection, focus and landmark roles are information even on an unlabelled wrapper.
-        let region = e.subrole.as_deref().and_then(landmark).is_some();
         let informative = inter.is_some()
             || kind.is_text()
             || node.label().is_some()
@@ -503,14 +582,15 @@ impl Pruner<'_> {
     }
 
     /// Copy `e` without children, normalising labels.
-    fn shallow_clean(&self, e: &Element, kind: Kind, interactive: bool) -> Element {
-        let mut title = clean(e.title.as_deref());
-        let mut description = clean(e.description.as_deref());
-        let mut value = e.value.clone().filter(|v| !v.is_empty());
+    fn shallow_clean<S: Source>(&self, e: &mut S::El<'_>, kind: Kind, interactive: bool) -> Element {
+        let secure = is_secure(e);
+        let mut title = clean_owned(take!(S, e, title));
+        let mut description = clean_owned(take!(S, e, description));
+        let mut value = take!(S, e, value).filter(|v| !v.is_empty());
         if description.is_some() && description == title {
             description = None;
         }
-        if is_secure(e) {
+        if secure {
             // Never carry a password, or its length, out of the tree.
             value = value.map(|_| SECURE_PLACEHOLDER.to_owned());
         }
@@ -520,25 +600,25 @@ impl Pruner<'_> {
         }
         if kind.is_text() {
             // Text content lives in `title`.
-            title = title.or(description.take()).or_else(|| clean(value.as_deref()));
+            title = title.or(description.take()).or_else(|| clean_owned(value.take()));
             value = None;
             if let (Some(limit), Some(t)) = (self.o.text_limit, title.as_mut()) {
                 truncate_in_place(t, limit);
             }
         }
         Element {
-            id: e.id.clone(),
-            role: e.role.clone(),
-            subrole: e.subrole.clone(),
+            id: take!(S, e, id),
+            role: take!(S, e, role),
+            subrole: take!(S, e, subrole),
             title,
             value,
             description,
-            identifier: e.identifier.clone(),
+            identifier: take!(S, e, identifier),
             frame: e.frame,
             enabled: e.enabled,
             focused: e.focused,
             selected: e.selected,
-            actions: if interactive { e.actions.clone() } else { Vec::new() },
+            actions: if interactive { take!(S, e, actions) } else { Vec::new() },
             children: Vec::new(),
         }
     }
@@ -603,21 +683,38 @@ impl Pruner<'_> {
         if kids.len() < 2 {
             return;
         }
-        let mut seen: HashSet<u64> = HashSet::with_capacity(kids.len());
+        // Most sibling lists are short: remember their hashes on the stack and compare.
+        const SMALL: usize = 16;
+        let mut few = [0u64; SMALL];
+        let mut n_few = 0;
+        let mut many: Option<FxSet<u64>> =
+            (kids.len() > SMALL).then(|| FxSet::with_capacity_and_hasher(kids.len(), Default::default()));
+        let mut first_time = |h: u64| match &mut many {
+            Some(set) => set.insert(h),
+            None => {
+                let new = !few[..n_few].contains(&h);
+                if new {
+                    few[n_few] = h;
+                    n_few += 1;
+                }
+                new
+            }
+        };
         let before = kids.len();
-        let mut prev_text: Option<(String, Option<Rect>)> = None;
+        // Hash of the previous text sibling's content, and its frame.
+        let mut prev_text: Option<(u64, Option<Rect>)> = None;
         kids.retain(|k| {
-            if !seen.insert(identity_hash(k)) {
+            if !first_time(identity_hash(k)) {
                 return false;
             }
             if is_leaf_text(k) {
-                let t = k.title.clone().unwrap_or_default();
-                if let Some((pt, pf)) = &prev_text {
+                let t = hash_str(k.title.as_deref().unwrap_or_default());
+                if let Some((pt, pf)) = prev_text {
                     let overlapping = match (pf, k.frame) {
                         (Some(a), Some(b)) => a.intersects(&b),
                         _ => true,
                     };
-                    if *pt == t && overlapping {
+                    if pt == t && overlapping {
                         return false;
                     }
                 }
@@ -666,6 +763,11 @@ impl Pruner<'_> {
         let inline = |e: &Element| {
             e.children.is_empty() && Kind::of(e) == Kind::Link && name(e).is_some() && e.frame.is_some()
         };
+        // Nothing to do unless two neighbours could belong to one passage.
+        let candidate = |e: &Element| plain(e) || inline(e);
+        if !kids.windows(2).any(|w| candidate(&w[0]) && candidate(&w[1])) {
+            return;
+        }
         let mut out: Vec<Element> = Vec::with_capacity(kids.len());
         let mut run: Vec<Element> = Vec::new();
         for k in kids.drain(..) {
@@ -810,8 +912,23 @@ fn continues(a: Rect, b: Rect) -> bool {
     same_line || next_line
 }
 
+/// A copy of `e` without its children (and without cloning them first).
 fn shallow(e: &Element) -> Element {
-    Element { children: Vec::new(), ..e.clone() }
+    Element {
+        id: e.id.clone(),
+        role: e.role.clone(),
+        subrole: e.subrole.clone(),
+        title: e.title.clone(),
+        value: e.value.clone(),
+        description: e.description.clone(),
+        identifier: e.identifier.clone(),
+        frame: e.frame,
+        enabled: e.enabled,
+        focused: e.focused,
+        selected: e.selected,
+        actions: e.actions.clone(),
+        children: Vec::new(),
+    }
 }
 
 /// How far (in points) a text label may sit to the left of the control it names.
@@ -828,11 +945,17 @@ fn is_leaf_text(e: &Element) -> bool {
 
 /// Whether child text `t` adds nothing to a parent labelled `label`.
 fn label_repeats(label: &str, t: &str) -> bool {
-    t.eq_ignore_ascii_case(label) || crate::fuzzy::normalize(t) == crate::fuzzy::normalize(label)
+    t.eq_ignore_ascii_case(label) || crate::fuzzy::normalized_eq(t, label)
 }
 
+/// What makes two siblings "the same element listed twice": the same handle, or — for elements
+/// without one — the same role, text and place.
 fn identity_hash(e: &Element) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = Fx::default();
+    if let Some(id) = &e.id {
+        id.as_str().hash(&mut h);
+        return h.finish();
+    }
     e.role.hash(&mut h);
     e.title.hash(&mut h);
     e.value.hash(&mut h);
@@ -840,9 +963,24 @@ fn identity_hash(e: &Element) -> u64 {
     if let Some(f) = e.frame {
         [f.x, f.y, f.width, f.height].map(|v| v.round() as i64).hash(&mut h);
     }
-    // Elements with distinct handles are never duplicates, unless both are frameless clones.
-    e.id.hash(&mut h);
     h.finish()
+}
+
+/// [`clean`] for an owned string: returned as is (no allocation) when already clean.
+fn clean_owned(s: Option<String>) -> Option<String> {
+    let s = s?;
+    let b = s.as_bytes();
+    let tidy = !b.is_empty()
+        && !b[0].is_ascii_whitespace()
+        && !b[b.len() - 1].is_ascii_whitespace()
+        && s.is_ascii()
+        && !b.windows(2).any(|w| w[0].is_ascii_whitespace() && w[1].is_ascii_whitespace())
+        && !b.iter().any(|&c| matches!(c, b'\n' | b'\t' | b'\r'));
+    if tidy {
+        Some(s)
+    } else {
+        clean(Some(&s))
+    }
 }
 
 /// Trim and collapse internal whitespace; `None` when nothing is left.
@@ -888,6 +1026,15 @@ pub(crate) fn truncate_in_place(s: &mut String, max: usize) {
 /// each row left to right. Leaves the order alone if any sibling lacks a frame.
 pub fn sort_reading_order(items: &mut [Element]) {
     if items.len() < 2 || items.iter().any(|e| e.frame.is_none()) {
+        return;
+    }
+    // Applications usually list children in visual order already. When every element starts a
+    // new line below the previous one, or continues its line to the right, that order stands.
+    let reads_on = |w: &[Element]| {
+        let (a, b) = (w[0].frame.unwrap_or_default(), w[1].frame.unwrap_or_default());
+        b.y >= a.bottom() - CUT_TOLERANCE || (same_row(&a, &b) && b.x >= a.right() - CUT_TOLERANCE)
+    };
+    if items.windows(2).all(reads_on) {
         return;
     }
     let mut keyed: Vec<(usize, Rect)> =
@@ -1440,6 +1587,25 @@ mod tests {
         assert_eq!(out.children.len(), 3);
         let marks = crate::marks::extract(&out, &crate::marks::MarkOptions::default());
         assert_eq!(marks.iter().filter(|m| m.kind == Kind::Link).count(), 3);
+    }
+
+    #[test]
+    fn owned_and_borrowed_pruning_agree() {
+        let scenarios = crate::fixtures::all().into_iter().chain(crate::fixtures::shapes::all());
+        for s in scenarios.filter(|s| s.name != "table") {
+            for profile in [Profile::Minimal, Profile::Balanced, Profile::Full] {
+                let o = PruneOptions::profile(profile).with_viewport(s.display);
+                let borrowed = prune_report(&s.tree.root, &o);
+                let owned = prune_owned(s.tree.root.clone(), &o);
+                assert_eq!(borrowed, owned, "{} {profile:?}", s.name);
+            }
+        }
+        // A root that is itself dropped still yields a wrapper with its role.
+        let mut bar = el("AXScrollBar", (0.0, 0.0, 10.0, 100.0));
+        bar.title = Some("bar".into());
+        let o = PruneOptions::default();
+        assert_eq!(prune_owned(bar.clone(), &o), prune_report(&bar, &o));
+        assert_eq!(prune_owned(bar, &o).root.role, "AXScrollBar");
     }
 
     #[test]
