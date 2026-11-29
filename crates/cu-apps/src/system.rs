@@ -60,6 +60,24 @@ pub fn locale() -> Result<String> {
     imp::locale()
 }
 
+/// The login session as the window server sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionState {
+    /// This session owns the console (it is not a background fast-user-switch session).
+    pub on_console: bool,
+    /// The screen is locked (the lock screen covers everything and input goes to it). Read
+    /// from the undocumented `CGSSessionScreenIsLocked` key; `Some(false)` when the key is
+    /// absent from a session dictionary that otherwise looks normal.
+    pub screen_locked: Option<bool>,
+}
+
+/// The current session state (`CGSessionCopyCurrentDictionary`, ~µs). Agents should check this
+/// before acting: while the screen is locked or the session is switched out, nothing they do
+/// reaches the apps.
+pub fn session() -> Result<SessionState> {
+    imp::session()
+}
+
 /// Everything above in one call.
 pub fn system_info() -> Result<SystemInfo> {
     Ok(SystemInfo {
@@ -118,6 +136,25 @@ mod imp {
             .is_some_and(|s| s.eq_ignore_ascii_case("dark")))
     }
 
+    pub fn session() -> Result<super::SessionState> {
+        use objc2_core_foundation::{CFBoolean, CFNumber, CFType};
+        let dict = objc2_core_graphics::CGSessionCopyCurrentDictionary()
+            .ok_or_else(|| cu_core::Error::NotFound("no window-server session".into()))?;
+        // SAFETY: the session dictionary has CFString keys; values are type-checked below.
+        let dict = unsafe { dict.cast_unchecked::<CFString, CFType>() };
+        let flag = |key: &str| -> Option<bool> {
+            let v = dict.get(&CFString::from_str(key))?;
+            if let Some(b) = v.downcast_ref::<CFBoolean>() {
+                return Some(b.as_bool());
+            }
+            v.downcast_ref::<CFNumber>()?.as_i64().map(|n| n != 0)
+        };
+        Ok(super::SessionState {
+            on_console: flag("kCGSessionOnConsoleKey").unwrap_or(false),
+            screen_locked: Some(flag("CGSSessionScreenIsLocked").unwrap_or(false)),
+        })
+    }
+
     pub fn locale() -> Result<String> {
         Ok(CFLocale::current().and_then(|l| l.identifier()).map(|id| id.to_string()).unwrap_or_default())
     }
@@ -141,6 +178,9 @@ mod imp {
         unsupported()
     }
     pub fn locale() -> Result<String> {
+        unsupported()
+    }
+    pub fn session() -> Result<super::SessionState> {
         unsupported()
     }
 }

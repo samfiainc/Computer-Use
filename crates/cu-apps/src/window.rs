@@ -226,9 +226,11 @@ pub struct WindowDetails {
     /// Bundle identifier of the owning app, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bundle_id: Option<String>,
-    /// Whether the window is on the active Space. `Some(true)` for every on-screen window;
-    /// for off-screen windows it is only known through the private Spaces API (see
-    /// [`crate::spaces`]), otherwise `None`.
+    /// Whether the window is on the active Space. `Some(true)` for every on-screen window.
+    /// For off-screen windows (at least 40×40 points, normal layer) it comes from the private
+    /// Spaces API (see [`crate::spaces`]): `Some(false)` means "on another Space", `Some(true)`
+    /// means "on this Space but minimized or its app hidden"; `None` means unknown (API
+    /// unavailable or disabled, or the window belongs to no Space, like helper windows).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_active_space: Option<bool>,
     /// Backing store size in bytes (`kCGWindowMemoryUsage`), if reported.

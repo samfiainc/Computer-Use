@@ -16,11 +16,14 @@ use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceDidUnhideApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationName};
 
+use super::monitor::Monitor;
 use super::workspace::app_info;
+use crate::changes::Change;
 use crate::FrontmostListener;
 
 pub struct Watcher {
@@ -34,6 +37,7 @@ pub struct Watcher {
 #[derive(Clone, Copy)]
 enum Event {
     Activate,
+    Launch,
     Terminate,
     Hide,
     Unhide,
@@ -90,6 +94,14 @@ impl Watcher {
 
     fn handle(&self, event: Event, app: &NSRunningApplication) {
         let pid = app.processIdentifier();
+        self.live.store(true, Ordering::Release);
+        let change = match event {
+            Event::Activate => Change::FrontmostChanged { pid },
+            Event::Launch => Change::AppLaunched { pid },
+            Event::Terminate => Change::AppTerminated { pid },
+            Event::Hide => Change::AppHidden { pid },
+            Event::Unhide => Change::AppUnhidden { pid },
+        };
         match event {
             Event::Activate => {
                 let mut info = app_info(app, Some(pid));
@@ -116,7 +128,9 @@ impl Watcher {
                     }
                 }
             }
+            Event::Launch => {}
         }
+        Monitor::get().on_workspace(change);
     }
 }
 
@@ -124,9 +138,10 @@ fn install(w: &'static Watcher) {
     objc2::rc::autoreleasepool(|_| {
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: the notification-name statics are valid NSStrings exported by AppKit.
-        let names: [(&NSNotificationName, Event); 4] = unsafe {
+        let names: [(&NSNotificationName, Event); 5] = unsafe {
             [
                 (NSWorkspaceDidActivateApplicationNotification, Event::Activate),
+                (NSWorkspaceDidLaunchApplicationNotification, Event::Launch),
                 (NSWorkspaceDidTerminateApplicationNotification, Event::Terminate),
                 (NSWorkspaceDidHideApplicationNotification, Event::Hide),
                 (NSWorkspaceDidUnhideApplicationNotification, Event::Unhide),

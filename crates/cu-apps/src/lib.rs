@@ -30,6 +30,7 @@ pub mod changes;
 pub mod occlusion;
 pub mod permissions;
 pub mod resolve;
+pub mod spaces;
 pub mod system;
 pub mod window;
 
@@ -39,7 +40,7 @@ mod mac;
 pub use changes::{Change, ChangeEvent, ChangeMask, ChangeSource, InterestGuard, Subscription};
 pub use occlusion::{HitClass, OcclusionOptions, Visibility};
 pub use permissions::{PermissionState, PermissionStatus};
-pub use system::{OsVersion, SystemInfo};
+pub use system::{OsVersion, SessionState, SystemInfo};
 pub use window::{SharingState, WindowDetails, WindowQuery};
 
 /// When [`Apps::launch_with`] considers an app ready.
@@ -122,19 +123,40 @@ pub struct AppLocation {
 /// A callback invoked with the new frontmost app.
 pub type FrontmostListener = Arc<dyn Fn(&AppInfo) + Send + Sync>;
 
+/// How long [`Apps::windows`](AppControl::windows) and friends reuse a window list by default.
+/// Long enough that the several window queries of one agent step share one OS round trip,
+/// short enough that a human-speed change is never missed. Change it with
+/// [`Apps::with_window_cache_ttl`]; any observed change invalidates the cache early.
+pub const DEFAULT_WINDOW_CACHE_TTL: Duration = Duration::from_millis(25);
+
 /// App, window and permission control for macOS. Cheap to create and clone; all state is
 /// process-wide. Safe to use from any thread.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Apps {
     launch: LaunchOptions,
     quit: QuitOptions,
+    window_ttl: Duration,
+}
+
+impl Default for Apps {
+    fn default() -> Self {
+        Self {
+            launch: LaunchOptions::default(),
+            quit: QuitOptions::default(),
+            window_ttl: DEFAULT_WINDOW_CACHE_TTL,
+        }
+    }
 }
 
 impl Apps {
-    /// Create a controller and install the frontmost-app observers (once per process).
+    /// Create a controller, install the workspace observers and start the background monitor
+    /// thread (once per process; the thread sleeps in `kevent` until there is work).
     pub fn new() -> Self {
         #[cfg(target_os = "macos")]
-        mac::watcher::Watcher::get();
+        {
+            mac::watcher::Watcher::get();
+            mac::monitor::Monitor::get();
+        }
         Self::default()
     }
 
@@ -148,6 +170,27 @@ impl Apps {
     pub fn with_quit_options(mut self, options: QuitOptions) -> Self {
         self.quit = options;
         self
+    }
+
+    /// How long window queries may reuse a cached window list (default
+    /// [`DEFAULT_WINDOW_CACHE_TTL`]). `Duration::ZERO` always asks the OS.
+    pub fn with_window_cache_ttl(mut self, ttl: Duration) -> Self {
+        self.window_ttl = ttl;
+        self
+    }
+
+    /// The window-list cache TTL in effect.
+    pub fn window_cache_ttl(&self) -> Duration {
+        self.window_ttl
+    }
+
+    /// The process-wide change hub: frontmost-app changes, app launches/exits/hides, window
+    /// list changes and (on request) process launches/exits. Works in any process, with or
+    /// without a main run loop. To observe a change you are about to cause, take
+    /// [`ChangeSource::keep_alive`] (or subscribe) and read [`ChangeSource::latest`] *before*
+    /// acting, then [`ChangeSource::wait`].
+    pub fn changes(&self) -> ChangeSource {
+        changes::global().clone()
     }
 
     /// Pay one-time setup costs (the LaunchServices connection, ~tens of ms) now rather than on
@@ -196,9 +239,62 @@ impl Apps {
         mac::watcher::Watcher::get().is_live()
     }
 
-    /// Windows matching `query`, front to back.
+    /// Windows matching `query`, front to back. Served from the window-list cache when it is
+    /// younger than [`window_cache_ttl`](Self::window_cache_ttl) and nothing has changed.
     pub fn windows_with(&self, query: &WindowQuery) -> Result<Vec<WindowInfo>> {
-        mac::cg::windows(query)
+        let list = mac::wincache::get(query.on_screen_only, query.exclude_desktop, self.window_ttl)?;
+        Ok(list.iter().filter(|w| accepts(query, w)).map(|w| w.info.clone()).collect())
+    }
+
+    /// Like [`windows_with`](Self::windows_with) with alpha, sharing state, owning bundle id,
+    /// active-Space membership and memory usage ([`WindowDetails`]).
+    pub fn window_details(&self, query: &WindowQuery) -> Result<Vec<WindowDetails>> {
+        let list = mac::wincache::get(query.on_screen_only, query.exclude_desktop, self.window_ttl)?;
+        Ok(list.iter().filter(|w| accepts(query, w)).cloned().collect())
+    }
+
+    /// Drop the cached window list so the next query asks the OS. Call it right after an
+    /// action that changes windows if you need to see the result immediately.
+    pub fn invalidate_window_cache(&self) {
+        mac::wincache::invalidate();
+    }
+
+    /// Which parts of a window are visible, given the on-screen windows in front of it
+    /// (see [`occlusion::visibility`]). Off-screen windows report nothing visible.
+    pub fn visibility(&self, id: WindowId, options: &OcclusionOptions) -> Result<Visibility> {
+        let list = mac::wincache::get(true, false, self.window_ttl)?;
+        let displays = mac::cg::display_bounds();
+        if let Some(v) = occlusion::visibility(&list, id, &displays, options) {
+            return Ok(v);
+        }
+        let w = self.window(id)?;
+        Ok(occlusion::visibility(&[WindowDetails::from_info(w)], id, &displays, options)
+            .expect("the window is in the list"))
+    }
+
+    /// The window a click at `point` would most likely reach, with details (z-order aware;
+    /// skips transparent and click-through overlays; see [`occlusion::window_at_point`]).
+    pub fn window_details_at_point(&self, point: Point) -> Result<Option<WindowDetails>> {
+        let list = mac::wincache::get(true, false, self.window_ttl)?;
+        let displays = mac::cg::display_bounds();
+        Ok(occlusion::window_at_point(&list, point, &displays).cloned())
+    }
+
+    /// Report this process's exit as [`Change::ProcessExited`] on [`changes`](Self::changes)
+    /// the moment it happens (kqueue `NOTE_EXIT`), whatever else is being watched.
+    pub fn watch_process(&self, pid: Pid) -> Result<()> {
+        mac::monitor::Monitor::get().watch_process(pid)
+    }
+
+    /// How often the monitor thread polls while someone is interested in changes (default
+    /// 100 ms; minimum 5 ms). Process-wide.
+    pub fn set_poll_interval(&self, every: Duration) {
+        mac::monitor::Monitor::get().set_poll_interval(every)
+    }
+
+    /// The current poll interval.
+    pub fn poll_interval(&self) -> Duration {
+        mac::monitor::Monitor::get().poll_interval()
     }
 
     /// One window by id, on screen or not.
@@ -211,16 +307,11 @@ impl Apps {
         self.windows_with(&WindowQuery { pid: Some(pid), ..WindowQuery::app_windows() })
     }
 
-    /// The topmost visible window under a point (menu bar and status items included; desktop,
-    /// cursor and system overlays excluded).
+    /// The window a click at `point` would most likely reach: z-order aware, including the
+    /// menu bar, status items and floating panels; skipping the cursor, transparent and
+    /// click-through overlays (the Dock's full-screen surface, screen tints) and the desktop.
     pub fn window_at_point(&self, point: Point) -> Result<Option<WindowInfo>> {
-        let q = WindowQuery {
-            include_transparent: false,
-            layers: Some((window::NORMAL_LAYER, window::STATUS_LAYER)),
-            ..WindowQuery::default()
-        };
-        let ws = self.windows_with(&q)?;
-        Ok(window::window_at(&ws, point).cloned())
+        Ok(self.window_details_at_point(point)?.map(|d| d.info))
     }
 
     /// The front window of the frontmost app (falling back to the front normal window).
@@ -296,6 +387,12 @@ impl Apps {
     pub fn window_title_ax(&self, id: WindowId) -> Result<Option<String>> {
         mac::ax::title(&self.window(id)?)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn accepts(query: &WindowQuery, w: &WindowDetails) -> bool {
+    let i = &w.info;
+    query.accepts(i.pid, i.layer, i.on_screen, Some(w.alpha), &i.bounds)
 }
 
 #[cfg(target_os = "macos")]
@@ -390,6 +487,23 @@ impl Apps {
     }
     pub fn windows_with(&self, query: &WindowQuery) -> Result<Vec<WindowInfo>> {
         unsupported()
+    }
+    pub fn window_details(&self, query: &WindowQuery) -> Result<Vec<WindowDetails>> {
+        unsupported()
+    }
+    pub fn invalidate_window_cache(&self) {}
+    pub fn visibility(&self, id: WindowId, options: &OcclusionOptions) -> Result<Visibility> {
+        unsupported()
+    }
+    pub fn window_details_at_point(&self, point: Point) -> Result<Option<WindowDetails>> {
+        unsupported()
+    }
+    pub fn watch_process(&self, pid: Pid) -> Result<()> {
+        unsupported()
+    }
+    pub fn set_poll_interval(&self, every: Duration) {}
+    pub fn poll_interval(&self) -> Duration {
+        Duration::ZERO
     }
     pub fn window(&self, id: WindowId) -> Result<WindowInfo> {
         unsupported()

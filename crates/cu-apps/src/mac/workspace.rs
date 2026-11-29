@@ -22,33 +22,14 @@ use crate::resolve::{
 };
 use crate::{AppLocation, LaunchOptions, QuitOptions, WaitFor};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ProcessSerialNumber {
-    high: u32,
-    low: u32,
-}
-
-#[link(name = "ApplicationServices", kind = "framework")]
-extern "C" {
-    // Process Manager. Deprecated since 10.9 but still shipped and, unlike NSWorkspace, it asks
-    // LaunchServices directly instead of returning a value cached until the main run loop turns.
-    fn GetFrontProcess(psn: *mut ProcessSerialNumber) -> i16;
-    fn GetProcessPID(psn: *const ProcessSerialNumber, pid: *mut Pid) -> i32;
-    fn GetNextProcess(psn: *mut ProcessSerialNumber) -> i16;
-    fn IsProcessVisible(psn: *const ProcessSerialNumber) -> u8;
-}
-
-const K_NO_PROCESS: u32 = 0;
-
-/// The frontmost app's pid, straight from LaunchServices (~1.5 µs warm). Accurate even when no
-/// one runs the main run loop.
+/// The frontmost app's pid, fresh, without a main run loop.
+///
+/// There is no supported API for this: `NSWorkspace.frontmostApplication` only updates while
+/// the main run loop runs (callers check the live notification cache first). So this asks the
+/// deprecated Process Manager (`GetFrontProcess`, resolved at run time, ~1.5 µs) and, if Apple
+/// ever removes it, falls back to the owner of the frontmost normal window.
 pub fn front_pid() -> Option<Pid> {
-    let mut psn = ProcessSerialNumber { high: 0, low: 0 };
-    let mut pid: Pid = 0;
-    // SAFETY: both out-pointers are valid for writes.
-    let ok = unsafe { GetFrontProcess(&mut psn) == 0 && GetProcessPID(&psn, &mut pid) == 0 };
-    (ok && pid > 0).then_some(pid)
+    super::sys::legacy_front_pid().or_else(cg::front_window_owner)
 }
 
 /// Whether a process with this pid exists (one `kill(pid, 0)` syscall).
@@ -65,98 +46,44 @@ fn workspace() -> Retained<NSWorkspace> {
     NSWorkspace::sharedWorkspace()
 }
 
-/// A running app instance, plus its process serial number when it came from the Process
-/// Manager (then its visibility can be read fresh).
+/// A running app instance.
 struct Instance {
     app: Retained<NSRunningApplication>,
-    psn: Option<ProcessSerialNumber>,
-    /// Came from a possibly-cached snapshot: confirm the process still exists before use.
-    check_alive: bool,
+    /// Hidden state must be read fresh (not from the possibly frozen instance).
+    fresh_hidden: bool,
 }
 
 impl Instance {
-    fn alive(&self) -> bool {
-        !self.check_alive || is_alive(self.app.processIdentifier())
-    }
-
     fn hidden(&self) -> bool {
-        match &self.psn {
-            // SAFETY: a PSN obtained from GetNextProcess; a stale one just reports "not visible".
-            Some(psn) => unsafe { IsProcessVisible(psn) == 0 },
-            None => self.app.isHidden(),
-        }
-    }
-}
-
-/// Every LaunchServices-registered process, freshly, via the Process Manager (~0.3 ms).
-fn pm_processes() -> Processes {
-    let mut out = Vec::with_capacity(256);
-    let mut psn = ProcessSerialNumber { high: 0, low: K_NO_PROCESS };
-    // SAFETY: `psn` is a valid in/out PSN starting at kNoProcess; `pid` a valid out-pointer.
-    unsafe {
-        while GetNextProcess(&mut psn) == 0 {
-            let mut pid: Pid = 0;
-            if GetProcessPID(&psn, &mut pid) == 0 && pid > 0 {
-                out.push((pid, psn));
+        if self.fresh_hidden {
+            if let Some(h) = super::sys::legacy_is_hidden(self.app.processIdentifier()) {
+                return h;
             }
         }
+        self.app.isHidden()
     }
-    out
-}
-
-/// How long a Process Manager snapshot is reused (it costs ~0.5–1 ms to take). Within this window
-/// apps that quit are still filtered out (by a `kill(pid, 0)` check) and a new frontmost app forces
-/// a refresh, so only background launches can be up to this late.
-const PM_TTL: Duration = Duration::from_millis(250);
-
-type Processes = Vec<(Pid, ProcessSerialNumber)>;
-
-fn pm_snapshot() -> Processes {
-    static SNAP: Mutex<Option<(Instant, Processes)>> = Mutex::new(None);
-    let front = front_pid();
-    if let Ok(guard) = SNAP.lock() {
-        if let Some((at, procs)) = guard.as_ref() {
-            let knows_front = front.map_or(true, |f| procs.iter().any(|(p, _)| *p == f));
-            if at.elapsed() < PM_TTL && knows_front {
-                return procs.clone();
-            }
-        }
-    }
-    let procs = pm_processes();
-    if let Ok(mut guard) = SNAP.lock() {
-        *guard = Some((Instant::now(), procs.clone()));
-    }
-    procs
 }
 
 /// Running app instances, fresh.
 ///
 /// `NSWorkspace.runningApplications` only updates when the main run loop turns, so in a process
 /// that never runs it (a CLI, a plain daemon) newly launched apps would never appear. Once
-/// workspace notifications are seen flowing it is trusted; until then the list is rebuilt from
-/// the Process Manager, reusing `NSRunningApplication` instances where they exist
-/// (`runningApplicationWithProcessIdentifier:` is itself fresh).
+/// workspace notifications are seen flowing it is trusted; until then the list comes from the
+/// [`Registry`](super::registry::Registry) (`proc_listpids` + per-pid LaunchServices lookups).
 fn instances() -> Vec<Instance> {
-    let listed = workspace().runningApplications();
     if super::watcher::Watcher::get().is_live() {
-        return listed
+        return workspace()
+            .runningApplications()
             .iter()
             .filter(|a| !a.isTerminated())
-            .map(|app| Instance { app, psn: None, check_alive: false })
+            .map(|app| Instance { app, fresh_hidden: false })
             .collect();
     }
-    let by_pid: HashMap<Pid, Retained<NSRunningApplication>> =
-        listed.iter().map(|a| (a.processIdentifier(), a)).collect();
-    pm_snapshot()
-        .into_iter()
-        .filter_map(|(pid, psn)| {
-            let app = match by_pid.get(&pid) {
-                Some(a) => a.clone(),
-                None => NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?,
-            };
-            Some(Instance { app, psn: Some(psn), check_alive: true })
-        })
-        .collect()
+    let reg = super::registry::Registry::get();
+    if let Some(diff) = reg.refresh(Duration::ZERO) {
+        super::monitor::Monitor::get().absorb(&diff);
+    }
+    reg.apps().into_iter().map(|app| Instance { app, fresh_hidden: true }).collect()
 }
 
 fn url_path(url: Option<Retained<NSURL>>) -> Option<String> {
@@ -238,7 +165,7 @@ pub fn running_apps(include_background: bool) -> Vec<AppInfo> {
         let mut out = Vec::with_capacity(all.len());
         for inst in &all {
             let regular = inst.app.activationPolicy() == NSApplicationActivationPolicy::Regular;
-            if (!include_background && !regular) || !inst.alive() {
+            if !include_background && !regular {
                 continue;
             }
             // A fresh visibility query is an IPC round trip; only Dock apps are commonly hidden.
@@ -306,7 +233,7 @@ fn resolve_cache() -> &'static Mutex<HashMap<String, String>> {
 }
 
 fn running_match(pred: impl Fn(&NSRunningApplication) -> bool) -> Option<Retained<NSRunningApplication>> {
-    instances().into_iter().filter(Instance::alive).map(|i| i.app).find(|a| pred(a))
+    instances().into_iter().map(|i| i.app).find(|a| pred(a))
 }
 
 fn location_from_running(app: &NSRunningApplication) -> Option<AppLocation> {
@@ -356,8 +283,7 @@ fn resolve_name(name: &str) -> Result<AppLocation> {
         return Err(Error::InvalidArgument("empty app name".into()));
     }
     // 1. A running app with (nearly) this exact name.
-    let apps: Vec<Retained<NSRunningApplication>> =
-        instances().into_iter().filter(Instance::alive).map(|i| i.app).collect();
+    let apps: Vec<Retained<NSRunningApplication>> = instances().into_iter().map(|i| i.app).collect();
     let exact = apps.iter().find(|a| {
         a.localizedName().is_some_and(|n| name_score(name, &n.to_string()).is_some_and(|s| s >= 900))
     });

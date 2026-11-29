@@ -186,7 +186,8 @@ pub fn visibility(
         }
         std::mem::swap(&mut region, &mut scratch);
     }
-    let visible_area: f64 = region.iter().map(Rect::area).sum();
+    // `+ 0.0` turns the empty sum's -0.0 into 0.0.
+    let visible_area: f64 = region.iter().map(Rect::area).sum::<f64>() + 0.0;
     let total = bounds.area();
     Some(Visibility {
         window: id,

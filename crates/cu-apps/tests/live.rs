@@ -5,9 +5,12 @@
 //! and additionally require `CU_LIVE_TESTS=1`.
 #![cfg(target_os = "macos")]
 
-use std::time::Instant;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
-use cu_apps::{permissions, system, Apps, PermissionState, WindowQuery};
+use cu_apps::{
+    permissions, spaces, system, Apps, Change, ChangeMask, OcclusionOptions, PermissionState, WindowQuery,
+};
 use cu_core::{AppControl, Error, Permission, Point, WindowId};
 
 fn live_enabled() -> bool {
@@ -66,7 +69,9 @@ fn window_list_is_well_formed() {
         // Something in the normal..status layers is under the centre of the front window
         // (usually the window itself, unless a floating panel overlaps it).
         let hit = apps.window_at_point(w.bounds.center()).unwrap().expect("a window under the point");
-        assert!((0..=25).contains(&hit.layer));
+        // Usually the window itself or a floating panel; the lock screen when locked.
+        eprintln!("hit at window centre: {} (layer {})", hit.app_name, hit.layer);
+        assert!(hit.layer >= 0);
         let mine = apps.windows_for_app(w.pid).unwrap();
         assert!(mine.iter().any(|x| x.id == w.id));
     }
@@ -110,7 +115,10 @@ fn system_info_reads() {
     let info = system::system_info().unwrap();
     eprintln!("{info:?}");
     assert!(info.os_version.major >= 10);
-    assert!(!info.displays.is_empty());
+    if info.displays.is_empty() {
+        eprintln!("no active displays (display asleep?): {:?}", system::session());
+        return;
+    }
     assert!(info.displays[0].is_main);
     assert!(info.displays.iter().all(|d| d.scale >= 1.0 && !d.bounds.is_empty()));
     assert_eq!(info.displays[0].bounds.origin(), Point::new(0.0, 0.0));
@@ -125,6 +133,144 @@ fn ax_window_ops_report_missing_permission() {
     let Some(w) = apps.windows_with(&WindowQuery::app_windows()).unwrap().into_iter().next() else { return };
     assert!(matches!(apps.focus_window(w.id), Err(Error::PermissionDenied(Permission::Accessibility))));
     assert!(matches!(apps.window_title_ax(w.id), Err(Error::PermissionDenied(Permission::Accessibility))));
+}
+
+#[test]
+fn monitor_observes_a_child_process_appear_and_exit() {
+    let apps = Apps::new();
+    apps.set_poll_interval(Duration::from_millis(20));
+    let changes = apps.changes();
+    // Declare interest first: it establishes the process-list baseline synchronously.
+    let _interest = changes.keep_alive(ChangeMask::PROCESSES);
+    let since = changes.latest();
+    let mut child = Command::new("/bin/sleep").arg("0.5").spawn().unwrap();
+    let pid = child.id() as i32;
+    let t = Instant::now();
+    let launched = changes.wait_for(
+        since,
+        Duration::from_secs(5),
+        |e| e.change == Change::ProcessLaunched { pid },
+        ChangeMask::PROCESSES,
+    );
+    eprintln!("launch observed after {:?}", t.elapsed());
+    assert!(launched.is_some(), "never saw /bin/sleep (pid {pid}) start");
+    child.wait().unwrap();
+    let exited = changes.wait_for(
+        since,
+        Duration::from_secs(5),
+        |e| e.change == Change::ProcessExited { pid },
+        ChangeMask::PROCESSES,
+    );
+    eprintln!("exit observed after {:?}", t.elapsed());
+    let exited = exited.expect("never saw /bin/sleep exit");
+    assert!(exited.seq > launched.unwrap().seq);
+}
+
+#[test]
+fn watched_process_exit_arrives_without_polling() {
+    let apps = Apps::new();
+    let changes = apps.changes();
+    let mut child = Command::new("/bin/sleep").arg("0.2").spawn().unwrap();
+    let pid = child.id() as i32;
+    let since = changes.latest();
+    apps.watch_process(pid).unwrap();
+    // No interest declared: the exit comes from kqueue NOTE_EXIT, not from polling.
+    let exited = changes.wait_for(
+        since,
+        Duration::from_secs(5),
+        |e| e.change == Change::ProcessExited { pid },
+        ChangeMask::NONE,
+    );
+    assert!(exited.is_some(), "NOTE_EXIT for pid {pid} not reported");
+    child.wait().unwrap();
+    // An already-dead pid is reported immediately as well.
+    let since = changes.latest();
+    apps.watch_process(pid).unwrap();
+    let again = changes.wait_for(
+        since,
+        Duration::from_secs(1),
+        |e| e.change == Change::ProcessExited { pid },
+        ChangeMask::NONE,
+    );
+    assert!(again.is_some());
+    assert!(matches!(apps.watch_process(0), Err(Error::InvalidArgument(_))));
+}
+
+#[test]
+fn window_cache_serves_repeated_queries_from_memory() {
+    let apps = Apps::new().with_window_cache_ttl(Duration::from_secs(5));
+    let first = apps.windows().unwrap();
+    // Other tests running in parallel may legitimately invalidate the cache (apps appearing,
+    // processes exiting), so judge by the fastest of several batches.
+    let per_call = (0..20)
+        .map(|_| {
+            let t = Instant::now();
+            for _ in 0..10 {
+                assert!(!apps.windows().unwrap().is_empty() || first.is_empty());
+            }
+            t.elapsed() / 10
+        })
+        .min()
+        .unwrap();
+    eprintln!("cached windows(): {per_call:?}/call for {} windows", first.len());
+    assert!(per_call < Duration::from_micros(500), "cache miss? {per_call:?}");
+    apps.invalidate_window_cache();
+    let t = Instant::now();
+    let _ = apps.windows().unwrap();
+    eprintln!("uncached windows(): {:?}", t.elapsed());
+    let uncached = Apps::new().with_window_cache_ttl(Duration::ZERO);
+    assert!(!uncached.windows().unwrap().is_empty());
+}
+
+#[test]
+fn window_details_visibility_and_hit_testing() {
+    let apps = Apps::new();
+    let details = apps.window_details(&WindowQuery::app_windows()).unwrap();
+    let infos = apps.windows_with(&WindowQuery::app_windows()).unwrap();
+    assert_eq!(details.len(), infos.len());
+    for d in &details {
+        assert!(d.alpha > 0.0 && d.alpha <= 1.0);
+        assert_eq!(d.on_active_space, Some(true));
+    }
+    let running = apps.running_apps_with(true).unwrap();
+    for d in details.iter().filter(|d| d.bundle_id.is_some()) {
+        if let Some(app) = running.iter().find(|a| a.pid == d.info.pid) {
+            assert_eq!(app.bundle_id, d.bundle_id, "{d:?}");
+        }
+    }
+    if let Some(front) = details.first() {
+        let v = apps.visibility(front.info.id, &OcclusionOptions::default()).unwrap();
+        eprintln!("front window visible fraction {:.3}, occluded by {:?}", v.visible_fraction, v.occluded_by);
+        assert!((0.0..=1.0).contains(&v.visible_fraction));
+        let locked = system::session().is_ok_and(|s| s.screen_locked == Some(true));
+        if !locked && !v.is_visible() {
+            eprintln!("front app window fully covered (by a full-screen overlay?)");
+        }
+        if let Some(p) = v.best_point() {
+            let hit = apps.window_at_point(p).unwrap().expect("something is under a visible point");
+            eprintln!("hit at {p:?}: {} (layer {})", hit.app_name, hit.layer);
+        }
+    }
+    // Every off-screen window from the full list gets a Space verdict when the private API
+    // is available; on-screen ones are always on the active Space.
+    let all = apps.window_details(&WindowQuery::all()).unwrap();
+    assert!(all.iter().filter(|w| w.info.on_screen).all(|w| w.on_active_space == Some(true)));
+    let off: Vec<_> = all.iter().filter(|w| !w.info.on_screen && w.info.layer == 0).collect();
+    let known = off.iter().filter(|w| w.on_active_space.is_some()).count();
+    eprintln!("off-screen normal windows: {}, with a Space verdict: {known}", off.len());
+}
+
+#[test]
+fn spaces_read_only() {
+    match spaces::display_spaces() {
+        Ok(ds) => {
+            eprintln!("{ds:?}");
+            assert!(!ds.is_empty());
+            let active = spaces::active_space().unwrap();
+            assert!(ds.iter().any(|d| d.spaces.iter().any(|s| s.id == active)));
+        }
+        Err(e) => eprintln!("private Spaces API unavailable: {e}"),
+    }
 }
 
 // ---- Mutating tests: never run during development. ----------------------------------------

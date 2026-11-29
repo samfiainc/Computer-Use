@@ -417,6 +417,12 @@ impl Drop for InterestGuard {
     }
 }
 
+/// The process-wide hub the macOS backend feeds ([`crate::Apps::changes`]).
+pub(crate) fn global() -> &'static ChangeSource {
+    static GLOBAL: OnceLock<ChangeSource> = OnceLock::new();
+    GLOBAL.get_or_init(ChangeSource::default)
+}
+
 /// Elements of `new` not in `old` and of `old` not in `new`. Both inputs must be sorted
 /// ascending without duplicates; outputs are sorted. Linear time, no allocation beyond output.
 pub fn diff_sorted<T: Ord + Copy>(old: &[T], new: &[T], added: &mut Vec<T>, removed: &mut Vec<T>) {
