@@ -111,6 +111,20 @@ fn fixed_cache() -> &'static Mutex<HashMap<FixedKey, Fixed>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Upper bound on [`fixed_cache`] entries. `+runningApplicationWithProcessIdentifier:` returns a
+/// new instance on every call (measured on macOS 26), so callers that look apps up by pid add a
+/// key per call; [`prune_fixed`] only runs from [`running_apps`], which such a caller may never
+/// use.
+const FIXED_CACHE_MAX: usize = 1024;
+
+/// Insert, first emptying `map` if it already holds `cap` entries.
+fn insert_bounded<K: std::hash::Hash + Eq, V>(map: &mut HashMap<K, V>, key: K, value: V, cap: usize) {
+    if map.len() >= cap && !map.contains_key(&key) {
+        map.clear();
+    }
+    map.insert(key, value);
+}
+
 /// Keyed by pid *and* instance address, so a recycled pid never maps to a dead app's data.
 fn fixed_key(app: &NSRunningApplication) -> FixedKey {
     (app.processIdentifier(), app as *const NSRunningApplication as usize)
@@ -129,7 +143,7 @@ fn fixed(app: &NSRunningApplication) -> Fixed {
         .unwrap_or_default();
     let f = Fixed { name, bundle_id: app.bundleIdentifier().map(|b| b.to_string()), path };
     if let Ok(mut c) = fixed_cache().lock() {
-        c.insert(key, f.clone());
+        insert_bounded(&mut c, key, f.clone(), FIXED_CACHE_MAX);
     }
     f
 }
@@ -627,5 +641,26 @@ pub fn open(target: &str, app: Option<&str>, timeout: Duration) -> Result<()> {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(e)) => Err(e),
         Err(_) => Err(Error::Timeout(timeout, format!("opening {target}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_insert_never_exceeds_the_cap() {
+        let mut m = HashMap::new();
+        for i in 0..10 {
+            insert_bounded(&mut m, i, i, 4);
+            assert!(m.len() <= 4);
+            assert_eq!(m.get(&i), Some(&i));
+        }
+        // Re-inserting a present key at the cap keeps the others.
+        let before = m.len();
+        let k = *m.keys().next().unwrap();
+        insert_bounded(&mut m, k, 99, before);
+        assert_eq!(m.len(), before);
+        assert_eq!(m[&k], 99);
     }
 }
