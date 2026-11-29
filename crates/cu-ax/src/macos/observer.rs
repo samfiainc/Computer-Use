@@ -334,11 +334,15 @@ impl State {
     }
 
     fn unwatch(&mut self, pid: Pid) {
-        if let Some(watch) = self.watches.remove(&pid) {
+        if let Some(mut watch) = self.watches.remove(&pid) {
             if let (Some(run_loop), Some(source)) = (&self.run_loop, &watch.source) {
                 // SAFETY: the mode constant is an immutable framework global.
                 run_loop.0.remove_source(Some(&source.0), unsafe { kCFRunLoopDefaultMode });
             }
+            // Only the observer must outlive the run loop. The shared state (its log holds up
+            // to `LOG_LIMIT` retained elements) goes now: a callback still in flight holds its
+            // own `Arc`, and later ones find the directory's `Weak` dead and return.
+            watch.shared = None;
             self.retired.push(watch);
         }
     }
@@ -445,6 +449,31 @@ mod tests {
         assert_eq!(watched.since(watched.count() - 10).1.unwrap().len(), 10);
         assert_eq!(known_notification(&CFString::from_static_str("AXMoved")), "AXMoved");
         assert_eq!(known_notification(&CFString::from_static_str("AXBogus")), "AXUnknown");
+    }
+
+    #[test]
+    fn a_retired_watch_releases_its_log_at_once() {
+        let shared = Arc::new(Watched {
+            pid: 4343,
+            counter: AtomicU64::new(0),
+            log: Mutex::new(Log::default()),
+            hub: Arc::new(ChangeHub::new()),
+            registry: Arc::new(Mutex::new(Registry::new(16, 0))),
+        });
+        shared.record(AxElement::application(4343), "AXValueChanged");
+        let mut state = State {
+            run_loop: None,
+            thread: None,
+            stop: Arc::new(AtomicBool::new(false)),
+            watches: HashMap::new(),
+            retired: Vec::new(),
+        };
+        let watch =
+            Watch { shared: Some(shared.clone()), _observer: None, _element: None, key: None, source: None };
+        state.watches.insert(4343, watch);
+        state.unwatch(4343);
+        assert_eq!(state.retired.len(), 1);
+        assert_eq!(Arc::strong_count(&shared), 1, "the retired watch no longer keeps the log alive");
     }
 
     #[test]
