@@ -1,0 +1,328 @@
+//! [`VisionOcr`]: the `TextRecognizer` implementation, with caching, dirty-region updates,
+//! banding and search helpers.
+
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use cu_core::{Error, Frame, Rect, Result, TextRecognizer, TextRegion};
+
+use crate::cache::{merge_dirty, plan_dirty, FrameKey, ResultCache};
+use crate::geometry::{plan_bands, region_to_pixels, PixelRect};
+use crate::search::{find_best, find_in_lines, FindOptions, TextMatch};
+use crate::types::{OcrOptions, OcrResult, TextLine};
+
+/// Padding (points) added around dirty rectangles before re-recognising them.
+const DIRTY_PAD: f64 = 4.0;
+
+/// On-device OCR backed by Apple's Vision framework.
+///
+/// * Cheap to share: `Send + Sync`, callable from any thread (Vision does not need the main
+///   thread). Concurrent calls each use their own pooled `VNRecognizeTextRequest`.
+/// * Caches recent results keyed by `Frame::sequence` (or a pixel hash when the sequence is 0)
+///   plus the options, so asking twice about the same frame — e.g. `recognize` then several
+///   `find_text` calls — runs Vision once.
+/// * On non-macOS targets every recognition call returns [`Error::Unsupported`].
+pub struct VisionOcr {
+    options: OcrOptions,
+    cache: Mutex<ResultCache>,
+    #[cfg(target_os = "macos")]
+    pool: crate::vision::RequestPool,
+}
+
+impl std::fmt::Debug for VisionOcr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VisionOcr").field("options", &self.options).finish_non_exhaustive()
+    }
+}
+
+impl Default for VisionOcr {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VisionOcr {
+    /// Default cache capacity (results kept).
+    pub const DEFAULT_CACHE: usize = 8;
+
+    /// A recogniser with [`OcrOptions::default`] (fast level, no language correction).
+    pub fn new() -> Self {
+        Self::with_options(OcrOptions::default())
+    }
+
+    /// A recogniser whose [`TextRecognizer::recognize`] and search helpers use `options`.
+    pub fn with_options(options: OcrOptions) -> Self {
+        Self {
+            options,
+            cache: Mutex::new(ResultCache::new(Self::DEFAULT_CACHE)),
+            #[cfg(target_os = "macos")]
+            pool: crate::vision::RequestPool::new(),
+        }
+    }
+
+    /// Keep up to `n` results (0 disables caching).
+    pub fn with_cache_capacity(self, n: usize) -> Self {
+        *self.lock_cache() = ResultCache::new(n);
+        self
+    }
+
+    /// The options used by `recognize`, `find_text` and `find_all`.
+    pub fn options(&self) -> &OcrOptions {
+        &self.options
+    }
+
+    /// Whether Vision is available on this platform.
+    pub fn is_supported() -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    pub fn clear_cache(&self) {
+        self.lock_cache().clear();
+    }
+
+    fn lock_cache(&self) -> std::sync::MutexGuard<'_, ResultCache> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Recognise `frame` with this recogniser's options, using the cache.
+    pub fn recognize_full(&self, frame: &Frame) -> Result<Arc<OcrResult>> {
+        self.recognize_with(frame, &self.options)
+    }
+
+    /// Recognise `frame` with `opts`, using the cache.
+    pub fn recognize_with(&self, frame: &Frame, opts: &OcrOptions) -> Result<Arc<OcrResult>> {
+        let fp = opts.fingerprint();
+        let key = FrameKey::of(frame);
+        if let Some(hit) = self.lock_cache().get(&key, fp) {
+            return Ok(hit);
+        }
+        let result = Arc::new(self.recognize_uncached(frame, opts)?);
+        self.lock_cache().insert(key, fp, result.clone());
+        Ok(result)
+    }
+
+    /// Recognise `frame` with `opts`, bypassing the cache entirely.
+    pub fn recognize_uncached(&self, frame: &Frame, opts: &OcrOptions) -> Result<OcrResult> {
+        let start = Instant::now();
+        let area = match opts.region {
+            Some(r) => region_to_pixels(frame.bounds, frame.width, frame.height, r),
+            None => (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height)),
+        };
+        let lines = match area {
+            Some(area) => self.run_area(frame, area, opts)?,
+            None => Vec::new(),
+        };
+        Ok(self.finish(frame, lines, start))
+    }
+
+    /// Re-recognise only the `dirty` rectangles (global points) of `frame`, reusing
+    /// `previous` — a result for an earlier frame with the same geometry — for everything else.
+    ///
+    /// Each dirty rectangle is grown to cover any previous line it touches so no line is read
+    /// from half its pixels. Use the rectangles a frame differ reports (e.g. `cu-image`).
+    pub fn recognize_incremental(
+        &self,
+        frame: &Frame,
+        previous: &OcrResult,
+        dirty: &[Rect],
+        opts: &OcrOptions,
+    ) -> Result<OcrResult> {
+        let start = Instant::now();
+        if previous.frame_bounds != frame.bounds {
+            return Err(Error::InvalidArgument("previous result is for a frame with different bounds".into()));
+        }
+        let scope = opts.region.and_then(|r| r.intersection(&frame.bounds)).unwrap_or(frame.bounds);
+        let clipped: Vec<Rect> = dirty.iter().filter_map(|d| d.intersection(&scope)).collect();
+        let regions = plan_dirty(&previous.lines, &clipped, scope, DIRTY_PAD);
+        let crops: Vec<PixelRect> =
+            regions.iter().filter_map(|r| region_to_pixels(frame.bounds, frame.width, frame.height, *r)).collect();
+        let fresh = self.run_crops(frame, &crops, opts, None)?;
+        let lines = merge_dirty(&previous.lines, &regions, fresh);
+        Ok(self.finish(frame, lines, start))
+    }
+
+    /// Like [`recognize_with`](Self::recognize_with), but when the cache holds a result for an
+    /// earlier frame of the same geometry and options, only the `dirty` rectangles are
+    /// re-recognised and merged into it. Falls back to a full pass otherwise.
+    pub fn recognize_dirty(&self, frame: &Frame, dirty: &[Rect], opts: &OcrOptions) -> Result<Arc<OcrResult>> {
+        let fp = opts.fingerprint();
+        let key = FrameKey::of(frame);
+        let (hit, base) = {
+            let mut cache = self.lock_cache();
+            (cache.get(&key, fp), cache.latest_like(&key, fp))
+        };
+        if let Some(hit) = hit {
+            return Ok(hit);
+        }
+        let result = match base {
+            Some(base) => self.recognize_incremental(frame, &base, dirty, opts)?,
+            None => self.recognize_uncached(frame, opts)?,
+        };
+        let result = Arc::new(result);
+        self.lock_cache().insert(key, fp, result.clone());
+        Ok(result)
+    }
+
+    /// The best match for `query` in `frame` (recognised with this recogniser's options, cached).
+    /// See [`find_best`] for the ranking. `Ok(None)` when nothing matches.
+    pub fn find_text(&self, frame: &Frame, query: &str, find: &FindOptions) -> Result<Option<TextMatch>> {
+        Ok(find_best(&self.recognize_full(frame)?.lines, query, find))
+    }
+
+    /// Every match for `query` in `frame`, best first.
+    pub fn find_all(&self, frame: &Frame, query: &str, find: &FindOptions) -> Result<Vec<TextMatch>> {
+        Ok(find_in_lines(&self.recognize_full(frame)?.lines, query, find))
+    }
+
+    /// Boxes (global points) where Vision sees text, without reading it
+    /// (`VNDetectTextRectanglesRequest`). Much cheaper than recognition; useful to decide
+    /// whether a changed region needs OCR at all.
+    pub fn detect_text_boxes(&self, frame: &Frame, region: Option<Rect>) -> Result<Vec<Rect>> {
+        let Some(area) = Self::area(frame, region) else { return Ok(Vec::new()) };
+        #[cfg(target_os = "macos")]
+        {
+            let mut boxes = crate::vision::detect_text_boxes(frame, area)?;
+            boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+            Ok(boxes)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = area;
+            Err(unsupported())
+        }
+    }
+
+    /// Axis-aligned rectangles (global points, with confidence) found by
+    /// `VNDetectRectanglesRequest`, e.g. panels, cards, text fields and large buttons.
+    ///
+    /// `min_size` is the smallest rectangle as a fraction of the shorter image side (Vision's
+    /// `minimumSize`). Vision is built for photographed documents: on flat UI it reliably finds
+    /// high-contrast bordered boxes and misses borderless controls, so prefer the
+    /// accessibility tree when it is available.
+    pub fn detect_rectangles(
+        &self,
+        frame: &Frame,
+        region: Option<Rect>,
+        min_size: f32,
+        max_results: usize,
+    ) -> Result<Vec<(Rect, f32)>> {
+        let Some(area) = Self::area(frame, region) else { return Ok(Vec::new()) };
+        #[cfg(target_os = "macos")]
+        {
+            crate::vision::detect_rectangles(frame, area, min_size, max_results, 0.0)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (area, min_size, max_results);
+            Err(unsupported())
+        }
+    }
+
+    fn area(frame: &Frame, region: Option<Rect>) -> Option<PixelRect> {
+        match region {
+            Some(r) => region_to_pixels(frame.bounds, frame.width, frame.height, r),
+            None => (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height)),
+        }
+    }
+
+    fn finish(&self, frame: &Frame, mut lines: Vec<TextLine>, start: Instant) -> OcrResult {
+        crate::layout::sort_reading_order(&mut lines);
+        OcrResult { lines, frame_bounds: frame.bounds, sequence: frame.sequence, elapsed: start.elapsed() }
+    }
+
+    /// Recognise `area`, banding it first if tiling is enabled and it is tall enough.
+    fn run_area(&self, frame: &Frame, area: PixelRect, opts: &OcrOptions) -> Result<Vec<TextLine>> {
+        match opts.tiling {
+            Some(t) if area.height > t.max_band_px => {
+                let bands = plan_bands(area.width, area.height, t.max_band_px, t.overlap_px);
+                let crops: Vec<PixelRect> = bands
+                    .iter()
+                    .map(|(b, _)| PixelRect::new(area.x + b.x, area.y + b.y, b.width, b.height))
+                    .collect();
+                let cores: Vec<(u32, u32)> = bands.iter().map(|(_, c)| (area.y + c.0, area.y + c.1)).collect();
+                self.run_crops(frame, &crops, opts, Some(&cores))
+            }
+            _ => self.run_crops(frame, &[area], opts, None),
+        }
+    }
+
+    /// Recognise several crops (in parallel when there is more than one). With `cores`, a
+    /// line from crop `i` is kept only if its vertical centre (in frame pixels) lies in
+    /// `cores[i]`, which de-duplicates lines seen by two overlapping bands.
+    fn run_crops(
+        &self,
+        frame: &Frame,
+        crops: &[PixelRect],
+        opts: &OcrOptions,
+        cores: Option<&[(u32, u32)]>,
+    ) -> Result<Vec<TextLine>> {
+        #[cfg(target_os = "macos")]
+        {
+            let fp = opts.fingerprint();
+            let crops: Vec<PixelRect> = crops.iter().copied().filter(|c| c.width >= 4 && c.height >= 4).collect();
+            let per_crop: Vec<Result<Vec<TextLine>>> = if crops.len() <= 1 {
+                crops.iter().map(|&c| self.pool.recognize(frame, c, opts, fp)).collect()
+            } else {
+                std::thread::scope(|s| {
+                    let handles: Vec<_> =
+                        crops.iter().map(|&c| s.spawn(move || self.pool.recognize(frame, c, opts, fp))).collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().unwrap_or_else(|_| Err(Error::other("OCR worker panicked"))))
+                        .collect()
+                })
+            };
+            let mut out = Vec::new();
+            for (i, lines) in per_crop.into_iter().enumerate() {
+                let lines = lines?;
+                match cores.and_then(|c| c.get(i)) {
+                    Some(&(top, bottom)) => {
+                        let sy = frame.scale_y();
+                        out.extend(lines.into_iter().filter(|l| {
+                            let cy = (l.bounds.center().y - frame.bounds.y) * sy;
+                            cy >= top as f64 && cy < bottom as f64
+                        }));
+                    }
+                    None => out.extend(lines),
+                }
+            }
+            Ok(out)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (frame, crops, opts, cores);
+            Err(unsupported())
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unsupported() -> Error {
+    Error::Unsupported("Vision text recognition is only available on macOS".into())
+}
+
+impl TextRecognizer for VisionOcr {
+    /// One region per recognised line, in reading order, using this recogniser's options.
+    fn recognize(&self, frame: &Frame) -> Result<Vec<TextRegion>> {
+        Ok(self.recognize_full(frame)?.to_regions())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_send_sync_and_object_safe() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<VisionOcr>();
+        let _: Arc<dyn TextRecognizer> = Arc::new(VisionOcr::new());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn unsupported_off_macos() {
+        let f = cu_core::mock::MockComputer::test_pattern(8, 8, Rect::new(0.0, 0.0, 8.0, 8.0));
+        assert!(matches!(VisionOcr::new().recognize(&f), Err(Error::Unsupported(_))));
+    }
+}
