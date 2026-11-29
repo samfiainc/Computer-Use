@@ -1,0 +1,21 @@
+# Clippy configuration for the whole workspace. CI runs
+# `cargo clippy --workspace --all-targets -- -D warnings`.
+#
+# The minimum supported Rust version is taken from `rust-version` in the root Cargo.toml, so
+# it is deliberately not repeated here.
+
+# Backend trait methods mirror OS calls (point, button, click count, modifiers, ...); allow one
+# more argument than the default of 7 before asking for a parameter struct.
+too-many-arguments-threshold = 8
+
+# Apple framework and API names that are not Rust items and should not need backticks if
+# `clippy::doc_markdown` is ever switched on.
+doc-valid-idents = [
+    "macOS", "CoreGraphics", "CoreFoundation", "ScreenCaptureKit", "AppKit", "IOSurface",
+    "AXUIElement", "CGEvent", "VoiceOver", "..",
+]
+
+# Tests may unwrap, expect and index freely.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true

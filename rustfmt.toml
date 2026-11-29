@@ -1,0 +1,8 @@
+# Formatting for the whole workspace. Stable options only, so `cargo fmt` needs no nightly.
+#
+# 110 columns with the "Max" heuristics: short struct literals, calls and chains stay on one
+# line right up to the column limit instead of being broken at rustfmt's default 60%.
+edition = "2021"
+max_width = 110
+use_small_heuristics = "Max"
+newline_style = "Unix"
