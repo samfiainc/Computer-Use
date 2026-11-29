@@ -846,6 +846,16 @@ impl Computer {
         self.inner.events.status()
     }
 
+    /// Subscribe to the real machine's change notifications now instead of at the first wait,
+    /// and report what came up. The first subscription costs on the order of 100 ms (the app
+    /// and window monitor takes its first snapshot); call this while nothing is waiting for
+    /// you, or not at all. Does nothing for a mock, a daemon client or a custom backend, or
+    /// when [`ComputerBuilder::event_driven`] is off.
+    pub fn connect_events(&self) -> EventStatus {
+        self.sync_events();
+        self.event_status()
+    }
+
     /// A handle for pushing change events into this computer from outside — how a custom
     /// backend or a test makes these waits event-driven. See [`ChangeFeed`](crate::ChangeFeed).
     #[cfg(feature = "wait")]

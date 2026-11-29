@@ -388,8 +388,10 @@ impl Events {
         if sources.screen_retry.is_some_and(|at| now < at) {
             return;
         }
-        // Asked through the trait, so a capturer that cannot tell is still tried.
-        let permitted = ScreenCapture::has_permission(&*system.capture) != Some(false);
+        // Asked through the trait; a capturer that cannot tell defers to the process-wide
+        // check. Neither prompts, and without the permission no stream is attempted.
+        let permitted =
+            ScreenCapture::has_permission(&*system.capture).unwrap_or_else(cu_capture::has_permission);
         match permitted.then(|| system.capture.watch(capture)) {
             Some(Ok(pin)) => {
                 sources.screen_pin = Some(pin);

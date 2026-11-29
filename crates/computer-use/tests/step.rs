@@ -144,7 +144,8 @@ fn a_step_acts_settles_and_observes_with_stable_marks() {
     assert_eq!(now.mark(ok).unwrap().label.as_deref(), Some("OK"), "OK kept its number");
     let details = now.marks.iter().find(|m| m.label.as_deref() == Some("Details")).unwrap().index;
     assert!(details > ok, "a new element gets a new number");
-    assert!(reacted.changed_bounds.is_some());
+    // Where it changed is something only the `cu-wait` engine reports.
+    assert_eq!(reacted.changed_bounds.is_some(), cfg!(feature = "wait"));
     // The screenshot is the frame the settle ended on.
     let shot = reacted.screenshot.as_ref().unwrap();
     assert_eq!(shot.frame.rgba(0, 0), [200, 200, 200, 200]);

@@ -127,3 +127,79 @@ fn settle_without_capture_degrades_to_a_pause() {
         Err(e) => skip("settle", &e),
     }
 }
+
+/// Watching is read-only: a capture stream, an accessibility observer on the frontmost
+/// application and the window monitor. Nothing is sent to any application.
+#[test]
+fn event_sources_come_up_on_the_first_settle() {
+    let computer = real();
+    assert!(!computer.event_status().any(), "nothing is subscribed by construction");
+    let options = computer_use::SettleOptions {
+        timeout: std::time::Duration::from_millis(1500),
+        ..computer_use::SettleOptions::default()
+    };
+    // Without Screen Recording this is a short blind pause; the sources come up all the same.
+    let settled = match computer.settle_with(&options) {
+        Ok(settled) => settled,
+        Err(e) => return skip("settle", &e),
+    };
+    let status = computer.event_status();
+    eprintln!(
+        "settled={} changed={} in {:?} on {} frames; {status:?}",
+        settled.settled, settled.changed, settled.elapsed, settled.frames
+    );
+    assert!(status.apps, "the app and window monitor needs no permission");
+    let report = computer.permissions();
+    if cfg!(feature = "wait") && settled.frame.is_some() {
+        assert!(status.screen, "a capturable screen announces its frames");
+    }
+    if !report.can_capture() {
+        assert!(!status.screen, "no stream is started without Screen Recording");
+    }
+    if !report.can_read_ui() {
+        assert!(!status.accessibility, "no observer is registered without Accessibility");
+    }
+
+    // A step observes without acting when given no actions.
+    let step = computer.step(&[], computer_use::ObserveMode::Diff).unwrap();
+    eprintln!("step: {:?} event_driven={} {:?}", step.effect, step.event_driven, step.timings);
+    assert_eq!(step.performed, 0);
+    assert!(step.text.is_some());
+    assert_eq!(step.event_driven, status.screen);
+}
+
+#[cfg(feature = "ocr")]
+#[test]
+fn repeated_text_searches_reuse_the_tracker() {
+    let computer = real();
+    if !computer.permissions().can_capture() {
+        return skip("text search", &"Screen Recording is not granted");
+    }
+    let tracker = computer.text_tracker().expect("the system backend has a text tracker");
+    assert!(tracker.latest().is_none());
+    let first = std::time::Instant::now();
+    if let Err(e) = computer.find_all_text("the") {
+        return skip("text search", &e);
+    }
+    let first = first.elapsed();
+    let again = std::time::Instant::now();
+    let hits = computer.find_all_text("the").unwrap();
+    eprintln!("first search {first:?}, second {:?}, {} hits", again.elapsed(), hits.len());
+    let latest = tracker.latest().expect("the tracker holds the text of the last frame searched");
+    assert!(hits.iter().all(|hit| latest.frame_bounds.intersects(&hit.bounds)));
+}
+
+/// Making a scope resolves the window and builds a driver; it sends nothing.
+#[test]
+fn a_window_scope_resolves_a_real_window_or_refuses() {
+    let computer = real();
+    let missing = computer.for_window(computer_use::WindowId(u32::MAX)).unwrap_err();
+    assert!(matches!(missing, Error::NotFound(_)), "{missing}");
+    let Some(window) = computer.windows().unwrap().into_iter().find(|w| w.on_screen && w.layer == 0) else {
+        return skip("window scope", &"no ordinary window is on screen");
+    };
+    let scope = computer.for_window(&window).unwrap();
+    assert_eq!(scope.window().id, window.id);
+    assert!(scope.delivers_events());
+    assert_eq!(scope.refresh().unwrap().pid, window.pid);
+}

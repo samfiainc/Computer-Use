@@ -29,12 +29,28 @@
 //!
 //! * [`Computer`] and [`ComputerBuilder`] — the facade. Sources: the real machine, a mock, a
 //!   running daemon, or any [`core::Backend`]. Layers: a safety policy and a recording.
+//! * [`Computer::step`] — the agent turn in one call: perform a batch, wait exactly as long
+//!   as the UI takes, and get back the outline (or just what changed), the screenshot, and
+//!   where the time went ([`StepResult`]).
+//! * [`Computer::for_window`] — a [`WindowScope`] that drives one window without moving the
+//!   user's cursor: accessibility first, then events addressed to the window's process,
+//!   otherwise a refusal.
 //! * [`Target`] — what an action is aimed at: a point, a selector, a mark from the last
 //!   observation, an element, or text on screen.
 //! * [`permissions()`], [`Permissions`], [`explain`] — what is allowed, and what to tell the
 //!   user when something is not.
 //! * [`system_backend()`] and [`System`] — just the wired [`core::Backend`], for code written
 //!   against the `cu-core` traits.
+//!
+//! # Waiting
+//!
+//! [`Computer::settle`], [`Computer::act`], [`Computer::step`] and the `wait_*` methods return
+//! the moment the UI is stable or the condition holds. On the real machine they sleep on
+//! change notifications — new frames from the capture stream, an accessibility observer on
+//! the frontmost application, the app and window monitor — and are subscribed by the first
+//! wait, never by construction. Whatever cannot be observed (a missing permission, a mock, a
+//! daemon client, a custom backend) is polled with adaptive back-off instead.
+//! [`Computer::event_status`] says which it is; [`ChangeFeed`] lets any backend push events.
 //!
 //! # Features
 //!
@@ -43,14 +59,14 @@
 //! | feature | adds | module |
 //! |---|---|---|
 //! | `ocr` | on-device text recognition for the real backend, fuzzy text search | [`ocr`] |
-//! | `wait` | noise-aware, cancellable settles and condition waits | [`wait`] |
+//! | `wait` | event-driven, noise-aware, cancellable settles and condition waits | [`wait`] |
 //! | `safety` | policy guard, kill switch, audit log, screenshot redaction | [`safety`] |
 //! | `record` | trajectory recording and replay | [`record`] |
-//! | `daemon` | client for, and server of, the out-of-process daemon | [`daemon`] |
+//! | `daemon` | client for, and server of, the out-of-process daemon; server-side steps | [`daemon`] |
 //! | `mcp` | Model Context Protocol server | [`mcp`] |
 //! | `agent` | provider tool-schema adapters and an agent loop | [`agent`] |
 //! | `agent-http` (off) | blocking HTTPS transport for the bundled model clients | |
-//! | `kill-switch` (off) | watcher that trips the kill switch when the user takes over | |
+//! | `kill-switch` (off) | `ComputerBuilder::watch_for_user`: trips the kill switch when the user takes over | |
 //!
 //! The sibling crates are re-exported under stable names — [`core`], [`capture`], [`input`],
 //! [`ax`], [`apps`], [`image`], [`observe`], [`query`] and the feature-gated ones above — so
