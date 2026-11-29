@@ -38,17 +38,48 @@ is installed.
 
 ### Cargo features
 
-The crate builds and passes its tests with no features. Each feature adds one sibling crate:
+The crate builds and passes its tests with no features. Each feature adds one sibling crate;
+only `wait` is on by default:
 
 | Feature | Adds | Effect |
 |---|---|---|
 | `image` | `cu-image` | `Server::new` encodes screenshots with its SIMD, multi-threaded encoder (`FastEncoder`) |
 | `observe` | `cu-observe` | `get_ui_tree` and tree observations become a pruned outline of numbered marks under a token budget, with mark-level diffs; `detail: "full"` still gives the complete tree |
 | `query` | `cu-query` | `find_elements` takes a `selector`, and any `element` argument accepts a selector that matches exactly one element |
-| `full` | all three | |
+| `wait` (default) | `cu-wait` | Settles before observations and `wait_for` / conditional `wait` run on cu-wait: adaptive, event-driven with a host's `ChangeHub`, and they report whether an action changed the screen. cu-wait depends only on `cu-core` and `serde`, which this crate already uses, so it costs no new dependencies. Without it a small local loop is used |
+| `full` | all four | |
 
-`cu-wait` had not published an API when this was written, so the wait before a post-action
-observation is a small local one (see [One round trip per step](#one-round-trip-per-step)).
+### Embedding: waiters and the safety gate
+
+```rust
+let server = cu_mcp::Server::new(backend, config)
+    .with_change_hub(hub)          // or .with_waiter(waiter): event-driven settles and waits
+    .with_gate(Arc::new(policy));  // cu_mcp::ActionGate: veto / confirm / audit every action
+```
+
+- **`with_waiter` / `with_change_hub`** (`wait` feature): settles and condition waits go through
+  the host's `cu_wait::Waiter`, so platform event sources attached to its `ChangeHub` wake them
+  instead of polling (and tests can pass a `ManualClock`). Each request uses a clone whose abort
+  signal is the request's cancellation: `notifications/cancelled` or a closed HTTP connection
+  wakes a settle or wait at once.
+- **`with_gate`**: a dependency-free `ActionGate` trait (`check` → `Allow` / `Confirm(reason)` /
+  `Deny(reason)`, `confirm`, `audit`) sees every action an acting tool or `computer` action is
+  about to perform — the resolved `cu_core::Action` in global points, or opening a URL,
+  launching / activating an app, focusing a window — and the tool that asked. A refused action
+  fails the call with `not executed: …` and nothing reaches the backend; releases of held keys
+  are never gated. `cu-safety` plugs in here without this crate depending on it.
+  Confirmations use MCP elicitation where the negotiated revision has it:
+  - **2026-07-28** clients declaring `elicitation` get an `input_required` result
+    (`inputRequests.confirm` = an `elicitation/create` form with an `approve` boolean, plus an
+    opaque `requestState` bound to the exact call). Retrying with an accepting `inputResponses`
+    runs the call; decline / cancel / `approve: false` refuses it. Only offered while the call
+    has not acted yet, so a retry never repeats input.
+  - **2025-06-18 / 2025-11-25** clients on stdio that declared `elicitation` in `initialize` are
+    sent `elicitation/create` mid-call (`mode: "form"` from 2025-11-25) and the call waits for
+    the answer (up to 10 minutes, or until cancelled).
+  - Otherwise — older revisions, legacy HTTP (no server-to-client request channel without
+    sessions), or a confirmation needed after the call already acted — `ActionGate::confirm`
+    decides; its default refuses.
 
 > **Permissions.** macOS gives Screen Recording and Accessibility permissions to the app that
 > *launches* the server: your terminal, Claude Desktop, Cursor, and so on. Grant both to that app
@@ -139,14 +170,15 @@ Over HTTP: `{ "mcpServers": { "computer": { "url": "http://127.0.0.1:8765/mcp" }
 | `drag` | `from` → `to`, optional `duration_ms` | destructive |
 | `scroll` | `direction` + `amount` in wheel notches, at x/y / element / pointer | |
 | `type_text` | Unicode text, optional `submit` (Return) | destructive |
-| `press_key` | Chord such as `cmd+shift+t`, optional `repeat` | destructive |
+| `press_key` | Chord such as `cmd+shift+t`, optional `repeat`; xdotool, OpenAI and DOM key names (`Delete` is forward delete, `BackSpace` the Mac delete key) | destructive |
 | `get_ui_tree` | Compact accessibility tree with `[n]` per element; `diff: true` for changes only | read-only |
 | `find_elements` | Search the tree by `text` and/or `role` (or a `selector` with the `query` feature) | read-only |
 | `press_element` / `set_value` / `focus_element` | Act on an element through accessibility (no mouse) | |
 | `list_apps` / `list_windows` | Running apps; windows front to back with ids and bounds | read-only |
 | `launch_app` / `activate_app` / `focus_window` / `open_url` | App and window control | |
 | `find_text` | OCR the screen (or a window/region); returns boxes and click-ready centres | read-only |
-| `wait` | Sleep `ms`, or poll until text/element appears (or disappears with `gone`) | read-only |
+| `wait` | Sleep `ms` (or the older text / element_text / element_role condition form) | read-only |
+| `wait_for` | Wait for one condition instead of guessing a delay: `element` (label, index, or selector with `query`) appears / is `enabled` / `disabled` / `focused` / has `value`; `text` on screen (OCR, skipped while the screen is unchanged); `app` or `window` title frontmost; `stable` screen. `gone` inverts; `timeout_ms` (default 5000) | read-only |
 | `batch` | Run up to 50 steps in one call and get one observation back | destructive |
 | `computer` | Anthropic-style single tool with an `action` enum (opt-in, see below) | destructive |
 
@@ -194,10 +226,18 @@ MockApp (pid 4242): UI changes, 3 unchanged; indices of unchanged elements still
 </untrusted-screen-content>
 ```
 
-Before observing, the server waits for the UI to settle: it pauses 40 ms for the app to process
-the input, then reads repeatedly (30 ms apart) until two consecutive reads agree, for at most
-`settle_ms` (default 600). A UI that never stops changing is reported as it is when the budget
-runs out. `settle_ms: 0` turns the wait off. If the observation itself fails (for example,
+Before observing, the server waits for the UI to settle. With the default `wait` feature it
+captures the screen just before the action, then lets cu-wait watch it: the wait ends once the
+screen has been quiet for `settle_quiet_ms` (100), carets and spinners are written off as
+noise, and if nothing changes within `settle_reaction_ms` (250) it stops and says so. The
+action's line then ends with its **effect** — `; no visible change`, `; screen changed` or
+`; screen still changing` (a separate block for tools with structured output, an `effect:` line
+in a `batch` summary) — the cheapest possible signal that a click missed, before the model
+retries it blindly. A screenshot observation is the settled frame itself (no second capture); a
+tree observation is confirmed by two agreeing reads after the screen settled. Without the
+feature, or without Screen Recording permission, the server pauses 40 ms, then reads
+repeatedly (30 ms apart) until two consecutive reads agree, and reports no effect. Either way
+the wait lasts at most `settle_ms` (default 600); `settle_ms: 0` turns it off. If the observation itself fails (for example,
 Accessibility is not granted), the action's result is still returned, with a line saying why
 there is no observation. Set `observe` in `Config` (`CU_MCP_OBSERVE=diff`) to make a mode the
 default for every acting tool.
@@ -211,8 +251,9 @@ four characters per token:
 | Profile | Tools | Characters | ≈ Tokens |
 |---|---|---|---|
 | `granular` before this audit (no `observe`) | 21 | 12,427 | 3,100 |
-| `granular` (default) | 21 | 11,542 | 2,890 |
-| `minimal` | 8 | 4,566 | 1,140 |
+| `granular` before `wait_for` | 21 | 11,542 | 2,890 |
+| `granular` (default) | 22 | 12,225 | 3,060 |
+| `minimal` | 8 | 4,577 | 1,140 |
 | `computer` | 1 | 1,615 | 400 |
 
 `minimal` (`CU_MCP_PROFILE=minimal`) exposes `screenshot`, `get_ui_tree`, `click`, `type_text`,
@@ -282,6 +323,8 @@ point.y = bounds.y + py * bounds.height / image_height
 - Outputs use the same space: element frames in `get_ui_tree`, window bounds and `find_text`
   centres are all in the current screenshot's pixels. Whatever the model reads can be clicked
   directly.
+- The far edge (`x` equal to the image width, which models round up to) names the last pixel,
+  never the first point past the image (possibly another display).
 - Coordinates outside the image are rejected with an error that tells the model which image
   size applies. This catches models that guess at the wrong scale.
 - In a `batch`, every step uses the screenshot the model was looking at when it sent the batch.
@@ -297,7 +340,9 @@ environment variables:
 |---|---|---|
 | `CU_MCP_PROFILE` | `granular` | `granular`, `minimal`, `computer`, or `both` |
 | `CU_MCP_OBSERVE` | `none` | Default `observe` mode of acting tools: `none`, `tree`, `diff`, `screenshot` |
-| `CU_MCP_SETTLE_MS` | `600` | Longest wait for the UI to settle before an observation |
+| `CU_MCP_SETTLE_MS` | `600` | Longest wait for the UI to settle before an observation (0: off) |
+| `CU_MCP_SETTLE_QUIET_MS` | `100` | Quiet period that counts as settled (`wait` feature) |
+| `CU_MCP_SETTLE_REACTION_MS` | `250` | How long to wait for an action to show an effect before reporting none (`wait` feature) |
 | `CU_MCP_TREE_TOKENS` | `4000` | Token budget of one tree observation (`observe` feature) |
 | `CU_MCP_OPEN_URL_SCHEMES` | `http,https,mailto` | Schemes `open_url` accepts; `file` also allows paths, `*` allows anything |
 | `CU_MCP_PAGE_SIZE` | none | Page size of list results (unset: one page) |
@@ -427,8 +472,10 @@ narrow.
   events.
 - **Not supported:** the HTTP+SSE transport of 2024-11-05, protocol-level sessions
   (`Mcp-Session-Id`) and SSE resumption for legacy HTTP clients (both optional there), OAuth
-  authorization (use the bearer token), `x-mcp-header` parameter mirroring, sampling,
-  elicitation, roots and the `io.modelcontextprotocol/tasks` extension.
+  authorization (use the bearer token), `x-mcp-header` parameter mirroring, sampling, roots,
+  the `io.modelcontextprotocol/tasks` extension, URL-mode elicitation, and elicitation over
+  legacy HTTP. Form elicitation is used only to confirm gated actions (see
+  [Embedding](#embedding-waiters-and-the-safety-gate)).
 
 ## Encoders
 
@@ -462,6 +509,10 @@ in-memory pipes and real localhost sockets.
 | `tests/clients.rs` | The opening moves of real clients: the TypeScript SDK v1 handshake over stdio and Streamable HTTP, every handshake revision, and the dual-era probe of 2026-07-28 clients. The file's header says which parts were verified from source or documentation and which were not |
 | `tests/security.rs` | DNS rebinding, bearer tokens, size limits, ambiguous framing, slow clients, the connection cap, nested and oversized JSON, the `open_url` and `launch_app` policies |
 | `tests/observe.rs` | `observe` on acting tools, settling, diffs, stable element numbers, the minimal profile and the tool-list budgets, the untrusted-content wrapper |
+| `tests/settle.rs` | (`wait` feature) settles on a scripted screen and a virtual clock: exact timing, the reported effect, the settled frame as the screenshot, an event-driven hub, cancellation |
+| `tests/wait_for.rs` | every `wait_for` condition met and timed out, indices / handles / selectors, argument checks, batches, read-only servers, cancellation, an event-driven hub |
+| `tests/gate.rs` | table-driven over every acting tool and `computer` action: a refusing gate lets no input through; approval changes nothing; read-only tools are never gated; multi round-trip and stdio elicitation |
+| `tests/shared_vectors.rs` | the key names, scroll units, coordinates, base64 and encoding vectors shared with cu-agent (`crates/cu-agent/tests/fixtures/shared/vectors.json`) |
 | `tests/protocol.rs`, `tests/http.rs`, `tests/tools.rs` | Version negotiation, cancellation, concurrency, transports, and every tool against the exact `InputEvent`s the mock records |
 
 The bench measures request-to-response latency through the full stack against the mock. The
@@ -483,6 +534,28 @@ several-fold and noisy; the ratios within the run are the useful part:
 | `tools_list` / `tools_list_minimal` | 0.79 ms / 0.39 ms | Building and serializing the tool list |
 
 An observation adds microseconds of server time to an action; what it saves is a model round
-trip, which costs seconds. The settle wait before an observation (40 ms plus at least one 30 ms
-confirmation read) is deliberately not part of these numbers: it is time the model would
-otherwise spend waiting for its next call.
+trip, which costs seconds. The settle wait before an observation is deliberately not part of
+these numbers; `benches/settle.rs` measures it on its own.
+
+### Settling: cu-wait against the previous local loop
+
+`cargo bench -p cu-mcp --bench settle` (and again with `--no-default-features` for the local
+loop) runs `click` with `observe: "screenshot"` through the protocol stack on a 320×200 scripted
+screen that repaints 0, 30 or 120 ms after the mouse goes down, or never. Each case also
+records whether the returned screenshot showed the final screen. Run 2026-11-29 on a shared
+15-core machine, load averages 19 / 14 / 13 rising to 13 / 14 / 13 (the waits are timer-bound,
+so load hardly moves them):
+
+| Screen reacts after | cu-wait (default) | | Local loop (40 ms + agreeing reads) | |
+|---|---|---|---|---|
+| 0 ms | 104 ms | fresh 5/5, `screen changed` | 72 ms | fresh 5/5 |
+| 30 ms | 140 ms | fresh 5/5, `screen changed` | 72 ms | fresh 5/5 |
+| 120 ms | 278 ms | fresh 5/5, `screen changed` | 73 ms | **stale 0/5** |
+| never | 252 ms | `no visible change` | 73 ms | (nothing to see) |
+
+The local loop is fast because it stops at the first two agreeing reads 30 ms apart, so any UI
+that takes longer than ~70 ms to react is observed before it did: the model sees the old screen
+and acts again. cu-wait waits for the change and then for 100 ms of quiet; when nothing
+happens it pays the 250 ms reaction window and in exchange tells the model so. Both are
+tunable (`settle_quiet_ms`, `settle_reaction_ms`); with a host `ChangeHub` the polling between
+those deadlines disappears.
