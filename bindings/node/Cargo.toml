@@ -39,3 +39,11 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 debug = "line-tables-only"
+# Explicit, and deliberately not the root workspace's `panic = "abort"`: this library is loaded
+# into someone else's Node.js process, and a Rust panic must surface as a JavaScript error
+# (`InternalError`, code `internal`) rather than kill that process. Every `#[napi]` entry point
+# is `catch_unwind`, async tasks and finalizers catch for themselves; all of that needs unwinding.
+panic = "unwind"
+
+[profile.dev]
+panic = "unwind"
