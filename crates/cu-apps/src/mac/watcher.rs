@@ -6,6 +6,7 @@
 //! LaunchServices query, so the cache can never serve a stale answer in a process without a run
 //! loop.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, RwLock};
@@ -110,9 +111,7 @@ impl Watcher {
                 self.live.store(true, Ordering::Release);
                 self.generation.fetch_add(1, Ordering::AcqRel);
                 let listeners = self.listeners.lock().map(|l| l.clone()).unwrap_or_default();
-                for l in listeners {
-                    l(&info);
-                }
+                notify_listeners(&listeners, &info);
             }
             Event::Terminate => {
                 if let Ok(mut f) = self.front.write() {
@@ -134,6 +133,15 @@ impl Watcher {
     }
 }
 
+/// Call every listener, containing panics. Listeners are caller code running inside the
+/// Objective-C block that `NSNotificationCenter` invokes; a panic must neither unwind through
+/// AppKit's frames nor keep the remaining listeners from running.
+fn notify_listeners(listeners: &[FrontmostListener], info: &AppInfo) {
+    for l in listeners {
+        let _ = catch_unwind(AssertUnwindSafe(|| l(info)));
+    }
+}
+
 fn install(w: &'static Watcher) {
     objc2::rc::autoreleasepool(|_| {
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
@@ -149,15 +157,19 @@ fn install(w: &'static Watcher) {
         };
         for (name, event) in names {
             let block = RcBlock::new(move |n: NonNull<NSNotification>| {
-                // SAFETY: the notification is valid for the duration of the callback.
-                let n = unsafe { n.as_ref() };
-                let Some(info) = n.userInfo() else { return };
-                // SAFETY: NSWorkspaceApplicationKey is a valid static NSString.
-                let key: &AnyObject = unsafe { NSWorkspaceApplicationKey }.as_ref();
-                let Some(obj) = info.objectForKey(key) else { return };
-                if let Ok(app) = obj.downcast::<NSRunningApplication>() {
-                    w.handle(event, &app);
-                }
+                // Never unwind into NSNotificationCenter (blocks are `C-unwind`, but AppKit's
+                // frames are not written to survive a foreign exception).
+                let _ = catch_unwind(AssertUnwindSafe(|| {
+                    // SAFETY: the notification is valid for the duration of the callback.
+                    let n = unsafe { n.as_ref() };
+                    let Some(info) = n.userInfo() else { return };
+                    // SAFETY: NSWorkspaceApplicationKey is a valid static NSString.
+                    let key: &AnyObject = unsafe { NSWorkspaceApplicationKey }.as_ref();
+                    let Some(obj) = info.objectForKey(key) else { return };
+                    if let Ok(app) = obj.downcast::<NSRunningApplication>() {
+                        w.handle(event, &app);
+                    }
+                }));
             });
             // SAFETY: no object filter; nil queue delivers synchronously on the posting (main)
             // thread; the block only touches `Sync` state.
@@ -168,4 +180,28 @@ fn install(w: &'static Watcher) {
             std::mem::forget(token);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_panicking_listener_is_contained_and_the_rest_still_run() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let listeners: Vec<FrontmostListener> = vec![
+            Arc::new(|_: &AppInfo| panic!("listener bug")),
+            Arc::new(move |a: &AppInfo| {
+                assert_eq!(a.pid, 42);
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        ];
+        let info =
+            AppInfo { pid: 42, name: "X".into(), bundle_id: None, path: None, active: true, hidden: false };
+        notify_listeners(&listeners, &info);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
 }
