@@ -277,8 +277,14 @@ fn merge_tiles(
     }
     // Tile units → pixels, clipped to the frame.
     for r in &mut rects {
-        let (x, y) = (r.x * tile, r.y * tile);
-        *r = PixelRect::new(x, y, (r.width * tile).min(width - x), (r.height * tile).min(height - y));
+        // Saturating: a tile size near u32::MAX must clip, not wrap.
+        let (x, y) = (r.x.saturating_mul(tile), r.y.saturating_mul(tile));
+        *r = PixelRect::new(
+            x,
+            y,
+            r.width.saturating_mul(tile).min(width - x),
+            r.height.saturating_mul(tile).min(height - y),
+        );
     }
     // 2. Pathologically fragmented diffs are not worth describing piecewise.
     if rects.len() > 512 {
@@ -651,6 +657,13 @@ mod tests {
     #[test]
     fn mismatched_frames_are_an_error() {
         let a = solid(8, 8, 0, 0);
+        // Absurd tile sizes clip to the frame instead of overflowing.
+        for tile in [0, 7, 9, u32::MAX / 2, u32::MAX] {
+            let d =
+                diff(&a, &with_pixel(&a, 7, 7, 1), &DiffOptions { tile, ..DiffOptions::default() }).unwrap();
+            let r = d.bounding.unwrap();
+            assert!(r.right() <= 8 && r.bottom() <= 8 && r.x <= 7 && r.y <= 7, "tile {tile}: {r:?}");
+        }
         assert!(diff(&a, &solid(8, 9, 0, 0), &DiffOptions::default()).is_err());
         assert!(
             diff(&a, &Frame { format: PixelFormat::Rgba8, ..a.clone() }, &DiffOptions::default()).is_err()
