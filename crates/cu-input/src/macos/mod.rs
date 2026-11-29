@@ -3,11 +3,13 @@
 mod ffi;
 mod layout;
 mod pasteboard;
+#[cfg(feature = "skylight")]
+pub mod skylight;
 
 pub use pasteboard::SystemPasteboard;
 
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use cu_core::{Error, Permission, Point, Result};
@@ -19,6 +21,7 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::NSPoint;
 
+use crate::background::{self, DeliveryRoute, PidDelivery, PidRoute, WindowTarget};
 use crate::config::{PostOptions, PostTarget, SourceState};
 use crate::event::{Flags, MediaEvent, SynthEvent};
 use crate::keycode::KeyStroke;
@@ -66,12 +69,91 @@ pub fn request_access() -> bool {
 }
 
 /// Builds `CGEvent`s from a reusable event source and posts them to the configured target.
+///
+/// With a [`PostTarget::Pid`] target, events go to that process in the background (see
+/// [`crate::background`]): optionally to one window ([`CgSink::set_window_target`]), through
+/// the public or SkyLight route ([`CgSink::set_pid_route`]), with a virtual cursor.
 pub struct CgSink {
     source: Source,
     /// Encoded [`PostTarget`]: `-1` HID, `-2` session, `-3` annotated session, `>= 0` a pid.
     target: AtomicI64,
     layout: layout::SystemLayout,
     access_ok_at: Mutex<Option<Instant>>,
+    bg: Mutex<Background>,
+    /// Encoded [`DeliveryRoute`] of the last post (0 = none yet).
+    last_route: AtomicU8,
+}
+
+/// Background-delivery state.
+#[derive(Debug, Default)]
+struct Background {
+    window: Option<WindowTarget>,
+    route: PidRoute,
+    /// Where the last per-process mouse event went.
+    cursor: Option<Point>,
+}
+
+fn encode_route(r: DeliveryRoute) -> u8 {
+    match r {
+        DeliveryRoute::Hid => 1,
+        DeliveryRoute::Session => 2,
+        DeliveryRoute::AnnotatedSession => 3,
+        DeliveryRoute::PublicPid => 4,
+        DeliveryRoute::SkyLightPid => 5,
+    }
+}
+
+fn decode_route(v: u8) -> Option<DeliveryRoute> {
+    Some(match v {
+        1 => DeliveryRoute::Hid,
+        2 => DeliveryRoute::Session,
+        3 => DeliveryRoute::AnnotatedSession,
+        4 => DeliveryRoute::PublicPid,
+        5 => DeliveryRoute::SkyLightPid,
+        _ => return None,
+    })
+}
+
+/// Undocumented `CGEventField` index AppKit's CGEvent→NSEvent bridge reads as
+/// `NSEvent.windowNumber`. Set through the public `CGEventSetIntegerValueField`.
+pub const FIELD_WINDOW_NUMBER: u32 = 51;
+
+/// The running macOS major version (`kern.osproductversion`), or 0 if unknown.
+pub fn macos_major_version() -> u32 {
+    static MAJOR: OnceLock<u32> = OnceLock::new();
+    *MAJOR.get_or_init(|| {
+        let mut buf = [0u8; 32];
+        let mut len = buf.len();
+        // SAFETY: the name is NUL-terminated; `buf`/`len` describe a valid output buffer and no
+        // new value is written.
+        let rc = unsafe {
+            ffi::sysctlbyname(
+                c"kern.osproductversion".as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return 0;
+        }
+        let text = std::str::from_utf8(&buf[..len.min(buf.len())]).unwrap_or("");
+        text.trim_end_matches('\0').split('.').next().and_then(|m| m.parse().ok()).unwrap_or(0)
+    })
+}
+
+/// **The one place per-process events are handed to the system.** Everything before it
+/// (planning, construction, field stamping) is unit-tested by reading events back; this call
+/// cannot be, because it delivers real input. Unverified on this machine by design.
+fn deliver_to_pid(cg: &CGEvent, plan: &PidDelivery, route: PidRoute, keyboard: bool) -> DeliveryRoute {
+    #[cfg(feature = "skylight")]
+    if route == PidRoute::SkyLight && skylight::post_to_pid(cg, plan, keyboard) {
+        return DeliveryRoute::SkyLightPid;
+    }
+    let _ = (route, keyboard);
+    CGEvent::post_to_pid(plan.pid, Some(cg));
+    DeliveryRoute::PublicPid
 }
 
 impl std::fmt::Debug for CgSink {
@@ -116,7 +198,104 @@ impl CgSink {
             target: AtomicI64::new(encode_target(options.target)),
             layout: layout::SystemLayout::default(),
             access_ok_at: Mutex::new(None),
+            bg: Mutex::new(Background::default()),
+            last_route: AtomicU8::new(0),
         })
+    }
+
+    fn bg(&self) -> MutexGuard<'_, Background> {
+        self.bg.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Deliver to one app window in the background: sets the target to that pid. `None`
+    /// forgets the window (events still go to the pid, unchecked). Change targets only while
+    /// nothing is held — a release goes to the *current* target (see
+    /// [`Driver::retarget`](crate::Driver::retarget)).
+    pub fn set_window_target(&self, target: Option<WindowTarget>) {
+        let mut bg = self.bg();
+        if let Some(t) = target {
+            self.target.store(encode_target(PostTarget::Pid(t.pid)), Ordering::Relaxed);
+            if !bg.window.is_some_and(|w| w.pid == t.pid && w.window == t.window) {
+                bg.cursor = None;
+            }
+        }
+        bg.window = target;
+    }
+
+    /// The window background events are delivered to, if any.
+    pub fn window_target(&self) -> Option<WindowTarget> {
+        self.bg().window
+    }
+
+    /// Choose the per-process transport. [`PidRoute::SkyLight`] needs the `skylight` cargo
+    /// feature ([`Error::Unsupported`] otherwise); when its private symbols are missing at
+    /// runtime, events fall back to the public route (see [`CgSink::last_route`]).
+    pub fn set_pid_route(&self, route: PidRoute) -> Result<()> {
+        if route == PidRoute::SkyLight && !cfg!(feature = "skylight") {
+            return Err(Error::Unsupported("PidRoute::SkyLight needs cu-input's `skylight` feature".into()));
+        }
+        self.bg().route = route;
+        Ok(())
+    }
+
+    /// The configured per-process transport.
+    pub fn pid_route(&self) -> PidRoute {
+        self.bg().route
+    }
+
+    /// How the most recent event was actually delivered (`None` before the first post).
+    pub fn last_route(&self) -> Option<DeliveryRoute> {
+        decode_route(self.last_route.load(Ordering::Relaxed))
+    }
+
+    /// Where the last background mouse event went (the virtual cursor), if any.
+    pub fn virtual_cursor(&self) -> Option<Point> {
+        self.bg().cursor
+    }
+
+    /// Build the `CGEvent` for delivering `event` to `target` in the background, without
+    /// posting it: plans it (refusing points outside the window), then stamps the target pid,
+    /// the window fields and, for scrolls, the location.
+    pub fn construct_for_window(
+        &self,
+        event: &SynthEvent,
+        target: &WindowTarget,
+    ) -> Result<CFRetained<CGEvent>> {
+        let cursor = self.bg().cursor;
+        let plan = background::plan(event, target, cursor)?;
+        self.construct_planned(event, &plan)
+    }
+
+    fn construct_planned(&self, event: &SynthEvent, plan: &PidDelivery) -> Result<CFRetained<CGEvent>> {
+        let cg = self.construct(event)?;
+        let e = Some(&*cg);
+        CGEvent::set_integer_value_field(e, CGEventField::EventTargetUnixProcessID, i64::from(plan.pid));
+        if let (SynthEvent::Scroll(_), Some(p)) = (event, plan.location) {
+            CGEvent::set_location(e, CGPoint { x: p.x, y: p.y });
+        }
+        if let Some(w) = plan.window {
+            let w = i64::from(w);
+            CGEvent::set_integer_value_field(e, CGEventField::MouseEventWindowUnderMousePointer, w);
+            CGEvent::set_integer_value_field(
+                e,
+                CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent,
+                w,
+            );
+            CGEvent::set_integer_value_field(e, CGEventField(FIELD_WINDOW_NUMBER), w);
+        }
+        Ok(cg)
+    }
+
+    fn post_to_process(&self, pid: cu_core::Pid, event: &SynthEvent) -> Result<DeliveryRoute> {
+        let mut bg = self.bg();
+        let target = bg.window.filter(|w| w.pid == pid).unwrap_or(WindowTarget::app(pid));
+        let plan = background::plan(event, &target, bg.cursor)?;
+        let cg = self.construct_planned(event, &plan)?;
+        let route = deliver_to_pid(&cg, &plan, bg.route, matches!(event, SynthEvent::Key(_)));
+        if let (SynthEvent::Mouse(_) | SynthEvent::Scroll(_), Some(p)) = (event, plan.location) {
+            bg.cursor = Some(p);
+        }
+        Ok(route)
     }
 
     /// Where events are posted.
@@ -124,8 +303,14 @@ impl CgSink {
         decode_target(self.target.load(Ordering::Relaxed))
     }
 
-    /// Change where events are posted, e.g. to a background app's pid.
+    /// Change where events are posted, e.g. to a background app's pid. A window target for a
+    /// different pid is forgotten.
     pub fn set_target(&self, target: PostTarget) {
+        let mut bg = self.bg();
+        if bg.window.is_some_and(|w| target != PostTarget::Pid(w.pid)) {
+            bg.window = None;
+            bg.cursor = None;
+        }
         self.target.store(encode_target(target), Ordering::Relaxed);
     }
 
@@ -224,19 +409,33 @@ impl CgSink {
 
 impl EventSink for CgSink {
     fn post(&self, event: &SynthEvent) -> Result<()> {
-        let cg = self.construct(event)?;
-        match self.target() {
-            PostTarget::Hid => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&cg)),
-            PostTarget::Session => CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&cg)),
-            PostTarget::AnnotatedSession => {
-                CGEvent::post(CGEventTapLocation::AnnotatedSessionEventTap, Some(&cg))
+        let tap = match self.target() {
+            PostTarget::Pid(pid) => {
+                let route = self.post_to_process(pid, event)?;
+                self.last_route.store(encode_route(route), Ordering::Relaxed);
+                return Ok(());
             }
-            PostTarget::Pid(pid) => CGEvent::post_to_pid(pid, Some(&cg)),
-        }
+            PostTarget::Hid => (CGEventTapLocation::HIDEventTap, DeliveryRoute::Hid),
+            PostTarget::Session => (CGEventTapLocation::SessionEventTap, DeliveryRoute::Session),
+            PostTarget::AnnotatedSession => {
+                (CGEventTapLocation::AnnotatedSessionEventTap, DeliveryRoute::AnnotatedSession)
+            }
+        };
+        let cg = self.construct(event)?;
+        CGEvent::post(tap.0, Some(&cg));
+        self.last_route.store(encode_route(tap.1), Ordering::Relaxed);
         Ok(())
     }
 
+    /// For background (pid) targets: the virtual cursor, else the target window's centre,
+    /// else the real cursor. Otherwise the real cursor.
     fn cursor_position(&self) -> Result<Point> {
+        if let PostTarget::Pid(_) = self.target() {
+            let bg = self.bg();
+            if let Some(p) = bg.cursor.or(bg.window.and_then(|w| w.bounds).map(|b| b.center())) {
+                return Ok(p);
+            }
+        }
         let e = CGEvent::new(None).ok_or_else(|| Error::platform(0, "CGEventCreate returned NULL"))?;
         let p = CGEvent::location(Some(&e));
         Ok(Point::new(p.x, p.y))

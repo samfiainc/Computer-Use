@@ -38,6 +38,7 @@
 //! * **Speed**: zero delays by default except a 2 ms gap between text events; no allocation on
 //!   the per-event path; a single reusable event source.
 
+pub mod background;
 pub mod config;
 mod driver;
 pub mod event;
@@ -55,6 +56,7 @@ mod macos;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
+pub use background::{DeliveryRoute, PidRoute, WindowTarget};
 pub use config::{
     InputConfig, KeyRepeat, PasteOptions, PasteRestore, PostOptions, PostTarget, SourceState, TextOptions,
     TextStrategy, Timing,
@@ -65,12 +67,19 @@ pub use motion::{EasedMotion, Motion};
 pub use sink::{EventSink, NullSink, RecordingSink, Step};
 pub use text::{NewlineMode, TabMode};
 
+/// The private SkyLight route (macOS, cargo feature `skylight`). See the module docs before
+/// enabling it.
+#[cfg(all(target_os = "macos", feature = "skylight"))]
+pub use macos::skylight;
 #[cfg(target_os = "macos")]
 pub use macos::{
-    check_access, has_post_access, request_access, CgSink, SystemPasteboard, SYNTHETIC_USER_DATA,
+    check_access, has_post_access, macos_major_version, request_access, CgSink, SystemPasteboard,
+    FIELD_WINDOW_NUMBER, SYNTHETIC_USER_DATA,
 };
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{check_access, has_post_access, request_access, CgSink, SystemPasteboard};
+pub use unsupported::{
+    check_access, has_post_access, macos_major_version, request_access, CgSink, SystemPasteboard,
+};
 #[cfg(target_os = "macos")]
 pub use {objc2_core_foundation, objc2_core_graphics};
 
@@ -83,6 +92,33 @@ impl Driver<CgSink> {
     /// is checked per operation, not here.
     pub fn new() -> cu_core::Result<Self> {
         Self::with_options(PostOptions::default(), InputConfig::default())
+    }
+
+    /// Background input for one app window: per-process delivery (the user's cursor does not
+    /// move and the app is not activated), a private event-source state table (held synthetic
+    /// modifiers never mix with the user's), points outside the window refused. See
+    /// [`background`] for what this can and cannot do; it is unverified on real apps by this
+    /// crate's own tests, which never post events.
+    pub fn for_window(target: WindowTarget, config: InputConfig) -> cu_core::Result<Self> {
+        let options = PostOptions { target: PostTarget::Pid(target.pid), source: SourceState::Private };
+        let driver = Self::with_options(options, config)?;
+        driver.sink().set_window_target(Some(target));
+        Ok(driver)
+    }
+
+    /// Release everything held, then switch to a new background target (or `None` to go back
+    /// to HID-level posting). Releasing first matters: a release always goes to the *current*
+    /// target, so switching with a key held would strand it in the old app.
+    pub fn retarget(&self, target: Option<WindowTarget>) -> cu_core::Result<()> {
+        let released = self.release_all();
+        match target {
+            Some(t) => self.sink().set_window_target(Some(t)),
+            None => {
+                self.sink().set_window_target(None);
+                self.sink().set_target(PostTarget::Hid);
+            }
+        }
+        released
     }
 
     /// Real input with explicit options. Paste-based typing uses the general pasteboard.

@@ -48,6 +48,13 @@ extern "C" {
 }
 
 extern "C" {
+    pub fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        oldp: *mut c_void,
+        oldlenp: *mut usize,
+        newp: *mut c_void,
+        newlen: usize,
+    ) -> i32;
     /// `dispatch_get_main_queue()` is `&_dispatch_main_q`.
     pub static _dispatch_main_q: c_void;
     pub fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));

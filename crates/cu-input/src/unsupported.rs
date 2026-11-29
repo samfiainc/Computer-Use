@@ -26,6 +26,11 @@ pub fn request_access() -> bool {
     false
 }
 
+/// Always 0 off macOS.
+pub fn macos_major_version() -> u32 {
+    0
+}
+
 /// See the macOS `CgSink`; on this platform it cannot be constructed.
 #[derive(Debug)]
 pub struct CgSink {
@@ -45,6 +50,29 @@ impl CgSink {
     pub fn set_target(&self, _target: PostTarget) {}
 
     pub fn invalidate_layout_cache(&self) {}
+
+    pub fn set_window_target(&self, _target: Option<crate::background::WindowTarget>) {}
+
+    pub fn window_target(&self) -> Option<crate::background::WindowTarget> {
+        None
+    }
+
+    /// Always [`Error::Unsupported`] off macOS.
+    pub fn set_pid_route(&self, _route: crate::background::PidRoute) -> Result<()> {
+        Err(unsupported())
+    }
+
+    pub fn pid_route(&self) -> crate::background::PidRoute {
+        crate::background::PidRoute::Public
+    }
+
+    pub fn last_route(&self) -> Option<crate::background::DeliveryRoute> {
+        None
+    }
+
+    pub fn virtual_cursor(&self) -> Option<Point> {
+        None
+    }
 }
 
 impl EventSink for CgSink {

@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Private SkyLight per-process event posting (`SLEventPostToPid`), resolved at runtime with a
+# public fallback. Private API: can break in any macOS release, not App Store compatible.
+skylight = []
+
 [dependencies]
 cu-core.workspace = true
 unicode-segmentation = "1.12"

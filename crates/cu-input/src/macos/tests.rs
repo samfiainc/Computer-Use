@@ -420,3 +420,120 @@ fn paste_typing_round_trips_through_a_private_pasteboard() {
     assert_eq!(d.sink().events().len(), 4, "cmd down, v down, v up, cmd up");
     assert_eq!(pb.save().unwrap().text(), Some("previous clipboard"));
 }
+
+// ---- background (per-process) delivery: construction only, nothing is posted -------------
+
+mod background_construction {
+    use super::*;
+    use crate::background::{PidRoute, WindowTarget};
+    use cu_core::{Rect, WindowId};
+
+    const TARGET: WindowTarget =
+        WindowTarget::window(4242, WindowId(321), Rect::new(100.0, 100.0, 400.0, 300.0));
+
+    fn click_at(x: f64, y: f64) -> SynthEvent {
+        SynthEvent::Mouse(MouseEvent {
+            kind: EventType::LeftMouseDown,
+            at: Point::new(x, y),
+            button: 0,
+            click_state: 1,
+            flags: Flags::NONE,
+            delta: (0.0, 0.0),
+        })
+    }
+
+    #[test]
+    fn mouse_events_carry_pid_and_window_routing_fields() {
+        let s = private_sink();
+        let e = s.construct_for_window(&click_at(150.0, 120.0), &TARGET).unwrap();
+        assert_eq!(int(&e, CGEventField::EventTargetUnixProcessID), 4242);
+        assert_eq!(int(&e, CGEventField::MouseEventWindowUnderMousePointer), 321);
+        assert_eq!(int(&e, CGEventField::MouseEventWindowUnderMousePointerThatCanHandleThisEvent), 321);
+        assert_eq!(int(&e, CGEventField(FIELD_WINDOW_NUMBER)), 321, "undocumented field round-trips");
+        let loc = CGEvent::location(Some(&e));
+        assert_eq!((loc.x, loc.y), (150.0, 120.0), "location stays global; AppKit localises it");
+        assert_eq!(int(&e, CGEventField::EventSourceUserData), SYNTHETIC_USER_DATA);
+    }
+
+    #[test]
+    fn outside_points_are_refused_before_construction() {
+        let s = private_sink();
+        let r = s.construct_for_window(&click_at(50.0, 50.0), &TARGET);
+        assert!(matches!(r, Err(Error::Blocked(_))), "{:?}", r.err());
+    }
+
+    #[test]
+    fn scroll_without_location_targets_the_window_centre() {
+        let s = private_sink();
+        let ev = SynthEvent::Scroll(ScrollEvent { at: None, wheel_y: -30, wheel_x: 0, flags: Flags::NONE });
+        let e = s.construct_for_window(&ev, &TARGET).unwrap();
+        let loc = CGEvent::location(Some(&e));
+        assert_eq!((loc.x, loc.y), (300.0, 250.0));
+        // Fields 91/92 only exist on mouse events; the window number does stick on scrolls.
+        assert_eq!(int(&e, CGEventField(FIELD_WINDOW_NUMBER)), 321);
+    }
+
+    #[test]
+    fn key_events_carry_pid_only() {
+        let s = private_sink();
+        let ev = SynthEvent::Key(KeyEvent {
+            kind: EventType::KeyDown,
+            keycode: kvk::ANSI_A,
+            down: true,
+            flags: Flags::NONE,
+            unicode: None,
+        });
+        let e = s.construct_for_window(&ev, &TARGET).unwrap();
+        assert_eq!(int(&e, CGEventField::EventTargetUnixProcessID), 4242);
+        assert_eq!(int(&e, CGEventField::MouseEventWindowUnderMousePointer), 0);
+    }
+
+    #[test]
+    fn window_target_state_and_virtual_cursor() {
+        let s = sink();
+        assert_eq!(s.last_route(), None);
+        s.set_window_target(Some(TARGET));
+        assert_eq!(s.target(), PostTarget::Pid(4242));
+        assert_eq!(s.window_target(), Some(TARGET));
+        assert_eq!(s.virtual_cursor(), None);
+        // With no background event sent yet, the "cursor" is the window centre, not the real one.
+        assert_eq!(s.cursor_position().unwrap(), Point::new(300.0, 250.0));
+        // Switching to HID forgets the window.
+        s.set_target(PostTarget::Hid);
+        assert_eq!(s.window_target(), None);
+        s.set_window_target(Some(TARGET));
+        s.set_window_target(None);
+        assert_eq!(s.target(), PostTarget::Pid(4242), "None forgets the window, keeps the pid");
+    }
+
+    #[test]
+    fn skylight_route_needs_the_feature() {
+        let s = sink();
+        assert_eq!(s.pid_route(), PidRoute::Public);
+        let r = s.set_pid_route(PidRoute::SkyLight);
+        if cfg!(feature = "skylight") {
+            assert!(r.is_ok());
+            assert_eq!(s.pid_route(), PidRoute::SkyLight);
+        } else {
+            assert!(matches!(r, Err(Error::Unsupported(_))));
+            assert_eq!(s.pid_route(), PidRoute::Public);
+        }
+    }
+
+    #[test]
+    fn macos_version_is_known() {
+        let v = macos_major_version();
+        assert!(v >= 11, "kern.osproductversion parsed as {v}");
+    }
+
+    #[test]
+    fn for_window_driver_targets_the_pid_with_a_private_source() {
+        let d = crate::SystemInput::for_window(TARGET, crate::InputConfig::default()).unwrap();
+        assert_eq!(d.sink().target(), PostTarget::Pid(4242));
+        assert_eq!(d.sink().window_target(), Some(TARGET));
+        // Nothing held, so retargeting posts nothing.
+        d.retarget(None).unwrap();
+        assert_eq!(d.sink().target(), PostTarget::Hid);
+        assert_eq!(d.sink().last_route(), None, "nothing was posted");
+    }
+}
