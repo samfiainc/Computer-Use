@@ -37,8 +37,11 @@ env:
   # Tests the blocking macOS steps do not run; see the comment on the Test steps.
   HOSTED_SKIP: >-
     --skip captures_keep_a_stream_from_idling_out
+    --skip speed_step_pause_and_cancel
+    --skip the_kill_switch_stops_a_step
     --skip live_fresh_capture_reflects_the_time_of_the_call
     --skip observe_never_fails
+    --skip doctor_guides_and_bench_passes_through
 
 jobs:
   fmt:
@@ -99,37 +102,60 @@ jobs:
       #
       # Hosted runners are not the permission-less machines the tests were written on: the
       # runner's shell is granted Accessibility on both images and Screen Recording on
-      # macos-15, there is a virtual display, and the VM is slow and noisy. Four tests assume
-      # otherwise and are kept out of the blocking steps (HOSTED_SKIP, and cu-ax's `inprocess`
-      # target, which has no libtest harness to pass --skip to). They still run below, as
-      # advisory steps, so their state stays visible. docs/ci-status.md has each failure.
-      - name: Test (workspace except cu-ax)
+      # macos-15, there is a virtual display, and the VM is slow and noisy. The tests that
+      # assume otherwise are kept out of the blocking steps:
+      #   * HOSTED_SKIP (above) names the libtest ones;
+      #   * cu-ax's `inprocess` target has no libtest harness to pass --skip to, so cu-ax is
+      #     tested target by target;
+      #   * cu-ocr's Vision tests abort inside Vision on the macos-15 image, so there they are
+      #     advisory.
+      # Everything kept out still runs below as an advisory step, so its state stays visible.
+      # docs/ci-status.md has each failure and what would fix it.
+      - name: Test (workspace except cu-ax and cu-ocr)
         if: always()
-        run: cargo test --workspace --exclude cu-ax --locked --no-fail-fast -- $HOSTED_SKIP
+        run: cargo test --workspace --exclude cu-ax --exclude cu-ocr --locked --no-fail-fast -- $HOSTED_SKIP
       - name: Test (cu-ax except the in-process AppKit fixture)
         if: always()
-        run: cargo test -p cu-ax --locked --no-fail-fast --lib --test live
-      - name: Test (cu-ax doc-tests)
+        run: |
+          cargo test -p cu-ax --locked --no-fail-fast --lib --test live
+          cargo test -p cu-ax --locked --doc
+      - name: Test (cu-ocr unit and doc tests)
         if: always()
-        run: cargo test -p cu-ax --locked --doc
+        run: |
+          cargo test -p cu-ocr --locked --lib
+          cargo test -p cu-ocr --locked --doc
+      - name: Test (cu-ocr against Vision${{ matrix.os == 'macos-15' && '; advisory on this image' || '' }})
+        if: always()
+        continue-on-error: ${{ matrix.os == 'macos-15' }}
+        run: cargo test -p cu-ocr --locked --no-fail-fast --test live --test ui
 
       # Advisory from here on: a failure is reported on the step but does not fail the job.
+      - name: "Advisory: what this runner is permitted to do"
+        if: always()
+        continue-on-error: true
+        run: cargo run --quiet --locked -p cu-cli -- permissions
       - name: "Advisory: cu-ax in-process fixture (creates an AppKit window)"
         if: always()
         continue-on-error: true
         run: cargo test -p cu-ax --locked --test inprocess
-      - name: "Advisory: cu-capture idle-stop timing (40 ms deadline against 15 ms sleeps)"
+      - name: "Advisory: timing-sensitive tests"
         if: always()
         continue-on-error: true
-        run: cargo test -p cu-capture --locked --lib -- captures_keep_a_stream_from_idling_out
-      - name: "Advisory: cu-capture fresh capture against the real display"
+        run: |
+          status=0
+          cargo test -p cu-capture --locked --lib -- captures_keep_a_stream_from_idling_out || status=1
+          cargo test -p cu-record --locked --test replayer -- speed_step_pause_and_cancel || status=1
+          cargo test -p computer-use --locked --test step -- the_kill_switch_stops_a_step || status=1
+          exit "$status"
+      - name: "Advisory: tests against the real display and machine"
         if: always()
         continue-on-error: true
-        run: cargo test -p cu-capture --locked --test capture -- live_fresh_capture_reflects_the_time_of_the_call
-      - name: "Advisory: facade observe() against the real machine"
-        if: always()
-        continue-on-error: true
-        run: cargo test -p computer-use --locked --test live -- observe_never_fails
+        run: |
+          status=0
+          cargo test -p cu-capture --locked --test capture -- live_fresh_capture_reflects_the_time_of_the_call || status=1
+          cargo test -p computer-use --locked --test live -- observe_never_fails || status=1
+          cargo test -p cu-cli --locked --test cli -- doctor_guides_and_bench_passes_through || status=1
+          exit "$status"
 
   docs:
     name: rustdoc
@@ -307,16 +333,21 @@ jobs:
             echo "::error::CU_LIVE_TESTS is set; live tests must not run on hosted runners"
             exit 1
           fi
+      # Not --locked: a stale lock file would stop the build before anything is tested. The
+      # last step of this job checks the lock file instead, so the job still fails on it.
       - name: Build wheel
         run: |
           python -m pip install --disable-pip-version-check "maturin>=1.9.4,<2"
-          maturin build --release --locked --out dist
+          maturin build --release --out dist
       # Installed from the wheel, not in place: this is what a user gets. The suite runs
       # against Computer.mock() and a mock-backed in-process daemon only.
       - name: Install wheel
         run: python -m pip install --disable-pip-version-check dist/*.whl "pytest>=8" "numpy>=1.24" "pillow>=10"
       - name: Test
         run: python -m pytest
+      - name: Cargo.lock is up to date (fix with scripts/refresh-lock.sh --all)
+        if: always()
+        run: git diff --exit-code -- Cargo.lock
 
   node:
     name: node binding
@@ -352,10 +383,9 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Build addon
         run: npm run build
-      # The build regenerates lib/native.d.ts from the Rust source, and napi-rs runs cargo
-      # without --locked. Both files are checked in, so a diff means one of them is stale.
-      - name: Lock file and generated typings are up to date
-        run: git diff --exit-code -- Cargo.lock lib/native.d.ts
+      # The build regenerates lib/native.d.ts from the Rust source; it is checked in.
+      - name: Generated typings are up to date
+        run: git diff --exit-code -- lib/native.d.ts
       # Not `npm test`: its script is `node --test test/`, and Node 22 takes that directory
       # for a module to load (MODULE_NOT_FOUND). The same files, named by glob, run on every
       # Node that has the test runner's glob support (21 and later).
@@ -365,6 +395,10 @@ jobs:
       - name: Typecheck
         if: always()
         run: npm run typecheck
+      # napi-rs runs cargo without --locked, so the lock file is checked after the fact.
+      - name: Cargo.lock is up to date (fix with scripts/refresh-lock.sh --all)
+        if: always()
+        run: git diff --exit-code -- Cargo.lock
 
   testapp:
     # Compiles the Swift fixture app the live tests and live benchmarks drive. Build only: it
