@@ -15,10 +15,13 @@
 //! → [`diff`] against the previous observation so follow-up turns send only what changed.
 //! [`observe`] runs the whole pipeline against a [`cu_core::Backend`].
 
+pub mod fuzzy;
+pub mod marks;
 pub mod prune;
 pub mod role;
 pub mod tokens;
 
+pub use marks::{Mark, MarkOptions, OverlayBox, Source, States, Target};
 pub use prune::{prune, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats};
 pub use role::{interaction, short_role, Interaction, Kind, Strength};
 pub use tokens::Estimator;
