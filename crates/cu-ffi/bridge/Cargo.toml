@@ -1,0 +1,25 @@
+[package]
+name = "cu-bridge"
+description = "JSON-in / JSON-out glue shared by the C, Python and Node bindings of the computer-use toolkit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+repository = "https://github.com/samfiainc/Computer-Use"
+license = "MIT OR Apache-2.0"
+
+# One implementation of the higher-level operations (settle, act-and-settle, wait-for, the
+# stateful observer, step, annotate, diff, canonical mock events, daemon events) so the three
+# language bindings cannot drift apart. No `#[no_mangle]` symbols live here: the C ABI is
+# `cu-ffi`, which wraps this crate exactly as the Python and Node extensions do.
+
+[dependencies]
+cu-core = { path = "../../cu-core", version = "0.1.0" }
+cu-wait = { path = "../../cu-wait", version = "0.1.0", features = ["image", "query"] }
+cu-observe = { path = "../../cu-observe", version = "0.1.0" }
+cu-image = { path = "../../cu-image", version = "0.1.0" }
+cu-daemon = { path = "../../cu-daemon", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+cu-query = { path = "../../cu-query", version = "0.1.0" }
