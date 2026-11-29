@@ -32,5 +32,3 @@ export const {
   COMPUTER_TOOL_INPUT_SCHEMA,
   ANTHROPIC_NOT_EXECUTED,
 } = cjs;
-
-export default cjs;

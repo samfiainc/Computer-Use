@@ -19,6 +19,13 @@ function buttonCode(button) {
   return code;
 }
 
+/** A button in the wire form actions use: a name, or `{ other: n }` for extra buttons. */
+function wireButton(button) {
+  const code = buttonCode(button);
+  if (code === undefined) return undefined;
+  return ['left', 'right', 'middle'][code] ?? { other: code };
+}
+
 function modifierString(modifiers) {
   if (modifiers == null) return undefined;
   return Array.isArray(modifiers) ? modifiers.join('+') : modifiers;
@@ -391,20 +398,24 @@ class Computer {
   }
 
   move(x, y) {
-    const [px, py] = pointArgs(x, y);
-    return run(() => this.#n.move(px, py));
+    return run(() => {
+      const [px, py] = pointArgs(x, y);
+      return this.#n.move(px, py);
+    });
   }
 
   moveSync(x, y) {
-    const [px, py] = pointArgs(x, y);
-    sync(() => this.#n.moveSync(px, py));
+    sync(() => {
+      const [px, py] = pointArgs(x, y);
+      this.#n.moveSync(px, py);
+    });
   }
 
   /** `drag(from, to, options)` or `drag([p0, p1, ...], options)`. */
   drag(from, to, options) {
     const path = Array.isArray(from) ? from : [from, to];
     const o = (Array.isArray(from) ? to : options) || {};
-    return this.perform({ type: 'drag', path, button: o.button, durationMs: o.durationMs });
+    return run(() => this.#n.perform(JSON.stringify({ type: 'drag', path, button: wireButton(o.button), durationMs: o.durationMs })));
   }
 
   scroll(dx, dy, at) {
@@ -440,11 +451,11 @@ class Computer {
   }
 
   mouseDown(options) {
-    return this.perform({ type: 'mouse_down', at: options?.at, button: options?.button });
+    return run(() => this.#n.perform(JSON.stringify({ type: 'mouse_down', at: options?.at, button: wireButton(options?.button) })));
   }
 
   mouseUp(options) {
-    return this.perform({ type: 'mouse_up', at: options?.at, button: options?.button });
+    return run(() => this.#n.perform(JSON.stringify({ type: 'mouse_up', at: options?.at, button: wireButton(options?.button) })));
   }
 
   async cursorPosition() {
@@ -516,8 +527,11 @@ class Computer {
   }
 
   async elementAt(x, y) {
-    const [px, py] = pointArgs(x, y);
-    return new UIElement(this, JSON.parse(await run(() => this.#n.elementAt(px, py))));
+    const json = await run(() => {
+      const [px, py] = pointArgs(x, y);
+      return this.#n.elementAt(px, py);
+    });
+    return new UIElement(this, JSON.parse(json));
   }
 
   async focusedElement() {
