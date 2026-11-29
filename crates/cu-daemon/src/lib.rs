@@ -7,8 +7,10 @@
 //! and `examples/client.py` is a complete client using only the Python standard library.
 //!
 //! * [`server`] — [`Server`], generic over any [`cu_core::Backend`]: Unix socket (same user
-//!   only), optional token-protected TCP, event subscriptions, atomic batches, cancellation,
-//!   kill switch, single-instance lock, idle timeout.
+//!   only), optional token-protected TCP, event subscriptions (polled, or pushed by the host
+//!   through [`ServerHandle::notify`]), atomic batches, `act_and_observe` (act, wait for a
+//!   condition, capture — one round trip), cancellation, kill switch, single-instance lock,
+//!   idle timeout. `SECURITY.md` next to this crate has the threat model.
 //! * [`client`] — [`Client`], a blocking client that implements every `cu-core` backend trait,
 //!   so [`Client::backend`] is a drop-in [`cu_core::Backend`]; plus pipelining, zero-copy
 //!   frames ([`FrameView`]) and [`Subscription`]s.
