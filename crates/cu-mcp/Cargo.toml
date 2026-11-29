@@ -8,3 +8,15 @@ repository.workspace = true
 
 [dependencies]
 cu-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Pure-Rust image encoders: `png` uses fdeflate for its Fast mode; `jpeg-encoder` has no deps.
+png = "0.18"
+jpeg-encoder = "0.7"
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "latency"
+harness = false
