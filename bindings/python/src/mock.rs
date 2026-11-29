@@ -162,6 +162,9 @@ impl Mock {
     #[pyo3(signature = (take=false))]
     fn canonical_events<'py>(&self, py: Python<'py>, take: bool) -> PyResult<Bound<'py, PyAny>> {
         let events = if take { self.mock.take_events() } else { self.mock.events() };
+        // Same content as `cu_bridge::canonical_events`, serialized directly so that each
+        // event keeps its published key order ("event" before "data"; a `serde_json::Value`
+        // would sort the keys).
         to_py(py, &events)
     }
 
@@ -277,6 +280,31 @@ impl MockDaemon {
     #[getter]
     fn mock(&self) -> Mock {
         Mock { mock: self.mock.clone() }
+    }
+
+    /// Tell the daemon that something changed (`"frames"`, `"focus"` or `"apps"`), so its
+    /// subscribers hear about it now instead of at their next poll. Change what the mock
+    /// reports first (e.g. `daemon.mock.set_apps(...)`), then notify.
+    fn notify(&self, change: &str) -> PyResult<()> {
+        let change = match change {
+            "frames" | "frame" => cu_daemon::Change::Frame,
+            "focus" => cu_daemon::Change::Focus,
+            "apps" => cu_daemon::Change::Apps,
+            other => return Err(invalid(format!("unknown change {other:?} (frames, focus, apps)"))),
+        };
+        if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            server.handle().notify(change);
+        }
+        Ok(())
+    }
+
+    /// Engage or release the daemon's kill switch: while engaged, requests that would change
+    /// the machine fail with `BlockedError` and `kill_switch` subscribers are notified.
+    #[pyo3(signature = (engaged, reason=None))]
+    fn set_kill_switch(&self, engaged: bool, reason: Option<&str>) {
+        if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            server.handle().set_kill_switch(engaged, reason);
+        }
     }
 
     /// Stop the server (idempotent).

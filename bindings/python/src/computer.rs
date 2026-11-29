@@ -12,6 +12,7 @@ use cu_observe::{ObserveOptions, OcrMode, Profile};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString};
 
+use crate::cancel::CancelToken;
 use crate::convert::{
     button_from, chord_from, duration_from, finite_point, from_py, key_from, modifiers_from, plan_hotkey,
     point_from, points_from, rect_from, to_py, type_name, Hotkey,
@@ -21,7 +22,9 @@ use crate::errors::{invalid, to_py_err, OrRaise};
 use crate::gil::{detach, interruptible_sleep};
 use crate::mock::Mock;
 use crate::observe::Observation;
+use crate::observer::{LastObservation, Observer};
 use crate::screenshot::Screenshot;
+use crate::subscription::Subscription;
 use crate::tools::ToolExecutor;
 
 /// A computer to observe and control: the real Mac (`Computer.system()`), an in-memory mock
@@ -33,13 +36,16 @@ use crate::tools::ToolExecutor;
 #[pyclass(frozen, weakref, module = "computer_use._native")]
 pub struct Computer {
     backend: Backend,
-    kind: &'static str,
+    pub(crate) kind: &'static str,
     mock: Option<MockComputer>,
-    last_observation: Mutex<Option<Arc<cu_observe::Observation>>>,
+    /// The daemon connection behind `backend`, kept for `subscribe()`.
+    pub(crate) daemon: Option<Arc<cu_daemon::Client>>,
+    /// Shared with the observers made by `observer()`, whose turns `click_mark()` also uses.
+    pub(crate) last_observation: LastObservation,
 }
 
 /// Reject actions carrying NaN or infinite coordinates (see `convert::finite_point`).
-fn check_action(action: &Action) -> PyResult<()> {
+pub(crate) fn check_action(action: &Action) -> PyResult<()> {
     let at = |p: &Option<Point>| p.map_or(Ok(()), |p| finite_point(p).map(drop));
     match action {
         Action::MouseMove { to } => finite_point(*to).map(drop),
@@ -58,7 +64,7 @@ fn raise(e: Error) -> PyErr {
 
 impl Computer {
     fn with(backend: Backend, kind: &'static str, mock: Option<MockComputer>) -> Self {
-        Self { backend, kind, mock, last_observation: Mutex::new(None) }
+        Self { backend, kind, mock, daemon: None, last_observation: Arc::new(Mutex::new(None)) }
     }
 
     pub fn backend(&self) -> &Backend {
@@ -89,12 +95,13 @@ impl Computer {
     }
 
     fn open_daemon(py: Python<'_>, socket: Option<std::path::PathBuf>) -> PyResult<Self> {
-        let backend = detach(py, || match socket {
-            Some(path) => cu_daemon::Client::connect(path).map(|c| c.into_backend()),
-            None => cu_daemon::Client::connect_default().map(|c| c.into_backend()),
+        let client = detach(py, || match socket {
+            Some(path) => cu_daemon::Client::connect(path),
+            None => cu_daemon::Client::connect_default(),
         })
         .or_raise()?;
-        Ok(Self::with(backend, "daemon", None))
+        let client = Arc::new(client);
+        Ok(Self { daemon: Some(client.clone()), ..Self::with(client.backend(), "daemon", None) })
     }
 
     /// Resolve `x, y` arguments: `None` (current position), numbers, a point-like, or an
@@ -135,6 +142,11 @@ impl Computer {
     ) -> PyResult<()> {
         let at = self.at(x, y)?;
         let modifiers = modifiers_from(modifiers)?;
+        // Single, double or triple: the range every binding of the toolkit accepts (0 is
+        // read as 1, as it always was here).
+        if clicks > 3 {
+            return Err(invalid(format!("clicks must be 1, 2 or 3, got {clicks}")));
+        }
         let action = Action::Click { at, button, count: clicks.max(1), modifiers };
         let backend = &self.backend;
         detach(py, || backend.perform(&action)).or_raise()
@@ -357,7 +369,8 @@ impl Computer {
     // ----- pointer --------------------------------------------------------------------------
 
     /// Click at `(x, y)` (numbers, a point tuple / dict, or an `Element`), or at the cursor
-    /// when omitted. `modifiers` like `"cmd+shift"` or `["cmd", "shift"]` are held.
+    /// when omitted. `clicks` is 1, 2 (double) or 3 (triple). `modifiers` like `"cmd+shift"`
+    /// or `["cmd", "shift"]` are held.
     #[pyo3(signature = (x=None, y=None, *, button="left", clicks=1, modifiers=None))]
     fn click(
         &self,
@@ -542,18 +555,23 @@ impl Computer {
         .or_raise()
     }
 
-    /// Hold a key down (pair with `key_up`).
-    fn key_down(&self, py: Python<'_>, key: &str) -> PyResult<()> {
+    /// Hold a key down (pair with `key_up`). `modifiers` (`"shift"`, `["cmd", "alt"]`) are the
+    /// modifier flags the event carries; they are not pressed for you.
+    #[pyo3(signature = (key, *, modifiers=None))]
+    fn key_down(&self, py: Python<'_>, key: &str, modifiers: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let key: Key = key_from(key)?;
+        let modifiers = modifiers_from(modifiers)?;
         let input = &self.backend.input;
-        detach(py, || input.key_down(key, Modifiers::NONE)).or_raise()
+        detach(py, || input.key_down(key, modifiers)).or_raise()
     }
 
-    /// Release a held key.
-    fn key_up(&self, py: Python<'_>, key: &str) -> PyResult<()> {
+    /// Release a held key (`modifiers` as for `key_down`).
+    #[pyo3(signature = (key, *, modifiers=None))]
+    fn key_up(&self, py: Python<'_>, key: &str, modifiers: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let key: Key = key_from(key)?;
+        let modifiers = modifiers_from(modifiers)?;
         let input = &self.backend.input;
-        detach(py, || input.key_up(key, Modifiers::NONE)).or_raise()
+        detach(py, || input.key_up(key, modifiers)).or_raise()
     }
 
     /// Release every key and button this computer is holding.
@@ -686,8 +704,11 @@ impl Computer {
     /// the accessibility tree and, when the tree is poor, OCR. Missing permissions become
     /// `notes`, not errors. `profile`: minimal, balanced, full. `ocr`: off, auto, always.
     /// `screenshot=True` keeps the frame (`obs.screenshot`). `stabilize=True` keeps mark
-    /// numbers of elements that were in the previous observation.
-    #[pyo3(signature = (*, app=None, profile="balanced", ocr="auto", screenshot=false, stabilize=false))]
+    /// numbers of elements that were in the previous observation (for numbering that survives
+    /// many turns, and deltas, use `observer()`). `options` is a dict patching any other
+    /// observe option of the toolkit, e.g. `{"max_windows": 3, "tree": {"max_depth": 12}}`.
+    #[pyo3(signature = (*, app=None, profile="balanced", ocr="auto", screenshot=false, stabilize=false, options=None))]
+    #[allow(clippy::too_many_arguments)]
     fn observe(
         &self,
         py: Python<'_>,
@@ -696,7 +717,9 @@ impl Computer {
         ocr: &str,
         screenshot: bool,
         stabilize: bool,
+        options: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Observation> {
+        let patch = options.filter(|o| !o.is_none()).map(crate::json::json_from).transpose()?;
         let profile = match profile {
             "minimal" => Profile::Minimal,
             "balanced" => Profile::Balanced,
@@ -714,6 +737,10 @@ impl Computer {
         if let Some(app) = app.filter(|a| !a.is_none()) {
             options.tree.target = TreeTarget::App(self.resolve_pid(py, app)?);
         }
+        if let Some(patch) = &patch {
+            options = cu_bridge::merge_options(options, patch, "options").or_raise()?;
+        }
+        let screenshot = options.screenshot;
         let previous = if stabilize {
             self.last_observation.lock().unwrap_or_else(|e| e.into_inner()).clone()
         } else {
@@ -747,6 +774,219 @@ impl Computer {
             .ok_or_else(|| invalid(format!("mark [{index}] ({}) cannot be clicked", mark.describe())))?;
         let backend = &self.backend;
         detach(py, || backend.perform(&action)).or_raise()
+    }
+
+    // ----- settle, wait, step ---------------------------------------------------------------
+
+    /// Wait until the screen has stopped changing: quiet for `quiet_ms` (default 100), giving
+    /// up after `max_wait_ms` (default 3000), which is not an error: the report says
+    /// `"outcome": "timeout"`.
+    ///
+    /// Options are keyword arguments (or one dict as the first argument), all optional:
+    /// `quiet_ms`, `min_wait_ms`, `max_wait_ms`, `reaction_window_ms`, `region` (points; only
+    /// changes inside it count), `crop_capture`, `capture` (capture options, e.g.
+    /// `{"max_dimension": 640}`), `poll_ms`, `masks` (rectangles to ignore), `ignore_area`,
+    /// `noise`. Unknown names raise `InvalidArgumentError`.
+    ///
+    /// Returns a `SettleReport` dict `{"outcome": "stable" | "timeout", "elapsed_ms", "changed",
+    /// "net_changed", "changed_bounds", "changed_rects", "changed_fraction", ...}` whose
+    /// `.screenshot` is the settled screen. Needs screen capture. `cancel` (a `CancelToken`)
+    /// or Ctrl-C stop the wait: `CancelledError` / `KeyboardInterrupt`.
+    #[pyo3(signature = (options=None, *, cancel=None, **kwargs))]
+    fn settle<'py>(
+        &self,
+        py: Python<'py>,
+        options: Option<&Bound<'py, PyAny>>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.settle_impl(py, options, kwargs, cancel)
+    }
+
+    /// Perform `actions` (one action dict or a list, as for `perform`), then wait for the
+    /// screen to react and settle (settle options as for `settle()`, with a 250 ms reaction
+    /// window by default).
+    ///
+    /// Returns a `SettleReport` dict `{"effect": "no_change" | "settled" | "unsettled",
+    /// "performed", "action_ms", "elapsed_ms", "settle": {...}}` with the settled screen as
+    /// `.screenshot`. Options are validated before the first action. A failing action raises
+    /// its error (earlier actions were performed); `cancel` / Ctrl-C raise `CancelledError` /
+    /// `KeyboardInterrupt` and no further action is performed.
+    #[pyo3(signature = (actions, options=None, *, cancel=None, **kwargs))]
+    fn act_and_settle<'py>(
+        &self,
+        py: Python<'py>,
+        actions: &Bound<'py, PyAny>,
+        options: Option<&Bound<'py, PyAny>>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.act_and_settle_impl(py, actions, options, kwargs, cancel)
+    }
+
+    /// Wait for a condition, given as a dict:
+    ///
+    /// ```text
+    /// {"type": "element", "selector": 'button[title="OK"]', "state": "enabled"}
+    /// {"type": "element", "id": "<element id>", "state": "gone"}
+    /// {"type": "element", "role": "AXButton", "title": "OK"}
+    /// {"type": "element", "label": "Name", "state": "value", "value": {"contains": "sam"}}
+    /// {"type": "window", "title": "Save", "app": "TextEdit", "state": "exists"}
+    /// {"type": "app", "name": "TextEdit", "state": "frontmost"}
+    /// {"type": "text", "text": "Submit", "region": {...}, "gone": False, "min_confidence": 0.3}
+    /// {"type": "screen_change", "region": {...}, "min_area": 0}
+    /// {"type": "focus_change"}
+    /// {"type": "delay", "ms": 250}
+    /// ```
+    ///
+    /// Element states: exists (default), gone, enabled, disabled, focused, value. Window
+    /// states: exists, gone, frontmost. App states: running, gone, frontmost. A text matcher
+    /// is a string (case-insensitive containment) or `{"exact" | "contains" |
+    /// "contains_ignore_case": s}`.
+    ///
+    /// `timeout` (seconds, default 5) and `poll` (a fixed poll interval in seconds); or
+    /// `options={"timeout_ms": .., "poll_ms": ..}`. Returns a `WaitReport` dict
+    /// `{"elapsed_ms", "polls", "value"}`. Raises `TimedOutError` when the deadline passes,
+    /// `CancelledError` when `cancel` fires, `KeyboardInterrupt` on Ctrl-C, and
+    /// `InvalidArgumentError` for a malformed condition (before any waiting).
+    #[pyo3(signature = (condition, *, timeout=None, poll=None, options=None, cancel=None))]
+    fn wait_for<'py>(
+        &self,
+        py: Python<'py>,
+        condition: &Bound<'py, PyAny>,
+        timeout: Option<f64>,
+        poll: Option<f64>,
+        options: Option<&Bound<'py, PyAny>>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.wait_for_impl(py, condition, timeout, poll, options, cancel)
+    }
+
+    /// Wait until the element matching `selector` (a cu-query selector, or an `Element`, which
+    /// is then followed by its id) is in `state`: exists, gone, enabled, disabled, focused, or
+    /// value (with `value=` a text matcher). See `wait_for`; `["value"]` is the element dict.
+    #[pyo3(signature = (selector, state="exists", *, value=None, timeout=None, poll=None, cancel=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn wait_for_element<'py>(
+        &self,
+        py: Python<'py>,
+        selector: &Bound<'py, PyAny>,
+        state: &str,
+        value: Option<&Bound<'py, PyAny>>,
+        timeout: Option<f64>,
+        poll: Option<f64>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.wait_for_element_impl(py, selector, state, value, timeout, poll, cancel)
+    }
+
+    /// Wait until OCR finds `text` on screen (case-insensitive containment; the whole region
+    /// must equal it when `exact`), or until it is gone when `gone`. `region` limits the
+    /// search (points). See `wait_for`; `["value"]` is the matched text region.
+    #[pyo3(signature = (text, *, region=None, gone=false, exact=false, min_confidence=None, timeout=None, poll=None, cancel=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn wait_for_text<'py>(
+        &self,
+        py: Python<'py>,
+        text: &Bound<'py, PyAny>,
+        region: Option<&Bound<'py, PyAny>>,
+        gone: bool,
+        exact: bool,
+        min_confidence: Option<f64>,
+        timeout: Option<f64>,
+        poll: Option<f64>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.wait_for_text_impl(py, text, region, gone, exact, min_confidence, timeout, poll, cancel)
+    }
+
+    /// Wait until a window whose title contains `title` (equals it when `exact`), optionally
+    /// of `app` (name), is in `state`: exists, gone or frontmost. See `wait_for`; `["value"]`
+    /// is the window dict.
+    #[pyo3(signature = (title=None, *, app=None, state="exists", exact=false, timeout=None, poll=None, cancel=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn wait_for_window<'py>(
+        &self,
+        py: Python<'py>,
+        title: Option<&Bound<'py, PyAny>>,
+        app: Option<&str>,
+        state: &str,
+        exact: bool,
+        timeout: Option<f64>,
+        poll: Option<f64>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.wait_for_window_impl(py, title, app, state, exact, timeout, poll, cancel)
+    }
+
+    /// One agent step in one call: perform `actions`, wait for the UI, and look.
+    ///
+    /// * `actions`: one action dict or a list (as for `perform`); the first failure raises,
+    ///   with earlier actions already performed.
+    /// * `settle`: `True` (default) waits for the screen to settle after the actions, a dict
+    ///   gives settle options (see `settle()`), `False` skips it (needed when the screen
+    ///   cannot be captured).
+    /// * `wait_for`: a condition dict (see `wait_for()`) awaited after the settle; `wait` is
+    ///   its options dict (`{"timeout_ms": .., "poll_ms": ..}`) or just the timeout in
+    ///   seconds. A timeout raises `TimedOutError`.
+    /// * `observe`: `False` (default), `True`, or a dict of render options (`format`,
+    ///   `coords`, `token_budget`, ...) with an optional `"options"` dict of observe options.
+    /// * `observer`: an `Observer` to route the observation through (stable mark numbers,
+    ///   deltas, its own observe options).
+    /// * `request`: the whole step as one dict in the toolkit's JSON shape, instead of the
+    ///   arguments above.
+    ///
+    /// Everything is validated before the first action. Returns a `StepResult` dict
+    /// `{"performed", "effect", "settle", "waited", "observation"}` (`effect` is "no_change",
+    /// "settled" or "unsettled" after a settle, else "performed") with `.observation` (the
+    /// `Observation`, also used by `click_mark()`) and `.screenshot` (the settled screen).
+    /// `cancel` / Ctrl-C stop it at whichever stage it is in.
+    #[pyo3(signature = (actions=None, *, settle=None, wait_for=None, wait=None, observe=None, observer=None, cancel=None, request=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn step<'py>(
+        &self,
+        py: Python<'py>,
+        actions: Option<&Bound<'py, PyAny>>,
+        settle: Option<&Bound<'py, PyAny>>,
+        wait_for: Option<&Bound<'py, PyAny>>,
+        wait: Option<&Bound<'py, PyAny>>,
+        observe: Option<&Bound<'py, PyAny>>,
+        observer: Option<&Bound<'py, Observer>>,
+        cancel: Option<&Bound<'py, CancelToken>>,
+        request: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        self.step_impl(py, actions, settle, wait_for, wait, observe, observer, cancel, request)
+    }
+
+    /// A stateful `Observer`: mark numbers stay stable from turn to turn and each turn after
+    /// the first is rendered as a delta when that is shorter. Keyword arguments (or one dict)
+    /// patch the observe options, e.g. `ocr="off"`, `screenshot=True`, `max_windows=3`,
+    /// `tree={"max_depth": 12}`.
+    #[pyo3(signature = (options=None, **kwargs))]
+    fn observer(
+        &self,
+        py: Python<'_>,
+        options: Option<&Bound<'_, PyAny>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Observer> {
+        self.observer_impl(py, options, kwargs)
+    }
+
+    /// Subscribe to daemon events (daemon-connected computers only; `UnsupportedError`
+    /// otherwise). `topics`: one or more of "frames", "focus", "apps", "kill_switch".
+    /// `interval` is the poll interval in seconds for frames / focus / apps (default: the
+    /// daemon's), `capture` the capture options for frames, `transport` how frame events
+    /// carry pixels ("auto", "inline", "shm", "none"). Returns a `Subscription` on its own connection.
+    #[pyo3(signature = (topics, *, interval=None, capture=None, transport=None))]
+    fn subscribe(
+        &self,
+        py: Python<'_>,
+        topics: &Bound<'_, PyAny>,
+        interval: Option<f64>,
+        capture: Option<&Bound<'_, PyAny>>,
+        transport: Option<&str>,
+    ) -> PyResult<Subscription> {
+        self.subscribe_impl(py, topics, interval, capture, transport)
     }
 
     // ----- apps and windows -----------------------------------------------------------------

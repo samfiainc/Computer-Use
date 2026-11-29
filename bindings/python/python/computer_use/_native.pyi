@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import os
 from types import TracebackType
-from typing import Any, Iterator, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, AsyncIterator, Awaitable, Iterator, Literal, Mapping, Optional, Sequence, Tuple, Type, Union
 
 from typing_extensions import Buffer, Self
 
+from ._results import Event, SettleReport, StepResult, Turn, WaitReport
+
 __version__: str
+#: Version of the JSON vocabulary (settle / wait / step options and reports) shared with the C
+#: and Node bindings, and of the conformance vectors that pin it.
+BRIDGE_VERSION: int
 
 RectTuple = Tuple[float, float, float, float]
 PointTuple = Tuple[float, float]
@@ -19,6 +24,32 @@ RectLike = Union[RectTuple, Sequence[float], Mapping[str, float]]
 Modifiers = Union[str, Sequence[str], None]
 AppRef = Union[int, str]
 Json = Any
+#: One action dict of the toolkit's vocabulary, e.g. ``{"type": "click", "at": {"x": 1, "y": 2}}``.
+ActionDict = Mapping[str, Any]
+Actions = Union[ActionDict, Sequence[ActionDict]]
+#: A text matcher: a string (case-insensitive containment) or ``{"exact" | "contains" |
+#: "contains_ignore_case": text}``.
+TextMatch = Union[str, Mapping[str, str]]
+#: A daemon event topic.
+Topic = Literal["frames", "focus", "apps", "kill_switch"]
+
+class CancelToken:
+    """Cancels blocking calls: pass it as ``cancel=`` to ``settle``, ``act_and_settle``,
+    ``wait_for`` (and its helpers), ``step`` or ``Subscription.next`` and call ``cancel()``
+    from any thread; the blocked call raises ``CancelledError`` within milliseconds.
+    Cancellation is sticky: later calls given the token raise at once."""
+
+    def __init__(self) -> None: ...
+    def cancel(self, reason: str = "") -> None:
+        """Cancel every call under this token, running or future. The first reason wins and
+        ends up in the error message. Idempotent; thread-safe."""
+    @property
+    def cancelled(self) -> bool: ...
+    @property
+    def reason(self) -> Optional[str]:
+        """The reason of the first ``cancel()``, or ``None`` while not cancelled."""
+    def child(self) -> CancelToken:
+        """A new token that is cancelled when this one is, but not the other way round."""
 
 def fit_size(width: int, height: int, *, max_dimension: Optional[int] = None,
              max_pixels: Optional[int] = None) -> Tuple[int, int]:
@@ -90,6 +121,24 @@ class Screenshot(Buffer):
         """NumPy array ``(height, width, channels)``; ``"native"`` is zero-copy. Needs numpy."""
     def to_pil(self) -> Any:
         """``PIL.Image.Image`` in RGBA mode. Needs Pillow."""
+    def annotate(self, marks: Union[Observation, Sequence[Mapping[str, Any]]],
+                 style: Optional[Mapping[str, Any]] = None, *, thickness: float = ...,
+                 font_scale: int = ..., fill_alpha: int = ...,
+                 palette: Sequence[Union[str, Sequence[int]]] = ...) -> Screenshot:
+        """A copy with a set-of-marks overlay: an outline and a label tag per mark. ``marks``
+        is an :class:`Observation` or a list of ``{"rect": {x, y, width, height}, "label":
+        "12"}`` dicts in global points (``Observation.overlay()`` items fit as they are)."""
+    def diff(self, other: Screenshot, options: Optional[Mapping[str, Any]] = None, *,
+             tile: int = ..., tolerance: int = ..., max_rects: int = ...,
+             merge_slack: float = ...) -> dict[str, Any]:
+        """What changed versus ``other`` (same size and format): ``{"identical",
+        "changed_fraction", "changed_tiles", "total_tiles", "rects", "bounding", "bounds"}``;
+        ``rects`` / ``bounding`` in pixels, ``bounds`` in global points."""
+    def content_hash(self) -> str:
+        """64-bit hash of the pixels as 16 lowercase hex digits; equal images hash equal
+        across processes and language bindings."""
+    def same_pixels(self, other: Screenshot) -> bool:
+        """Whether ``other`` shows exactly the same pixels (``==`` stays identity)."""
     def __buffer__(self, flags: int, /) -> memoryview: ...
 
 class Element:
@@ -189,9 +238,13 @@ class Observation:
     def screenshot(self) -> Optional[Screenshot]: ...
     def text(self, format: Literal["outline", "compact", "markdown", "json", "html"] = "outline", *,
              budget: Optional[int] = None,
-             coords: Literal["none", "point", "frame"] = "none") -> str: ...
+             coords: Literal["none", "point", "frame"] = "none",
+             options: Optional[Mapping[str, Any]] = None) -> str:
+        """Render as text. ``options`` is a dict of further render options (``max_elements``,
+        ``max_label``, ``include_text``, ``affordances``, ...); its ``format`` / ``coords`` /
+        ``token_budget`` win over the arguments."""
     def render(self, format: str = "outline", *, budget: Optional[int] = None,
-               coords: str = "none") -> dict[str, Any]: ...
+               coords: str = "none", options: Optional[Mapping[str, Any]] = None) -> dict[str, Any]: ...
     def mark(self, index: int) -> Optional[dict[str, Any]]: ...
     def find_mark(self, text: str) -> Optional[dict[str, Any]]: ...
     def click(self, index: int) -> None: ...
@@ -201,6 +254,52 @@ class Observation:
     def delta(self, previous: Observation) -> dict[str, Any]: ...
     def to_dict(self) -> dict[str, Any]: ...
     def __len__(self) -> int: ...
+
+class Observer:
+    """A stateful observer (``Computer.observer()``): mark numbers stay with their element from
+    turn to turn, and each turn after the first is a delta when that is shorter. Thread-safe;
+    turns from several threads run one after another."""
+
+    def observe(self, options: Optional[Mapping[str, Any]] = None, *,
+                format: Literal["outline", "compact", "markdown", "json", "html"] = ...,
+                coords: Literal["none", "point", "frame"] = ..., token_budget: Optional[int] = ...,
+                max_elements: Optional[int] = ..., max_label: int = ..., max_value: int = ...,
+                include_text: bool = ..., include_containers: bool = ...,
+                group_headings: bool = ..., affordances: bool = ..., **render: Any) -> Turn:
+        """Observe now. Returns the :class:`Turn` dict ``{"text", "tokens", "full", "turn",
+        "marks", "delta"}`` with ``.observation`` (which ``Computer.click_mark()`` then uses)
+        and ``.screenshot``. Keyword arguments (or one dict) are render options."""
+    def reset(self) -> None:
+        """Forget everything: the next turn is a first turn and numbering starts over."""
+    @property
+    def turns(self) -> int:
+        """Turns since creation or the last ``reset()``."""
+    @property
+    def last(self) -> Optional[Observation]:
+        """The latest observation, or ``None`` before the first turn."""
+    def set_options(self, options: Optional[Mapping[str, Any]] = None, **changes: Any) -> None:
+        """Change the observe options for later turns; numbering continues."""
+
+class Subscription:
+    """Daemon events (``Computer.subscribe()``): ``for event in sub``, ``async for event in
+    sub``, or ``sub.next(timeout)``. A context manager; ``close()`` works from any thread."""
+
+    def next(self, timeout: Optional[float] = None, *,
+             cancel: Optional[CancelToken] = None) -> Optional[Event]:
+        """The next event, waiting up to ``timeout`` seconds (``None``: indefinitely). ``None``
+        when the timeout passes or the stream is closed. ``CancelledError`` when ``cancel``
+        fires; Ctrl-C interrupts."""
+    def close(self) -> None:
+        """Stop the stream; a blocked reader returns within about 50 ms. Idempotent."""
+    @property
+    def closed(self) -> bool: ...
+    def __iter__(self) -> Iterator[Event]: ...
+    def __next__(self) -> Event: ...
+    def __aiter__(self) -> AsyncIterator[Event]: ...
+    def __anext__(self) -> Awaitable[Event]: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException],
+                 tb: Optional[TracebackType]) -> bool: ...
 
 class ToolExecutor:
     """Runs provider computer-use tool calls (dicts) and returns provider-shaped results."""
@@ -252,9 +351,14 @@ class MockDaemon:
     def socket(self) -> str: ...
     @property
     def mock(self) -> Mock: ...
+    def notify(self, change: Literal["frames", "focus", "apps"]) -> None:
+        """Tell the daemon something changed, so subscribers hear now rather than at their
+        next poll (change what the mock reports first, e.g. ``daemon.mock.set_apps(...)``)."""
+    def set_kill_switch(self, engaged: bool, reason: Optional[str] = None) -> None:
+        """Engage or release the daemon's kill switch (``kill_switch`` subscribers are told)."""
     def stop(self) -> None: ...
     def __enter__(self) -> Self: ...
-    def __exit__(self, exc_type: Optional[type[BaseException]], exc: Optional[BaseException],
+    def __exit__(self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException],
                  tb: Optional[TracebackType]) -> bool: ...
 
 class Computer:
@@ -283,7 +387,8 @@ class Computer:
 
     # pointer
     def click(self, x: Union[float, PointLike, None] = None, y: Optional[float] = None, *,
-              button: str = "left", clicks: int = 1, modifiers: Modifiers = None) -> None: ...
+              button: str = "left", clicks: int = 1, modifiers: Modifiers = None) -> None:
+        """``clicks`` is 1, 2 (double) or 3 (triple)."""
     def double_click(self, x: Union[float, PointLike, None] = None, y: Optional[float] = None, *,
                      modifiers: Modifiers = None) -> None: ...
     def triple_click(self, x: Union[float, PointLike, None] = None, y: Optional[float] = None, *,
@@ -308,8 +413,9 @@ class Computer:
     def type(self, text: str) -> None: ...
     def key(self, chord: str, *, repeat: int = 1) -> None: ...
     def hotkey(self, *keys: str) -> None: ...
-    def key_down(self, key: str) -> None: ...
-    def key_up(self, key: str) -> None: ...
+    def key_down(self, key: str, *, modifiers: Modifiers = None) -> None:
+        """Hold a key. ``modifiers`` are the flags the event carries (they are not pressed)."""
+    def key_up(self, key: str, *, modifiers: Modifiers = None) -> None: ...
     def release_all(self) -> None: ...
     def perform(self, action: Union[Mapping[str, Any], Sequence[Mapping[str, Any]]]) -> None: ...
 
@@ -330,8 +436,74 @@ class Computer:
     def observe(self, *, app: Optional[AppRef] = None,
                 profile: Literal["minimal", "balanced", "full"] = "balanced",
                 ocr: Literal["off", "auto", "always"] = "auto", screenshot: bool = False,
-                stabilize: bool = False) -> Observation: ...
-    def click_mark(self, index: int) -> None: ...
+                stabilize: bool = False,
+                options: Optional[Mapping[str, Any]] = None) -> Observation:
+        """``options`` patches any other observe option, e.g. ``{"max_windows": 3}``."""
+    def click_mark(self, index: int) -> None:
+        """Click mark ``index`` of the most recent observation (``observe()``, an observer
+        turn, or a ``step`` that observed)."""
+
+    # settle, wait, step (all stop on ``cancel`` -> CancelledError, and on Ctrl-C)
+    def settle(self, options: Optional[Mapping[str, Any]] = None, *,
+               cancel: Optional[CancelToken] = None, quiet_ms: float = ...,
+               min_wait_ms: float = ..., max_wait_ms: float = ..., reaction_window_ms: float = ...,
+               region: Union[RectLike, None] = ..., crop_capture: bool = ...,
+               capture: Mapping[str, Any] = ..., poll_ms: float = ...,
+               masks: Sequence[RectLike] = ..., ignore_area: float = ...,
+               noise: bool = ...) -> SettleReport:
+        """Wait until the screen has been quiet for ``quiet_ms`` (100), at most ``max_wait_ms``
+        (3000; running out is ``"outcome": "timeout"``, not an error). ``.screenshot`` is the
+        settled screen. Unknown options raise ``InvalidArgumentError``."""
+    def act_and_settle(self, actions: Actions, options: Optional[Mapping[str, Any]] = None, *,
+                       cancel: Optional[CancelToken] = None, quiet_ms: float = ...,
+                       min_wait_ms: float = ..., max_wait_ms: float = ...,
+                       reaction_window_ms: float = ..., region: Union[RectLike, None] = ...,
+                       crop_capture: bool = ..., capture: Mapping[str, Any] = ...,
+                       poll_ms: float = ..., masks: Sequence[RectLike] = ...,
+                       ignore_area: float = ..., noise: bool = ...) -> SettleReport:
+        """Perform ``actions`` then settle: ``{"effect": "no_change" | "settled" |
+        "unsettled", "performed", "action_ms", "elapsed_ms", "settle"}``."""
+    def wait_for(self, condition: Mapping[str, Any], *, timeout: Optional[float] = None,
+                 poll: Optional[float] = None, options: Optional[Mapping[str, Any]] = None,
+                 cancel: Optional[CancelToken] = None) -> WaitReport:
+        """Wait for a condition dict (``{"type": "element" | "window" | "app" | "text" |
+        "screen_change" | "focus_change" | "delay", ...}``). ``timeout`` (seconds, default 5)
+        raises ``TimedOutError`` when it passes; ``poll`` is a fixed interval in seconds."""
+    def wait_for_element(self, selector: Union[str, Element],
+                         state: Literal["exists", "gone", "enabled", "disabled", "focused", "value"] = "exists",
+                         *, value: Optional[TextMatch] = None, timeout: Optional[float] = None,
+                         poll: Optional[float] = None,
+                         cancel: Optional[CancelToken] = None) -> WaitReport: ...
+    def wait_for_text(self, text: TextMatch, *, region: Optional[RectLike] = None,
+                      gone: bool = False, exact: bool = False,
+                      min_confidence: Optional[float] = None, timeout: Optional[float] = None,
+                      poll: Optional[float] = None,
+                      cancel: Optional[CancelToken] = None) -> WaitReport: ...
+    def wait_for_window(self, title: Optional[TextMatch] = None, *, app: Optional[str] = None,
+                        state: Literal["exists", "gone", "frontmost"] = "exists",
+                        exact: bool = False, timeout: Optional[float] = None,
+                        poll: Optional[float] = None,
+                        cancel: Optional[CancelToken] = None) -> WaitReport: ...
+    def step(self, actions: Optional[Actions] = (), *,
+             settle: Union[bool, Mapping[str, Any], None] = True,
+             wait_for: Optional[Mapping[str, Any]] = None,
+             wait: Union[Mapping[str, Any], float, None] = None,
+             observe: Union[bool, Mapping[str, Any], None] = False,
+             observer: Optional[Observer] = None, cancel: Optional[CancelToken] = None,
+             request: Optional[Mapping[str, Any]] = None) -> StepResult:
+        """Act, wait for the UI, and look, in one call. Returns ``{"performed", "effect",
+        "settle", "waited", "observation"}`` with ``.observation`` and ``.screenshot``.
+        ``request`` is the whole step as one dict instead of the other arguments."""
+    def observer(self, options: Optional[Mapping[str, Any]] = None, *,
+                 ocr: Literal["off", "auto", "always"] = ..., screenshot: bool = ...,
+                 max_windows: int = ..., **more: Any) -> Observer:
+        """A stateful :class:`Observer`; keyword arguments (or one dict) patch the observe
+        options."""
+    def subscribe(self, topics: Union[Topic, Sequence[Topic]], *, interval: Optional[float] = None,
+                  capture: Optional[Mapping[str, Any]] = None,
+                  transport: Optional[Literal["auto", "inline", "shm", "none"]] = None) -> Subscription:
+        """Daemon events (``UnsupportedError`` unless connected to a daemon). ``interval`` is
+        the poll interval in seconds."""
 
     # apps and windows
     def apps(self) -> list[dict[str, Any]]: ...
@@ -357,5 +529,5 @@ class Computer:
                       show_cursor: bool = True,
                       screenshot_after_actions: bool = True) -> ToolExecutor: ...
     def __enter__(self) -> Self: ...
-    def __exit__(self, exc_type: Optional[type[BaseException]], exc: Optional[BaseException],
+    def __exit__(self, exc_type: Optional[Type[BaseException]], exc: Optional[BaseException],
                  tb: Optional[TracebackType]) -> bool: ...

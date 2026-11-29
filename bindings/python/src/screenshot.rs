@@ -9,11 +9,13 @@ use cu_image::{EncodeOptions, Encoder, Filter, Fit, Format, PngCompression};
 use pyo3::exceptions::PyBufferError;
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBytes, PyDict};
 
 use crate::convert::{finite_rect, rect_tuple, RectTuple};
 use crate::errors::{invalid, OrRaise};
 use crate::gil::detach;
+use crate::json::{json_from, options_from};
+use crate::observe::Observation;
 
 thread_local! {
     /// One encoder per thread, so repeated encodes reuse their scratch and output buffers.
@@ -338,6 +340,69 @@ impl Screenshot {
         let frame = &self.frame;
         let region = finite_rect(Rect::new(x, y, width, height))?;
         detach(py, || cu_image::crop(frame, region)).or_raise().and_then(|f| Screenshot::new(f).or_raise())
+    }
+
+    /// A copy with a set-of-marks overlay drawn on it: an outline and a label tag per mark,
+    /// so a model can say "click 12" about the picture.
+    ///
+    /// `marks` is an `Observation` (its numbered marks are drawn) or a list of
+    /// `{"rect": {"x", "y", "width", "height"}, "label": "12"}` dicts with rectangles in global
+    /// points (`Observation.overlay()` items fit as they are; a numeric `index` stands in for
+    /// a missing label). Style keyword arguments (or one dict): `thickness`, `font_scale`
+    /// (1-16), `fill_alpha` (0-255), `palette` (`"#rrggbb"` strings or `[r, g, b]` lists).
+    /// Marks outside the image are clipped away.
+    #[pyo3(signature = (marks, style=None, **kwargs))]
+    fn annotate(
+        &self,
+        py: Python<'_>,
+        marks: &Bound<'_, PyAny>,
+        style: Option<&Bound<'_, PyAny>>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Screenshot> {
+        let style = options_from(style, kwargs)?;
+        let frame = &self.frame;
+        let marked = if let Ok(observation) = marks.cast::<Observation>() {
+            let observation = &observation.get().obs;
+            detach(py, || cu_bridge::annotate_observation(frame, observation, &style))
+        } else {
+            let marks = json_from(marks)?;
+            detach(py, || cu_bridge::annotate(frame, &marks, &style))
+        };
+        marked.or_raise().and_then(|f| Screenshot::new(f).or_raise())
+    }
+
+    /// What changed between this image and `other` (same size and format required):
+    /// `{"identical", "changed_fraction", "changed_tiles", "total_tiles", "rects", "bounding",
+    /// "bounds"}`. `rects` and `bounding` are in pixels, `bounds` is `bounding` in global
+    /// points (through `other`). Options (keyword arguments or one dict): `tile` (pixels,
+    /// default 32), `tolerance` (per-channel, 0-255), `max_rects`, `merge_slack`.
+    #[pyo3(signature = (other, options=None, **kwargs))]
+    fn diff<'py>(
+        &self,
+        py: Python<'py>,
+        other: &Bound<'py, Screenshot>,
+        options: Option<&Bound<'py, PyAny>>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = options_from(options, kwargs)?;
+        let (a, b) = (&self.frame, &other.get().frame);
+        let diff = detach(py, || cu_bridge::diff_frames(a, b, &options)).or_raise()?;
+        crate::convert::to_py(py, &diff)
+    }
+
+    /// A 64-bit hash of the pixels (size, format and every visible byte; row padding, bounds
+    /// and capture time do not count) as 16 lowercase hex digits. Equal images hash equal
+    /// across processes and across the toolkit's language bindings.
+    fn content_hash(&self, py: Python<'_>) -> PyResult<String> {
+        let frame = &self.frame;
+        detach(py, || cu_bridge::content_hash_hex(frame))
+    }
+
+    /// Whether `other` shows exactly the same pixels (same size and format). `==` stays
+    /// object identity.
+    fn same_pixels(&self, py: Python<'_>, other: &Bound<'_, Screenshot>) -> PyResult<bool> {
+        let (a, b) = (&self.frame, &other.get().frame);
+        detach(py, || cu_bridge::frames_equal(a, b))
     }
 
     /// The pixel at pixel coordinates `(x, y)` as `(r, g, b, a)`.

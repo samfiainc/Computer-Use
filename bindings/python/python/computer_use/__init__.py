@@ -19,6 +19,10 @@ display, y growing downward. Every native call releases the GIL. Errors derive f
 
 Also here:
 
+* ``computer.step(actions, observe=True)`` — act, wait for the UI to settle, and observe in one
+  call; ``settle()``, ``wait_for()`` and ``observer()`` are the pieces. All of them stop on
+  Ctrl-C or a :class:`CancelToken`.
+* :mod:`computer_use.aio` — ``AsyncComputer``: the same API as coroutines.
 * :mod:`computer_use.pyautogui` — a drop-in subset of the pyautogui API.
 * :mod:`computer_use.tools` — run Anthropic / OpenAI / Gemini computer-use tool calls.
 """
@@ -29,12 +33,16 @@ from . import errors
 
 try:
     from ._native import (
+        BRIDGE_VERSION,
+        CancelToken,
         Computer,
         Element,
         Mock,
         MockDaemon,
         Observation,
+        Observer,
         Screenshot,
+        Subscription,
         ToolExecutor,
         Tree,
         __version__,
@@ -47,6 +55,7 @@ except ImportError as _error:  # e.g. macOS older than 12.3: say so instead of a
     if _explained is _error:
         raise
     raise _explained from _error
+from ._results import Event, Report, SettleReport, StepResult, Turn, WaitReport
 from .errors import (
     BlockedError,
     CancelledError,
@@ -63,14 +72,24 @@ from .errors import (
 )
 
 __all__ = [
+    "BRIDGE_VERSION",
+    "CancelToken",
     "Computer",
     "Element",
+    "Event",
     "Mock",
     "MockDaemon",
     "Observation",
+    "Observer",
+    "Report",
     "Screenshot",
+    "SettleReport",
+    "StepResult",
+    "Subscription",
     "ToolExecutor",
     "Tree",
+    "Turn",
+    "WaitReport",
     "fit_size",
     "errors",
     "__version__",

@@ -46,12 +46,37 @@ fn coords_from(name: &str) -> PyResult<Coords> {
     })
 }
 
-fn render_options(format: &str, budget: Option<usize>, coords: &str) -> PyResult<RenderOptions> {
+fn render_options(
+    format: &str,
+    budget: Option<usize>,
+    coords: &str,
+    extra: Option<&Bound<'_, PyAny>>,
+) -> PyResult<RenderOptions> {
     let mut options = RenderOptions::new(format_from(format)?).with_coords(coords_from(coords)?);
     // Token budgets beyond u32 are "unlimited" in practice; clamping keeps the renderer's
     // internal fixed-point arithmetic (budget * 100) far from overflow.
     options.token_budget = budget.map(|b| b.min(u32::MAX as usize));
-    Ok(options)
+    let Some(extra) = extra.filter(|e| !e.is_none()) else {
+        return Ok(options);
+    };
+    // A dict of the toolkit's render options: the format's defaults, then the arguments that
+    // were given explicitly, then the dict.
+    let mut patch = crate::json::json_from(extra)?;
+    let Some(map) = patch.as_object_mut() else {
+        return Err(invalid("`options` must be a dict of render options"));
+    };
+    if !map.contains_key("format") {
+        map.insert("format".into(), format.into());
+    }
+    if !map.contains_key("coords") && coords != "none" {
+        map.insert("coords".into(), coords.into());
+    }
+    if !map.contains_key("token_budget") {
+        if let Some(budget) = options.token_budget {
+            map.insert("token_budget".into(), budget.into());
+        }
+    }
+    cu_bridge::render_options(&patch).or_raise()
 }
 
 impl Observation {
@@ -77,24 +102,34 @@ impl Observation {
 #[pymethods]
 impl Observation {
     /// Render as text. `format`: outline (default), compact, markdown, json, html.
-    /// `budget` caps the size in (estimated) tokens; `coords`: none, point, frame.
-    #[pyo3(signature = (format="outline", *, budget=None, coords="none"))]
-    fn text(&self, py: Python<'_>, format: &str, budget: Option<usize>, coords: &str) -> PyResult<String> {
-        let options = render_options(format, budget, coords)?;
+    /// `budget` caps the size in (estimated) tokens; `coords`: none, point, frame. `options`
+    /// is a dict of further render options (`max_elements`, `max_label`, `include_text`,
+    /// `affordances`, ...; its `format` / `coords` / `token_budget` win over the arguments).
+    #[pyo3(signature = (format="outline", *, budget=None, coords="none", options=None))]
+    fn text(
+        &self,
+        py: Python<'_>,
+        format: &str,
+        budget: Option<usize>,
+        coords: &str,
+        options: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<String> {
+        let options = render_options(format, budget, coords, options)?;
         let obs = &self.obs;
         detach(py, || obs.render(&options).text)
     }
 
     /// Like `text()` but returns `{text, tokens, marks_shown, marks_total, omitted}`.
-    #[pyo3(signature = (format="outline", *, budget=None, coords="none"))]
+    #[pyo3(signature = (format="outline", *, budget=None, coords="none", options=None))]
     fn render<'py>(
         &self,
         py: Python<'py>,
         format: &str,
         budget: Option<usize>,
         coords: &str,
+        options: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let options = render_options(format, budget, coords)?;
+        let options = render_options(format, budget, coords, options)?;
         let obs = &self.obs;
         let rendered = detach(py, || obs.render(&options))?;
         to_py(py, &rendered)

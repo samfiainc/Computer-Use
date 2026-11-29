@@ -296,10 +296,13 @@ def click(x: Any = None, y: Any = None, clicks: int = 1, interval: float = 0.0,
     if at is not None and duration:
         _move(c, at, duration)
     b = _button(button)
-    if interval and clicks > 1:
+    if clicks > 1 and (interval or clicks > 3):
+        # Separate clicks: asked for by `interval`, and the only way to send more than a
+        # triple click.
         for _ in range(clicks):
             c.click(at, button=b)
-            time.sleep(interval)
+            if interval:
+                time.sleep(interval)
     else:
         c.click(at, button=b, clicks=max(1, int(clicks)))
     _do_pause(_pause)

@@ -5,23 +5,32 @@
 //! toolkit releases the GIL, so Python threads can drive several computers or keep working
 //! while a capture or encode runs.
 
+mod cancel;
 mod computer;
 mod convert;
 mod element;
 mod errors;
+mod flow;
 mod gil;
+mod json;
 mod mock;
 mod observe;
+mod observer;
+mod report;
 mod screenshot;
+mod subscription;
 mod tools;
 
 use pyo3::prelude::*;
 
+pub use cancel::CancelToken;
 pub use computer::Computer;
 pub use element::{Element, Tree};
 pub use mock::{Mock, MockDaemon};
 pub use observe::Observation;
+pub use observer::Observer;
 pub use screenshot::Screenshot;
+pub use subscription::Subscription;
 pub use tools::ToolExecutor;
 
 /// The largest size within the limits that keeps a `width` x `height` image's aspect ratio
@@ -78,10 +87,16 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ToolExecutor>()?;
     m.add_class::<Mock>()?;
     m.add_class::<MockDaemon>()?;
+    m.add_class::<CancelToken>()?;
+    m.add_class::<Observer>()?;
+    m.add_class::<Subscription>()?;
     m.add_function(wrap_pyfunction!(fit_size, m)?)?;
     m.add_function(wrap_pyfunction!(_panic_for_tests, m)?)?;
     m.add_function(wrap_pyfunction!(_raise_for_tests, m)?)?;
     m.add("PanicException", py_panic_exception(m.py()))?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    // Version of the JSON vocabulary shared with the C and Node bindings (settle / wait /
+    // step options and reports), and of the conformance vectors that pin it.
+    m.add("BRIDGE_VERSION", cu_bridge::BRIDGE_VERSION)?;
     Ok(())
 }

@@ -48,7 +48,7 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> String {
 }
 
 /// Build `computer_use.errors.InternalError` for a caught panic.
-fn internal_error(py: Python<'_>, payload: &(dyn Any + Send)) -> PyErr {
+pub fn internal_error(py: Python<'_>, payload: &(dyn Any + Send)) -> PyErr {
     let message = format!("internal error (Rust panic): {}", panic_message(payload));
     let build = || -> PyResult<PyErr> {
         let cls = py.import("computer_use.errors")?.getattr("InternalError")?;

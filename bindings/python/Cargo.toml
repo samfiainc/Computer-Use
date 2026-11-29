@@ -35,6 +35,9 @@ cu-observe = { path = "../../crates/cu-observe" }
 cu-query = { path = "../../crates/cu-query" }
 cu-daemon = { path = "../../crates/cu-daemon" }
 cu-agent = { path = "../../crates/cu-agent" }
+# One implementation of settle / wait-for / step / observer / annotate / diff / daemon events,
+# shared with the C and Node bindings (JSON in, JSON out).
+cu-bridge = { path = "../../crates/cu-ffi/bridge" }
 
 [profile.release]
 # Must stay "unwind" (the root workspace uses "abort", but this package is its own workspace):
