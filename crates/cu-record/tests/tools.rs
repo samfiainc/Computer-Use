@@ -86,7 +86,7 @@ fn fixed() -> Trajectory {
 
 #[test]
 fn stats_cover_ops_and_phases() {
-    let (_, t) = record(Sink::Memory, RecordOptions::default());
+    let (_, t) = record(Sink::Memory, common::plain());
     let t = t.unwrap();
     let st = t.stats();
     assert_eq!(st.per_op["capture"].count, 3);
@@ -111,7 +111,7 @@ fn stats_cover_ops_and_phases() {
 
 #[test]
 fn markdown_and_html_reports() {
-    let opts = RecordOptions { frames_before_actions: true, ..Default::default() };
+    let opts = RecordOptions { frames_before_actions: true, ..common::plain() };
     let (_, t) = record(Sink::Memory, opts);
     let t = t.unwrap();
     let dir = scratch("report");
@@ -143,7 +143,7 @@ fn markdown_and_html_reports() {
 
 #[test]
 fn json_script_round_trip_and_run() {
-    let (original, t) = record(Sink::Memory, RecordOptions::default());
+    let (original, t) = record(Sink::Memory, common::plain());
     let t = t.unwrap();
     let script = t.to_script(&ScriptOptions { keep_timing: false, ..Default::default() });
     // The failed press is left out by default.

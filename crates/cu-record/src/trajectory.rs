@@ -1,14 +1,16 @@
 //! Loaded trajectories: inspection, frame/tree access, saving, trimming, merging.
 
+use std::collections::VecDeque;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::{Range, RangeInclusive};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use cu_core::{Frame, Tree};
 
 use crate::codec::Codecs;
+use crate::delta::{self, DELTA_CODEC};
 use crate::error::{RecordError, Result};
 use crate::event::{
     Call, CallRecord, EndSummary, Event, EventKind, FrameRef, Header, Ret, TreeRef, FORMAT_NAME,
@@ -28,7 +30,15 @@ pub struct Trajectory {
     pub recovery: Recovery,
     blobs: Vec<Arc<dyn BlobSource>>,
     codecs: Codecs,
+    /// Recently decoded frames (tight pixels), so walking a chain of deltas in order decodes
+    /// each blob once. Shared between clones.
+    decoded: DecodedCache,
 }
+
+type DecodedCache = Arc<Mutex<VecDeque<(ContentHash, (u32, u32), Arc<[u8]>)>>>;
+
+/// Decoded frames kept for delta reconstruction. Three full Retina frames is ~50 MB.
+const DECODED_CACHE: usize = 3;
 
 impl std::fmt::Debug for Trajectory {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -155,7 +165,14 @@ impl Trajectory {
             }
         }
         recovery.clean_end = matches!(events.last(), Some(Event { kind: EventKind::End(_), .. }));
-        Ok(Trajectory { header, events, recovery, blobs: vec![raw.blobs], codecs })
+        Ok(Trajectory {
+            header,
+            events,
+            recovery,
+            blobs: vec![raw.blobs],
+            codecs,
+            decoded: Default::default(),
+        })
     }
 
     /// An empty in-memory trajectory (useful as a merge or construction starting point).
@@ -166,12 +183,22 @@ impl Trajectory {
             recovery: Recovery { clean_end: false, ..Recovery::default() },
             blobs: Vec::new(),
             codecs: Codecs::default(),
+            decoded: Default::default(),
         }
     }
 
     /// The codec registry used to decode frames.
     pub fn codecs_mut(&mut self) -> &mut Codecs {
         &mut self.codecs
+    }
+
+    /// The codec registry used to decode frames.
+    pub fn codecs(&self) -> &Codecs {
+        &self.codecs
+    }
+
+    pub(crate) fn set_codecs(&mut self, codecs: Codecs) {
+        self.codecs = codecs;
     }
 
     /// All call events, in order.
@@ -209,18 +236,97 @@ impl Trajectory {
             .unwrap_or_else(|| Err(RecordError::MissingBlob(format!("tree {hash}"))))
     }
 
+    fn cached(&self, hash: ContentHash, dims: (u32, u32)) -> Option<Arc<[u8]>> {
+        let cache = self.decoded.lock().unwrap_or_else(|e| e.into_inner());
+        cache.iter().find(|(h, d, _)| *h == hash && *d == dims).map(|(_, _, data)| data.clone())
+    }
+
+    fn remember(&self, hash: ContentHash, dims: (u32, u32), data: &Arc<[u8]>) {
+        let mut cache = self.decoded.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.iter().any(|(h, d, _)| *h == hash && *d == dims) {
+            return;
+        }
+        if cache.len() >= DECODED_CACHE {
+            cache.pop_front();
+        }
+        cache.push_back((hash, dims, data.clone()));
+    }
+
+    /// The tight pixels of the frame stored under `hash`, which must be `dims` in size.
+    /// Delta blobs are resolved by walking back to their keyframe (iteratively, with a depth
+    /// limit, so a hostile chain or cycle cannot recurse or loop forever).
+    fn pixels(&self, hash: ContentHash, dims: (u32, u32), format: cu_core::PixelFormat) -> Result<Arc<[u8]>> {
+        if u64::from(dims.0) * u64::from(dims.1) > self.codecs.max_pixels() {
+            return Err(RecordError::Corrupt(format!(
+                "{}x{} exceeds the {} pixel limit",
+                dims.0,
+                dims.1,
+                self.codecs.max_pixels()
+            )));
+        }
+        // Walk back until something decodable without a base: a cached frame or a keyframe.
+        let mut chain: Vec<(ContentHash, Arc<[u8]>)> = Vec::new();
+        let mut at = hash;
+        let mut data = loop {
+            if let Some(hit) = self.cached(at, dims) {
+                break hit;
+            }
+            let (codec, bytes) = self.frame_blob(&at)?;
+            if codec != DELTA_CODEC {
+                let img = self.codecs.decode_checked(&codec, &bytes, Some(dims), format)?;
+                let data: Arc<[u8]> = img.data.into();
+                self.remember(at, dims, &data);
+                break data;
+            }
+            let head = delta::parse(&bytes)?;
+            if (head.width, head.height) != dims {
+                return Err(RecordError::Corrupt(format!(
+                    "delta frame is {}x{}, expected {}x{}",
+                    head.width, head.height, dims.0, dims.1
+                )));
+            }
+            if chain.len() >= delta::MAX_CHAIN
+                || head.base == at
+                || chain.iter().any(|(h, _)| *h == head.base)
+            {
+                return Err(RecordError::Corrupt("delta chain is cyclic or too long".into()));
+            }
+            let base = head.base;
+            chain.push((at, bytes));
+            at = base;
+        };
+        for (h, bytes) in chain.into_iter().rev() {
+            data = delta::apply(&data, &delta::parse(&bytes)?, &self.codecs, format)?;
+            self.remember(h, dims, &data);
+        }
+        Ok(data)
+    }
+
+    /// The blobs needed to rebuild frame `hash`, base first, ending with `hash` itself: one
+    /// entry for a keyframe, the whole chain for a delta.
+    pub(crate) fn frame_chain(&self, hash: ContentHash) -> Vec<(ContentHash, String, Arc<[u8]>)> {
+        let mut chain = Vec::new();
+        let mut at = hash;
+        while let Ok((codec, bytes)) = self.frame_blob(&at) {
+            let base = if codec == DELTA_CODEC { delta::parse(&bytes).ok().map(|h| h.base) } else { None };
+            chain.push((at, codec, bytes));
+            match base {
+                Some(b) if chain.len() < delta::MAX_CHAIN && !chain.iter().any(|(h, _, _)| *h == b) => at = b,
+                _ => break,
+            }
+        }
+        chain.reverse();
+        chain
+    }
+
     /// Decode a recorded frame, restoring its bounds, sequence, and capture time.
     pub fn frame(&self, r: &FrameRef) -> Result<Frame> {
         let hash = r.hash.ok_or_else(|| RecordError::MissingBlob("frame was not recorded".into()))?;
-        let (codec, bytes) = self.frame_blob(&hash)?;
-        let img =
-            self.codecs.decode_checked(&codec, &bytes, Some((r.width, r.height)), r.format).map_err(|e| {
-                match e {
-                    RecordError::Corrupt(m) => RecordError::Corrupt(format!("frame {hash}: {m}")),
-                    other => other,
-                }
-            })?;
-        let mut f = Frame::new(img.width, img.height, img.width as usize * 4, r.format, r.bounds, img.data);
+        let data = self.pixels(hash, (r.width, r.height), r.format).map_err(|e| match e {
+            RecordError::Corrupt(m) => RecordError::Corrupt(format!("frame {hash}: {m}")),
+            other => other,
+        })?;
+        let mut f = Frame::new(r.width, r.height, r.width as usize * 4, r.format, r.bounds, data);
         f.sequence = r.sequence;
         f.captured_at =
             UNIX_EPOCH.checked_add(Duration::from_micros(r.captured_unix_us)).unwrap_or(UNIX_EPOCH);
@@ -264,10 +370,14 @@ impl Trajectory {
         for ev in &self.events {
             let (frames, trees) = refs(ev);
             for hash in frames.into_iter().filter_map(|f| f.hash) {
-                if let Ok((codec, bytes)) = self.frame_blob(&hash) {
+                if w.has_frame(&hash) {
+                    continue;
+                }
+                // Delta frames need their bases, whether or not an event still references them.
+                for (h, codec, bytes) in self.frame_chain(hash) {
                     let ext =
                         self.codecs.get(&codec).map(|c| c.extension().to_string()).unwrap_or(codec.clone());
-                    w.copy_frame_blob(hash, &codec, &ext, &bytes)?;
+                    w.copy_frame_blob(h, &codec, &ext, &bytes)?;
                 }
             }
             for hash in trees.into_iter().filter_map(|t| t.hash) {
@@ -368,6 +478,7 @@ impl Trajectory {
             recovery: Recovery { clean_end: true, ..Recovery::default() },
             blobs: self.blobs.clone(),
             codecs: self.codecs.clone(),
+            decoded: self.decoded.clone(),
         }
     }
 

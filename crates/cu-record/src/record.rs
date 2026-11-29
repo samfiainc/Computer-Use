@@ -17,14 +17,16 @@ use cu_core::{
 };
 
 use crate::codec::{FrameEncoder, QoiEncoder};
+use crate::delta::DeltaOptions;
 use crate::error::{RecordError, Result};
 use crate::event::{
     Call, CallRecord, ContextSnapshot, ErrorInfo, EventKind, FrameObservation, FrameReason, Header, Outcome,
     Ret,
 };
+use crate::redact::{Redaction, Redactor};
 use crate::store::Sink;
 use crate::trajectory::Trajectory;
-use crate::writer::{frame_ref, tree_ref, TrajectoryWriter, WriteStats};
+use crate::writer::{frame_ref, tree_ref, TrajectoryWriter, WriteStats, WriterOptions};
 
 /// How much of each accessibility tree to keep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -83,6 +85,21 @@ pub struct RecordOptions {
     pub title: Option<String>,
     /// Free-form header metadata.
     pub meta: serde_json::Map<String, serde_json::Value>,
+    /// What to keep out of the recording. The default stores typed text and set values as
+    /// salted hashes and never stores secure-field values; see [`Redaction`]. Recordings that
+    /// must be re-executable (scripts, synthetic fixtures) want [`Redaction::keep_text`].
+    pub redaction: Redaction,
+    /// Store frames as deltas against the previous stored frame (on by default; `None` stores
+    /// every frame whole, readable by format-1.0 readers).
+    pub delta: Option<DeltaOptions>,
+    /// Worker threads for frame encoding, behind the writer thread. 0 encodes on the writer
+    /// thread itself. The default is a small pool: up to 3 threads, never more than half the
+    /// machine.
+    pub encode_threads: usize,
+}
+
+fn default_encode_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 3))
 }
 
 impl Default for RecordOptions {
@@ -103,6 +120,9 @@ impl Default for RecordOptions {
             encoder: Arc::new(QoiEncoder),
             title: None,
             meta: serde_json::Map::new(),
+            redaction: Redaction::default(),
+            delta: Some(DeltaOptions::default()),
+            encode_threads: default_encode_threads(),
         }
     }
 }
@@ -118,6 +138,9 @@ impl std::fmt::Debug for RecordOptions {
             .field("trees", &self.trees)
             .field("overflow", &self.overflow)
             .field("encoder", &self.encoder.name())
+            .field("redaction", &self.redaction)
+            .field("delta", &self.delta)
+            .field("encode_threads", &self.encode_threads)
             .finish_non_exhaustive()
     }
 }
@@ -274,6 +297,21 @@ impl Shared {
     }
 }
 
+impl Drop for Shared {
+    /// The last handle (recorder or recording backend) is gone without `finish`: write the end
+    /// marker and wait for the writer, so nothing recorded is lost when the process exits right
+    /// after. This also runs when a panic unwinds through the owner.
+    fn drop(&mut self) {
+        if !self.closed.swap(true, Ordering::SeqCst) {
+            let _ = self.tx.send(Msg::Finish(self.now_us()));
+        }
+        let worker = self.worker.get_mut().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(handle) = worker {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Control handle for a recording: annotations, flushing, and finishing. Cheap to clone.
 #[derive(Clone)]
 pub struct Recorder {
@@ -390,6 +428,7 @@ fn writer_loop(
     trees: TreeCapture,
     dropped: Arc<AtomicU64>,
     error: Arc<Mutex<Option<String>>>,
+    mut redactor: Redactor,
 ) -> WorkerResult {
     let mut failed = false;
     let mut last_t = 0u64;
@@ -399,7 +438,25 @@ fn writer_loop(
             *failed = true;
         }
     };
-    while let Ok(msg) = rx.recv() {
+    loop {
+        // Caught up with the producers: push everything written so far to the OS before
+        // sleeping, so a crash or abort (the release profile aborts on panic) loses at most
+        // what is still in flight, not a buffer's worth of history.
+        let msg = match rx.try_recv() {
+            Ok(msg) => msg,
+            Err(mpsc::TryRecvError::Disconnected) => break,
+            Err(mpsc::TryRecvError::Empty) => {
+                if !failed {
+                    if let Err(e) = w.flush() {
+                        fail(e, &mut failed);
+                    }
+                }
+                match rx.recv() {
+                    Ok(msg) => msg,
+                    Err(_) => break,
+                }
+            }
+        };
         if let Msg::Finish(t) = msg {
             last_t = t;
             break;
@@ -416,7 +473,7 @@ fn writer_loop(
         if failed {
             continue; // keep draining so producers never block on a dead writer
         }
-        if let Err(e) = handle(&mut w, msg, trees, &dropped, &mut last_t) {
+        if let Err(e) = handle(&mut w, msg, trees, &dropped, &mut last_t, &mut redactor) {
             fail(e, &mut failed);
         }
     }
@@ -435,6 +492,7 @@ fn handle(
     trees: TreeCapture,
     dropped: &AtomicU64,
     last_t: &mut u64,
+    redactor: &mut Redactor,
 ) -> Result<()> {
     let n = dropped.swap(0, Ordering::Relaxed);
     if n > 0 {
@@ -442,22 +500,49 @@ fn handle(
     }
     match msg {
         Msg::Call { t_us, id, call, dur_us, result } => {
-            *last_t = (*last_t).max(t_us + dur_us);
+            *last_t = (*last_t).max(t_us.saturating_add(dur_us));
+            // Redaction sees the stream in call order: arguments first, then the result.
+            let mut recognized = None;
             let call = match call {
-                PCall::Ready(c) => c,
-                PCall::Recognize(f, store) => Call::Recognize { frame: w.add_frame(&f, store)? },
+                PCall::Ready(mut c) => {
+                    redactor.call(&mut c);
+                    c
+                }
+                PCall::Recognize(f, store) => {
+                    let stored = redactor.frame(&f);
+                    let frame = w.add_frame(stored.as_ref().unwrap_or(&f), store)?;
+                    recognized = Some(f);
+                    Call::Recognize { frame }
+                }
             };
             let result = match result {
                 Err(e) => Outcome::Err(e),
+                Ok(PRet::Plain(Ret::Element(mut e))) => {
+                    redactor.element(&mut e);
+                    Outcome::Ok(Ret::Element(e))
+                }
+                Ok(PRet::Plain(Ret::Text(mut regions))) => {
+                    if let Some(f) = &recognized {
+                        redactor.text_regions(f, &mut regions);
+                    }
+                    Outcome::Ok(Ret::Text(regions))
+                }
                 Ok(PRet::Plain(r)) => Outcome::Ok(r),
-                Ok(PRet::Frame(f, store)) => Outcome::Ok(Ret::Frame(w.add_frame(&f, store)?)),
-                Ok(PRet::Tree(t)) => Outcome::Ok(Ret::Tree(w.add_tree(&t, trees == TreeCapture::Full)?)),
+                Ok(PRet::Frame(f, store)) => {
+                    let stored = redactor.frame(&f);
+                    Outcome::Ok(Ret::Frame(w.add_frame(stored.as_ref().unwrap_or(&f), store)?))
+                }
+                Ok(PRet::Tree(mut t)) => {
+                    redactor.tree(&mut t);
+                    Outcome::Ok(Ret::Tree(w.add_tree(&t, trees == TreeCapture::Full)?))
+                }
             };
             w.push(t_us, EventKind::Call(CallRecord { id, call, dur_us, result }))?;
         }
         Msg::Frame { t_us, frame, store, reason, call } => {
             *last_t = (*last_t).max(t_us);
-            let frame = w.add_frame(&frame, store)?;
+            let stored = redactor.frame(&frame);
+            let frame = w.add_frame(stored.as_ref().unwrap_or(&frame), store)?;
             w.push(t_us, EventKind::Frame(FrameObservation { frame, reason, call }))?;
         }
         Msg::Event { t_us, kind } => {
@@ -496,7 +581,19 @@ impl RecordingBackend {
         let mut header = Header::new(opts.encoder.name());
         header.title = opts.title.clone();
         header.meta = opts.meta.clone();
-        let writer = TrajectoryWriter::with_encoder(&sink, header, opts.encoder.clone())?;
+        let redactor = Redactor::new(opts.redaction.clone());
+        if !opts.redaction.is_noop() {
+            redactor.describe(&mut header);
+        }
+        let writer = TrajectoryWriter::with_options(
+            &sink,
+            header,
+            WriterOptions {
+                encoder: opts.encoder.clone(),
+                delta: opts.delta,
+                encode_threads: opts.encode_threads,
+            },
+        )?;
         let (tx, rx) = mpsc::sync_channel(opts.channel_capacity.max(1));
         let dropped = Arc::new(AtomicU64::new(0));
         let error = Arc::new(Mutex::new(None));
@@ -505,7 +602,7 @@ impl RecordingBackend {
             let (dropped, error) = (dropped.clone(), error.clone());
             std::thread::Builder::new()
                 .name("cu-record-writer".into())
-                .spawn(move || writer_loop(writer, rx, trees, dropped, error))?
+                .spawn(move || writer_loop(writer, rx, trees, dropped, error, redactor))?
         };
         let shared = Arc::new(Shared {
             tx,

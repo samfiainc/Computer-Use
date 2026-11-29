@@ -132,10 +132,26 @@ impl Script {
 
     /// Execute against `backend`. Delays are divided by `speed` (non-positive = no delays).
     /// Stops at the first error and returns it with the failing step's index.
+    /// A step whose text was redacted at record time fails with `InvalidArgument` rather than
+    /// typing the redaction marker.
     pub fn run(&self, backend: &Backend, speed: f64) -> Result<(), (usize, cu_core::Error)> {
         for (i, step) in self.steps.iter().enumerate() {
             if step.delay_ms > 0 && speed > 0.0 && speed.is_finite() {
                 std::thread::sleep(Duration::from_millis(step.delay_ms).div_f64(speed));
+            }
+            let call = match &step.op {
+                ScriptOp::Action(a) => crate::Call::Perform { action: a.clone() },
+                ScriptOp::App(app) => app.to_call(),
+                ScriptOp::Input(input) => input.to_call(),
+            };
+            if crate::redact::call_is_redacted(&call) {
+                // Typing the marker itself would be wrong and silent; refuse instead.
+                return Err((
+                    i,
+                    cu_core::Error::InvalidArgument(
+                        "step text was redacted when recorded and cannot be replayed".into(),
+                    ),
+                ));
             }
             let r = match &step.op {
                 ScriptOp::Action(a) => backend.perform(a),

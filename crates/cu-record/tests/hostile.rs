@@ -153,7 +153,7 @@ fn exercise(t: Trajectory, out: &Path) {
     // ENABLE:let _ = t.diff(&t, &cu_record::DiffOptions::default()).to_string();
     // ENABLE:let _ = cu_record::Assertions::parse("at end: no errors\nafter action 0: exists AXButton")
     // ENABLE:    .map(|a| a.evaluate(&t, Some(&t)).to_string());
-    // ENABLE:let _ = t.scrub(&cu_record::ScrubOptions::default(), &Sink::Memory);
+    let _ = t.scrub(&cu_record::ScrubOptions::default(), &Sink::Memory);
     let _ = osworld::export_osworld(&t, out.join("osworld"), &osworld::OsWorldOptions::default());
     let t = Arc::new(t);
     let replayer = Replayer::new(t.clone(), ReplayerOptions::default());

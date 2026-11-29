@@ -17,7 +17,7 @@ fn actions(t: &Trajectory) -> Vec<Action> {
 
 #[test]
 fn export_writes_computer_13_steps_and_screenshots() {
-    let opts = RecordOptions { frames_after_actions: true, ..Default::default() };
+    let opts = RecordOptions { frames_after_actions: true, ..common::plain() };
     let (_, t) = record(Sink::Memory, opts);
     let t = t.unwrap();
     let dir = scratch("osworld-export");

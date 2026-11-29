@@ -124,6 +124,7 @@ struct Inner {
     /// (event index, call)
     calls: Vec<(usize, CallRecord)>,
     opts: ReplayOptions,
+    redaction: Option<crate::redact::RecordedRedaction>,
     state: Mutex<State>,
     frames: Mutex<HashMap<ContentHash, Frame>>,
 }
@@ -197,6 +198,7 @@ impl ReplayBackend {
             traj.events.iter().enumerate().filter_map(|(i, e)| e.as_call().map(|c| (i, c.clone()))).collect();
         let total_actions = calls.iter().filter(|(_, c)| c.call.is_action()).count();
         let inner = Arc::new(Inner {
+            redaction: crate::redact::RecordedRedaction::from_header(&traj.header),
             traj,
             calls,
             opts,
@@ -321,6 +323,10 @@ impl Inner {
         let window = if self.lenient() { self.opts.lookahead + 1 } else { 1 };
         let hit = upcoming.iter().take(window).position(|&i| {
             let rec = &self.calls[i].1.call;
+            // Where the recording holds a redaction marker, compare against the marker the
+            // incoming text would have been recorded as.
+            let mut got = got.clone();
+            crate::redact::align_with_recorded(rec, &mut got, self.redaction);
             if self.lenient() {
                 calls_match_lenient(rec, &got, tol)
             } else {

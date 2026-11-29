@@ -10,7 +10,7 @@ use cu_record::{
 };
 
 fn recorded() -> Arc<Trajectory> {
-    Arc::new(record(Sink::Memory, RecordOptions::default()).1.unwrap())
+    Arc::new(record(Sink::Memory, common::plain()).1.unwrap())
 }
 
 /// Calls with timing stripped, for comparing runs.
@@ -20,12 +20,9 @@ fn calls(t: &Trajectory) -> Vec<(Call, Outcome)> {
 
 /// Run the scripted session against `b`, recording it again.
 fn rerecord(b: Backend) -> Trajectory {
-    let (rb, rec) = RecordingBackend::wrap(
-        b,
-        Sink::Memory,
-        RecordOptions { context_at_start: false, ..Default::default() },
-    )
-    .unwrap();
+    let (rb, rec) =
+        RecordingBackend::wrap(b, Sink::Memory, RecordOptions { context_at_start: false, ..common::plain() })
+            .unwrap();
     session(&rb, &rec);
     rec.finish().unwrap().trajectory.unwrap()
 }
@@ -138,7 +135,7 @@ fn lenient_synthesizes_unrecorded_queries() {
 fn queries_follow_the_timeline() {
     // Two captures with different pixels around an action: replay serves each in its segment.
     let mock = small_frames_mock();
-    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, RecordOptions::default()).unwrap();
+    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, common::plain()).unwrap();
     let before = b.screenshot().unwrap();
     b.perform(&Action::click(Point::new(1.0, 1.0))).unwrap();
     mock.set_frame(cu_core::mock::MockComputer::test_pattern(16, 10, cu_core::mock::MockComputer::DISPLAY));

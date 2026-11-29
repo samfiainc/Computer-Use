@@ -59,6 +59,7 @@
 
 pub mod check;
 pub mod codec;
+pub mod delta;
 pub mod diff;
 mod error;
 mod event;
@@ -66,6 +67,7 @@ mod hash;
 pub mod matching;
 pub mod osworld;
 mod record;
+pub mod redact;
 mod replay;
 mod replayer;
 mod report;
@@ -77,11 +79,14 @@ mod trajectory;
 pub mod viewer;
 mod writer;
 
+pub use codec::DEFAULT_MAX_PIXELS;
 pub use codec::{Codecs, FrameEncoder, QoiEncoder, RawEncoder, RawImage};
+pub use delta::DeltaOptions;
 pub use error::{RecordError, Result};
 pub use event::*;
 pub use hash::ContentHash;
 pub use record::{Overflow, RecordOptions, RecordSummary, Recorder, RecordingBackend, TreeCapture};
+pub use redact::{FrameRedactor, Redaction, Redactor, ScrubOptions, TextPolicy};
 pub use replay::{
     Divergence, DivergenceKind, MatchMode, ReplayBackend, ReplayHandle, ReplayOptions, ReplayReport,
 };
@@ -94,4 +99,4 @@ pub use script::{Script, ScriptOp, ScriptOptions, ScriptStep, SCRIPT_VERSION};
 pub use stats::{LatencyStats, PhaseStats, Stats};
 pub use store::{Recovery, Sink};
 pub use trajectory::{FrameItem, Summary, Trajectory, TrimRange};
-pub use writer::{TrajectoryWriter, WriteStats};
+pub use writer::{TrajectoryWriter, WriteStats, WriterOptions};

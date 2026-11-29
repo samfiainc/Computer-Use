@@ -51,6 +51,11 @@ pub fn record(sink: Sink, opts: RecordOptions) -> (MockComputer, Option<Trajecto
     (mock, summary.trajectory)
 }
 
+/// Default options, but keeping typed text: for sessions that are re-executed or exported.
+pub fn plain() -> RecordOptions {
+    RecordOptions { redaction: cu_record::Redaction::keep_text(), ..RecordOptions::default() }
+}
+
 pub fn small_frames_mock() -> MockComputer {
     let mock = MockComputer::new();
     mock.set_frame(MockComputer::test_pattern(320, 200, MockComputer::DISPLAY));

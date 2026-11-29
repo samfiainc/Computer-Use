@@ -409,23 +409,32 @@ impl Replayer {
         let mut run = ReplayRun::default();
         while let Some(step) = self.steps.get(self.pos).cloned() {
             if !self.control.gate() {
+                let _ = backend.input.release_all();
                 run.cancelled = true;
                 return run;
             }
             let wait = self.pacing(step.t_us);
             if !wait.is_zero() && !self.control.sleep(wait) {
+                let _ = backend.input.release_all();
                 run.cancelled = true;
                 return run;
             }
             self.pos += 1;
             self.last_t = Some(step.t_us);
             let outcome = self.execute(&step, backend, wait);
+            // A cancelled action (kill switch, client cancel) ends the run whatever the options
+            // say, and anything the driver still holds is released.
+            let cancelled = matches!(&outcome.status, StepStatus::Failed(e) if e.code == "cancelled");
             let stop = match &outcome.status {
                 StepStatus::VerifyFailed => true,
-                StepStatus::Failed(_) => self.opts.stop_on_error,
+                StepStatus::Failed(_) => self.opts.stop_on_error || cancelled,
                 _ => false,
             };
             run.outcomes.push(outcome);
+            if cancelled {
+                let _ = backend.input.release_all();
+                run.cancelled = true;
+            }
             if stop {
                 return run;
             }
@@ -458,6 +467,11 @@ impl Replayer {
         };
         if self.opts.skip_failed && !step.recorded_ok {
             out.status = StepStatus::Skipped("failed in the recording".into());
+            return out;
+        }
+        if crate::redact::call_is_redacted(&step.call) {
+            // The real text is not in the recording; typing the marker would be wrong.
+            out.status = StepStatus::Skipped("text was redacted when recorded".into());
             return out;
         }
         if let Some(v) = &self.opts.verify {

@@ -17,7 +17,7 @@ fn fast() -> ReplayerOptions {
 
 #[test]
 fn replays_actions_onto_a_fresh_machine() {
-    let (original_mock, t) = record(Sink::Memory, RecordOptions::default());
+    let (original_mock, t) = record(Sink::Memory, common::plain());
     let t = Arc::new(t.unwrap());
     let target = small_frames_mock();
     let mut r = Replayer::new(t.clone(), fast());
@@ -36,7 +36,7 @@ fn replays_actions_onto_a_fresh_machine() {
 
 #[test]
 fn re_resolves_stale_element_ids() {
-    let (_, t) = record(Sink::Memory, RecordOptions::default());
+    let (_, t) = record(Sink::Memory, common::plain());
     let t = Arc::new(t.unwrap());
     // Same UI, but every element id is different (a fresh process mints new handles).
     let target = small_frames_mock();
@@ -82,7 +82,7 @@ fn re_resolves_stale_element_ids() {
 fn retargets_points_when_elements_move() {
     // Record a click on the OK button's centre.
     let mock = small_frames_mock();
-    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, RecordOptions::default()).unwrap();
+    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, common::plain()).unwrap();
     b.accessibility.tree(&TreeOptions::default()).unwrap();
     b.perform(&Action::click(Point::new(340.0, 415.0))).unwrap();
     let t = Arc::new(rec.finish().unwrap().trajectory.unwrap());
@@ -107,7 +107,7 @@ fn retargets_points_when_elements_move() {
 
 #[test]
 fn verification_gates_steps() {
-    let opts = RecordOptions { frames_before_actions: true, ..Default::default() };
+    let opts = RecordOptions { frames_before_actions: true, ..common::plain() };
     let (_, t) = record(Sink::Memory, opts);
     let t = Arc::new(t.unwrap());
     let verify =
@@ -156,7 +156,7 @@ fn verification_gates_steps() {
 fn speed_step_pause_and_cancel() {
     // Three actions 100ms apart.
     let mock = MockComputer::new();
-    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, RecordOptions::default()).unwrap();
+    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, common::plain()).unwrap();
     for i in 0..3 {
         b.input.mouse_move(Point::new(f64::from(i), 0.0)).unwrap();
         std::thread::sleep(Duration::from_millis(100));
