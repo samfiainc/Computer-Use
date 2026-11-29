@@ -31,8 +31,30 @@ pub mod capability {
     /// `set_kill_switch` and kill-switch events.
     pub const KILL_SWITCH: &str = "kill_switch";
 
-    /// Everything a client built from this crate knows how to use.
-    pub const ALL: &[&str] = &[SHM, EVENTS, BATCH, CANCEL, OCR, KILL_SWITCH];
+    /// `release_all`: release every key and button the daemon's input driver holds. Allowed
+    /// while the kill switch is engaged.
+    pub const RELEASE_ALL: &str = "release_all";
+    /// `element_pid`: which process owns an accessibility element.
+    pub const ELEMENT_PID: &str = "element_pid";
+    /// `hide` / `unhide` an application.
+    pub const APP_VISIBILITY: &str = "app_visibility";
+    /// `act_and_observe`: actions, a server-side wait and a capture in one round trip.
+    pub const ACT_AND_OBSERVE: &str = "act_and_observe";
+
+    /// Everything a client built from this crate knows how to use. A server that predates a
+    /// capability simply does not grant it, and the client then avoids the methods behind it.
+    pub const ALL: &[&str] = &[
+        SHM,
+        EVENTS,
+        BATCH,
+        CANCEL,
+        OCR,
+        KILL_SWITCH,
+        RELEASE_ALL,
+        ELEMENT_PID,
+        APP_VISIBILITY,
+        ACT_AND_OBSERVE,
+    ];
 }
 
 /// Error codes the protocol adds on top of [`cu_core::Error::code`].
@@ -201,6 +223,104 @@ pub enum OcrSource {
     Inline(FrameInfo),
 }
 
+/// What `act_and_observe` waits for after its actions. Checked by the daemon every `poll_ms`
+/// until it holds or the deadline passes; deliberately simple (richer settling logic lives in
+/// a crate of its own).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Condition {
+    /// Just wait this long.
+    Delay { ms: u32 },
+    /// The captured pixels differ from what they were before the actions ran.
+    FrameChanged {
+        #[serde(default)]
+        capture: CaptureOptions,
+    },
+    /// The captured pixels have not changed for `quiet_ms` (measured after the actions).
+    FrameStable {
+        quiet_ms: u32,
+        #[serde(default)]
+        capture: CaptureOptions,
+    },
+    /// The frontmost application is a different one than before the actions ran.
+    FocusChanged,
+}
+
+/// Parameters of `act_and_observe`: the common agent step — act, wait for the UI to react,
+/// look — in one round trip instead of three or more.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActAndObserve {
+    /// Run as a `batch` (uninterleaved with other clients' input). May be empty.
+    #[serde(default)]
+    pub actions: Vec<Action>,
+    #[serde(default = "yes")]
+    pub stop_on_error: bool,
+    /// What to wait for after the actions; `None` means do not wait. Skipped when the actions
+    /// were aborted or failed with `stop_on_error`.
+    #[serde(default)]
+    pub until: Option<Condition>,
+    /// Give up waiting after this long (0 means 5 seconds). Running out is not an error: the
+    /// result says whether the condition was met.
+    #[serde(default)]
+    pub timeout_ms: u32,
+    /// How often the condition is checked (0 means every 10 ms).
+    #[serde(default)]
+    pub poll_ms: u32,
+    /// Capture after waiting; `None` means no capture.
+    #[serde(default)]
+    pub capture: Option<CaptureOptions>,
+    /// How the capture's pixels travel, as for `capture`.
+    #[serde(default)]
+    pub transport: Transport,
+}
+
+impl ActAndObserve {
+    /// Run `actions`, then capture the main display, without waiting in between.
+    pub fn new(actions: impl Into<Vec<Action>>) -> Self {
+        ActAndObserve {
+            actions: actions.into(),
+            stop_on_error: true,
+            until: None,
+            timeout_ms: 0,
+            poll_ms: 0,
+            capture: Some(CaptureOptions::default()),
+            transport: Transport::Auto,
+        }
+    }
+
+    /// Wait for `condition` (up to `timeout_ms`) before capturing.
+    pub fn until(mut self, condition: Condition, timeout_ms: u32) -> Self {
+        self.until = Some(condition);
+        self.timeout_ms = timeout_ms;
+        self
+    }
+}
+
+/// How the wait of an `act_and_observe` went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitOutcome {
+    /// The condition held before the deadline.
+    pub met: bool,
+    /// Time spent waiting, microseconds.
+    pub waited_us: u64,
+    /// How many times the condition was evaluated.
+    pub checks: u32,
+}
+
+/// Result of `act_and_observe`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Observation {
+    /// One entry per action, exactly as `batch` reports them.
+    pub batch: BatchReport,
+    /// Present when a condition was given and waited for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<WaitOutcome>,
+    /// Present when a capture was asked for and taken. Pixels travel as for `capture`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameInfo>,
+}
+
 /// A request body: the method and its parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
@@ -349,6 +469,24 @@ pub enum Call {
     Recognize {
         source: OcrSource,
     },
+
+    // Added after the first release; each is behind a capability (see `capability`).
+    /// Release every held key and button. Capability `release_all`.
+    ReleaseAll,
+    /// The pid owning an element, if the backend can tell. Capability `element_pid`.
+    ElementPid {
+        id: ElementId,
+    },
+    /// Capability `app_visibility`.
+    Hide {
+        pid: Pid,
+    },
+    /// Capability `app_visibility`.
+    Unhide {
+        pid: Pid,
+    },
+    /// Capability `act_and_observe`.
+    ActAndObserve(ActAndObserve),
 }
 
 impl Call {
@@ -395,10 +533,29 @@ impl Call {
             Call::FocusWindow { .. } => "focus_window",
             Call::Open { .. } => "open",
             Call::Recognize { .. } => "recognize",
+            Call::ReleaseAll => "release_all",
+            Call::ElementPid { .. } => "element_pid",
+            Call::Hide { .. } => "hide",
+            Call::Unhide { .. } => "unhide",
+            Call::ActAndObserve(_) => "act_and_observe",
         }
     }
 
-    /// Every method name, in wire-code order.
+    /// The capability a server must have granted for this call, for calls added after the
+    /// first protocol release. A client must not send such a call otherwise: an older daemon
+    /// answers it with `invalid_request`.
+    pub fn required_capability(&self) -> Option<&'static str> {
+        match self {
+            Call::ReleaseAll => Some(capability::RELEASE_ALL),
+            Call::ElementPid { .. } => Some(capability::ELEMENT_PID),
+            Call::Hide { .. } | Call::Unhide { .. } => Some(capability::APP_VISIBILITY),
+            Call::ActAndObserve(_) => Some(capability::ACT_AND_OBSERVE),
+            _ => None,
+        }
+    }
+
+    /// Every method name: the first release's in wire-code order, then later additions in the
+    /// order they were added.
     pub const METHODS: &'static [&'static str] = &[
         "ping",
         "version",
@@ -440,6 +597,11 @@ impl Call {
         "focus_window",
         "open",
         "recognize",
+        "release_all",
+        "element_pid",
+        "hide",
+        "unhide",
+        "act_and_observe",
     ];
 
     /// True when the call changes the machine (synthetic input, accessibility writes, app
@@ -469,7 +631,10 @@ impl Call {
                 | Call::Quit { .. }
                 | Call::FocusWindow { .. }
                 | Call::Open { .. }
-        )
+                | Call::ReleaseAll
+                | Call::Hide { .. }
+                | Call::Unhide { .. }
+        ) || matches!(self, Call::ActAndObserve(step) if !step.actions.is_empty())
     }
 
     /// True when repeating the call after a lost connection cannot do harm.
@@ -645,6 +810,10 @@ pub enum Reply {
     Pid(Pid),
     Text(Vec<TextRegion>),
     Batch(BatchReport),
+    /// `element_pid`: the owning process, or `None` when the backend cannot tell cheaply.
+    MaybePid(Option<Pid>),
+    /// `act_and_observe`.
+    Observation(Observation),
 }
 
 impl Reply {
@@ -668,6 +837,8 @@ impl Reply {
             Reply::Pid(_) => "pid",
             Reply::Text(_) => "text",
             Reply::Batch(_) => "batch",
+            Reply::MaybePid(_) => "maybe_pid",
+            Reply::Observation(_) => "observation",
         }
     }
 }
@@ -725,8 +896,9 @@ impl WireError {
         WireError { code: code.to_string(), message: message.into(), ..Default::default() }
     }
 
-    /// Rebuild the [`cu_core::Error`] this was made from. Protocol-level codes become
-    /// [`Error::Other`] with the code as a prefix.
+    /// Rebuild the [`cu_core::Error`] this was made from. `cancelled` (whether raised by the
+    /// backend or by a `cancel` message) becomes [`Error::Cancelled`]; other protocol-level
+    /// codes become [`Error::Other`] with the code as a prefix.
     pub fn into_error(self) -> Error {
         let WireError { code, message, detail, permission, timeout_ms, platform_code } = self;
         let text = |detail: Option<String>, message: String| detail.unwrap_or(message);
@@ -740,6 +912,7 @@ impl WireError {
             ("invalid_argument", _) => Error::InvalidArgument(text(detail, message)),
             ("stale_element", _) => Error::StaleElement(text(detail, message)),
             ("blocked", _) => Error::Blocked(text(detail, message)),
+            ("cancelled", _) => Error::Cancelled(text(detail, message)),
             ("platform", _) => {
                 Error::Platform { code: platform_code.unwrap_or(0), message: text(detail, message) }
             }
@@ -760,6 +933,7 @@ impl From<&Error> for WireError {
             | Error::InvalidArgument(s)
             | Error::StaleElement(s)
             | Error::Blocked(s)
+            | Error::Cancelled(s)
             | Error::Other(s) => w.detail = Some(s.clone()),
             Error::Timeout(d, s) => {
                 w.timeout_ms = Some(d.as_millis().min(u128::from(u64::MAX)) as u64);

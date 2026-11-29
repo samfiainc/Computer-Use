@@ -58,9 +58,10 @@ pub use codec::Encoding;
 #[cfg(unix)]
 pub use net::{default_socket_path, SOCKET_ENV};
 pub use proto::{
-    capability, code, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk,
-    OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic, Transport,
-    VersionInfo, WireError, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData,
+    FrameInfo, Hello, HelloOk, Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult,
+    StepStatus, Subscribe, Topic, Transport, VersionInfo, WaitOutcome, WireError, MIN_PROTOCOL_VERSION,
+    PROTOCOL_VERSION,
 };
 #[cfg(unix)]
 pub use server::{RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};

@@ -12,9 +12,9 @@ use cu_core::{
 };
 use cu_daemon::codec::{decode, encode, request_id_hint, Encoding, Message};
 use cu_daemon::{
-    BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk, OcrSource, Reply,
-    ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic, Transport, VersionInfo,
-    WireError,
+    ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData, FrameInfo, Hello, HelloOk,
+    Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic,
+    Transport, VersionInfo, WaitOutcome, WireError,
 };
 
 const ENCODINGS: [Encoding; 2] = [Encoding::Json, Encoding::Binary];
@@ -159,6 +159,29 @@ fn every_call() -> Vec<Call> {
         Call::Recognize { source: OcrSource::Capture(CaptureOptions::default()) },
         Call::Recognize { source: OcrSource::FrameId(12) },
         Call::Recognize { source: OcrSource::Inline(frame_info(FrameData::Inline { len: 16_384_000 })) },
+        Call::ReleaseAll,
+        Call::ElementPid { id: ElementId::new("ax:1/2") },
+        Call::Hide { pid: 77 },
+        Call::Unhide { pid: -3 },
+        Call::ActAndObserve(ActAndObserve::new(vec![Action::click(p(1.0, 2.0))])),
+        Call::ActAndObserve(ActAndObserve {
+            actions: vec![],
+            stop_on_error: false,
+            until: Some(Condition::FrameStable {
+                quiet_ms: 250,
+                capture: CaptureOptions::target(CaptureTarget::Window(WindowId(9))),
+            }),
+            timeout_ms: 1500,
+            poll_ms: 20,
+            capture: None,
+            transport: Transport::Inline,
+        }),
+        Call::ActAndObserve(
+            ActAndObserve::new(vec![])
+                .until(Condition::FrameChanged { capture: CaptureOptions::default() }, 9),
+        ),
+        Call::ActAndObserve(ActAndObserve::new(vec![]).until(Condition::FocusChanged, 0)),
+        Call::ActAndObserve(ActAndObserve::new(vec![]).until(Condition::Delay { ms: 40 }, 0)),
     ];
     calls.extend(every_action().into_iter().map(|action| Call::Perform { action }));
     calls
@@ -176,6 +199,7 @@ fn every_error() -> Vec<Error> {
         Error::InvalidArgument("drag path is empty".into()),
         Error::StaleElement("mock:gone".into()),
         Error::Blocked("kill switch engaged".into()),
+        Error::Cancelled("kill switch".into()),
         Error::platform(-25204, "kAXErrorCannotComplete"),
         Error::Io(std::io::Error::other("broken pipe")),
         Error::other("something else"),
@@ -248,6 +272,18 @@ fn every_reply() -> Vec<Reply> {
             aborted: Some("error".into()),
         }),
         Reply::Batch(BatchReport { steps: vec![], completed: 0, aborted: None }),
+        Reply::MaybePid(Some(4242)),
+        Reply::MaybePid(None),
+        Reply::Observation(Observation {
+            batch: BatchReport { steps: vec![step(StepStatus::Ok, None)], completed: 1, aborted: None },
+            wait: Some(WaitOutcome { met: true, waited_us: 1234, checks: 3 }),
+            frame: Some(frame_info(FrameData::Inline { len: 16_384_000 })),
+        }),
+        Reply::Observation(Observation {
+            batch: BatchReport { steps: vec![], completed: 0, aborted: None },
+            wait: None,
+            frame: None,
+        }),
     ]
 }
 
@@ -300,7 +336,7 @@ fn every_server_message_round_trips() {
     }));
     let replies = every_reply();
     let kinds: HashSet<&str> = replies.iter().map(Reply::kind).collect();
-    assert_eq!(kinds.len(), 17, "a Reply variant has no round-trip sample");
+    assert_eq!(kinds.len(), 19, "a Reply variant has no round-trip sample");
     for (i, reply) in replies.into_iter().enumerate() {
         round_trip(&ServerMessage::Response { id: i as u64, reply });
     }
@@ -324,8 +360,9 @@ fn errors_rebuild_the_original_variant() {
         assert_eq!(back.code(), e.code());
         assert_eq!(back.to_string(), e.to_string());
     }
+    // A `cancel` message's error (no detail) also becomes `Error::Cancelled`.
     let cancelled = WireError::new("cancelled", "request 4 was cancelled").into_error();
-    assert_eq!(cancelled.to_string(), "cancelled: request 4 was cancelled");
+    assert!(matches!(&cancelled, Error::Cancelled(m) if m == "request 4 was cancelled"), "{cancelled:?}");
 }
 
 #[test]

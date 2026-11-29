@@ -17,9 +17,9 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::proto::{
-    BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk, OcrSource, Reply,
-    ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic, Transport, VersionInfo,
-    WireError,
+    ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData, FrameInfo, Hello, HelloOk,
+    Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic,
+    Transport, VersionInfo, WaitOutcome, WireError,
 };
 
 /// Payload encoding, as carried in the frame header.
@@ -856,6 +856,14 @@ bin_enum!(OcrSource {
     fields {}
 });
 bin_struct!(WireError { code, message, detail, permission, timeout_ms, platform_code });
+bin_enum!(Condition {
+    unit { 3 => FocusChanged }
+    newtype {}
+    fields { 0 => Delay { ms }, 1 => FrameChanged { capture }, 2 => FrameStable { quiet_ms, capture } }
+});
+bin_struct!(ActAndObserve { actions, stop_on_error, until, timeout_ms, poll_ms, capture, transport });
+bin_struct!(WaitOutcome { met, waited_us, checks });
+bin_struct!(Observation { batch, wait, frame });
 bin_struct!(StepResult { status, error, elapsed_us });
 bin_struct!(BatchReport { steps, completed, aborted });
 bin_struct!(VersionInfo { server, version, protocol, capabilities, methods, pid });
@@ -881,8 +889,9 @@ bin_enum!(Call {
         20 => CursorPosition,
         40 => IsTrusted, 43 => FocusedElement,
         50 => RunningApps, 51 => FrontmostApp, 52 => Windows,
+        34 => ReleaseAll,
     }
-    newtype { 3 => Subscribe }
+    newtype { 3 => Subscribe, 35 => ActAndObserve }
     fields {
         4 => Unsubscribe { subscription },
         5 => SetKillSwitch { engaged, reason },
@@ -912,6 +921,9 @@ bin_enum!(Call {
         56 => FocusWindow { id },
         57 => Open { target },
         60 => Recognize { source },
+        48 => ElementPid { id },
+        58 => Hide { pid },
+        59 => Unhide { pid },
     }
 });
 
@@ -920,6 +932,7 @@ bin_enum!(Reply {
     newtype {
         2 => Version, 3 => Stats, 5 => Displays, 6 => Frame, 7 => Point, 8 => Bool, 9 => Tree,
         10 => Element, 11 => Apps, 12 => App, 13 => Windows, 14 => Pid, 15 => Text, 16 => Batch,
+        17 => MaybePid, 18 => Observation,
     }
     fields { 1 => Pong { time_us }, 4 => Subscribed { subscription } }
 });
