@@ -12,6 +12,9 @@
 //! * [`client`] — [`Client`], a blocking client that implements every `cu-core` backend trait,
 //!   so [`Client::backend`] is a drop-in [`cu_core::Backend`]; plus pipelining, zero-copy
 //!   frames ([`FrameView`]) and [`Subscription`]s.
+//! * [`nonblocking`] — [`NonBlockingClient`], the same protocol for event loops: a raw fd plus
+//!   `submit` / `on_readable` / `next_message`, no runtime dependency.
+//! * [`pool`] — [`ClientPool`], one connection per concurrent caller, as a `Backend` too.
 //! * [`shm`] — the shared-memory frame ring that keeps pixels off the socket.
 //! * [`proto`], [`codec`], [`framing`] — messages, the JSON and binary encodings, and frames.
 //! * [`launchd`] — generate / install / remove a LaunchAgent for the daemon.
@@ -46,6 +49,10 @@ pub mod framing;
 pub mod launchd;
 #[cfg(unix)]
 mod net;
+#[cfg(unix)]
+pub mod nonblocking;
+#[cfg(unix)]
+pub mod pool;
 pub mod proto;
 #[cfg(unix)]
 pub mod server;
@@ -57,6 +64,10 @@ pub use client::{connect, Client, ClientOptions, Endpoint, FrameView, Notificati
 pub use codec::Encoding;
 #[cfg(unix)]
 pub use net::{default_socket_path, SOCKET_ENV};
+#[cfg(unix)]
+pub use nonblocking::{Incoming, NonBlockingClient};
+#[cfg(unix)]
+pub use pool::{ClientPool, PooledClient};
 pub use proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData,
     FrameInfo, Hello, HelloOk, Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult,

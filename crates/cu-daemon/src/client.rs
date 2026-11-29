@@ -109,21 +109,21 @@ fn is_timeout(e: &io::Error) -> bool {
 }
 
 /// What the client accepts from the daemon: trees can be large, frames larger.
-const CLIENT_LIMITS: Limits = Limits { max_payload: 256 << 20, max_blob: u32::MAX };
+pub(crate) const CLIENT_LIMITS: Limits = Limits { max_payload: 256 << 20, max_blob: u32::MAX };
 
 type Answer = std::result::Result<(Reply, Option<Arc<[u8]>>), WireError>;
 
 /// An established, handshaken connection.
-struct Connection {
-    stream: Arc<Stream>,
-    reader: FrameReader,
-    out: Vec<u8>,
-    encoding: Encoding,
-    hello: HelloOk,
+pub(crate) struct Connection {
+    pub(crate) stream: Arc<Stream>,
+    pub(crate) reader: FrameReader,
+    pub(crate) out: Vec<u8>,
+    pub(crate) encoding: Encoding,
+    pub(crate) hello: HelloOk,
 }
 
 impl Connection {
-    fn open(options: &ClientOptions) -> Result<Connection> {
+    pub(crate) fn open(options: &ClientOptions) -> Result<Connection> {
         let (stream, token) = match &options.endpoint {
             Endpoint::Unix(path) => (Stream::Unix(UnixStream::connect(path)?), None),
             Endpoint::Tcp { addr, token } => {
@@ -197,7 +197,7 @@ impl Connection {
     }
 
     /// Append one framed message to the output buffer.
-    fn queue(&mut self, msg: &ClientMessage, blob_len: usize) {
+    pub(crate) fn queue(&mut self, msg: &ClientMessage, blob_len: usize) {
         let start = begin_frame(&mut self.out);
         encode(self.encoding, msg, &mut self.out);
         finish_frame(&mut self.out, start, self.encoding, blob_len);
@@ -745,7 +745,7 @@ impl Client {
 
 /// The `unsupported` error for a call the connected daemon never granted the capability for
 /// (an older daemon would answer it with `invalid_request`).
-fn missing_capability(call: &Call, hello: &HelloOk) -> Option<WireError> {
+pub(crate) fn missing_capability(call: &Call, hello: &HelloOk) -> Option<WireError> {
     let cap = call.required_capability()?;
     if hello.capabilities.iter().any(|c| c == cap) {
         return None;
@@ -784,7 +784,7 @@ fn declared_duration(call: &Call) -> Duration {
 }
 
 /// Pair frame metadata with its pixels, mapping the daemon's ring on first use.
-fn view(
+pub(crate) fn view(
     maps: &mut HashMap<String, Arc<ShmReader>>,
     info: FrameInfo,
     blob: Option<Arc<[u8]>>,
@@ -820,6 +820,18 @@ impl ScreenCapture for Client {
         }
     }
 
+    /// Copies the pixels at most once, which is the minimum for an owned [`Frame`]:
+    ///
+    /// * shared memory (the default on the Unix socket): one `memcpy` from the daemon's ring
+    ///   straight into the frame's final `Arc<[u8]>` allocation. The copy cannot be avoided —
+    ///   the slot is recycled once the ring wraps, and a `Frame` must stay valid for as long
+    ///   as the caller holds it. Use [`Client::capture_view`] to work on the shared pixels
+    ///   with no copy at all;
+    /// * inline (TCP, or no shared memory): the socket read lands directly in the frame's
+    ///   allocation; there is no copy in user space beyond the kernel's.
+    ///
+    /// If the slot is recycled between the reply and the copy (a burst of other captures),
+    /// the copy is discarded and this one frame is fetched inline.
     fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
         let mut view = self.capture_view(options)?;
         let frame = match view.to_frame()? {
