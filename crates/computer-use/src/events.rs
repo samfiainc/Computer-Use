@@ -239,7 +239,11 @@ impl Events {
                 taps.retain(|tap| match tap.hub.upgrade() {
                     Some(hub) => {
                         // A frame of unknown extent may have touched anything.
-                        if dirty.map_or(true, |rect| rect.intersects(&tap.region)) {
+                        let touches = match dirty {
+                            Some(rect) => rect.intersects(&tap.region),
+                            None => true,
+                        };
+                        if touches {
                             hub.publish(event);
                         }
                         true
