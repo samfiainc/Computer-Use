@@ -12,7 +12,7 @@
 //! | `observe` | `{delta?}` | lists marks (`[n] role "label"`), or what changed since last time |
 //! | `act` | `{actions: [...], observe?}` | runs actions in order (stopping at the first failure), lets the UI settle once, returns one observation |
 //! | `find` | `{query}` | marks whose label, value or role contain every word of `query` |
-//! | `wait_for` | `{text, gone?, timeout_ms?}` | polls until `text` appears (or disappears) |
+//! | `wait_for` | `{text \| mark \| label \| app \| window \| stable, state?, value?, gone?, timeout_ms?}` | waits until the condition holds (or, with `gone`, stops holding) |
 //!
 //! Each `act` action has one verb: `click` / `double_click` / `right_click` / `focus` (a mark),
 //! `set` (a mark, plus `value`), `type` (text, optionally `into` a mark), `key` (`"cmd+s"`),
@@ -104,9 +104,14 @@ pub fn definitions() -> Vec<FastToolDef> {
         },
         FastToolDef {
             name: WAIT_FOR,
-            description: "Wait until text appears on screen (gone: until it disappears); returns the observation.",
+            description: "Wait for one condition instead of guessing a delay, then return the observation: text \
+                on screen; mark or label (element) exists, or has state / value; app or window (title) is \
+                frontmost; stable: the screen stopped changing. gone: the opposite.",
             parameters: json!({"type": "object", "properties": {
-                "text": string, "gone": {"type": "boolean"}, "timeout_ms": int}, "required": ["text"]}),
+                "text": string, "mark": int, "label": string,
+                "state": {"type": "string", "enum": ["exists", "enabled", "disabled", "focused"]},
+                "value": string, "app": string, "window": string, "stable": {"type": "boolean"},
+                "gone": {"type": "boolean"}, "timeout_ms": int}}),
         },
     ]
 }
@@ -468,40 +473,146 @@ impl FastTools {
     }
 
     fn wait_for(&mut self, input: &Value) -> Result<CustomResult> {
-        let text = input
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::InvalidArgument("`wait_for` requires `text`".into()))?
-            .to_lowercase();
+        let str_arg = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
         let gone = input.get("gone").and_then(Value::as_bool).unwrap_or(false);
+        let stable = input.get("stable").and_then(Value::as_bool).unwrap_or(false);
         let timeout = input
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .map_or(Duration::from_secs(5), Duration::from_millis)
             .min(self.options.max_wait);
+        let (text, label, app, window) =
+            (str_arg("text"), str_arg("label"), str_arg("app"), str_arg("window"));
+        let mark = input.get("mark").filter(|v| !v.is_null());
+        let given =
+            [text.is_some(), mark.is_some(), label.is_some(), app.is_some(), window.is_some(), stable];
+        if given.iter().filter(|g| **g).count() != 1 {
+            return Err(Error::InvalidArgument(
+                "`wait_for` needs exactly one of text, mark, label, app, window or stable".into(),
+            ));
+        }
+        let state = match input.get("state").and_then(Value::as_str) {
+            None | Some("exists") => WaitState::Exists,
+            Some("enabled") => WaitState::Enabled,
+            Some("disabled") => WaitState::Disabled,
+            Some("focused") => WaitState::Focused,
+            Some(other) => return Err(Error::InvalidArgument(format!("unknown state {other:?}"))),
+        };
+        let value = str_arg("value").map(|v| v.to_lowercase());
+        let started = Instant::now();
+        let (met, what) = if stable {
+            (self.wait_stable(timeout)?, "the screen to stop changing".to_string())
+        } else {
+            let mut condition = if let Some(text) = text {
+                WaitCondition::Text(text.to_lowercase())
+            } else if let Some(v) = mark {
+                let mark = self.mark(v, "mark")?;
+                let id = mark.id.clone().ok_or_else(|| {
+                    Error::InvalidArgument(format!("mark [{}] is not an accessibility element", mark.index))
+                })?;
+                WaitCondition::Element { id: Some(id), label: None, state, value }
+            } else if let Some(label) = label {
+                WaitCondition::Element { id: None, label: Some(label.to_lowercase()), state, value }
+            } else if let Some(app) = app {
+                WaitCondition::App(app)
+            } else {
+                WaitCondition::Window(window.unwrap_or_default().to_lowercase())
+            };
+            let what = condition.describe(gone);
+            (self.wait_until(&mut condition, gone, timeout)?, what)
+        };
+        let snapshot = self.snapshot()?;
+        let ms = if met { started.elapsed() } else { timeout }.as_millis();
+        Ok(if met {
+            CustomResult::ok(format!("ok after {ms} ms\n{}", snapshot.text))
+        } else {
+            CustomResult::error(format!("timed out after {ms} ms waiting for {what}\n{}", snapshot.text))
+        })
+    }
+
+    /// Check `condition` (inverted by `gone`) until it holds or `timeout` passes.
+    #[cfg(feature = "wait")]
+    fn wait_until(&mut self, condition: &mut WaitCondition, gone: bool, timeout: Duration) -> Result<bool> {
+        let waiter = self.executor.waiter();
+        let poll = cu_wait::PollPolicy { max: self.options.wait_poll, ..cu_wait::PollPolicy::default() };
+        let probe = cu_wait::FnProbe {
+            description: condition.describe(gone),
+            interest: condition.interest(),
+            check: |backend: &cu_core::Backend| -> Result<Option<()>> {
+                Ok((condition.holds(self, backend)? != gone).then_some(()))
+            },
+        };
+        match waiter.wait_for(probe, &cu_wait::WaitOptions { timeout, poll }) {
+            Ok(_) => Ok(true),
+            Err(Error::Timeout(..)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Check `condition` (inverted by `gone`) every `wait_poll` until it holds or `timeout`
+    /// passes.
+    #[cfg(not(feature = "wait"))]
+    fn wait_until(&mut self, condition: &mut WaitCondition, gone: bool, timeout: Duration) -> Result<bool> {
         let started = Instant::now();
         let mut waited = Duration::ZERO;
         loop {
-            let snapshot = self.snapshot()?;
-            let present = snapshot.text.to_lowercase().contains(&text);
-            if present != gone {
-                return Ok(CustomResult::ok(format!(
-                    "ok after {} ms\n{}",
-                    started.elapsed().as_millis(),
-                    snapshot.text
-                )));
+            let backend = self.executor.backend().clone();
+            if condition.holds(self, &backend)? != gone {
+                return Ok(true);
             }
             // `waited` counts requested sleeps so an injected no-op sleeper still terminates.
             if waited >= timeout || started.elapsed() >= timeout {
-                let what = if gone { "to disappear" } else { "to appear" };
-                return Ok(CustomResult::error(format!(
-                    "timed out after {} ms waiting for {text:?} {what}\n{}",
-                    timeout.as_millis(),
-                    snapshot.text
-                )));
+                return Ok(false);
             }
             self.executor.sleep(self.options.wait_poll)?;
             waited += self.options.wait_poll.max(Duration::from_millis(1));
+        }
+    }
+
+    /// Wait for the screen to stop changing; `false` if it was still changing at `timeout`.
+    #[cfg(feature = "wait")]
+    fn wait_stable(&mut self, timeout: Duration) -> Result<bool> {
+        let options = cu_wait::SettleOptions {
+            max_wait: timeout,
+            capture: cu_core::CaptureOptions {
+                target: self.executor.config().target,
+                max_dimension: Some(512),
+                show_cursor: false,
+                max_age_ms: 0,
+            },
+            ..cu_wait::SettleOptions::default()
+        };
+        let report = self.executor.waiter().settle(&options)?;
+        match report.outcome {
+            cu_wait::SettleOutcome::Cancelled => Err(Error::Cancelled("interrupted".into())),
+            outcome => Ok(outcome == cu_wait::SettleOutcome::Stable),
+        }
+    }
+
+    /// Wait for two captures one poll apart to agree; `false` if they never did by `timeout`.
+    #[cfg(not(feature = "wait"))]
+    fn wait_stable(&mut self, timeout: Duration) -> Result<bool> {
+        let options = cu_core::CaptureOptions {
+            target: self.executor.config().target,
+            max_dimension: Some(512),
+            show_cursor: false,
+            max_age_ms: 0,
+        };
+        let capture = |tools: &Self| tools.executor.backend().screen.capture(&options);
+        let started = Instant::now();
+        let mut waited = Duration::ZERO;
+        let mut last = capture(self)?;
+        loop {
+            if waited >= timeout || started.elapsed() >= timeout {
+                return Ok(false);
+            }
+            self.executor.sleep(self.options.wait_poll)?;
+            waited += self.options.wait_poll.max(Duration::from_millis(1));
+            let next = capture(self)?;
+            if crate::image::changed_fraction(&last, &next, 64) == 0.0 {
+                return Ok(true);
+            }
+            last = next;
         }
     }
 
@@ -595,6 +706,131 @@ impl Executor {
     /// interrupt is set.
     pub fn sleep(&self, d: Duration) -> Result<()> {
         self.pause_for(d)
+    }
+}
+
+/// The element state a `wait_for` on a mark or label waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitState {
+    Exists,
+    Enabled,
+    Disabled,
+    Focused,
+}
+
+/// One `wait_for` condition (before `gone` inverts it).
+enum WaitCondition {
+    /// The rendered observation contains this (lower-case) text.
+    Text(String),
+    /// An element — a known handle, or any element whose title, description or value contains
+    /// `label` — is in `state` (and its value contains `value`).
+    Element { id: Option<ElementId>, label: Option<String>, state: WaitState, value: Option<String> },
+    /// The frontmost app's name or bundle id.
+    App(String),
+    /// The frontmost window's title or app name contains this (lower-case).
+    Window(String),
+}
+
+impl WaitCondition {
+    fn holds(&self, tools: &mut FastTools, backend: &cu_core::Backend) -> Result<bool> {
+        let absent = |e: &Error| matches!(e, Error::NotFound(_) | Error::StaleElement(_));
+        match self {
+            WaitCondition::Text(text) => Ok(tools.snapshot()?.text.to_lowercase().contains(text.as_str())),
+            WaitCondition::Element { id, label, state, value } => {
+                let ok = |e: &Element| {
+                    let state_ok = match state {
+                        WaitState::Exists => true,
+                        WaitState::Enabled => e.enabled,
+                        WaitState::Disabled => !e.enabled,
+                        WaitState::Focused => e.focused,
+                    };
+                    state_ok
+                        && value.as_deref().is_none_or(|want| {
+                            e.value.as_deref().is_some_and(|v| v.to_lowercase().contains(want))
+                        })
+                };
+                if let Some(id) = id {
+                    return match backend.accessibility.element(id) {
+                        Ok(e) => Ok(ok(&e)),
+                        Err(e) if absent(&e) => Ok(false),
+                        Err(e) => Err(e),
+                    };
+                }
+                let tree = match backend.accessibility.tree(&cu_core::TreeOptions {
+                    max_nodes: Some(tools.options.max_nodes),
+                    visible_only: true,
+                    timeout_ms: 1500,
+                    ..cu_core::TreeOptions::default()
+                }) {
+                    Ok(tree) => tree,
+                    Err(e) if absent(&e) => return Ok(false),
+                    Err(e) => return Err(e),
+                };
+                let needle = label.as_deref().unwrap_or_default();
+                Ok(tree.root.iter().map(|(e, _)| e).any(|e| {
+                    [&e.title, &e.description, &e.value]
+                        .into_iter()
+                        .flatten()
+                        .any(|s| s.to_lowercase().contains(needle))
+                        && ok(e)
+                }))
+            }
+            WaitCondition::App(app) => match backend.apps.frontmost_app() {
+                Ok(a) => Ok(a.name.eq_ignore_ascii_case(app)
+                    || a.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(app))),
+                Err(e) if absent(&e) => Ok(false),
+                Err(e) => Err(e),
+            },
+            WaitCondition::Window(title) => {
+                Ok(backend.apps.windows()?.iter().find(|w| w.layer == 0 && w.on_screen).is_some_and(|w| {
+                    w.title.to_lowercase().contains(title.as_str())
+                        || w.app_name.to_lowercase().contains(title.as_str())
+                }))
+            }
+        }
+    }
+
+    fn describe(&self, gone: bool) -> String {
+        let (what, verb) = match self {
+            WaitCondition::Text(t) => (format!("{t:?}"), if gone { "to disappear" } else { "to appear" }),
+            WaitCondition::Element { id, label, state, value } => {
+                let what = match (id, label) {
+                    (Some(id), _) => format!("element {id}"),
+                    (None, Some(l)) => format!("element {l:?}"),
+                    (None, None) => "an element".into(),
+                };
+                let verb = match (gone, state) {
+                    (true, _) => "to disappear",
+                    (false, WaitState::Exists) => "to appear",
+                    (false, WaitState::Enabled) => "to be enabled",
+                    (false, WaitState::Disabled) => "to be disabled",
+                    (false, WaitState::Focused) => "to be focused",
+                };
+                let what = match value {
+                    Some(v) if !gone => format!("{what} (value containing {v:?})"),
+                    _ => what,
+                };
+                (what, verb)
+            }
+            WaitCondition::App(a) => (a.clone(), if gone { "to leave the front" } else { "to be frontmost" }),
+            WaitCondition::Window(t) => {
+                (format!("window {t:?}"), if gone { "to leave the front" } else { "to be frontmost" })
+            }
+        };
+        format!("{what} {verb}")
+    }
+
+    /// The kinds of change that can make the condition true (event-driven waits).
+    #[cfg(feature = "wait")]
+    fn interest(&self) -> cu_wait::ChangeKinds {
+        use cu_wait::ChangeKinds as K;
+        match self {
+            WaitCondition::Text(_) => K::ACCESSIBILITY,
+            WaitCondition::Element { state: WaitState::Focused, .. } => K::ACCESSIBILITY | K::FOCUS,
+            WaitCondition::Element { .. } => K::ACCESSIBILITY,
+            WaitCondition::App(_) => K::FRONTMOST_APP,
+            WaitCondition::Window(_) => K::WINDOWS | K::FRONTMOST_APP,
+        }
     }
 }
 
