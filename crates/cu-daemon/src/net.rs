@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::net::UnixStream;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -47,8 +47,21 @@ pub fn default_socket_path() -> PathBuf {
     PathBuf::from(format!("/tmp/cu-{uid}/daemon.sock"))
 }
 
+/// This process's effective uid.
+pub(crate) fn euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+fn denied(message: String) -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, message)
+}
+
 /// Create the socket's parent directory (mode 0700) if it is missing, and refuse to use one
-/// that belongs to someone else or that other users can write to.
+/// that could let another user interfere: the directory itself must not be a symlink (whoever
+/// owns the link could re-point it), must belong to this user (or be a root-owned sticky
+/// directory such as `/tmp`, where others cannot replace our files), and must not be writable
+/// by group or others.
 pub(crate) fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
     if socket.as_os_str().len() > MAX_SOCKET_PATH {
         return Err(io::Error::new(
@@ -57,22 +70,101 @@ pub(crate) fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
         ));
     }
     let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) else { return Ok(()) };
-    if !dir.exists() {
-        fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Intermediate directories get 0700 too; the umask can only tighten it.
+            fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        }
+        Err(e) => return Err(e),
+        Ok(_) => {}
     }
-    let meta = fs::metadata(dir)?;
+    check_private_dir(dir)
+}
+
+fn check_private_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::geteuid() };
-    // A sticky directory such as /tmp is fine: others cannot replace our socket there.
-    let others_can_write = meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0;
-    if !meta.is_dir() || (meta.uid() != uid && meta.uid() != 0) || others_can_write {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("{} is not a private directory owned by this user", dir.display()),
-        ));
+    let meta = fs::symlink_metadata(dir)?;
+    let mode = meta.mode();
+    let sticky = mode & 0o1000 != 0;
+    let ours = meta.uid() == euid();
+    let shared_sticky = meta.uid() == 0 && sticky;
+    if meta.file_type().is_symlink() {
+        return Err(denied(format!(
+            "{} is a symlink; point the socket at the real directory",
+            dir.display()
+        )));
+    }
+    if !meta.is_dir() || !(ours || shared_sticky) || (ours && mode & 0o022 != 0) {
+        return Err(denied(format!("{} is not a private directory owned by this user", dir.display())));
     }
     Ok(())
+}
+
+/// Fill `buf` with bytes from the kernel's CSPRNG.
+pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
+    for chunk in buf.chunks_mut(256) {
+        // SAFETY: `chunk` is a valid writable region of at most 256 bytes, getentropy's limit.
+        if unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// A random `u64` from the kernel's CSPRNG.
+pub(crate) fn random_u64() -> io::Result<u64> {
+    let mut b = [0u8; 8];
+    random_bytes(&mut b)?;
+    Ok(u64::from_le_bytes(b))
+}
+
+/// Bind the daemon's Unix socket with mode 0600 from the first instant: bind under a random
+/// temporary name in the same directory, chmod, then atomically rename over `path`. A stale
+/// socket left by a dead daemon is replaced; anything else at `path` (a regular file, a
+/// directory, someone else's socket) is refused rather than clobbered.
+pub(crate) fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.file_type().is_socket() && !meta.file_type().is_symlink() => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} exists and is not a socket", path.display()),
+            ))
+        }
+        Ok(meta) if meta.uid() != euid() => {
+            return Err(denied(format!("{} belongs to another user", path.display())))
+        }
+        Ok(_) | Err(_) => {}
+    }
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(".cu-{:012x}", random_u64()? & 0xFFFF_FFFF_FFFF));
+    if tmp.as_os_str().len() > MAX_SOCKET_PATH {
+        // No room for a temporary name; the directory is private, so a plain bind is safe.
+        let _ = fs::remove_file(path);
+        let listener = UnixListener::bind(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        return Ok(listener);
+    }
+    let listener = UnixListener::bind(&tmp)?;
+    let placed =
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).and_then(|()| fs::rename(&tmp, path));
+    if let Err(e) = placed {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(listener)
+}
+
+/// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink.
+pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    file.write_all(contents)
 }
 
 /// An exclusive advisory lock that makes the daemon single-instance per socket path. Held for
@@ -84,17 +176,29 @@ pub(crate) struct InstanceLock {
 
 impl InstanceLock {
     /// Lock `<socket>.lock`. Fails with `AddrInUse` (naming the holder's pid) if another
-    /// daemon has it.
+    /// daemon has it. The file is opened without following symlinks and must be a regular
+    /// file owned by this user, so a planted link cannot make the daemon truncate anything.
     pub(crate) fn acquire(socket: &Path) -> io::Result<InstanceLock> {
+        use std::os::unix::fs::MetadataExt;
         let path = sibling(socket, "lock");
-        let mut file =
-            OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&path)?;
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.uid() != euid() {
+            return Err(denied(format!("{} is not a regular file owned by this user", path.display())));
+        }
         // SAFETY: flock on a descriptor we own.
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             let e = io::Error::last_os_error();
             if e.kind() == io::ErrorKind::WouldBlock {
                 let mut holder = String::new();
-                let _ = file.read_to_string(&mut holder);
+                let _ = Read::by_ref(&mut file).take(32).read_to_string(&mut holder);
                 return Err(io::Error::new(
                     io::ErrorKind::AddrInUse,
                     format!("another daemon (pid {}) is already serving {}", holder.trim(), socket.display()),
@@ -256,14 +360,64 @@ impl Write for &Stream {
         }
     }
 
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        match self {
+            Stream::Unix(s) => (&mut &*s).write_vectored(bufs),
+            Stream::Tcp(s) => (&mut &*s).write_vectored(bufs),
+        }
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
-/// Compare two secrets without leaking where they differ through timing.
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+/// Compare a presented secret with the expected one. The loop always runs over the expected
+/// secret's length and never exits early, so the time taken does not depend on the presented
+/// bytes (or their length).
+pub(crate) fn constant_time_eq(given: &[u8], expected: &[u8]) -> bool {
+    let mut diff = u8::from(given.len() != expected.len());
+    for (i, &e) in expected.iter().enumerate() {
+        diff |= e ^ given.get(i).copied().unwrap_or(!e);
+    }
+    std::hint::black_box(diff) == 0
+}
+
+/// Write several buffers with as few `writev` calls as the kernel allows: a frame header and
+/// its multi-megabyte blob go out in one system call instead of two.
+pub(crate) fn write_all_vectored(mut w: impl Write, bufs: &[&[u8]]) -> io::Result<()> {
+    let (mut index, mut offset) = (0usize, 0usize);
+    while index < bufs.len() {
+        if offset == bufs[index].len() {
+            index += 1;
+            offset = 0;
+            continue;
+        }
+        let mut slices = [io::IoSlice::new(&[]); 4];
+        let mut n = 0;
+        for (k, buf) in bufs[index..].iter().take(slices.len()).enumerate() {
+            slices[k] = io::IoSlice::new(if k == 0 { &buf[offset..] } else { buf });
+            n += 1;
+        }
+        let mut written = match w.write_vectored(&slices[..n]) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => written,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        while written > 0 && index < bufs.len() {
+            let left = bufs[index].len() - offset;
+            if written >= left {
+                written -= left;
+                index += 1;
+                offset = 0;
+            } else {
+                offset += written;
+                written = 0;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -312,10 +466,93 @@ mod tests {
     }
 
     #[test]
+    fn vectored_writes_survive_short_writes() {
+        /// Accepts at most `n` bytes per call, like a full socket buffer.
+        struct Short(Vec<u8>, usize);
+        impl Write for Short {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let n = buf.len().min(self.1);
+                self.0.extend_from_slice(&buf[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let parts: [&[u8]; 5] = [b"head", b"", b"payload", b"x", &[7u8; 1000]];
+        let expected: Vec<u8> = parts.concat();
+        for n in [1, 3, 5, 64, 4096] {
+            let mut w = Short(Vec::new(), n);
+            write_all_vectored(&mut w, &parts).unwrap();
+            assert_eq!(w.0, expected, "chunk {n}");
+        }
+    }
+
+    #[test]
+    fn socket_is_bound_private_and_replaces_only_stale_sockets() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("cu-daemon-bind-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("d.sock");
+        drop(bind_private_socket(&path).unwrap());
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        // A stale socket is replaced...
+        let listener = bind_private_socket(&path).unwrap();
+        UnixStream::connect(&path).unwrap();
+        drop(listener);
+        // ...but a regular file is not.
+        let file = root.join("f.sock");
+        fs::write(&file, b"precious").unwrap();
+        assert_eq!(bind_private_socket(&file).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&file).unwrap(), b"precious");
+        // No temporary names are left behind.
+        let names: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn planted_symlinks_are_refused() {
+        let root = std::env::temp_dir().join(format!("cu-daemon-link-{}", std::process::id()));
+        let real = root.join("real");
+        fs::create_dir_all(&real).unwrap();
+        // A symlinked socket directory is refused...
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = prepare_socket_dir(&link.join("d.sock")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied, "{err}");
+        // ...so is a lock file that is a symlink to something the daemon would truncate...
+        let victim = root.join("victim");
+        fs::write(&victim, b"keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, real.join("d.sock.lock")).unwrap();
+        assert!(InstanceLock::acquire(&real.join("d.sock")).is_err());
+        // ...and a bookkeeping file that is a symlink.
+        std::os::unix::fs::symlink(&victim, real.join("d.sock.shm")).unwrap();
+        assert!(write_private_file(&real.join("d.sock.shm"), b"x").is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"keep me");
+        // A group-writable directory of ours is refused too.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(prepare_socket_dir(&real.join("d.sock")).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn randomness_is_random() {
+        let (a, b) = (random_u64().unwrap(), random_u64().unwrap());
+        assert_ne!(a, b);
+    }
+
+    #[test]
     fn secrets_compare_exactly() {
         assert!(constant_time_eq(b"token", b"token"));
         assert!(!constant_time_eq(b"token", b"tokem"));
         assert!(!constant_time_eq(b"token", b"toke"));
         assert!(constant_time_eq(b"", b""));
+        assert!(!constant_time_eq(b"tokenX", b"token"));
+        assert!(!constant_time_eq(b"", b"token"));
+        // A presented byte equal to the complement of the expected one must not match a
+        // missing byte.
+        assert!(!constant_time_eq(&[!b't'], b"t"));
     }
 }
