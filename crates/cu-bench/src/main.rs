@@ -32,7 +32,7 @@ usage:
                [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
                [--cold-gap-ms MS] [--record-app-names] [--raw] [--pack-limit N]
                [--cu PATH] [--cu-thin PATH] [--no-sim] [--sim-trials N]
-               [--wait-for-load L] [--wait-max-secs S]
+               [--wait-for-load L] [--wait-max-secs S] [--note TEXT]...
   cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
                [--out DIR] [--label L] [--quick] [--resamples N] [--raw] [--pack-limit N]
                (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
@@ -182,12 +182,14 @@ fn wait_for_load(limit: f64, max: Duration) -> String {
                 )
             }
             None => return "load average unavailable; did not wait".into(),
-            Some(l) if start.elapsed() >= max => return format!(
+            Some(l) if start.elapsed() >= max => {
+                return format!(
                 "gave up waiting after {:.0} s for the 1-minute load average to fall to ≤ {limit} (it was \
                      {:.1} when waiting began, {l:.1} when the run started)",
                 start.elapsed().as_secs_f64(),
                 first.unwrap_or(f64::NAN)
-            ),
+            )
+            }
             Some(l) => {
                 eprintln!("cu-bench: 1-minute load {l:.1} > {limit}; waiting (up to {} s)…", max.as_secs());
                 std::thread::sleep(Duration::from_secs(10));
@@ -266,7 +268,7 @@ fn pending(env: &Env, live_done: bool) -> Vec<Pending> {
             what: "Capture (C2–C4, C6 with capture), AX (A2–A4, F1 observe-live), screencapture / peekaboo baselines".into(),
             why: format!(
                 "{} not granted to the process that ran this suite. Grant it to the terminal in System Settings ▸ \
-                 Privacy & Security, restart the terminal, then run (read-only, no input):",
+                 Privacy & Security, restart the terminal, then run (read-only, no input; docs/benchmarks/RUNBOOK.md §2–3):",
                 missing.join(" and ")
             ),
             command: format!("{base} run --out docs/benchmarks/results/{date}-{slug}-permissions --ax-app Finder"),
@@ -277,7 +279,8 @@ fn pending(env: &Env, live_done: bool) -> Vec<Pending> {
             what: "Live scenarios: input→app-received (I3, I8, A6), input→pixels (C7), act→settled observation with stale rate (S2), 10-step script (S8), baseline click tools".into(),
             why: "These send real input and need Accessibility + Screen Recording. Run on a dedicated machine or VM \
                   (AGENTS.md); start the fixture, then click its window within the start delay. The interlock \
-                  refuses (and aborts) unless the fixture is frontmost and the target is inside its window."
+                  refuses (and aborts) unless the fixture is frontmost and the target is inside its window. \
+                  Step by step: docs/benchmarks/RUNBOOK.md §4."
                 .into(),
             command: format!(
                 "testapp/build.sh && open -n testapp/build/CUTestApp.app --args --activate && \
@@ -350,6 +353,7 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
     }
     let record_app_names = a.flag("--record-app-names");
     let wait_load = a.parsed::<f64>("--wait-for-load")?;
+    let user_notes = a.values("--note")?;
     let wait_max = Duration::from_secs(a.parsed::<u64>("--wait-max-secs")?.unwrap_or(900));
     let raw = raw_options(&mut a)?;
     let no_sim = a.flag("--no-sim");
@@ -369,6 +373,12 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
     let mut env = Env::collect(&EnvOptions { record_app_names });
     if let Some(note) = waited {
         env.notes.push(note);
+    }
+    env.notes.extend(user_notes);
+    // Built outside a checkout (e.g. from `git archive`): take the source revision from the
+    // environment so the result still names it.
+    if env.git_sha.is_none() {
+        env.git_sha = std::env::var("CU_BENCH_GIT_SHA").ok().filter(|s| !s.is_empty());
     }
     if s.baselines {
         env.tools = baselines::Context::detect(&env.permissions).versions();
