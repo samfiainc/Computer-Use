@@ -260,7 +260,8 @@ pub enum TextMatch {
     Exact(String),
     /// Contains the needle, case-sensitively.
     Contains(String),
-    /// Contains the needle, ignoring case (Unicode lowercase).
+    /// Contains the needle, ignoring case (Unicode lowercase per character, final sigma folded;
+    /// the same comparison as cu-query's `~=`).
     ContainsIgnoreCase(String),
     /// Anything a function accepts; the string describes it in errors.
     Predicate(String, StrPredicate),
@@ -291,7 +292,7 @@ impl TextMatch {
         match self {
             TextMatch::Exact(want) => text == want,
             TextMatch::Contains(needle) => text.contains(needle.as_str()),
-            TextMatch::ContainsIgnoreCase(needle) => text.to_lowercase().contains(&needle.to_lowercase()),
+            TextMatch::ContainsIgnoreCase(needle) => fold_lower(text).contains(&fold_lower(needle)),
             TextMatch::Predicate(_, test) => test(text),
         }
     }
@@ -306,6 +307,13 @@ impl fmt::Debug for TextMatch {
             TextMatch::Predicate(description, _) => f.write_str(description),
         }
     }
+}
+
+/// Lowercase `s` for case-insensitive comparison the way cu-query's `~=` does: per character
+/// (`str::to_lowercase` lowercases a word-final `Σ` to `ς`, so "ΔΟΣ" would not be found in
+/// "ΟΔΟΣΑ"), with final sigma folded to `σ`.
+fn fold_lower(s: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).map(|c| if c == 'ς' { 'σ' } else { c }).collect()
 }
 
 /// Which element a wait is about.
