@@ -236,8 +236,8 @@ impl ComputerBuilder {
     }
 
     /// Make every action method wait for the screen to settle before returning, so the next
-    /// observation never sees a half-drawn UI. Off by default: it costs at least two frames
-    /// per action.
+    /// observation never sees a half-drawn UI. Off by default: every action then costs at
+    /// least the quiet period, and the reaction window when it changes nothing.
     pub fn auto_settle(mut self, on: bool) -> Self {
         self.auto_settle = on;
         self
@@ -397,6 +397,23 @@ impl ComputerBuilder {
             None => None,
         };
 
+        // Waits run through the finished stack, and stop when the kill switch fires.
+        #[cfg(feature = "wait")]
+        let waiter = {
+            let waiter = cu_wait::Waiter::new(backend.clone());
+            #[cfg(feature = "safety")]
+            let waiter = match &guard {
+                Some(guard) => {
+                    let signal = cu_wait::AbortSignal::new();
+                    let tripped = signal.clone();
+                    guard.abort_handle().on_abort(move |reason| tripped.abort_with(reason));
+                    waiter.with_abort(signal)
+                }
+                None => waiter,
+            };
+            waiter
+        };
+
         Ok(Computer::from_inner(Inner {
             backend,
             mode,
@@ -408,6 +425,8 @@ impl ComputerBuilder {
             guard,
             #[cfg(feature = "record")]
             recorder: Mutex::new(recorder),
+            #[cfg(feature = "wait")]
+            waiter,
             encoder: Mutex::new(cu_image::Encoder::new()),
             capture_options: self.capture_options,
             encode: self.encode,

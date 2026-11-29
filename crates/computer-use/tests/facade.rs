@@ -586,22 +586,43 @@ fn waits_that_are_already_true_return_at_once() {
     assert_eq!(calls, 3);
 }
 
+/// A small solid-colour screen: cheap to diff, and trivially different from another shade.
+fn solid(shade: u8) -> computer_use::Frame {
+    let (width, height) = (64u32, 40u32);
+    computer_use::Frame::new(
+        width,
+        height,
+        width as usize * 4,
+        computer_use::core::PixelFormat::Bgra8,
+        MockComputer::DISPLAY,
+        vec![shade; (width * height * 4) as usize],
+    )
+}
+
 #[test]
 fn settle_on_a_still_screen() {
-    let (computer, _) = computer();
+    let (computer, mock) = computer();
+    mock.set_frame(solid(10));
     let settled = computer.settle().unwrap();
     assert!(settled.settled && !settled.changed);
     assert!(settled.frames >= 2);
     assert!(settled.frame.is_some());
+    assert!(settled.elapsed >= SettleOptions::default().quiet);
 
-    let slow = SettleOptions { min_wait: Duration::from_millis(40), ..SettleOptions::default() };
+    let slow = SettleOptions { min_wait: Duration::from_millis(150), ..SettleOptions::quick() };
     let settled = computer.settle_with(&slow).unwrap();
-    assert!(settled.settled && settled.elapsed >= Duration::from_millis(40));
+    assert!(settled.settled && settled.elapsed >= Duration::from_millis(150));
+
+    // A plain settle does not wait out the reaction window.
+    let patient = SettleOptions { reaction_window: Duration::from_secs(30), ..SettleOptions::quick() };
+    assert!(computer.settle_with(&patient).unwrap().elapsed < Duration::from_secs(5));
 }
 
 #[test]
 fn act_reports_whether_the_screen_changed() {
-    let (computer, mock) = computer();
+    let computer = Computer::builder().mock().settle(SettleOptions::quick()).build().unwrap();
+    let mock = computer.mock_computer().unwrap().clone();
+    mock.set_frame(solid(10));
 
     // An action with no visible effect.
     let (value, after) = computer.act(|c| c.click(OK).map(|()| 7)).unwrap();
@@ -610,49 +631,54 @@ fn act_reports_whether_the_screen_changed() {
     assert_eq!(mock.take_events(), left_click(OK_CENTER));
 
     // An action that repaints the screen.
-    let repainted = MockComputer::test_pattern(640, 400, MockComputer::DISPLAY);
     let (_, after) = computer
         .act(|c| {
-            c.mock_computer().unwrap().set_frame(repainted.clone());
+            c.mock_computer().unwrap().set_frame(solid(200));
             c.key("return")
         })
         .unwrap();
     assert!(after.settled && after.changed);
-    assert_eq!(after.frame.unwrap().width, 640);
+    assert_eq!(after.frame.unwrap().rgba(0, 0), [200, 200, 200, 200]);
 
     // The action's own error comes straight back.
     assert!(matches!(computer.act(|c| c.click("checkbox")), Err(Error::NotFound(_))));
 }
 
 #[test]
+fn act_waits_out_the_reaction_window_when_nothing_happens() {
+    let window = Duration::from_millis(120);
+    let options = SettleOptions { reaction_window: window, ..SettleOptions::quick() };
+    let computer = Computer::builder().mock().settle(options).build().unwrap();
+    computer.mock_computer().unwrap().set_frame(solid(10));
+    let (_, after) = computer.act(|c| c.click(OK)).unwrap();
+    assert!(!after.changed);
+    assert!(after.elapsed >= window, "a slow UI gets its chance to react: {:?}", after.elapsed);
+}
+
+#[test]
 fn settle_gives_up_on_a_screen_that_never_stops() {
     let (computer, mock) = computer();
+    mock.set_frame(solid(0));
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = stop.clone();
     let painter = std::thread::spawn(move || {
-        let frames = [
-            MockComputer::test_pattern(64, 40, MockComputer::DISPLAY),
-            MockComputer::test_pattern(64, 40, Rect::new(0.0, 0.0, 640.0, 400.0)),
-            MockComputer::test_pattern(32, 20, MockComputer::DISPLAY),
-        ];
-        let mut i = 0;
+        let mut shade = 0u8;
         while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-            mock.set_frame(frames[i % frames.len()].clone());
-            i += 1;
-            std::thread::sleep(Duration::from_millis(1));
+            shade = shade.wrapping_add(40);
+            mock.set_frame(solid(shade));
+            std::thread::sleep(Duration::from_millis(2));
         }
     });
     let options = SettleOptions {
-        timeout: Duration::from_millis(60),
-        interval: Duration::from_millis(3),
-        detector: computer_use::image::SettleOptions { stable_frames: 8, ..Default::default() },
+        timeout: Duration::from_millis(150),
+        quiet: Duration::from_millis(100),
         ..SettleOptions::default()
     };
     let result = computer.settle_with(&options).unwrap();
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     painter.join().unwrap();
     assert!(!result.settled && result.changed);
-    assert!(result.elapsed >= Duration::from_millis(60));
+    assert!(result.elapsed >= Duration::from_millis(150));
 }
 
 #[test]
@@ -660,15 +686,32 @@ fn auto_settle_runs_after_actions() {
     let computer = Computer::builder()
         .mock()
         .auto_settle(true)
-        .settle(SettleOptions { min_wait: Duration::from_millis(30), ..SettleOptions::default() })
+        .settle(SettleOptions { min_wait: Duration::from_millis(60), ..SettleOptions::quick() })
         .build()
         .unwrap();
+    computer.mock_computer().unwrap().set_frame(solid(10));
     let start = Instant::now();
     computer.click(OK).unwrap();
-    assert!(start.elapsed() >= Duration::from_millis(30), "the click waited for the screen");
+    assert!(start.elapsed() >= Duration::from_millis(60), "the click waited for the screen");
     let start = Instant::now();
     computer.activate("MockApp").unwrap();
-    assert!(start.elapsed() >= Duration::from_millis(30));
+    assert!(start.elapsed() >= Duration::from_millis(60));
+}
+
+#[cfg(feature = "wait")]
+#[test]
+fn waiter_offers_the_richer_waits() {
+    use computer_use::wait::{ElementMatcher, ElementState, WaitOptions};
+    let (computer, _) = computer();
+    let waited = computer
+        .waiter()
+        .wait_for_element(
+            ElementMatcher::role_title("AXButton", "OK"),
+            ElementState::Enabled,
+            &WaitOptions::timeout(Duration::from_secs(2)),
+        )
+        .unwrap();
+    assert_eq!(waited.polls, 1);
 }
 
 // ------------------------------------------------------------ apps and windows

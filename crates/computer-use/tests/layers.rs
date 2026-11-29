@@ -73,6 +73,27 @@ mod safety {
         computer.click(OK).unwrap();
     }
 
+    #[cfg(feature = "wait")]
+    #[test]
+    fn kill_switch_cancels_waits() {
+        use std::time::{Duration, Instant};
+        let computer = Computer::builder().mock().guarded().build().unwrap();
+        let handle = computer.abort_handle().unwrap();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            handle.abort("user took over");
+        });
+        let start = Instant::now();
+        let options = computer_use::wait::WaitOptions::timeout(Duration::from_secs(30));
+        let result =
+            computer.waiter().wait_until("something that never happens", |_| Ok(None::<()>), &options);
+        stopper.join().unwrap();
+        assert!(matches!(result, Err(Error::Cancelled(_))), "{:?}", result.map(|w| w.polls));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // A settle under a tripped switch reports "not settled" instead of waiting.
+        assert!(!computer.settle().unwrap().settled);
+    }
+
     #[test]
     fn dry_run_validates_but_performs_nothing() {
         let computer = Computer::builder().mock().dry_run(true).build().unwrap();

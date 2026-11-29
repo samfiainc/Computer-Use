@@ -44,6 +44,8 @@ pub(crate) struct Inner {
     pub(crate) guard: Option<cu_safety::GuardedBackend>,
     #[cfg(feature = "record")]
     pub(crate) recorder: Mutex<Option<cu_record::Recorder>>,
+    #[cfg(feature = "wait")]
+    pub(crate) waiter: cu_wait::Waiter,
     pub(crate) encoder: Mutex<cu_image::Encoder>,
     pub(crate) capture_options: CaptureOptions,
     pub(crate) encode: EncodeOptions,
@@ -276,10 +278,7 @@ impl Computer {
     /// guard, the recording and [auto-settle](ComputerBuilder::auto_settle) apply uniformly.
     pub fn perform(&self, action: &Action) -> Result<()> {
         self.inner.backend.perform(action)?;
-        if self.inner.auto_settle {
-            // The action already happened; a failure to watch the screen must not undo that.
-            let _ = self.settle();
-        }
+        self.settle_after_action();
         Ok(())
     }
 
@@ -831,12 +830,12 @@ impl Computer {
     /// Returns `Ok` whether or not the screen settled — check [`Settled::settled`]. Without
     /// Screen Recording the wait is a fixed pause ([`SettleOptions::blind_wait`]).
     pub fn settle(&self) -> Result<Settled> {
-        self.settle_from(None, &self.inner.settle)
+        self.settle_from(None, &self.inner.settle, false)
     }
 
     /// [`settle`](Self::settle) with explicit options.
     pub fn settle_with(&self, options: &SettleOptions) -> Result<Settled> {
-        self.settle_from(None, options)
+        self.settle_from(None, options, false)
     }
 
     /// Act, then return the moment the screen is stable: run `action`, wait for the UI to
@@ -852,48 +851,133 @@ impl Computer {
     pub fn act<T>(&self, action: impl FnOnce(&Computer) -> Result<T>) -> Result<(T, Settled)> {
         let before = self.capture(&self.fresh_capture()).ok();
         let value = action(self)?;
-        let settled = self.settle_from(before, &self.inner.settle)?;
+        let settled = self.settle_from(before, &self.inner.settle, true)?;
         Ok((value, settled))
+    }
+
+    /// The `cu-wait` waiter behind [`settle`](Self::settle) and [`act`](Self::act), for its
+    /// richer waits: an element becoming enabled, a window or app appearing or going away,
+    /// focus moving, the screen changing in a region. It shares this computer's backend (so
+    /// the safety guard and recording apply) and its kill switch.
+    #[cfg(feature = "wait")]
+    pub fn waiter(&self) -> &cu_wait::Waiter {
+        &self.inner.waiter
     }
 
     fn fresh_capture(&self) -> CaptureOptions {
         CaptureOptions { max_age_ms: 0, ..self.inner.capture_options }
     }
 
-    fn settle_from(&self, baseline: Option<Frame>, options: &SettleOptions) -> Result<Settled> {
+    /// Settle after an action when auto-settle is on. The action already happened, so a
+    /// failure to watch the screen must not turn its success into an error.
+    fn settle_after_action(&self) {
+        if self.inner.auto_settle {
+            let _ = self.settle_from(None, &self.inner.settle, true);
+        }
+    }
+
+    /// `after_action` applies the reaction window; `baseline` is the screen before whatever
+    /// is being settled.
+    fn settle_from(
+        &self,
+        baseline: Option<Frame>,
+        options: &SettleOptions,
+        after_action: bool,
+    ) -> Result<Settled> {
+        let start = Instant::now();
+        let reaction_window = if after_action { options.reaction_window } else { Duration::ZERO };
+        match self.settle_engine(baseline, options, reaction_window) {
+            // The screen cannot be watched: pause instead, and say so.
+            Err(Error::PermissionDenied(_) | Error::Unsupported(_)) => {
+                let pause = options.blind_wait.max(options.min_wait).saturating_sub(start.elapsed());
+                std::thread::sleep(pause);
+                Ok(Settled {
+                    settled: false,
+                    changed: false,
+                    changed_bounds: None,
+                    elapsed: start.elapsed(),
+                    frames: 0,
+                    frame: None,
+                })
+            }
+            other => other,
+        }
+    }
+
+    #[cfg(feature = "wait")]
+    fn settle_engine(
+        &self,
+        baseline: Option<Frame>,
+        options: &SettleOptions,
+        reaction_window: Duration,
+    ) -> Result<Settled> {
+        let options = cu_wait::SettleOptions {
+            quiet: options.quiet,
+            min_wait: options.min_wait,
+            max_wait: options.timeout,
+            reaction_window,
+            capture: self.fresh_capture(),
+            baseline,
+            ..cu_wait::SettleOptions::default()
+        };
+        let report = self.inner.waiter.settle(&options)?;
+        Ok(Settled {
+            settled: report.is_stable(),
+            changed: report.changed,
+            changed_bounds: report.changed_bounds,
+            elapsed: report.elapsed,
+            frames: report.samples,
+            frame: report.frame,
+        })
+    }
+
+    /// The built-in engine: capture, compare with the previous frame, stop once nothing has
+    /// changed for the quiet period.
+    #[cfg(not(feature = "wait"))]
+    fn settle_engine(
+        &self,
+        baseline: Option<Frame>,
+        options: &SettleOptions,
+        reaction_window: Duration,
+    ) -> Result<Settled> {
+        /// The share of tiles a blinking caret or a ticking clock touches.
+        const NOISE: f64 = 0.001;
+        let differs = |a: &Frame, b: &Frame| {
+            if a.sequence == b.sequence && Arc::ptr_eq(&a.data, &b.data) {
+                return false;
+            }
+            match cu_image::diff::diff(a, b, &cu_image::DiffOptions::default()) {
+                Ok(d) => d.changed_fraction() > NOISE,
+                // Frames that cannot be compared (a resolution change) are a change.
+                Err(_) => true,
+            }
+        };
         let start = Instant::now();
         let capture = self.fresh_capture();
-        let mut detector = cu_image::SettleDetector::new(options.detector);
-        let mut have_previous = false;
-        if let Some(frame) = &baseline {
-            detector.push(frame);
-            have_previous = true;
-        }
-        let (mut frames, mut changed) = (0u32, false);
+        let mut previous = baseline;
+        let (mut frames, mut changed, mut last_change) = (0u32, false, start);
         loop {
-            let frame = match self.capture(&capture) {
-                Ok(frame) => frame,
-                // The screen cannot be watched: pause instead, and say so.
-                Err(Error::PermissionDenied(_) | Error::Unsupported(_)) => {
-                    let pause = options.blind_wait.max(options.min_wait).saturating_sub(start.elapsed());
-                    std::thread::sleep(pause);
-                    let elapsed = start.elapsed();
-                    return Ok(Settled { settled: false, changed: false, elapsed, frames, frame: None });
-                }
-                Err(e) => return Err(e),
-            };
+            let frame = self.capture(&capture)?;
             frames += 1;
-            let status = detector.push(&frame);
-            changed |= have_previous && status.changed_fraction > options.detector.max_changed_fraction;
-            have_previous = true;
-            let settled = status.settled && start.elapsed() >= options.min_wait;
-            if settled || start.elapsed() >= options.timeout {
+            if previous.as_ref().is_some_and(|p| differs(p, &frame)) {
+                changed = true;
+                last_change = Instant::now();
+            }
+            let compared = previous.is_some();
+            previous = Some(frame);
+            let elapsed = start.elapsed();
+            let settled = compared
+                && last_change.elapsed() >= options.quiet
+                && (changed || elapsed >= reaction_window)
+                && elapsed >= options.min_wait;
+            if settled || elapsed >= options.timeout {
                 return Ok(Settled {
                     settled,
                     changed,
-                    elapsed: start.elapsed(),
+                    changed_bounds: None,
+                    elapsed,
                     frames,
-                    frame: Some(frame),
+                    frame: previous,
                 });
             }
             std::thread::sleep(options.interval);
@@ -1007,9 +1091,7 @@ impl Computer {
     }
 
     fn after_app_change(&self) {
-        if self.inner.auto_settle {
-            let _ = self.settle();
-        }
+        self.settle_after_action();
     }
 }
 

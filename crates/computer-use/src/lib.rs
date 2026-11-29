@@ -43,6 +43,7 @@
 //! | feature | adds | module |
 //! |---|---|---|
 //! | `ocr` | on-device text recognition for the real backend, fuzzy text search | [`ocr`] |
+//! | `wait` | noise-aware, cancellable settles and condition waits | [`wait`] |
 //! | `safety` | policy guard, kill switch, audit log, screenshot redaction | [`safety`] |
 //! | `record` | trajectory recording and replay | [`record`] |
 //! | `daemon` | client for, and server of, the out-of-process daemon | [`daemon`] |
@@ -98,6 +99,10 @@ pub use cu_query as query;
 /// On-device text recognition (`cu-ocr`).
 #[cfg(feature = "ocr")]
 pub use cu_ocr as ocr;
+
+/// Event-driven settle and wait primitives (`cu-wait`).
+#[cfg(feature = "wait")]
+pub use cu_wait as wait;
 
 /// Policy guard, kill switch and audit log (`cu-safety`).
 #[cfg(feature = "safety")]
