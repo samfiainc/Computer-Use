@@ -486,13 +486,14 @@ pub fn paint(frame: &Frame, rects: &[Rect], rgba: [u8; 4]) -> Option<Frame> {
         cu_core::PixelFormat::Bgra8 => [rgba[2], rgba[1], rgba[0], rgba[3]],
     };
     let (w, h) = (frame.width as usize, frame.height as usize);
-    // Pixel spans, grown outward so partially covered pixels are painted too.
+    // Pixel spans, grown outward so partially covered pixels are painted too. Clipping goes
+    // through `Rect::intersection` exactly as cu-safety's redaction does, so the two agree on
+    // every rectangle — including non-finite ones, which cover the frame on the side they
+    // leave undefined (failing closed) instead of being skipped.
     let spans: Vec<(usize, usize, usize, usize)> = rects
         .iter()
         .filter_map(|r| {
-            if !(r.width > 0.0 && r.height > 0.0) {
-                return None;
-            }
+            let r = r.intersection(&frame.bounds)?;
             let (x0, y0) = frame.point_to_pixel(r.origin());
             let (x1, y1) = frame.point_to_pixel(Point::new(r.right(), r.bottom()));
             let clamp = |v: f64, max: usize| if v.is_nan() { 0 } else { v.clamp(0.0, max as f64) as usize };
