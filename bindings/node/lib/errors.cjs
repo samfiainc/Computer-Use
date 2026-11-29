@@ -41,6 +41,11 @@ const PlatformError = define('PlatformError', 'platform');
 const IoError = define('IoError', 'io');
 /** A selector that must match one element matched `.count` of them. */
 const AmbiguousError = define('AmbiguousError', 'ambiguous');
+/**
+ * A bug in the native layer, contained: a Rust panic or an N-API call that failed
+ * unexpectedly. The process and the objects involved stay usable.
+ */
+const InternalError = define('InternalError', 'internal');
 
 const BY_CODE = new Map(
   [
@@ -55,6 +60,7 @@ const BY_CODE = new Map(
     PlatformError,
     IoError,
     AmbiguousError,
+    InternalError,
   ].map((cls) => [cls.code, cls]),
 );
 
@@ -67,6 +73,11 @@ function convert(error) {
     // `NumberExpected` or `InvalidArg`.
     if (error && typeof error.code === 'string' && /Expected$|^InvalidArg$/.test(error.code)) {
       return new InvalidArgumentError(message, { cause: error });
+    }
+    // Anything else the addon throws untagged is a failure inside napi-rs or a Rust panic
+    // caught by a `#[napi(catch_unwind)]` trampoline; both arrive as `GenericFailure`.
+    if (error && error.code === 'GenericFailure') {
+      return new InternalError(`internal error: ${message}`, { cause: error });
     }
     return error;
   }
@@ -94,5 +105,6 @@ module.exports = {
   PlatformError,
   IoError,
   AmbiguousError,
+  InternalError,
   convert,
 };

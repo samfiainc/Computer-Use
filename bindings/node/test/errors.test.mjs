@@ -28,6 +28,7 @@ test('every error class carries its code and extends ComputerUseError', () => {
     PlatformError: 'platform',
     IoError: 'io',
     AmbiguousError: 'ambiguous',
+    InternalError: 'internal',
   };
   for (const [name, code] of Object.entries(classes)) {
     const error = new cu[name]('boom');
@@ -165,4 +166,94 @@ test('connecting to a missing daemon fails cleanly', () => {
 test('mock-only controls are absent elsewhere', () => {
   // `Computer.system()` is not constructed here: tests never touch the real machine.
   assert.equal(typeof Computer.system, 'function');
+});
+
+// --- The wire encoding of native errors ----------------------------------------------------------
+
+import { createRequire } from 'node:module';
+
+const { convert } = createRequire(import.meta.url)('../lib/errors.cjs');
+const tagged = (payload) => Object.assign(new Error(`cu-error:${JSON.stringify(payload)}`), { code: 'GenericFailure' });
+
+test('every cu_core error code maps to its documented class and properties', () => {
+  const table = [
+    ['permission_denied', cu.PermissionDeniedError, { permission: 'screen_recording' }],
+    ['not_found', cu.NotFoundError, {}],
+    ['timeout', cu.TimeoutError, { timeoutMs: 250 }],
+    ['unsupported', cu.UnsupportedError, {}],
+    ['invalid_argument', cu.InvalidArgumentError, {}],
+    ['stale_element', cu.StaleElementError, {}],
+    ['blocked', cu.BlockedError, {}],
+    ['cancelled', cu.CancelledError, {}],
+    ['platform', cu.PlatformError, { platformCode: -25204 }],
+    ['io', cu.IoError, {}],
+    ['ambiguous', cu.AmbiguousError, { count: 3 }],
+    ['internal', cu.InternalError, {}],
+  ];
+  for (const [code, cls, details] of table) {
+    const error = convert(tagged({ code, message: `m ${code}`, ...details }));
+    assert.equal(error.constructor, cls, code);
+    assert.equal(error.code, code);
+    assert.equal(cls.code, code);
+    assert.equal(error.message, `m ${code}`);
+    assert.equal(error.name, cls.name);
+    for (const [key, value] of Object.entries(details)) assert.equal(error[key], value, `${code}.${key}`);
+  }
+  // `other`, and codes a newer toolkit may add (the Rust enum is non-exhaustive), stay catchable
+  // as the base class with the code preserved.
+  for (const code of ['other', 'some_future_code']) {
+    const error = convert(tagged({ code, message: 'x' }));
+    assert.equal(error.constructor, cu.ComputerUseError);
+    assert.equal(error.code, code);
+  }
+});
+
+test('untagged native failures are classified, foreign errors pass through untouched', () => {
+  const conversion = Object.assign(new Error('Failed to convert'), { code: 'StringExpected' });
+  assert.ok(convert(conversion) instanceof cu.InvalidArgumentError);
+  assert.equal(convert(conversion).cause, conversion);
+  const failure = Object.assign(new Error('something inside napi'), { code: 'GenericFailure' });
+  const internal = convert(failure);
+  assert.ok(internal instanceof cu.InternalError);
+  assert.equal(internal.message, 'internal error: something inside napi');
+  assert.equal(internal.cause, failure);
+  for (const foreign of [new TypeError('x'), Object.assign(new Error('y'), { code: 'ENOENT' }), 'a string', null, undefined, 7]) {
+    assert.equal(convert(foreign), foreign);
+  }
+  const malformed = tagged({});
+  malformed.message = 'cu-error:{not json';
+  assert.equal(convert(malformed), malformed);
+  const already = new cu.NotFoundError('x');
+  assert.equal(convert(already), already);
+});
+
+test('sync and async twins fail the same way', async () => {
+  const computer = Computer.mock();
+  const pairs = [
+    [() => computer.clickSync(1, 2, { button: 'pinky' }), () => computer.click(1, 2, { button: 'pinky' })],
+    [() => computer.keySync('hyper+q'), () => computer.key('hyper+q')],
+    [() => computer.typeSync(7), () => computer.type(7)],
+    [() => computer.moveSync('a', 'b'), () => computer.move('a', 'b')],
+    [() => computer.scrollSync(NaN, 0), () => computer.scroll(NaN, 0)],
+    [() => computer.performSync({ type: 'press', element: 'gone' }), () => computer.perform({ type: 'press', element: 'gone' })],
+    [() => computer.performSync({ type: 'teleport' }), () => computer.perform({ type: 'teleport' })],
+    [() => computer.screenshotSync({ display: 9 }), () => computer.screenshot({ display: 9 })],
+    [() => computer.screenshotSync({ display: 1.5 }), () => computer.screenshot({ display: 1.5 })],
+  ];
+  for (const [sync, async_] of pairs) {
+    let thrown;
+    try {
+      sync();
+    } catch (error) {
+      thrown = error;
+    }
+    const rejected = await rejection(async_());
+    assert.ok(thrown instanceof cu.ComputerUseError, sync.toString());
+    assert.equal(rejected.constructor, thrown.constructor, sync.toString());
+    assert.equal(rejected.code, thrown.code);
+    assert.equal(rejected.message, thrown.message);
+  }
+  computer.mock.setTrusted(false);
+  const denied = await rejection(computer.tree());
+  assert.equal(denied.permission, 'accessibility');
 });

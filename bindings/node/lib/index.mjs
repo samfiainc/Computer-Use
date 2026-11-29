@@ -22,6 +22,7 @@ export const {
   PlatformError,
   IoError,
   AmbiguousError,
+  InternalError,
   AnthropicComputerAdapter,
   OpenAIComputerAdapter,
   executeAnthropicToolCall,
