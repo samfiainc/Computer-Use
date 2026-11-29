@@ -475,7 +475,9 @@ impl Redactor {
             Some((data, s, _, rects)) if Arc::ptr_eq(data, &frame.data) && *s == shape => rects.clone(),
             _ => self.regions(frame),
         };
-        regions.retain(|t| !rects.iter().any(|r| r.intersects(&t.bounds)));
+        // `intersection`, not `intersects`: like `paint`, a non-finite rectangle covers
+        // rather than misses, so text under it is dropped along with its pixels.
+        regions.retain(|t| !rects.iter().any(|r| r.intersection(&t.bounds).is_some()));
     }
 }
 
@@ -871,6 +873,17 @@ mod tests {
         ];
         let all = paint(&frame, &nasty, [1, 2, 3, 4]).unwrap();
         assert_eq!(all.rgba(63, 39), [1, 2, 3, 4]);
+        // Text under a non-finite redaction rectangle goes with its pixels.
+        let mut nan = Redactor::new(
+            Redaction::default().with_frame_regions(|_| vec![Rect::new(f64::NAN, f64::NAN, 1.0, 1.0)]),
+        );
+        let mut regions = vec![TextRegion {
+            text: "secret".into(),
+            bounds: Rect::new(103.0, 51.5, 2.0, 1.0),
+            confidence: 1.0,
+        }];
+        nan.text_regions(&frame, &mut regions);
+        assert!(regions.is_empty());
     }
 
     #[test]
