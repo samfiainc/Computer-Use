@@ -320,20 +320,20 @@ impl Computer {
         count: u8,
         modifiers: Modifiers,
     ) -> Result<()> {
-        let at = self.locate(target)?.require_point()?;
+        let at = self.point_of(target.into())?;
         self.perform(&Action::Click { at: Some(at), button, count: count.max(1), modifiers })
     }
 
     /// Move the pointer to a target without clicking.
     pub fn move_to(&self, target: impl Into<Target>) -> Result<()> {
-        let to = self.locate(target)?.require_point()?;
+        let to = self.point_of(target.into())?;
         self.perform(&Action::MouseMove { to })
     }
 
     /// Press at `from`, move to `to`, release. See [`ComputerBuilder::drag_duration`].
     pub fn drag(&self, from: impl Into<Target>, to: impl Into<Target>) -> Result<()> {
-        let from = self.locate(from)?.require_point()?;
-        let to = self.locate(to)?.require_point()?;
+        let from = self.point_of(from.into())?;
+        let to = self.point_of(to.into())?;
         self.drag_path(&[from, to], self.inner.drag_duration)
     }
 
@@ -354,7 +354,7 @@ impl Computer {
 
     /// Scroll with the pointer over a target.
     pub fn scroll_at(&self, target: impl Into<Target>, dx: f64, dy: f64) -> Result<()> {
-        let at = self.locate(target)?.require_point()?;
+        let at = self.point_of(target.into())?;
         self.perform(&Action::Scroll { at: Some(at), dx, dy })
     }
 
@@ -418,6 +418,14 @@ impl Computer {
     pub fn focus(&self, target: impl Into<Target>) -> Result<()> {
         let element = self.element_id(target.into())?;
         self.perform(&Action::Focus { element })
+    }
+
+    /// Where a pointer action on `target` goes. Points skip resolution entirely.
+    fn point_of(&self, target: Target) -> Result<Point> {
+        match target {
+            Target::Point(p) => Ok(p),
+            other => self.locate(other)?.require_point(),
+        }
     }
 
     fn element_id(&self, target: Target) -> Result<ElementId> {
