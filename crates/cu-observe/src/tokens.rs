@@ -32,7 +32,8 @@
 //!
 //! | corpus | reference tokens | [`heuristic`] | [`chars_div4`] |
 //! |---|---|---|---|
-//! | this crate's rendered observations (all five formats) | 19.7k | −1.9% (worst single file −11.5%) | −27% |
+//! | rendered observations the model was fitted on (five formats) | 19.7k | −1.9% (worst single file −11.5%) | −27% |
+//! | rendered observations of [`crate::fixtures::shapes`] (held out, 26 files) | 15.1k | −1.9% (worst file −7.2%) | — |
 //! | raw accessibility trees as compact JSON | 82k | +0.7% | −25% |
 //! | pretty-printed JSON | 47k | +0.3% | +43% |
 //! | English prose / Markdown (fitted) | 39k | −2.6% | −7% |
@@ -40,10 +41,10 @@
 //! | Rust source (fitted) | 16k | +2.6% | −4% |
 //! | Rust source (held out, 24 files) | 97k | +0.3% (worst file +2.5%) | +0.4% |
 //!
-//! Per rendered line the estimate is within one token of the reference 92% of the time (mean
-//! absolute error 0.46 tokens, worst 3). The largest misses are small flat-format outputs whose
-//! role names (`menubaritem`, `searchfield`) split into more pieces than an English word of the
-//! same length.
+//! Per rendered line the estimate is within one token of the reference 90–92% of the time (mean
+//! absolute error 0.5 tokens). The largest misses are small flat-format outputs, whose role
+//! names (`menubaritem`, `searchfield`) split into more pieces than an English word of the same
+//! length, and long lines of source code shown as a value.
 //!
 //! Tokenizers that split numbers into single digits (Qwen, Llama-3-style vocabularies) count
 //! 7–13% more tokens on these observations, because every mark index and coordinate costs more;
