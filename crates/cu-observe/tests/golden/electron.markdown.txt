@@ -1,0 +1,33 @@
+app: Chatter
+windows: "engineering - Acme Inc - Chatter"
+focus: [19] textarea
+| # | role | label | value | state |
+|---|---|---|---|---|
+| 1 | menubaritem | Apple |  |  |
+| 2 | menubaritem | Chatter |  |  |
+| 3 | menubaritem | File |  |  |
+| 4 | menubaritem | Edit |  |  |
+| 5 | menubaritem | View |  |  |
+| 6 | menubaritem | Window |  |  |
+| 7 | menubaritem | Help |  |  |
+| 8 | button |  |  |  |
+| 9 | button |  |  |  |
+| 10 | clickable | # general |  |  |
+| 11 | clickable | # random |  |  |
+| 12 | clickable | # engineering |  | selected |
+| 13 | clickable | # design |  |  |
+| 14 | clickable | # launch-plan |  |  |
+| 15 | clickable | # support |  |  |
+| 16 | clickable | # watercooler |  |  |
+| 17 | button | Huddle |  |  |
+| 18 | button |  |  |  |
+| 19 | textarea |  |  | focused |
+| 20 | button |  |  |  |
+| 21 | button |  |  |  |
+| 22 | button | close button |  |  |
+| 23 | button | minimize button |  |  |
+| 24 | button | full screen button |  |  |
+| 25 | text | Q3 Roadmap |  | ocr |
+| 26 | text | Launch |  | ocr |
+| 27 | text | Beta |  | ocr |
+| 28 | text | GA |  | ocr |

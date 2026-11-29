@@ -1,0 +1,7 @@
+fixture   raw-nodes pruned-nodes marks  raw-json  outline  compact  markdown  json  html  minimal-compact  reduction(outline)
+finder          558           82    73     32575     1197      866      1458  1606  1458              866              27.2x
+safari          327           43    29     20274      405      192       433   491   548              192              50.1x
+settings        181           61    52     10958      580      318       728   878   817              318              18.9x
+electron        388           47    28     22601      568      182       414   465   723              182              39.8x
+
+tokens estimated with cu_observe::tokens::heuristic; raw-json = serde_json of the unpruned cu_core::Tree

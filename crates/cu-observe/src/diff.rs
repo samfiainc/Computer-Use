@@ -416,11 +416,21 @@ impl Delta {
         }
         more(&mut out, self.text_disappeared.len(), "texts disappeared");
         if options.show_renumbering && !self.renumbered.is_empty() {
-            let shown: Vec<String> =
-                self.renumbered.iter().take(cap).map(|(a, b)| format!("{a}→{b}")).collect();
+            let runs = renumber_runs(&self.renumbered);
+            let shown: Vec<String> = runs
+                .iter()
+                .take(cap)
+                .map(|&(a, b, len)| {
+                    if len == 1 {
+                        format!("{a}→{b}")
+                    } else {
+                        format!("{a}-{}→{b}-{}", a + len - 1, b + len - 1)
+                    }
+                })
+                .collect();
             let _ = write!(out, "renumbered: {}", shown.join(", "));
-            if self.renumbered.len() > cap {
-                let _ = write!(out, " (+{} more)", self.renumbered.len() - cap);
+            if runs.len() > cap {
+                let _ = write!(out, " (+{} more)", runs.len() - cap);
             }
             out.push('\n');
         }
@@ -429,6 +439,20 @@ impl Delta {
         }
         out
     }
+}
+
+/// Compress `(old, new)` pairs into runs `(old_start, new_start, len)` of consecutive shifts.
+fn renumber_runs(pairs: &[(u32, u32)]) -> Vec<(u32, u32, u32)> {
+    let mut sorted = pairs.to_vec();
+    sorted.sort_unstable();
+    let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+    for (a, b) in sorted {
+        match runs.last_mut() {
+            Some((ra, rb, len)) if *ra + *len == a && *rb + *len == b => *len += 1,
+            _ => runs.push((a, b, 1)),
+        }
+    }
+    runs
 }
 
 /// Give every element of `next` that also appears in `prev` its previous index; new elements
@@ -621,6 +645,7 @@ mod tests {
         assert!(text.ends_with("  … 25 more appeared\n"), "{text}");
         assert!(d.prefer_full(600, 1000, 30));
         assert!(!d.prefer_full(100, 1000, 30));
+        assert_eq!(renumber_runs(&[(7, 6), (5, 4), (6, 5), (9, 12)]), [(5, 4, 3), (9, 12, 1)]);
         assert!(roughly_same_frame(&Rect::new(0.0, 0.0, 10.0, 10.0), &Rect::new(1.0, 0.0, 10.0, 11.0), 2.0));
     }
 }

@@ -1,0 +1,48 @@
+app: Chatter
+windows: "engineering - Acme Inc - Chatter"
+focus: [19] textarea
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "Chatter"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Window"
+  [7] menubaritem "Help"
+window "engineering - Acme Inc - Chatter"
+  webarea
+    [8] button
+    [9] button
+    text "Acme Inc"
+    [10] clickable "# general"
+    [11] clickable "# random"
+    [12] clickable "# engineering" (selected)
+    [13] clickable "# design"
+    [14] clickable "# launch-plan"
+    [15] clickable "# support"
+    [16] clickable "# watercooler"
+    text "# engineering"
+    text "Message 11: status update on the launch checklist, item 33 is done."
+    [17] button "Huddle"
+    [18] button
+    text "Riley 10:22 AM Message 12: status update on the launch checklist, item 36 is do…"
+    text "Sam 10:23 AM Message 13: status update on the launch checklist, item 39 is done."
+    text "Taylor 10:24 AM Message 14: status update on the launch checklist, item 42 is d…"
+    text "Alex 10:25 AM Message 15: status update on the launch checklist, item 45 is don…"
+    text "Jordan 10:26 AM Message 16: status update on the launch checklist, item 48 is d…"
+    text "Riley 10:27 AM Message 17: status update on the launch checklist, item 51 is do…"
+    text "Sam 10:28 AM Message 18: status update on the launch checklist, item 54 is done."
+    text "Taylor 10:29 AM Message 19: status update on the launch checklist, item 57 is d…"
+    text "Alex 10:30 AM Message 20: status update on the launch checklist, item 60 is don…"
+    text "Jordan 10:31 AM"
+    [19] textarea (focused)
+    [20] button
+    [21] button
+  [22] button "close button"
+  [23] button "minimize button"
+  [24] button "full screen button"
+ocr (text seen on screen, not in the accessibility tree)
+  [25] text "Q3 Roadmap" (ocr)
+  [26] text "Launch" (ocr)
+  [27] text "Beta" (ocr)
+  [28] text "GA" (ocr)

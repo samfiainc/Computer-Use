@@ -1,0 +1,33 @@
+app: Safari
+windows: "Rust Programming Language", "Documents" (Finder)
+[
+{"i":1,"role":"menubaritem","label":"Apple"},
+{"i":2,"role":"menubaritem","label":"Safari"},
+{"i":3,"role":"menubaritem","label":"File"},
+{"i":4,"role":"menubaritem","label":"Edit"},
+{"i":5,"role":"menubaritem","label":"View"},
+{"i":6,"role":"menubaritem","label":"History"},
+{"i":7,"role":"menubaritem","label":"Bookmarks"},
+{"i":8,"role":"menubaritem","label":"Window"},
+{"i":9,"role":"menubaritem","label":"Help"},
+{"i":10,"role":"button","label":"Show Sidebar"},
+{"i":11,"role":"button","label":"Go back"},
+{"i":12,"role":"button","label":"Go forward","state":["disabled"]},
+{"i":13,"role":"searchfield","label":"Smart Search Field","value":"rust-lang.org"},
+{"i":14,"role":"button","label":"Reload this page"},
+{"i":15,"role":"button","label":"close button"},
+{"i":16,"role":"button","label":"minimize button"},
+{"i":17,"role":"button","label":"full screen button"},
+{"i":18,"role":"tab","label":"Apple"},
+{"i":19,"role":"button","label":"Close Tab"},
+{"i":20,"role":"tab","label":"Rust Programming Language","state":["selected"]},
+{"i":21,"role":"link","label":"Rust Logo"},
+{"i":22,"role":"link","label":"Install"},
+{"i":23,"role":"link","label":"Learn"},
+{"i":24,"role":"link","label":"Playground"},
+{"i":25,"role":"link","label":"Tools"},
+{"i":26,"role":"link","label":"Governance"},
+{"i":27,"role":"link","label":"Community"},
+{"i":28,"role":"link","label":"Get Started"},
+{"i":29,"role":"link","label":"Version 1.98.1"}
+]

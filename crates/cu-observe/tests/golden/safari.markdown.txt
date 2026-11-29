@@ -1,0 +1,33 @@
+app: Safari
+windows: "Rust Programming Language", "Documents" (Finder)
+| # | role | label | value | state |
+|---|---|---|---|---|
+| 1 | menubaritem | Apple |  |  |
+| 2 | menubaritem | Safari |  |  |
+| 3 | menubaritem | File |  |  |
+| 4 | menubaritem | Edit |  |  |
+| 5 | menubaritem | View |  |  |
+| 6 | menubaritem | History |  |  |
+| 7 | menubaritem | Bookmarks |  |  |
+| 8 | menubaritem | Window |  |  |
+| 9 | menubaritem | Help |  |  |
+| 10 | button | Show Sidebar |  |  |
+| 11 | button | Go back |  |  |
+| 12 | button | Go forward |  | disabled |
+| 13 | searchfield | Smart Search Field | rust-lang.org |  |
+| 14 | button | Reload this page |  |  |
+| 15 | button | close button |  |  |
+| 16 | button | minimize button |  |  |
+| 17 | button | full screen button |  |  |
+| 18 | tab | Apple |  |  |
+| 19 | button | Close Tab |  |  |
+| 20 | tab | Rust Programming Language |  | selected |
+| 21 | link | Rust Logo |  |  |
+| 22 | link | Install |  |  |
+| 23 | link | Learn |  |  |
+| 24 | link | Playground |  |  |
+| 25 | link | Tools |  |  |
+| 26 | link | Governance |  |  |
+| 27 | link | Community |  |  |
+| 28 | link | Get Started |  |  |
+| 29 | link | Version 1.98.1 |  |  |

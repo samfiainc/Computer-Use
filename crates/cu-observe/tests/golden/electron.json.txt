@@ -1,0 +1,33 @@
+app: Chatter
+windows: "engineering - Acme Inc - Chatter"
+focus: [19] textarea
+[
+{"i":1,"role":"menubaritem","label":"Apple"},
+{"i":2,"role":"menubaritem","label":"Chatter"},
+{"i":3,"role":"menubaritem","label":"File"},
+{"i":4,"role":"menubaritem","label":"Edit"},
+{"i":5,"role":"menubaritem","label":"View"},
+{"i":6,"role":"menubaritem","label":"Window"},
+{"i":7,"role":"menubaritem","label":"Help"},
+{"i":8,"role":"button"},
+{"i":9,"role":"button"},
+{"i":10,"role":"clickable","label":"# general"},
+{"i":11,"role":"clickable","label":"# random"},
+{"i":12,"role":"clickable","label":"# engineering","state":["selected"]},
+{"i":13,"role":"clickable","label":"# design"},
+{"i":14,"role":"clickable","label":"# launch-plan"},
+{"i":15,"role":"clickable","label":"# support"},
+{"i":16,"role":"clickable","label":"# watercooler"},
+{"i":17,"role":"button","label":"Huddle"},
+{"i":18,"role":"button"},
+{"i":19,"role":"textarea","state":["focused"]},
+{"i":20,"role":"button"},
+{"i":21,"role":"button"},
+{"i":22,"role":"button","label":"close button"},
+{"i":23,"role":"button","label":"minimize button"},
+{"i":24,"role":"button","label":"full screen button"},
+{"i":25,"role":"text","label":"Q3 Roadmap","state":["ocr"]},
+{"i":26,"role":"text","label":"Launch","state":["ocr"]},
+{"i":27,"role":"text","label":"Beta","state":["ocr"]},
+{"i":28,"role":"text","label":"GA","state":["ocr"]}
+]

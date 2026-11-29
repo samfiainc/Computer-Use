@@ -1,0 +1,76 @@
+app: Finder
+windows: "Documents", "Rust Programming Language" (Safari)
+#	role	label	value	state	at
+1	menubaritem	Apple			37,12
+2	menubaritem	Finder			95,12
+3	menubaritem	File			149,12
+4	menubaritem	Edit			195,12
+5	menubaritem	View			241,12
+6	menubaritem	Go			279,12
+7	menubaritem	Window			325,12
+8	menubaritem	Help			379,12
+9	button	Back			194,106
+10	button	Forward		disabled	224,106
+11	radio	Icons			636,106
+12	radio	List		selected	668,106
+13	radio	Columns			700,106
+14	radio	Gallery			732,106
+15	button	Group			780,106
+16	button	Share			824,106
+17	button	Edit Tags			859,106
+18	button	Action			900,106
+19	searchfield	Search			1010,106
+20	button	search			944,106
+21	button	close button			119,105
+22	button	minimize button			139,105
+23	button	full screen button			159,105
+24	row	Favorites			200,154
+25	row	AirDrop			200,182
+26	row	Recents			200,210
+27	row	Applications			200,238
+28	row	Desktop			200,266
+29	row	Documents		selected	200,294
+30	row	Downloads			200,322
+31	row	iCloud			200,350
+32	row	iCloud Drive			200,378
+33	row	Shared			200,406
+34	row	Locations			200,434
+35	row	Macintosh HD			200,462
+36	row	Network			200,490
+37	row	Tags			200,518
+38	row	Red			200,546
+39	row	Orange			200,574
+40	row	Yellow			200,602
+41	row	Green			200,630
+42	row	Blue			200,658
+43	row	Purple			200,686
+44	row	Gray			200,710
+45	button	Name			471,144
+46	button	Date Modified			731,144
+47	button	Size			861,144
+48	button	Kind			1000,144
+49	row	report-00.pdf · Nov 1, 2026 at 9:00 AM · 12 KB · PDF Document			700,167
+50	row	Project 01 · Nov 2, 2026 at 9:01 AM · -- · Folder			700,189
+51	row	report-02.md · Nov 3, 2026 at 9:02 AM · 86 KB · Markdown			700,211
+52	row	report-03.jpg · Nov 4, 2026 at 9:03 AM · 123 KB · JPEG image			700,233
+53	row	report-04.numbers · Nov 5, 2026 at 9:04 AM · 160 KB · Numbers Spreadsheet			700,255
+54	row	report-05.key · Nov 6, 2026 at 9:05 AM · 197 KB · Keynote			700,277
+55	row	report-06.pdf · Nov 7, 2026 at 9:06 AM · 234 KB · PDF Document			700,299
+56	row	Project 07 · Nov 8, 2026 at 9:07 AM · -- · Folder			700,321
+57	row	report-08.md · Nov 9, 2026 at 9:08 AM · 308 KB · Markdown			700,343
+58	row	report-09.jpg · Nov 10, 2026 at 9:09 AM · 345 KB · JPEG image			700,365
+59	row	report-10.numbers · Nov 11, 2026 at 9:10 AM · 382 KB · Numbers Spreadsheet			700,387
+60	row	report-11.key · Nov 12, 2026 at 9:11 AM · 419 KB · Keynote			700,409
+61	row	report-12.pdf · Nov 13, 2026 at 9:12 AM · 456 KB · PDF Document			700,431
+62	row	Project 13 · Nov 14, 2026 at 9:13 AM · -- · Folder			700,453
+63	row	report-14.md · Nov 15, 2026 at 9:14 AM · 530 KB · Markdown			700,475
+64	row	report-15.jpg · Nov 16, 2026 at 9:15 AM · 567 KB · JPEG image			700,497
+65	row	report-16.numbers · Nov 17, 2026 at 9:16 AM · 604 KB · Numbers Spreadsheet			700,519
+66	row	report-17.key · Nov 18, 2026 at 9:17 AM · 641 KB · Keynote			700,541
+67	row	report-18.pdf · Nov 19, 2026 at 9:18 AM · 678 KB · PDF Document			700,563
+68	row	Project 19 · Nov 20, 2026 at 9:19 AM · -- · Folder			700,585
+69	row	report-20.md · Nov 21, 2026 at 9:20 AM · 752 KB · Markdown			700,607
+70	row	report-21.jpg · Nov 22, 2026 at 9:21 AM · 789 KB · JPEG image			700,629
+71	row	report-22.numbers · Nov 23, 2026 at 9:22 AM · 826 KB · Numbers Spreadsheet			700,651
+72	row	report-23.key · Nov 24, 2026 at 9:23 AM · 863 KB · Keynote			700,673
+73	row	report-24.pdf · Nov 25, 2026 at 9:24 AM · 900 KB · PDF Document			700,695

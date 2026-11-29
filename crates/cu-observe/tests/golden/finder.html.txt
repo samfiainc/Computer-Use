@@ -1,0 +1,89 @@
+app: Finder
+windows: "Documents", "Rust Programming Language" (Safari)
+<menubar>
+  <button id=1>Apple</button>
+  <button id=2>Finder</button>
+  <button id=3>File</button>
+  <button id=4>Edit</button>
+  <button id=5>View</button>
+  <button id=6>Go</button>
+  <button id=7>Window</button>
+  <button id=8>Help</button>
+</menubar>
+<window title="Documents">
+  <toolbar>
+    <button id=9>Back</button>
+    <button id=10 disabled>Forward</button>
+    <p>Documents</p>
+    <list>
+      <input id=11 type=radio>Icons</input>
+      <input id=12 type=radio selected>List</input>
+      <input id=13 type=radio>Columns</input>
+      <input id=14 type=radio>Gallery</input>
+    </list>
+    <button id=15>Group</button>
+    <button id=16>Share</button>
+    <button id=17>Edit Tags</button>
+    <button id=18>Action</button>
+    <input id=19 type=search>Search</input>
+      <button id=20>search</button>
+  </toolbar>
+  <button id=21>close button</button>
+  <button id=22>minimize button</button>
+  <button id=23>full screen button</button>
+  <outline title="sidebar">
+    <row id=24>Favorites</row>
+    <row id=25>AirDrop</row>
+    <row id=26>Recents</row>
+    <row id=27>Applications</row>
+    <row id=28>Desktop</row>
+    <row id=29 selected>Documents</row>
+    <row id=30>Downloads</row>
+    <row id=31>iCloud</row>
+    <row id=32>iCloud Drive</row>
+    <row id=33>Shared</row>
+    <row id=34>Locations</row>
+    <row id=35>Macintosh HD</row>
+    <row id=36>Network</row>
+    <row id=37>Tags</row>
+    <row id=38>Red</row>
+    <row id=39>Orange</row>
+    <row id=40>Yellow</row>
+    <row id=41>Green</row>
+    <row id=42>Blue</row>
+    <row id=43>Purple</row>
+    <row id=44>Gray</row>
+  </outline>
+  <outline title="list view">
+    <button id=45>Name</button>
+    <button id=46>Date Modified</button>
+    <button id=47>Size</button>
+    <button id=48>Kind</button>
+    <row id=49>report-00.pdf · Nov 1, 2026 at 9:00 AM · 12 KB · PDF Document</row>
+    <row id=50>Project 01 · Nov 2, 2026 at 9:01 AM · -- · Folder</row>
+    <row id=51>report-02.md · Nov 3, 2026 at 9:02 AM · 86 KB · Markdown</row>
+    <row id=52>report-03.jpg · Nov 4, 2026 at 9:03 AM · 123 KB · JPEG image</row>
+    <row id=53>report-04.numbers · Nov 5, 2026 at 9:04 AM · 160 KB · Numbers Spreadsheet</row>
+    <row id=54>report-05.key · Nov 6, 2026 at 9:05 AM · 197 KB · Keynote</row>
+    <row id=55>report-06.pdf · Nov 7, 2026 at 9:06 AM · 234 KB · PDF Document</row>
+    <row id=56>Project 07 · Nov 8, 2026 at 9:07 AM · -- · Folder</row>
+    <row id=57>report-08.md · Nov 9, 2026 at 9:08 AM · 308 KB · Markdown</row>
+    <row id=58>report-09.jpg · Nov 10, 2026 at 9:09 AM · 345 KB · JPEG image</row>
+    <row id=59>report-10.numbers · Nov 11, 2026 at 9:10 AM · 382 KB · Numbers Spreadsheet</row>
+    <row id=60>report-11.key · Nov 12, 2026 at 9:11 AM · 419 KB · Keynote</row>
+    <row id=61>report-12.pdf · Nov 13, 2026 at 9:12 AM · 456 KB · PDF Document</row>
+    <row id=62>Project 13 · Nov 14, 2026 at 9:13 AM · -- · Folder</row>
+    <row id=63>report-14.md · Nov 15, 2026 at 9:14 AM · 530 KB · Markdown</row>
+    <row id=64>report-15.jpg · Nov 16, 2026 at 9:15 AM · 567 KB · JPEG image</row>
+    <row id=65>report-16.numbers · Nov 17, 2026 at 9:16 AM · 604 KB · Numbers Spreadsheet</row>
+    <row id=66>report-17.key · Nov 18, 2026 at 9:17 AM · 641 KB · Keynote</row>
+    <row id=67>report-18.pdf · Nov 19, 2026 at 9:18 AM · 678 KB · PDF Document</row>
+    <row id=68>Project 19 · Nov 20, 2026 at 9:19 AM · -- · Folder</row>
+    <row id=69>report-20.md · Nov 21, 2026 at 9:20 AM · 752 KB · Markdown</row>
+    <row id=70>report-21.jpg · Nov 22, 2026 at 9:21 AM · 789 KB · JPEG image</row>
+    <row id=71>report-22.numbers · Nov 23, 2026 at 9:22 AM · 826 KB · Numbers Spreadsheet</row>
+    <row id=72>report-23.key · Nov 24, 2026 at 9:23 AM · 863 KB · Keynote</row>
+    <row id=73>report-24.pdf · Nov 25, 2026 at 9:24 AM · 900 KB · PDF Document</row>
+  </outline>
+  <p>40 items, 512.3 GB available</p>
+</window>

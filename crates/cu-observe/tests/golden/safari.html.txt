@@ -1,0 +1,50 @@
+app: Safari
+windows: "Rust Programming Language", "Documents" (Finder)
+<menubar>
+  <button id=1>Apple</button>
+  <button id=2>Safari</button>
+  <button id=3>File</button>
+  <button id=4>Edit</button>
+  <button id=5>View</button>
+  <button id=6>History</button>
+  <button id=7>Bookmarks</button>
+  <button id=8>Window</button>
+  <button id=9>Help</button>
+</menubar>
+<window title="Rust Programming Language">
+  <toolbar>
+    <button id=10>Show Sidebar</button>
+    <button id=11>Go back</button>
+    <button id=12 disabled>Go forward</button>
+    <input id=13 type=search value="rust-lang.org">Smart Search Field</input>
+      <button id=14>Reload this page</button>
+  </toolbar>
+  <button id=15>close button</button>
+  <button id=16>minimize button</button>
+  <button id=17>full screen button</button>
+  <tabgroup>
+    <tab id=18>Apple</tab>
+      <button id=19>Close Tab</button>
+    <tab id=20 selected>Rust Programming Language</tab>
+  </tabgroup>
+  <webarea title="Rust Programming Language">
+    <a id=21>Rust Logo</a>
+    <list>
+      <a id=22>Install</a>
+      <a id=23>Learn</a>
+      <a id=24>Playground</a>
+      <a id=25>Tools</a>
+      <a id=26>Governance</a>
+      <a id=27>Community</a>
+    </list>
+    <h2>Rust</h2>
+    <a id=28>Get Started</a>
+    <p>A language empowering everyone to build reliable and efficient software.</p>
+    <a id=29>Version 1.98.1</a>
+    <h2>Why Rust?</h2>
+    <h2>Performance</h2>
+    <h2>Reliability</h2>
+    <h2>Productivity</h2>
+    <p>Rust is blazingly fast and memory-efficient: with no runtime or garbage collect…</p>
+  </webarea>
+</window>

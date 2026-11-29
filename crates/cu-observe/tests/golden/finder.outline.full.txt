@@ -1,0 +1,335 @@
+app: Finder
+windows: "Documents", "Rust Programming Language" (Safari)
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "Finder"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Go"
+  [7] menubaritem "Window"
+  [8] menubaritem "Help"
+window "Documents"
+  toolbar
+    group
+      [9] button "Back"
+      [10] button "Forward" (disabled)
+    text "Documents"
+    group
+      list
+        [11] radio "Icons"
+        [12] radio "List" (selected)
+        [13] radio "Columns"
+        [14] radio "Gallery"
+    group
+      [15] button "Group"
+    [16] button "Share"
+    [17] button "Edit Tags"
+    [18] button "Action"
+    group
+      [19] searchfield "Search"
+        [20] button "search"
+  [21] button "close button"
+  [22] button "minimize button"
+  [23] button "full screen button"
+  splitgroup
+    scrollarea
+      outline "sidebar"
+        [24] row
+          cell
+            text "Favorites"
+        [25] row
+          cell
+            text "AirDrop"
+        [26] row
+          cell
+            text "Recents"
+        [27] row
+          cell
+            text "Applications"
+        [28] row
+          cell
+            text "Desktop"
+        [29] row (selected)
+          cell
+            text "Documents"
+        [30] row
+          cell
+            text "Downloads"
+        [31] row
+          cell
+            text "iCloud"
+        [32] row
+          cell
+            text "iCloud Drive"
+        [33] row
+          cell
+            text "Shared"
+        [34] row
+          cell
+            text "Locations"
+        [35] row
+          cell
+            text "Macintosh HD"
+        [36] row
+          cell
+            text "Network"
+        [37] row
+          cell
+            text "Tags"
+        [38] row
+          cell
+            text "Red"
+        [39] row
+          cell
+            text "Orange"
+        [40] row
+          cell
+            text "Yellow"
+        [41] row
+          cell
+            text "Green"
+        [42] row
+          cell
+            text "Blue"
+        [43] row
+          cell
+            text "Purple"
+        [44] row
+          cell
+            text "Gray"
+    group
+      scrollarea
+        outline "list view"
+          group
+            [45] button "Name"
+            [46] button "Date Modified"
+            [47] button "Size"
+            [48] button "Kind"
+          [49] row
+            cell
+              [50] textfield = "report-00.pdf"
+            cell
+              text "Nov 1, 2026 at 9:00 AM"
+            cell
+              text "12 KB"
+            cell
+              text "PDF Document"
+          [51] row
+            cell
+              [52] textfield = "Project 01"
+            cell
+              text "Nov 2, 2026 at 9:01 AM"
+            cell
+              text "--"
+            cell
+              text "Folder"
+          [53] row
+            cell
+              [54] textfield = "report-02.md"
+            cell
+              text "Nov 3, 2026 at 9:02 AM"
+            cell
+              text "86 KB"
+            cell
+              text "Markdown"
+          [55] row
+            cell
+              [56] textfield = "report-03.jpg"
+            cell
+              text "Nov 4, 2026 at 9:03 AM"
+            cell
+              text "123 KB"
+            cell
+              text "JPEG image"
+          [57] row
+            cell
+              [58] textfield = "report-04.numbers"
+            cell
+              text "Nov 5, 2026 at 9:04 AM"
+            cell
+              text "160 KB"
+            cell
+              text "Numbers Spreadsheet"
+          [59] row
+            cell
+              [60] textfield = "report-05.key"
+            cell
+              text "Nov 6, 2026 at 9:05 AM"
+            cell
+              text "197 KB"
+            cell
+              text "Keynote"
+          [61] row
+            cell
+              [62] textfield = "report-06.pdf"
+            cell
+              text "Nov 7, 2026 at 9:06 AM"
+            cell
+              text "234 KB"
+            cell
+              text "PDF Document"
+          [63] row
+            cell
+              [64] textfield = "Project 07"
+            cell
+              text "Nov 8, 2026 at 9:07 AM"
+            cell
+              text "--"
+            cell
+              text "Folder"
+          [65] row
+            cell
+              [66] textfield = "report-08.md"
+            cell
+              text "Nov 9, 2026 at 9:08 AM"
+            cell
+              text "308 KB"
+            cell
+              text "Markdown"
+          [67] row
+            cell
+              [68] textfield = "report-09.jpg"
+            cell
+              text "Nov 10, 2026 at 9:09 AM"
+            cell
+              text "345 KB"
+            cell
+              text "JPEG image"
+          [69] row
+            cell
+              [70] textfield = "report-10.numbers"
+            cell
+              text "Nov 11, 2026 at 9:10 AM"
+            cell
+              text "382 KB"
+            cell
+              text "Numbers Spreadsheet"
+          [71] row
+            cell
+              [72] textfield = "report-11.key"
+            cell
+              text "Nov 12, 2026 at 9:11 AM"
+            cell
+              text "419 KB"
+            cell
+              text "Keynote"
+          [73] row
+            cell
+              [74] textfield = "report-12.pdf"
+            cell
+              text "Nov 13, 2026 at 9:12 AM"
+            cell
+              text "456 KB"
+            cell
+              text "PDF Document"
+          [75] row
+            cell
+              [76] textfield = "Project 13"
+            cell
+              text "Nov 14, 2026 at 9:13 AM"
+            cell
+              text "--"
+            cell
+              text "Folder"
+          [77] row
+            cell
+              [78] textfield = "report-14.md"
+            cell
+              text "Nov 15, 2026 at 9:14 AM"
+            cell
+              text "530 KB"
+            cell
+              text "Markdown"
+          [79] row
+            cell
+              [80] textfield = "report-15.jpg"
+            cell
+              text "Nov 16, 2026 at 9:15 AM"
+            cell
+              text "567 KB"
+            cell
+              text "JPEG image"
+          [81] row
+            cell
+              [82] textfield = "report-16.numbers"
+            cell
+              text "Nov 17, 2026 at 9:16 AM"
+            cell
+              text "604 KB"
+            cell
+              text "Numbers Spreadsheet"
+          [83] row
+            cell
+              [84] textfield = "report-17.key"
+            cell
+              text "Nov 18, 2026 at 9:17 AM"
+            cell
+              text "641 KB"
+            cell
+              text "Keynote"
+          [85] row
+            cell
+              [86] textfield = "report-18.pdf"
+            cell
+              text "Nov 19, 2026 at 9:18 AM"
+            cell
+              text "678 KB"
+            cell
+              text "PDF Document"
+          [87] row
+            cell
+              [88] textfield = "Project 19"
+            cell
+              text "Nov 20, 2026 at 9:19 AM"
+            cell
+              text "--"
+            cell
+              text "Folder"
+          [89] row
+            cell
+              [90] textfield = "report-20.md"
+            cell
+              text "Nov 21, 2026 at 9:20 AM"
+            cell
+              text "752 KB"
+            cell
+              text "Markdown"
+          [91] row
+            cell
+              [92] textfield = "report-21.jpg"
+            cell
+              text "Nov 22, 2026 at 9:21 AM"
+            cell
+              text "789 KB"
+            cell
+              text "JPEG image"
+          [93] row
+            cell
+              [94] textfield = "report-22.numbers"
+            cell
+              text "Nov 23, 2026 at 9:22 AM"
+            cell
+              text "826 KB"
+            cell
+              text "Numbers Spreadsheet"
+          [95] row
+            cell
+              [96] textfield = "report-23.key"
+            cell
+              text "Nov 24, 2026 at 9:23 AM"
+            cell
+              text "863 KB"
+            cell
+              text "Keynote"
+          [97] row
+            cell
+              [98] textfield = "report-24.pdf"
+            cell
+              text "Nov 25, 2026 at 9:24 AM"
+            cell
+              text "900 KB"
+            cell
+              text "PDF Document"
+  group
+    text "40 items, 512.3 GB available"

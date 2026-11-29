@@ -1,0 +1,7 @@
+- [44] popup "Highlight color"
+~ [10] searchfield "Search": value "" → "dark"
+~ [32] radio "Auto": selected → normal
+~ [34] radio "Dark": normal → selected
+~ [45] switch "Allow wallpaper tinting in windows": checked → unchecked
++ text "Appearance changed"
+renumbered: 45-52→44-51

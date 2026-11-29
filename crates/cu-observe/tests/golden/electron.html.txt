@@ -1,0 +1,52 @@
+app: Chatter
+windows: "engineering - Acme Inc - Chatter"
+focus: [19] textarea
+<menubar>
+  <button id=1>Apple</button>
+  <button id=2>Chatter</button>
+  <button id=3>File</button>
+  <button id=4>Edit</button>
+  <button id=5>View</button>
+  <button id=6>Window</button>
+  <button id=7>Help</button>
+</menubar>
+<window title="engineering - Acme Inc - Chatter">
+  <webarea>
+    <button id=8></button>
+    <button id=9></button>
+    <p>Acme Inc</p>
+    <div id=10 role=clickable># general</div>
+    <div id=11 role=clickable># random</div>
+    <div id=12 role=clickable selected># engineering</div>
+    <div id=13 role=clickable># design</div>
+    <div id=14 role=clickable># launch-plan</div>
+    <div id=15 role=clickable># support</div>
+    <div id=16 role=clickable># watercooler</div>
+    <p># engineering</p>
+    <p>Message 11: status update on the launch checklist, item 33 is done.</p>
+    <button id=17>Huddle</button>
+    <button id=18></button>
+    <p>Riley 10:22 AM Message 12: status update on the launch checklist, item 36 is do…</p>
+    <p>Sam 10:23 AM Message 13: status update on the launch checklist, item 39 is done.</p>
+    <p>Taylor 10:24 AM Message 14: status update on the launch checklist, item 42 is d…</p>
+    <p>Alex 10:25 AM Message 15: status update on the launch checklist, item 45 is don…</p>
+    <p>Jordan 10:26 AM Message 16: status update on the launch checklist, item 48 is d…</p>
+    <p>Riley 10:27 AM Message 17: status update on the launch checklist, item 51 is do…</p>
+    <p>Sam 10:28 AM Message 18: status update on the launch checklist, item 54 is done.</p>
+    <p>Taylor 10:29 AM Message 19: status update on the launch checklist, item 57 is d…</p>
+    <p>Alex 10:30 AM Message 20: status update on the launch checklist, item 60 is don…</p>
+    <p>Jordan 10:31 AM</p>
+    <textarea id=19 focused></textarea>
+    <button id=20></button>
+    <button id=21></button>
+  </webarea>
+  <button id=22>close button</button>
+  <button id=23>minimize button</button>
+  <button id=24>full screen button</button>
+</window>
+<ocr>
+  <div id=25 role=text ocr>Q3 Roadmap</div>
+  <div id=26 role=text ocr>Launch</div>
+  <div id=27 role=text ocr>Beta</div>
+  <div id=28 role=text ocr>GA</div>
+</ocr>
