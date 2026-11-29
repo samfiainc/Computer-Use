@@ -387,10 +387,12 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if self.shared.stop() {
-            // SAFETY: stopping a stream is always allowed; completion is not needed.
-            unsafe { self.stream.0.stopCaptureWithCompletionHandler(None) };
-        }
+        objc2::rc::autoreleasepool(|_| {
+            if self.shared.stop() {
+                // SAFETY: stopping a stream is always allowed; completion is not needed.
+                unsafe { self.stream.0.stopCaptureWithCompletionHandler(None) };
+            }
+        });
     }
 }
 

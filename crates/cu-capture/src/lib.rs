@@ -32,6 +32,11 @@
 //! screen it can be old even though the frame is current. `sequence` is unique per distinct
 //! image across the whole capturer; a region cropped from a display frame shares its sequence.
 //!
+//! A running stream costs one buffer copy per changed frame (about a millisecond for a Retina
+//! display) and nothing while the screen is still; macOS shows its screen-recording indicator
+//! for as long as it runs. Streams nobody reads from stop after
+//! [`CaptureConfig::idle_stop`] and restart on the next capture.
+//!
 //! # Targets
 //!
 //! * Displays come from the stream, scaled by ScreenCaptureKit when `max_dimension` is set (one

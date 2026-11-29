@@ -224,4 +224,34 @@ mod tests {
     fn unknown_window_has_no_bounds() {
         assert!(window_bounds(u32::MAX - 7).is_none());
     }
+
+    /// Ids of the windows currently on screen (read-only window-server query, no permission).
+    fn on_screen_windows() -> Vec<CGWindowID> {
+        use objc2_core_foundation::{CFNumber, CFNumberType};
+        use objc2_core_graphics::kCGWindowNumber;
+        let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+            return Vec::new();
+        };
+        (0..list.count())
+            .filter_map(|i| unsafe {
+                let info = list.value_at_index(i).cast::<CFDictionary>().as_ref()?;
+                let number = info.value(kCGWindowNumber as *const _ as *const c_void).cast::<CFNumber>().as_ref()?;
+                let mut id = 0i64;
+                number.value(CFNumberType::SInt64Type, (&mut id as *mut i64).cast()).then_some(id as CGWindowID)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn on_screen_windows_have_bounds() {
+        let windows = on_screen_windows();
+        if windows.is_empty() {
+            eprintln!("skipped: no on-screen windows (headless session)");
+            return;
+        }
+        let sized: Vec<Rect> = windows.iter().filter_map(|&id| window_bounds(id)).collect();
+        assert!(!sized.is_empty(), "none of {} windows reported bounds", windows.len());
+        assert!(sized.iter().all(|b| b.width.is_finite() && b.height.is_finite()));
+        assert!(sized.iter().any(|b| b.width > 0.0 && b.height > 0.0));
+    }
 }
