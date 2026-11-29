@@ -18,23 +18,34 @@
 //!
 //! * **[`Policy`]** — plain serde data, loadable from TOML or JSON: per-kind action toggles,
 //!   app allow / deny lists (globs over bundle id and name), window-title deny patterns,
-//!   off-limits screen regions, denied key chords, text-length, rate and session limits,
-//!   URL scheme / domain rules for `open`, and a sensitive-context detector (password fields,
-//!   password managers, privacy panes of System Settings, banking-looking window titles) that
-//!   can deny or require confirmation.
+//!   off-limits screen regions, denied key chords (matched in every spelling, plus built-in
+//!   system shortcuts and, under allow lists, launchers), text / rate / session / count
+//!   limits, URL scheme / domain / file-type rules for `open`, a sensitive-context detector
+//!   (password fields, password managers, privacy panes of System Settings, banking-looking
+//!   window titles), terminal-style apps where typing is code execution, element-title rules
+//!   for menu items such as *Quit* and *Log Out*, rules for reads, and classes of action that
+//!   always need confirmation. Presets: [`Policy::single_app`], [`Policy::browser_only`],
+//!   [`Policy::read_only`], [`Policy::supervised`]. [`Policy::lint`] flags settings that
+//!   defeat themselves or leave a door open.
 //! * **[`GuardedBackend`]** — resolves what each action targets (point → window → app,
-//!   keyboard → frontmost app and focused element, element → owning app), evaluates the
-//!   policy to a [`Decision`] (allow / confirm / deny), asks the pluggable [`Confirmer`] when
-//!   needed (the default refuses), and returns `Error::Blocked` with the reason otherwise.
-//!   In dry-run mode everything is validated and logged but nothing is performed.
-//! * **[`AbortHandle`]** — the kill switch: once tripped, every action fails fast and held
-//!   buttons and keys are released. With the `watch` feature, `KillSwitchWatcher` trips it
-//!   when the user presses Escape or takes the mouse.
+//!   keyboard → frontmost app and focused element, element → owning app via the backend's
+//!   `element_pid` or geometry), evaluates the policy to a [`Decision`] (allow / confirm /
+//!   deny), asks the pluggable [`Confirmer`] when needed (the default refuses), re-validates
+//!   the target right before delivery when the decision came from a cached window list, and
+//!   returns `Error::Blocked` with the reason otherwise. In dry-run mode everything is
+//!   validated and logged but nothing is performed.
+//! * **[`AbortHandle`]** — the kill switch: once tripped, every action fails fast with
+//!   `Error::Cancelled`, long drags, waits and typing stop mid-way, and held buttons and keys
+//!   are released (including through `InputDriver::release_all`). With the `watch` feature,
+//!   `KillSwitchWatcher` trips it when the user presses Escape or takes the mouse.
 //! * **[`AuditLog`]** — append-only JSONL of every request, decision, reason, target and
 //!   timing, with typed text reduced to length + keyed hash by default; size-based rotation;
-//!   [`AuditReader`] for tooling.
+//!   detection of the file being deleted or replaced; [`AuditReader`] for tooling.
 //! * **Screenshot redaction** — [`redaction_rects`] and [`apply_redactions`] black out denied
 //!   apps' windows and password fields; the guarded screen capture applies them itself.
+//!
+//! See `THREAT_MODEL.md` for the adversary, the promises, every bypass that was tried and the
+//! residual risks, and `README.md` for a fully commented policy file.
 //!
 //! # A policy file
 //!
@@ -77,11 +88,12 @@
 //!
 //! # Limits of what this can know
 //!
-//! The guard sees what the backend reports. It cannot see through a stale window list (an
-//! app that comes to the front between the check and the event), it only knows window titles
-//! if the backend can read them (on macOS that needs Screen Recording), and it attributes
-//! elements to apps by geometry unless an [`ElementOwner`] is supplied. It is a seat belt,
-//! not a sandbox: run agents you would not trust at all in a separate user account or VM.
+//! The guard sees what the backend reports. Re-validation narrows, but cannot close, the
+//! window between the check and the event (an app that comes to the front in between); it
+//! only knows window titles if the backend can read them (on macOS that needs Screen
+//! Recording), and it attributes elements to apps by geometry unless the backend implements
+//! `element_pid` or an [`ElementOwner`] is supplied. It is a seat belt, not a sandbox: run
+//! agents you would not trust at all in a separate user account or VM.
 
 mod abort;
 mod audit;

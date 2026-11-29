@@ -886,6 +886,58 @@ mod tests {
         crate::CompiledPolicy::new(p).unwrap();
     }
 
+    /// The commented policy in the README must parse, and every value it shows for a key the
+    /// example does not customise must be the real default.
+    #[cfg(feature = "toml")]
+    #[test]
+    fn readme_example_documents_the_defaults() {
+        let readme = include_str!("../README.md");
+        let start = readme.find("```toml\n").expect("toml example in README") + "```toml\n".len();
+        let end = start + readme[start..].find("```").unwrap();
+        let p = Policy::from_toml_str(&readme[start..end]).unwrap();
+        let d = Policy::default();
+        assert_eq!(p.actions, d.actions);
+        assert_eq!(p.keys, d.keys);
+        assert_eq!(p.limits, d.limits);
+        assert_eq!(p.urls, d.urls);
+        assert_eq!(p.sensitive, d.sensitive);
+        assert_eq!(p.terminals, d.terminals);
+        assert_eq!(p.elements, d.elements);
+        assert_eq!(p.reads, d.reads);
+        assert_eq!(p.confirm, d.confirm);
+        assert_eq!(p.screenshots, d.screenshots);
+        assert_eq!(p.resolution, d.resolution);
+        assert_eq!(AuditOptions { path: None, ..p.audit.clone() }, d.audit);
+        assert_eq!(p.apps.deny.len(), 2);
+        assert_eq!(p.regions.deny.len(), 1);
+        crate::CompiledPolicy::new(p).unwrap();
+    }
+
+    #[test]
+    fn new_keys_have_safe_defaults_and_old_files_parse() {
+        // A policy file written before these keys existed still loads, and gets the new
+        // protections.
+        let p = Policy::from_json_str(r#"{"keys": {"deny_chords": ["cmd+w"], "allow_raw_keycodes": false}}"#)
+            .unwrap();
+        assert!(p.keys.deny_system_shortcuts && p.keys.deny_non_ascii_shortcuts);
+        assert!(!p.keys.allow_text_control_chars);
+        assert_eq!(p.keys.deny_launchers, None);
+        assert!(p.urls.deny_idn && p.urls.deny_risky_schemes && !p.urls.allow_executable_files);
+        assert_eq!(p.terminals.mode, SensitiveMode::Confirm);
+        assert!(p.reads.sensitive && p.resolution.revalidate && p.audit.detect_tampering);
+        assert_eq!(p.limits.max_click_count, 3);
+        // Presets round-trip like any policy.
+        for preset in [
+            Policy::read_only(),
+            Policy::single_app("com.apple.Notes"),
+            Policy::browser_only(),
+            Policy::supervised(),
+        ] {
+            assert_eq!(Policy::from_json_str(&preset.to_json_string().unwrap()).unwrap(), preset);
+            crate::CompiledPolicy::new(preset).unwrap();
+        }
+    }
+
     #[cfg(feature = "toml")]
     #[test]
     fn toml_round_trip_and_load() {
