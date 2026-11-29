@@ -6,14 +6,38 @@
 //! actionable elements ("marks") an agent can refer to by number:
 //!
 //! ```text
-//! [3] searchfield "Search" (focused)
-//! [4] button "Save"
+//! app: Finder
+//! windows: "Documents", "Rust Programming Language" (Safari)
+//! window "Documents"
+//!   toolbar
+//!     [9] button "Back"
+//!     [10] button "Forward" (disabled)
+//!     [19] searchfield "Search"
+//!   outline "list view"
+//!     [49] row "report-00.pdf · Nov 1, 2026 at 9:00 AM · 12 KB · PDF Document"
 //! ```
 //!
-//! Pipeline: [`prune`] the tree → [`marks::extract`] interactive elements in reading order →
-//! [`fuse`] OCR text the tree missed → [`render`] in one of several formats under a token budget
-//! → [`diff`] against the previous observation so follow-up turns send only what changed.
-//! [`observe`] runs the whole pipeline against a [`cu_core::Backend`].
+//! On the bundled [`fixtures`] the balanced outline is 19–50× smaller than the raw tree as JSON
+//! (Finder: 32.6k → 1.2k tokens; see `tests/golden/sizes.txt`).
+//!
+//! Pipeline: [`prune()`] the tree → [`marks::extract`] interactive elements in reading order →
+//! [`fuse()`] OCR text the tree missed → [`render()`] in one of several formats under a token
+//! budget → [`diff`] against the previous observation so follow-up turns send only what changed.
+//! [`observe()`] runs the whole pipeline against a [`cu_core::Backend`], tolerating missing
+//! permissions.
+//!
+//! ```
+//! use cu_core::mock::MockComputer;
+//! use cu_observe::{observe, Format, ObserveOptions, RenderOptions};
+//!
+//! let mock = MockComputer::new();
+//! let obs = observe(&mock.backend(), &ObserveOptions::default());
+//! let text = obs.render(&RenderOptions::new(Format::Outline)).text;
+//! assert!(text.contains(r#"[2] button "OK""#));
+//! // "click 2" → an accessibility press on the OK button.
+//! let action = obs.click_action(2).unwrap();
+//! assert_eq!(action.kind(), "press");
+//! ```
 
 pub mod diff;
 pub mod fixtures;

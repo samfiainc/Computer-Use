@@ -84,6 +84,10 @@ pub struct RenderOptions {
     /// Keep the output under roughly this many tokens.
     pub token_budget: Option<usize>,
     pub estimator: Estimator,
+    /// Bounds of the focused window; items inside it rank higher under a budget.
+    /// [`crate::Observation::render`] fills this in from the frontmost window.
+    #[serde(default)]
+    pub focus_window: Option<Rect>,
 }
 
 impl Default for RenderOptions {
@@ -106,6 +110,7 @@ impl RenderOptions {
             max_elements: None,
             token_budget: None,
             estimator: Estimator::Heuristic,
+            focus_window: None,
         }
     }
 
@@ -274,10 +279,17 @@ fn walk_items<'a>(
 }
 
 /// Importance for budget ranking. Higher is kept first.
-fn score(item: &Item<'_>, focus: Option<Point>) -> f64 {
-    let near = |frame: Option<Rect>| match (focus, frame) {
-        (Some(f), Some(r)) => 8.0 / (1.0 + r.center().distance(f) / 150.0),
+fn score(item: &Item<'_>, focus: Option<Point>, window: Option<Rect>) -> f64 {
+    let in_window = |frame: Option<Rect>| match (window, frame) {
+        (Some(w), Some(r)) if w.contains(r.center()) => 10.0,
         _ => 0.0,
+    };
+    let near = |frame: Option<Rect>| {
+        in_window(frame)
+            + match (focus, frame) {
+                (Some(f), Some(r)) => 8.0 / (1.0 + r.center().distance(f) / 150.0),
+                _ => 0.0,
+            }
     };
     let size = |frame: Option<Rect>| frame.map_or(0.0, |r| (r.area().max(1.0)).ln() / 2.0).min(6.0);
     match item.kind {
@@ -331,7 +343,7 @@ fn select(items: &[Item<'_>], marks: &[Mark], o: &RenderOptions) -> Vec<bool> {
     }
     let focus = marks.iter().find(|m| m.states.focused).and_then(|m| m.point);
     let mut order: Vec<usize> = (0..n).filter(|&i| content(&items[i])).collect();
-    let scores: Vec<f64> = items.iter().map(|it| score(it, focus)).collect();
+    let scores: Vec<f64> = items.iter().map(|it| score(it, focus, o.focus_window)).collect();
     order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
     // Reserve room for the format's fixed parts and the "N more" note.
     let mut used = fixed_cost(o) + 12;

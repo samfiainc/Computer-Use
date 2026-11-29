@@ -3,8 +3,9 @@
 //! Two estimators: [`chars_div4`], the classic "one token per four characters" rule, and
 //! [`heuristic`], a single-pass scanner that approximates byte-pair tokenizers (cl100k / o200k /
 //! Claude-style vocabularies) by counting word pieces, digit groups, punctuation clusters and
-//! line breaks. On rendered observations the heuristic typically lands within ~15% of a real
-//! tokenizer, while `chars / 4` undercounts punctuation-dense formats (JSON, HTML) and
+//! line breaks. Its rules were hand-calibrated against cl100k-style splits of short samples (see
+//! the tests); it has not been validated against a real tokenizer on large outputs, so treat
+//! budgets as approximate. `chars / 4` undercounts punctuation-dense formats (JSON, HTML) and
 //! overcounts indentation-heavy ones.
 
 use serde::{Deserialize, Serialize};
@@ -144,7 +145,7 @@ mod tests {
 
     #[test]
     fn heuristic_matches_hand_counted_bpe() {
-        // Reference counts are what cl100k produces for these strings.
+        // Reference counts are hand-derived cl100k-style splits of these strings.
         assert_eq!(heuristic(""), 0);
         assert_eq!(heuristic("hello world"), 2);
         assert_eq!(heuristic(r#"[12] button "Save""#), 7);

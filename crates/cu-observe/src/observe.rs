@@ -500,6 +500,9 @@ impl Observation {
         let header_tokens = options.estimator.estimate(&header);
         let body_opts = RenderOptions {
             token_budget: options.token_budget.map(|b| b.saturating_sub(header_tokens)),
+            focus_window: options
+                .focus_window
+                .or_else(|| self.windows.iter().find(|w| w.frontmost).map(|w| w.bounds)),
             ..options.clone()
         };
         let mut r = render(self.tree.as_ref(), &self.marks, &body_opts);
