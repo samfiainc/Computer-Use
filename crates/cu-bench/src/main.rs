@@ -7,6 +7,7 @@
 //! cu-bench pack     DIR                write samples.jsonl.gz from samples/ (optionally delete samples/)
 //! cu-bench compare  BASE NEW [opts]    regression check; exit code 1 on regression
 //! cu-bench settle-sim [opts]           scripted settle-vs-fixed-sleep experiment (no OS)
+//! cu-bench model [opts]                end-to-end per-step latency/token model from results
 //! cu-bench env                         print the environment block
 //! cu-bench list                        list baseline commands and named ops
 //! ```
@@ -30,7 +31,7 @@ usage:
                [--no-pure] [--no-system] [--no-ipc] [--no-spawn] [--no-baselines] [--no-5k]
                [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
                [--cold-gap-ms MS] [--record-app-names] [--raw] [--pack-limit N]
-               [--cu PATH] [--cu-thin PATH]
+               [--cu PATH] [--cu-thin PATH] [--no-sim] [--sim-trials N]
   cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
                [--out DIR] [--label L] [--quick] [--resamples N] [--raw] [--pack-limit N]
                (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
@@ -38,6 +39,8 @@ usage:
   cu-bench pack DIR [--pack-limit N] [--remove-raw]
   cu-bench compare BASE NEW [--max-regression PCT] [--max-p99-regression PCT]
                [--noise-floor-ns NS] [--out FILE]
+  cu-bench model [--results DIR] [--model-base-ms MS] [--prefill-tps N] [--output-tokens N]
+               [--decode-tps N] [--batch K] [--profile NAME] [--out FILE.md] [--json FILE.json]
   cu-bench settle-sim [--trials N] [--seed N] [--capture-ms MS] [--jitter SIGMA]
                [--out FILE.md] [--json FILE.json]
   cu-bench env
@@ -103,6 +106,7 @@ fn main() -> ExitCode {
         "pack" => cmd_pack(Args(argv)),
         "compare" => return cmd_compare(Args(argv)),
         "settle-sim" => cmd_settle_sim(Args(argv)),
+        "model" => cmd_model(Args(argv)),
         "env" => cmd_env(),
         "list" => cmd_list(),
         "__once" => {
@@ -217,8 +221,22 @@ fn pending(env: &Env, live_done: bool) -> Vec<Pending> {
 
 fn write_reports(dir: &Path, env: &Env, summary: &Summary, pending: &[Pending]) -> Result<(), String> {
     let samples = load_samples(dir).ok();
-    std::fs::write(dir.join("REPORT.md"), report::markdown(env, summary, pending))
-        .map_err(|e| e.to_string())?;
+    let mut md = report::markdown(env, summary, pending);
+    let extra: Vec<(&str, &str)> = [
+        ("settle-sim.md", "settle versus fixed sleeps, scripted simulation (not a live measurement)"),
+        ("model.md", "end-to-end per-step latency and token model (a calculator over these results)"),
+        ("compare.md", "comparison against the previous committed run"),
+    ]
+    .into_iter()
+    .filter(|(f, _)| dir.join(f).exists())
+    .collect();
+    if !extra.is_empty() {
+        md.push_str("\n## Further results in this directory\n\n");
+        for (f, what) in extra {
+            md.push_str(&format!("- [`{f}`]({f}): {what}\n"));
+        }
+    }
+    std::fs::write(dir.join("REPORT.md"), md).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("report.html"), report::html(env, summary, samples.as_deref(), pending))
         .map_err(|e| e.to_string())
 }
@@ -256,6 +274,12 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
     }
     let record_app_names = a.flag("--record-app-names");
     let raw = raw_options(&mut a)?;
+    let no_sim = a.flag("--no-sim");
+    let sim_trials = a.parsed::<usize>("--sim-trials")?;
+    let sim = (!no_sim).then(|| cu_bench::settle_sim::SimOptions {
+        trials: sim_trials.unwrap_or(1000).max(1),
+        ..Default::default()
+    });
     let label = a.value("--label")?;
     let out = a.value("--out")?;
     let rest = a.finish()?;
@@ -291,6 +315,9 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
     }
     let summary = summarize(&label, &results, p.skipped, resamples);
     write_dir_with(&out, &env, &results, &summary, raw).map_err(|e| e.to_string())?;
+    if let Some(o) = &sim {
+        write_sim_and_model(&out, &summary, o)?;
+    }
     write_reports(&out, &env, &summary, &pending(&env, false))?;
     eprintln!("cu-bench: wrote {}/REPORT.md and report.html", out.display());
     Ok(())
@@ -458,6 +485,88 @@ fn cmd_settle_sim(mut a: Args) -> Result<(), String> {
     let started = std::time::Instant::now();
     let report = cu_bench::settle_sim::run(&o).map_err(|e| e.to_string())?;
     eprintln!("cu-bench: settle simulation took {:.1} s", started.elapsed().as_secs_f64());
+    let md = report.to_markdown();
+    match out {
+        Some(f) => std::fs::write(&f, &md).map_err(|e| e.to_string())?,
+        None => print!("{md}"),
+    }
+    if let Some(f) = json {
+        cu_bench::results::write_json(Path::new(&f), &report).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Run the settle simulation and the step model next to a fresh result directory.
+fn write_sim_and_model(
+    dir: &Path,
+    summary: &Summary,
+    o: &cu_bench::settle_sim::SimOptions,
+) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    let report = cu_bench::settle_sim::run(o).map_err(|e| e.to_string())?;
+    eprintln!("cu-bench: settle simulation took {:.1} s", started.elapsed().as_secs_f64());
+    std::fs::write(dir.join("settle-sim.md"), report.to_markdown()).map_err(|e| e.to_string())?;
+    cu_bench::results::write_json(&dir.join("settle-sim.json"), &report).map_err(|e| e.to_string())?;
+    let m = cu_bench::model::build(
+        Some(summary),
+        &dir.display().to_string(),
+        &report.cells,
+        &cu_bench::model::ModelAssumptions::default(),
+    );
+    std::fs::write(dir.join("model.md"), m.to_markdown()).map_err(|e| e.to_string())?;
+    cu_bench::results::write_json(&dir.join("model.json"), &m).map_err(|e| e.to_string())
+}
+
+/// The newest committed result directory with a summary (by name, which starts with the date).
+fn latest_results() -> Option<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/benchmarks/results");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("summary.json").exists() && !p.to_string_lossy().ends_with("-live"))
+        .collect();
+    dirs.sort();
+    dirs.pop().map(|p| p.components().collect())
+}
+
+fn cmd_model(mut a: Args) -> Result<(), String> {
+    let mut m = cu_bench::model::ModelAssumptions::default();
+    if let Some(x) = a.parsed::<f64>("--model-base-ms")? {
+        m.base_ms = x.max(0.0);
+    }
+    if let Some(x) = a.parsed::<f64>("--prefill-tps")? {
+        m.prefill_tps = x.max(1.0);
+    }
+    if let Some(x) = a.parsed::<f64>("--output-tokens")? {
+        m.output_tokens = x.max(0.0);
+    }
+    if let Some(x) = a.parsed::<f64>("--decode-tps")? {
+        m.decode_tps = x.max(1.0);
+    }
+    if let Some(k) = a.parsed::<usize>("--batch")? {
+        m.batch = k.max(1);
+    }
+    if let Some(p) = a.value("--profile")? {
+        if !cu_bench::settle_sim::PROFILES.iter().any(|q| q.name == p) {
+            return Err(format!("unknown profile {p:?}"));
+        }
+        m.profile = p;
+    }
+    let sim = sim_options(&mut a)?;
+    let dir = a.value("--results")?.map(PathBuf::from).or_else(latest_results);
+    let out = a.value("--out")?;
+    let json = a.value("--json")?;
+    a.finish()?;
+    let summary = match &dir {
+        Some(d) => Some(Summary::load(d).map_err(|e| format!("{}: {e}", d.display()))?),
+        None => None,
+    };
+    let (cells, sim_source) = cu_bench::model::load_or_simulate(dir.as_deref(), &sim)?;
+    let source = match &dir {
+        Some(d) => format!("{} (settle: {sim_source})", d.display()),
+        None => format!("no result directory: every primitive is assumed (settle: {sim_source})"),
+    };
+    let report = cu_bench::model::build(summary.as_ref(), &source, &cells, &m);
     let md = report.to_markdown();
     match out {
         Some(f) => std::fs::write(&f, &md).map_err(|e| e.to_string())?,

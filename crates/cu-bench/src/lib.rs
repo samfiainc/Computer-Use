@@ -11,6 +11,8 @@
 //!   CI-ready regression checks;
 //! * [`suite`], [`ops`], [`child`], [`cli`] — the non-live cases at every tier (in-process, C ABI,
 //!   daemon and MCP children, the `cu` binary per call, cold first call);
+//! * [`settle_sim`] — the scripted settle-versus-fixed-sleep experiment (a simulation, no OS);
+//! * [`model`] — the end-to-end per-step latency and token calculator;
 //! * [`baselines`] — other tools invoked fairly, auto-skipped when absent or not permitted;
 //! * [`safe`] — the read-only backend wrapper every non-live system case goes through;
 //! * `live` — scripted scenarios against the fixture app behind a safety interlock.
@@ -26,6 +28,7 @@ pub mod env;
 pub mod ffi;
 #[cfg(unix)]
 pub mod live;
+pub mod model;
 pub mod ops;
 pub mod report;
 pub mod results;
