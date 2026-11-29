@@ -42,6 +42,7 @@ pub mod agent;
 pub mod anthropic;
 pub mod call;
 pub mod exec;
+pub mod fast;
 pub mod gemini;
 #[cfg(feature = "http")]
 pub mod http;
@@ -58,6 +59,8 @@ pub use agent::{
 };
 pub use call::{CustomCall, CustomResult, OutputPayload, SafetyPrompt, ToolCall, ToolOutput};
 pub use exec::{Executor, ExecutorConfig, Observation, Produced, ScreenChange, Settle};
+#[cfg(feature = "image")]
+pub use image::CuImageEncoder;
 pub use image::{EncodedImage, ImageEncoder, PngEncoder, RgbImage};
 pub use keys::KeyOptions;
 pub use ops::{InputTuning, Op};

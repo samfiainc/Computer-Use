@@ -10,6 +10,11 @@ repository.workspace = true
 default = []
 # Blocking HTTPS transport for the bundled model clients (`cu_agent::http::UreqTransport`).
 http = ["dep:ureq"]
+# Fast tools observe through cu-observe (pruned tree, OCR fusion, stable marks, rich deltas)
+# instead of the built-in accessibility walker.
+observe = ["dep:cu-observe"]
+# `image::CuImageEncoder`: cu-image's multi-threaded PNG / JPEG encoders behind `ImageEncoder`.
+image = ["dep:cu-image"]
 
 [dependencies]
 cu-core.workspace = true
@@ -19,6 +24,8 @@ thiserror.workspace = true
 # DEFLATE for the built-in PNG encoder.
 miniz_oxide = "0.8"
 ureq = { version = "2.12", optional = true }
+cu-observe = { path = "../cu-observe", version = "0.1.0", optional = true }
+cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

@@ -249,6 +249,10 @@ impl Executor {
         self.interrupt = flag;
     }
 
+    pub(crate) fn pause_for(&self, d: Duration) -> Result<()> {
+        self.pause(d)
+    }
+
     /// Sleep through the sleeper, in slices that notice an interrupt.
     fn pause(&self, d: Duration) -> Result<()> {
         let Some(flag) = &self.interrupt else {

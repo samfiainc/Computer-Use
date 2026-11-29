@@ -313,6 +313,70 @@ impl ImageEncoder for PngEncoder {
     }
 }
 
+/// `cu-image`'s encoders behind [`ImageEncoder`] (feature `image`): multi-threaded PNG with
+/// specialised deflate, or JPEG (three to four times smaller, for models that accept it —
+/// all three providers do). Keeps one `cu_image::Encoder` so buffers are reused across
+/// screenshots.
+#[cfg(feature = "image")]
+pub struct CuImageEncoder {
+    options: cu_image::EncodeOptions,
+    encoder: std::sync::Mutex<cu_image::Encoder>,
+}
+
+#[cfg(feature = "image")]
+impl CuImageEncoder {
+    /// Lossless PNG with cu-image's default (fast) settings.
+    pub fn png() -> Self {
+        Self::with_options(cu_image::EncodeOptions::png())
+    }
+
+    /// JPEG at `quality` (1-100; 80 keeps UI text legible).
+    pub fn jpeg(quality: u8) -> Self {
+        Self::with_options(cu_image::EncodeOptions::jpeg(quality))
+    }
+
+    /// Any cu-image options. `fit` is ignored: the executor has already sized the image.
+    pub fn with_options(options: cu_image::EncodeOptions) -> Self {
+        let options = cu_image::EncodeOptions { fit: None, keep_alpha: false, ..options };
+        Self { options, encoder: std::sync::Mutex::new(cu_image::Encoder::new()) }
+    }
+}
+
+#[cfg(feature = "image")]
+impl std::fmt::Debug for CuImageEncoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CuImageEncoder").field("format", &self.options.format).finish()
+    }
+}
+
+#[cfg(feature = "image")]
+impl ImageEncoder for CuImageEncoder {
+    fn media_type(&self) -> &'static str {
+        self.options.format.mime()
+    }
+
+    fn encode(&self, image: &RgbImage, out: &mut Vec<u8>) -> Result<()> {
+        let (w, h) = (image.width as usize, image.height as usize);
+        if w == 0 || h == 0 || image.data.len() != w * h * 3 {
+            return Err(Error::InvalidArgument(format!(
+                "image buffer of {} bytes does not match {w}x{h} RGB",
+                image.data.len()
+            )));
+        }
+        // cu-image works on frames (4 bytes per pixel); widen once.
+        let mut rgba = Vec::with_capacity(w * h * 4);
+        for px in image.data.chunks_exact(3) {
+            rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        }
+        let bounds = cu_core::Rect::new(0.0, 0.0, w as f64, h as f64);
+        let frame = Frame::new(image.width, image.height, w * 4, PixelFormat::Rgba8, bounds, rgba);
+        let mut encoder = self.encoder.lock().unwrap_or_else(|e| e.into_inner());
+        let encoded = encoder.encode(&frame, &self.options)?;
+        out.extend_from_slice(encoded.bytes);
+        Ok(())
+    }
+}
+
 /// Standard base64 with padding.
 pub fn base64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -470,6 +534,26 @@ mod tests {
             assert_eq!(base64_encode(input.as_bytes()), expected);
             assert_eq!(base64_decode(expected), input.as_bytes());
         }
+    }
+
+    #[cfg(feature = "image")]
+    #[test]
+    fn cu_image_encoder_round_trips() {
+        let frame = MockComputer::test_pattern(64, 48, Rect::new(0.0, 0.0, 32.0, 24.0));
+        let image = downscale(&frame, ImageSize::new(64, 48));
+        let mut png = Vec::new();
+        CuImageEncoder::png().encode(&image, &mut png).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+        let decoded = cu_image::decode::decode(&png).unwrap();
+        assert_eq!((decoded.width, decoded.height), (64, 48));
+        assert_eq!(&decoded.rgba(10, 5)[..3], &image.pixel(10, 5));
+        let jpeg = CuImageEncoder::jpeg(80);
+        assert_eq!(jpeg.media_type(), "image/jpeg");
+        let encoded = EncodedImage::encode(&image, &jpeg).unwrap();
+        assert!(encoded.data_url().starts_with("data:image/jpeg;base64,/9j/"));
+        assert!(CuImageEncoder::png()
+            .encode(&RgbImage { width: 2, height: 2, data: vec![0; 5] }, &mut Vec::new())
+            .is_err());
     }
 
     #[test]
