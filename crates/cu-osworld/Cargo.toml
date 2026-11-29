@@ -1,0 +1,22 @@
+[package]
+name = "cu-osworld"
+description = "cu_core::Backend over an OSWorld guest's HTTP control server, plus an MCP server binary for it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true
+cu-image.workspace = true
+cu-mcp = { workspace = true, features = ["full"] }
+serde.workspace = true
+serde_json.workspace = true
+# Blocking HTTP/1.1 client without TLS: the guest control server is plain HTTP on localhost.
+ureq = { version = "2", default-features = false }
+# Read-only XML tree for the guest's AT-SPI dump.
+roxmltree = "0.20"
+
+[[bin]]
+name = "cu-osworld-mcp"
+path = "src/bin/cu-osworld-mcp.rs"
