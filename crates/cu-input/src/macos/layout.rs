@@ -127,6 +127,19 @@ impl Shared {
     }
 }
 
+impl Drop for Shared {
+    /// Every other release of a cached input source happens under `TIS_LOCK` (in `refresh` or
+    /// `invalidate`); the last one, when the layout is dropped, must too, since a final
+    /// `CFRelease` runs HIToolbox's finalizer. No caller holds `TIS_LOCK` here: the last
+    /// reference goes away in `SystemLayout`'s drop or at the end of `refresh_on_main`, after
+    /// its lock scope.
+    fn drop(&mut self) {
+        let _tis = tis_lock();
+        let state = self.state.get_mut().unwrap_or_else(|e| e.into_inner());
+        state.cached = None;
+    }
+}
+
 fn on_main_thread() -> bool {
     // SAFETY: plain C call.
     unsafe { ffi::pthread_main_np() != 0 }

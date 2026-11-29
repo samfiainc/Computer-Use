@@ -622,3 +622,17 @@ fn hand_written_ffi_reads_are_well_formed() {
     // SAFETY: atomic load of AppKit's `NSApp` global.
     assert!(unsafe { ffi::NSApp.load(std::sync::atomic::Ordering::Acquire) }.is_null());
 }
+
+/// Dropping a layout releases its cached input source under the process-wide TIS lock; that
+/// must not self-deadlock, and other layouts keep working afterwards.
+#[test]
+fn dropping_a_layout_with_a_cached_source_releases_it_cleanly() {
+    let other = layout::SystemLayout::default();
+    let first = other.lookup('a');
+    for _ in 0..3 {
+        let l = layout::SystemLayout::default();
+        assert_eq!(l.lookup('a'), first);
+        drop(l);
+    }
+    assert_eq!(other.lookup('a'), first);
+}
