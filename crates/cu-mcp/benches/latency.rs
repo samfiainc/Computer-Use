@@ -155,5 +155,63 @@ fn bench_stdio(c: &mut Criterion) {
     let _ = handle.join();
 }
 
-criterion_group!(benches, bench_dispatch, bench_encoder, bench_stdio);
+/// One agent step in one round trip: the action plus the observation returned with it.
+/// `settle_ms: 0` measures the server's own cost (one read, render, diff); the settle wait
+/// itself is bounded by the configured budget and dominated by the app, not the server.
+fn bench_observe(c: &mut Criterion) {
+    let (mock, srv) = server(Config { settle_ms: 0, ..Config::default() });
+    let conn = srv.connection();
+    let mut group = c.benchmark_group("step");
+    for (name, tool, args) in [
+        ("get_ui_tree", "get_ui_tree", json!({})),
+        ("click+tree", "click", json!({ "x": 100, "y": 100, "observe": "tree" })),
+        ("click+diff", "click", json!({ "x": 100, "y": 100, "observe": "diff" })),
+        ("find_elements", "find_elements", json!({ "role": "button" })),
+    ] {
+        let line = call_line(tool, args);
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                let r = conn.handle_line(black_box(&line)).unwrap();
+                mock.take_events();
+                r
+            })
+        });
+    }
+    group.sample_size(30);
+    let line = call_line("click", json!({ "x": 100, "y": 100, "observe": "screenshot" }));
+    group.bench_function("click+screenshot", |b| {
+        b.iter(|| {
+            let r = conn.handle_line(black_box(&line)).unwrap();
+            mock.take_events();
+            r
+        })
+    });
+    group.finish();
+
+    let (_, minimal) = server(Config { profile: cu_mcp::ToolProfile::Minimal, ..Config::default() });
+    let conn = minimal.connection();
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } })
+        .to_string();
+    c.bench_function("tools_list_minimal", |b| b.iter(|| conn.handle_line(black_box(&list)).unwrap()));
+}
+
+/// The `image` feature's encoder against the built-in one, on the same frame and options.
+#[cfg(feature = "image")]
+fn bench_fast_encoder(c: &mut Criterion) {
+    let frame: Frame = MockComputer::test_pattern(2560, 1600, MockComputer::DISPLAY);
+    let mut group = c.benchmark_group("encode_fast");
+    group.sample_size(30);
+    for (name, format) in [("jpeg_1280", ImageFormat::Jpeg), ("png_1280", ImageFormat::Png)] {
+        let opts = EncodeOptions { format, quality: 80, max_width: 1280, max_height: 1280 };
+        group.bench_function(name, |b| {
+            b.iter(|| cu_mcp::FastEncoder.encode(black_box(&frame), &opts).unwrap())
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "image"))]
+fn bench_fast_encoder(_: &mut Criterion) {}
+
+criterion_group!(benches, bench_dispatch, bench_observe, bench_encoder, bench_fast_encoder, bench_stdio);
 criterion_main!(benches);
