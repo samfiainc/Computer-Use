@@ -1,0 +1,205 @@
+//! `Observation`: a compact, LLM-ready snapshot with numbered marks.
+
+use std::sync::Arc;
+
+use cu_core::{Backend, Frame};
+use cu_observe::{Coords, DeltaRenderOptions, Format, RenderOptions};
+use pyo3::prelude::*;
+
+use crate::convert::to_py;
+use crate::errors::{invalid, OrRaise};
+use crate::screenshot::Screenshot;
+
+/// The result of `Computer.observe()`: the focused app, its windows, and the interactive
+/// elements ("marks") numbered so an agent can say "click 12".
+///
+/// `str(obs)` is the default outline text; `obs.text(...)` picks another format or a token
+/// budget. Marks are plain dicts (`index`, `role`, `label`, `value`, `frame`, `point`, `id`,
+/// ...).
+#[pyclass(frozen, module = "computer_use._native")]
+pub struct Observation {
+    pub obs: Arc<cu_observe::Observation>,
+    backend: Backend,
+    frame: Option<Frame>,
+}
+
+impl Observation {
+    pub fn new(obs: cu_observe::Observation, backend: Backend, frame: Option<Frame>) -> Self {
+        Self { obs: Arc::new(obs), backend, frame }
+    }
+}
+
+pub fn format_from(name: &str) -> PyResult<Format> {
+    Format::ALL
+        .into_iter()
+        .find(|f| f.name() == name)
+        .ok_or_else(|| invalid(format!("unknown format {name:?} (outline, compact, markdown, json, html)")))
+}
+
+fn coords_from(name: &str) -> PyResult<Coords> {
+    Ok(match name {
+        "none" => Coords::None,
+        "point" => Coords::Point,
+        "frame" => Coords::Frame,
+        other => return Err(invalid(format!("unknown coords {other:?} (none, point, frame)"))),
+    })
+}
+
+fn render_options(format: &str, budget: Option<usize>, coords: &str) -> PyResult<RenderOptions> {
+    let mut options = RenderOptions::new(format_from(format)?).with_coords(coords_from(coords)?);
+    options.token_budget = budget;
+    Ok(options)
+}
+
+impl Observation {
+    fn require_mark(&self, index: u32) -> PyResult<&cu_observe::Mark> {
+        self.obs.mark(index).ok_or_else(|| {
+            Python::attach(|py| {
+                crate::errors::to_py_err(py, cu_core::Error::NotFound(format!("no mark [{index}]")))
+            })
+        })
+    }
+
+    /// Perform the best "click" for a mark (shared with `Computer.click_mark`).
+    pub fn click_mark(&self, py: Python<'_>, index: u32) -> PyResult<()> {
+        let mark = self.require_mark(index)?;
+        let action = mark
+            .click_action()
+            .ok_or_else(|| invalid(format!("mark [{index}] ({}) cannot be clicked", mark.describe())))?;
+        let backend = &self.backend;
+        py.detach(|| backend.perform(&action)).or_raise()
+    }
+}
+
+#[pymethods]
+impl Observation {
+    /// Render as text. `format`: outline (default), compact, markdown, json, html.
+    /// `budget` caps the size in (estimated) tokens; `coords`: none, point, frame.
+    #[pyo3(signature = (format="outline", *, budget=None, coords="none"))]
+    fn text(&self, py: Python<'_>, format: &str, budget: Option<usize>, coords: &str) -> PyResult<String> {
+        let options = render_options(format, budget, coords)?;
+        let obs = &self.obs;
+        Ok(py.detach(|| obs.render(&options).text))
+    }
+
+    /// Like `text()` but returns `{text, tokens, marks_shown, marks_total, omitted}`.
+    #[pyo3(signature = (format="outline", *, budget=None, coords="none"))]
+    fn render<'py>(
+        &self,
+        py: Python<'py>,
+        format: &str,
+        budget: Option<usize>,
+        coords: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = render_options(format, budget, coords)?;
+        let obs = &self.obs;
+        let rendered = py.detach(|| obs.render(&options));
+        to_py(py, &rendered)
+    }
+
+    /// All marks as dicts, in index order.
+    #[getter]
+    fn marks<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.marks)
+    }
+
+    /// The mark with this index as a dict, or `None`.
+    fn mark<'py>(&self, py: Python<'py>, index: u32) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.obs.mark(index).map(|m| to_py(py, m)).transpose()
+    }
+
+    /// The mark whose label best matches `text` (case-insensitive, fuzzy), or `None`.
+    fn find_mark<'py>(&self, py: Python<'py>, text: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+        cu_observe::marks::find_by_text(&self.obs.marks, text).map(|m| to_py(py, m)).transpose()
+    }
+
+    /// Click mark `index`: an accessibility press when supported (no mouse movement),
+    /// otherwise a click at its point, otherwise focus for text inputs.
+    fn click(&self, py: Python<'_>, index: u32) -> PyResult<()> {
+        self.click_mark(py, index)
+    }
+
+    /// The action `click(index)` would perform, as an action dict, or `None`.
+    fn click_action<'py>(&self, py: Python<'py>, index: u32) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.require_mark(index)?.click_action().map(|a| to_py(py, &a)).transpose()
+    }
+
+    /// Frontmost app summary `{pid, name, bundle_id}`, or `None`.
+    #[getter]
+    fn app<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.app)
+    }
+
+    /// On-screen windows, front to back.
+    #[getter]
+    fn windows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.windows)
+    }
+
+    /// The focused element summary, or `None`.
+    #[getter]
+    fn focused<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.focused)
+    }
+
+    /// Why parts are missing (permissions, errors) and other caveats.
+    #[getter]
+    fn notes(&self) -> Vec<String> {
+        self.obs.notes.clone()
+    }
+
+    /// Per-stage timings in microseconds.
+    #[getter]
+    fn timings<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.timings)
+    }
+
+    /// Node and mark counts.
+    #[getter]
+    fn stats<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.stats)
+    }
+
+    /// The screenshot taken with the observation (`observe(screenshot=True)`), or `None`.
+    #[getter]
+    fn screenshot(&self) -> Option<Screenshot> {
+        self.frame.clone().map(Screenshot::new)
+    }
+
+    /// Mark boxes for a set-of-marks overlay: `{index, rect, label, source}` in points.
+    fn overlay<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &self.obs.overlay())
+    }
+
+    /// What changed since `previous`, as compact text.
+    fn diff(&self, py: Python<'_>, previous: PyRef<'_, Observation>) -> String {
+        let (now, prev) = (&self.obs, &previous.obs);
+        py.detach(|| now.diff(prev).render(&DeltaRenderOptions::default()))
+    }
+
+    /// What changed since `previous`, as a dict.
+    fn delta<'py>(&self, py: Python<'py>, previous: PyRef<'_, Observation>) -> PyResult<Bound<'py, PyAny>> {
+        let (now, prev) = (&self.obs, &previous.obs);
+        let delta = py.detach(|| now.diff(prev));
+        to_py(py, &delta)
+    }
+
+    /// The whole observation as dicts.
+    fn to_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        to_py(py, &*self.obs)
+    }
+
+    fn __len__(&self) -> usize {
+        self.obs.marks.len()
+    }
+
+    fn __str__(&self, py: Python<'_>) -> String {
+        let obs = &self.obs;
+        py.detach(|| obs.render(&RenderOptions::default()).text)
+    }
+
+    fn __repr__(&self) -> String {
+        let app = self.obs.app.as_ref().map(|a| a.name.as_str()).unwrap_or("none");
+        format!("<Observation app={app:?} marks={}>", self.obs.marks.len())
+    }
+}

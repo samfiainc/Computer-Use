@@ -1,0 +1,42 @@
+[package]
+name = "computer-use-python"
+description = "Python bindings (PyO3) for the computer-use toolkit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+repository = "https://github.com/samfiainc/Computer-Use"
+publish = false
+
+# Standalone package: excluded from the root workspace so its PyO3 build settings and lock file
+# never affect the rest of the toolkit. maturin sets PYO3_BUILD_EXTENSION_MODULE (leave libpython
+# unlinked) when building wheels; plain `cargo test` links libpython from $PYO3_PYTHON.
+[workspace]
+
+[lib]
+name = "_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["system"]
+# The real macOS backend (`Computer.system()`). Without it only the mock and daemon backends exist.
+system = ["dep:computer-use"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
+pythonize = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+cu-core = { path = "../../crates/cu-core" }
+# Only `computer_use::system_backend()` is used; the facade's optional frontends stay off.
+computer-use = { path = "../../crates/computer-use", default-features = false, features = ["ocr"], optional = true }
+cu-image = { path = "../../crates/cu-image" }
+cu-observe = { path = "../../crates/cu-observe" }
+cu-query = { path = "../../crates/cu-query" }
+cu-daemon = { path = "../../crates/cu-daemon" }
+cu-agent = { path = "../../crates/cu-agent" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = false

@@ -1,0 +1,78 @@
+"""Fast macOS computer use for AI agents.
+
+Quick start::
+
+    from computer_use import Computer
+
+    computer = Computer()                 # this Mac (Computer.mock() for tests)
+    shot = computer.screenshot()          # Screenshot: .png(), .jpeg(), numpy / PIL views
+    obs = computer.observe()              # numbered interactive elements for an LLM
+    print(obs)
+    computer.click_mark(3)                # "click 3"
+    computer.find_one('button[title="OK"]').press()
+    computer.type("hello")
+    computer.hotkey("cmd", "s")
+
+Coordinates are global logical points (not pixels), origin at the top-left of the main
+display, y growing downward. Every native call releases the GIL. Errors derive from
+:class:`computer_use.errors.ComputerUseError`.
+
+Also here:
+
+* :mod:`computer_use.pyautogui` — a drop-in subset of the pyautogui API.
+* :mod:`computer_use.tools` — run Anthropic / OpenAI / Gemini computer-use tool calls.
+"""
+
+from __future__ import annotations
+
+from . import errors
+from ._native import (
+    Computer,
+    Element,
+    Mock,
+    MockDaemon,
+    Observation,
+    Screenshot,
+    ToolExecutor,
+    Tree,
+    __version__,
+    fit_size,
+)
+from .errors import (
+    BlockedError,
+    CancelledError,
+    ComputerUseError,
+    ComputerUseIOError,
+    InvalidArgumentError,
+    NotFoundError,
+    PermissionDeniedError,
+    PlatformError,
+    StaleElementError,
+    TimedOutError,
+    UnsupportedError,
+)
+
+__all__ = [
+    "Computer",
+    "Element",
+    "Mock",
+    "MockDaemon",
+    "Observation",
+    "Screenshot",
+    "ToolExecutor",
+    "Tree",
+    "fit_size",
+    "errors",
+    "__version__",
+    "BlockedError",
+    "CancelledError",
+    "ComputerUseError",
+    "ComputerUseIOError",
+    "InvalidArgumentError",
+    "NotFoundError",
+    "PermissionDeniedError",
+    "PlatformError",
+    "StaleElementError",
+    "TimedOutError",
+    "UnsupportedError",
+]

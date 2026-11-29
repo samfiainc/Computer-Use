@@ -1,0 +1,409 @@
+//! `Screenshot`: an immutable captured frame with encoders and zero-copy pixel access.
+
+use std::cell::RefCell;
+use std::ffi::{c_char, c_int, c_void};
+use std::time::UNIX_EPOCH;
+
+use cu_core::{Frame, PixelFormat, Point, Rect};
+use cu_image::{EncodeOptions, Encoder, Filter, Fit, Format, PngCompression};
+use pyo3::exceptions::PyBufferError;
+use pyo3::ffi;
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+use crate::convert::{rect_tuple, RectTuple};
+use crate::errors::{invalid, OrRaise};
+
+thread_local! {
+    /// One encoder per thread, so repeated encodes reuse their scratch and output buffers.
+    static ENCODER: RefCell<Encoder> = RefCell::new(Encoder::new());
+}
+
+/// A captured screen image.
+///
+/// Pixels are 8-bit, 4 channels, in `format` order (`"bgra"` on macOS). The object supports
+/// the buffer protocol: `memoryview(shot)` and `numpy.asarray(shot)` give a read-only
+/// `(height, width, 4)` view of the captured pixels without copying; a flat (`PyBUF_SIMPLE`)
+/// request gets the raw rows, including any `stride` padding.
+#[pyclass(frozen, module = "computer_use._native")]
+pub struct Screenshot {
+    frame: Frame,
+    shape: [ffi::Py_ssize_t; 3],
+    strides: [ffi::Py_ssize_t; 3],
+}
+
+impl Screenshot {
+    pub fn new(frame: Frame) -> Self {
+        let shape = [frame.height as isize, frame.width as isize, 4];
+        let strides = [frame.stride as isize, 4, 1];
+        Self { frame, shape, strides }
+    }
+
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    fn contiguous(&self) -> bool {
+        self.frame.stride == self.frame.width as usize * 4
+    }
+
+    /// Length of the meaningful part of the buffer.
+    fn data_len(&self) -> usize {
+        let f = &self.frame;
+        if f.height == 0 {
+            return 0;
+        }
+        (f.stride * f.height as usize).min(f.data.len())
+    }
+
+    fn encode_with(&self, py: Python<'_>, options: &EncodeOptions) -> PyResult<Py<PyBytes>> {
+        let frame = &self.frame;
+        ENCODER.with(|cell| {
+            let mut encoder = cell.borrow_mut();
+            let encoder = &mut *encoder;
+            let bytes = py.detach(|| encoder.encode(frame, options).map(|e| e.bytes.len())).or_raise()?;
+            Ok(PyBytes::new(py, &encoder.bytes()[..bytes]).unbind())
+        })
+    }
+}
+
+fn format_from(name: &str) -> PyResult<Format> {
+    Ok(match name.to_ascii_lowercase().trim_start_matches('.') {
+        "png" => Format::Png,
+        "jpeg" | "jpg" => Format::Jpeg,
+        "qoi" => Format::Qoi,
+        "webp" => Format::WebP,
+        other => return Err(invalid(format!("unknown image format {other:?} (png, jpeg, qoi, webp)"))),
+    })
+}
+
+fn options_for(
+    format: Format,
+    quality: u8,
+    compression: Option<&Bound<'_, PyAny>>,
+) -> PyResult<EncodeOptions> {
+    let mut options = match format {
+        Format::Png => EncodeOptions::png(),
+        Format::Jpeg => EncodeOptions::jpeg(quality.clamp(1, 100)),
+        Format::Qoi => EncodeOptions::qoi(),
+        Format::WebP => EncodeOptions::webp(),
+    };
+    if let Some(c) = compression.filter(|c| !c.is_none()) {
+        options.png.compression = if let Ok(level) = c.extract::<u8>() {
+            PngCompression::Level(level)
+        } else {
+            match c.extract::<String>()?.as_str() {
+                "fast" | "fastest" => PngCompression::Fastest,
+                "none" | "stored" => PngCompression::Stored,
+                "small" | "best" => PngCompression::Level(6),
+                other => return Err(invalid(format!("unknown PNG compression {other:?}"))),
+            }
+        };
+    }
+    Ok(options)
+}
+
+#[pymethods]
+impl Screenshot {
+    /// Width in pixels.
+    #[getter]
+    fn width(&self) -> u32 {
+        self.frame.width
+    }
+
+    /// Height in pixels.
+    #[getter]
+    fn height(&self) -> u32 {
+        self.frame.height
+    }
+
+    /// `(width, height)` in pixels.
+    #[getter]
+    fn size(&self) -> (u32, u32) {
+        (self.frame.width, self.frame.height)
+    }
+
+    /// Bytes per row (may exceed `width * 4`).
+    #[getter]
+    fn stride(&self) -> usize {
+        self.frame.stride
+    }
+
+    /// Channel order of the pixels: `"bgra"` or `"rgba"`.
+    #[getter]
+    fn format(&self) -> &'static str {
+        match self.frame.format {
+            PixelFormat::Bgra8 => "bgra",
+            PixelFormat::Rgba8 => "rgba",
+        }
+    }
+
+    /// The region of the screen this image covers, in global points: `(x, y, width, height)`.
+    #[getter]
+    fn bounds(&self) -> RectTuple {
+        rect_tuple(self.frame.bounds)
+    }
+
+    /// Pixels per point (2.0 for a native Retina capture).
+    #[getter]
+    fn scale(&self) -> f64 {
+        self.frame.scale_x()
+    }
+
+    /// Capture counter from the backend; equal values mean the same frame.
+    #[getter]
+    fn sequence(&self) -> u64 {
+        self.frame.sequence
+    }
+
+    /// Capture time as a Unix timestamp in seconds.
+    #[getter]
+    fn captured_at(&self) -> f64 {
+        self.frame.captured_at.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    }
+
+    /// Encode as PNG. `compression` is `"fast"` (default), `"none"`, `"small"`, or a zlib
+    /// level 1-9.
+    #[pyo3(signature = (compression=None))]
+    fn png(&self, py: Python<'_>, compression: Option<&Bound<'_, PyAny>>) -> PyResult<Py<PyBytes>> {
+        self.encode_with(py, &options_for(Format::Png, 80, compression)?)
+    }
+
+    /// Encode as JPEG at `quality` 1-100.
+    #[pyo3(signature = (quality=80))]
+    fn jpeg(&self, py: Python<'_>, quality: u8) -> PyResult<Py<PyBytes>> {
+        self.encode_with(py, &options_for(Format::Jpeg, quality, None)?)
+    }
+
+    /// Encode as `format` (`"png"`, `"jpeg"`, `"qoi"`, `"webp"`), optionally shrinking first so
+    /// neither side exceeds `max_dimension` pixels.
+    #[pyo3(signature = (format="png", *, quality=80, max_dimension=None))]
+    fn encode(
+        &self,
+        py: Python<'_>,
+        format: &str,
+        quality: u8,
+        max_dimension: Option<u32>,
+    ) -> PyResult<Py<PyBytes>> {
+        let mut options = options_for(format_from(format)?, quality, None)?;
+        options.fit = max_dimension.map(Fit::max_dimension);
+        self.encode_with(py, &options)
+    }
+
+    /// Encode and base64 the result (no `data:` prefix).
+    #[pyo3(signature = (format="png", *, quality=80))]
+    fn base64(&self, py: Python<'_>, format: &str, quality: u8) -> PyResult<String> {
+        let options = options_for(format_from(format)?, quality, None)?;
+        let frame = &self.frame;
+        ENCODER.with(|cell| {
+            let mut encoder = cell.borrow_mut();
+            let encoder = &mut *encoder;
+            py.detach(|| encoder.encode_base64(frame, &options).map(|e| e.text.to_owned())).or_raise()
+        })
+    }
+
+    /// Encode as a `data:image/...;base64,` URL.
+    #[pyo3(signature = (format="png", *, quality=80))]
+    fn data_url(&self, py: Python<'_>, format: &str, quality: u8) -> PyResult<String> {
+        let options = options_for(format_from(format)?, quality, None)?;
+        let frame = &self.frame;
+        ENCODER.with(|cell| {
+            let mut encoder = cell.borrow_mut();
+            let encoder = &mut *encoder;
+            py.detach(|| encoder.encode_data_url(frame, &options).map(|e| e.text.to_owned())).or_raise()
+        })
+    }
+
+    /// Write the image to `path`; the format comes from `format` or the file extension.
+    #[pyo3(signature = (path, format=None, *, quality=80))]
+    fn save(
+        &self,
+        py: Python<'_>,
+        path: std::path::PathBuf,
+        format: Option<&str>,
+        quality: u8,
+    ) -> PyResult<()> {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_owned();
+        let options = options_for(format_from(format.unwrap_or(&ext))?, quality, None)?;
+        let frame = &self.frame;
+        ENCODER.with(|cell| {
+            let mut encoder = cell.borrow_mut();
+            let encoder = &mut *encoder;
+            py.detach(|| {
+                let encoded = encoder.encode(frame, &options)?;
+                std::fs::write(&path, encoded.bytes).map_err(cu_core::Error::from)
+            })
+            .or_raise()
+        })
+    }
+
+    /// Resample to exactly `width` x `height` pixels (same screen bounds).
+    fn resize(&self, py: Python<'_>, width: u32, height: u32) -> PyResult<Screenshot> {
+        let frame = &self.frame;
+        py.detach(|| cu_image::scale::resize(frame, width, height, Filter::Auto))
+            .or_raise()
+            .map(Screenshot::new)
+    }
+
+    /// Shrink (never enlarge) to satisfy every given limit, keeping the aspect ratio.
+    /// `points=True` caps the image at one pixel per point (undoes Retina scaling).
+    #[pyo3(signature = (*, max_dimension=None, max_pixels=None, points=false))]
+    fn fit(
+        &self,
+        py: Python<'_>,
+        max_dimension: Option<u32>,
+        max_pixels: Option<u64>,
+        points: bool,
+    ) -> PyResult<Screenshot> {
+        let limits = Fit {
+            max_long_edge: max_dimension,
+            max_pixels,
+            max_pixels_per_point: points.then_some(1.0),
+            ..Fit::NONE
+        };
+        let frame = &self.frame;
+        py.detach(|| cu_image::scale::fit(frame, &limits, Filter::Auto))
+            .or_raise()
+            .map(|s| Screenshot::new(s.frame))
+    }
+
+    /// Crop to a region given in global points `(x, y, width, height)`.
+    fn crop(&self, py: Python<'_>, x: f64, y: f64, width: f64, height: f64) -> PyResult<Screenshot> {
+        let frame = &self.frame;
+        py.detach(|| cu_image::crop(frame, Rect::new(x, y, width, height))).or_raise().map(Screenshot::new)
+    }
+
+    /// The pixel at pixel coordinates `(x, y)` as `(r, g, b, a)`.
+    fn pixel(&self, x: u32, y: u32) -> PyResult<(u8, u8, u8, u8)> {
+        if x >= self.frame.width || y >= self.frame.height {
+            return Err(invalid(format!(
+                "pixel ({x}, {y}) is outside the {}x{} image",
+                self.frame.width, self.frame.height
+            )));
+        }
+        let [r, g, b, a] = self.frame.rgba(x, y);
+        Ok((r, g, b, a))
+    }
+
+    /// Tightly packed pixels in `format` order (a copy; use the buffer protocol to avoid it).
+    fn tobytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        let f = &self.frame;
+        if self.contiguous() {
+            return PyBytes::new(py, &f.data[..f.width as usize * 4 * f.height as usize]);
+        }
+        let row = f.width as usize * 4;
+        let rows = f.height as usize;
+        PyBytes::new_with(py, row * rows, |out| {
+            for (y, chunk) in out.chunks_exact_mut(row).enumerate() {
+                chunk.copy_from_slice(f.row(y as u32));
+            }
+            Ok(())
+        })
+        .expect("filling a bytes object cannot fail")
+    }
+
+    /// Tightly packed RGBA pixels (a converted copy).
+    fn rgba<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        let frame = &self.frame;
+        let data = py.detach(|| frame.to_rgba());
+        PyBytes::new(py, &data)
+    }
+
+    /// Map pixel coordinates in this image to a global point `(x, y)`.
+    fn pixel_to_point(&self, x: f64, y: f64) -> (f64, f64) {
+        let p = self.frame.pixel_to_point(x, y);
+        (p.x, p.y)
+    }
+
+    /// Map a global point to pixel coordinates in this image (may be out of range).
+    fn point_to_pixel(&self, x: f64, y: f64) -> (f64, f64) {
+        self.frame.point_to_pixel(Point::new(x, y))
+    }
+
+    /// A NumPy array of shape `(height, width, channels)`. `order="native"` (default) is a
+    /// zero-copy read-only view in `format` order; `"rgb"`, `"rgba"`, `"bgr"`, `"bgra"`
+    /// reorder (views where possible, copies otherwise). Requires numpy.
+    #[pyo3(signature = (order="native"))]
+    fn to_numpy<'py>(slf: &Bound<'py, Self>, order: &str) -> PyResult<Bound<'py, PyAny>> {
+        slf.py().import("computer_use._array")?.getattr("to_numpy")?.call1((slf, order))
+    }
+
+    /// A `PIL.Image.Image` in RGBA mode (one conversion copy). Requires Pillow.
+    fn to_pil<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
+        slf.py().import("computer_use._array")?.getattr("to_pil")?.call1((slf,))
+    }
+
+    fn __repr__(&self) -> String {
+        let b = self.frame.bounds;
+        format!(
+            "<Screenshot {}x{} {} bounds=({}, {}, {}, {}) seq={}>",
+            self.frame.width,
+            self.frame.height,
+            self.format(),
+            b.x,
+            b.y,
+            b.width,
+            b.height,
+            self.frame.sequence
+        )
+    }
+
+    /// # Safety
+    /// Called by CPython with a valid `view` pointer; the view keeps `slf` alive through
+    /// `view.obj`, and `slf` is frozen, so the pixel data and the shape / stride arrays stay
+    /// valid and unchanged until the view is released.
+    unsafe fn __getbuffer__(slf: Bound<'_, Self>, view: *mut ffi::Py_buffer, flags: c_int) -> PyResult<()> {
+        if view.is_null() {
+            return Err(PyBufferError::new_err("view is null"));
+        }
+        if flags & ffi::PyBUF_WRITABLE == ffi::PyBUF_WRITABLE {
+            return Err(PyBufferError::new_err("screenshot pixels are read-only"));
+        }
+        let me = slf.get();
+        let wants_shape = flags & ffi::PyBUF_ND == ffi::PyBUF_ND;
+        let wants_strides = flags & ffi::PyBUF_STRIDES == ffi::PyBUF_STRIDES;
+        if wants_shape && !wants_strides && !me.contiguous() {
+            return Err(PyBufferError::new_err("rows are padded; request a strided buffer"));
+        }
+        if flags & ffi::PyBUF_C_CONTIGUOUS == ffi::PyBUF_C_CONTIGUOUS && !me.contiguous() {
+            return Err(PyBufferError::new_err("rows are padded; the buffer is not C-contiguous"));
+        }
+        let len = me.data_len();
+        // SAFETY: `view` is non-null and owned by the caller for the duration of this call;
+        // every pointer written into it targets memory owned by `slf`, which `view.obj` keeps
+        // alive (and immutable, the class being frozen) until `PyBuffer_Release`.
+        unsafe {
+            (*view).buf = me.frame.data.as_ptr() as *mut c_void;
+            (*view).len = len as isize;
+            (*view).readonly = 1;
+            (*view).itemsize = 1;
+            (*view).format = if flags & ffi::PyBUF_FORMAT == ffi::PyBUF_FORMAT {
+                c"B".as_ptr() as *mut c_char
+            } else {
+                std::ptr::null_mut()
+            };
+            if wants_shape {
+                (*view).ndim = 3;
+                (*view).shape = me.shape.as_ptr() as *mut ffi::Py_ssize_t;
+                (*view).strides = if wants_strides {
+                    me.strides.as_ptr() as *mut ffi::Py_ssize_t
+                } else {
+                    std::ptr::null_mut()
+                };
+                // For a shaped view `len` is the product of the shape, padding excluded.
+                (*view).len = (me.frame.width as usize * 4 * me.frame.height as usize) as isize;
+            } else {
+                (*view).ndim = 1;
+                (*view).shape = std::ptr::null_mut();
+                (*view).strides = std::ptr::null_mut();
+            }
+            (*view).suboffsets = std::ptr::null_mut();
+            (*view).internal = std::ptr::null_mut();
+            (*view).obj = slf.into_any().into_ptr();
+        }
+        Ok(())
+    }
+
+    /// Nothing to free: the format string is static and the shape lives in the object.
+    unsafe fn __releasebuffer__(&self, _view: *mut ffi::Py_buffer) {}
+}

@@ -1,0 +1,17 @@
+# Cargo / maturin build output
+/target/
+/dist/
+*.so
+*.pyd
+*.dylib
+
+# Virtualenvs and local interpreters
+/.venv/
+/venv/
+/.python/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
