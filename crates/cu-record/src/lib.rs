@@ -93,5 +93,5 @@ pub use report::{describe_call, ReportOptions};
 pub use script::{Script, ScriptOp, ScriptOptions, ScriptStep, SCRIPT_VERSION};
 pub use stats::{LatencyStats, PhaseStats, Stats};
 pub use store::{Recovery, Sink};
-pub use trajectory::{Summary, Trajectory, TrimRange};
+pub use trajectory::{FrameItem, Summary, Trajectory, TrimRange};
 pub use writer::{TrajectoryWriter, WriteStats};

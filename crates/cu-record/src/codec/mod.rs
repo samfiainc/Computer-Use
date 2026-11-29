@@ -45,6 +45,21 @@ pub trait FrameEncoder: Send + Sync {
 
     /// Decode bytes produced by [`encode`](Self::encode).
     fn decode(&self, bytes: &[u8]) -> Result<RawImage>;
+
+    /// The dimensions an encoded blob claims, read from its header without decoding. Readers
+    /// use this to refuse oversized or mismatched blobs *before* any pixel buffer is allocated
+    /// (a few bytes of hostile header can otherwise demand gigabytes). `None` when the codec
+    /// cannot tell cheaply; the size limit is then enforced after decoding.
+    fn dimensions(&self, _bytes: &[u8]) -> Option<(u32, u32)> {
+        None
+    }
+
+    /// Decode into the byte order of `format`. Codecs that store pixels in the order they were
+    /// captured (all built-in ones) ignore `format`; codecs that store a canonical order (e.g.
+    /// a real RGBA PNG) convert here.
+    fn decode_as(&self, bytes: &[u8], _format: cu_core::PixelFormat) -> Result<RawImage> {
+        self.decode(bytes)
+    }
 }
 
 /// Uncompressed storage: an 8-byte header (`width`, `height` little-endian) plus tight pixels.
@@ -86,18 +101,28 @@ impl FrameEncoder for RawEncoder {
         }
         Ok(RawImage { width, height, data: bytes[8..].to_vec() })
     }
+
+    fn dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
+        let w = u32::from_le_bytes(bytes.get(0..4)?.try_into().ok()?);
+        let h = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+        Some((w, h))
+    }
 }
 
 /// A registry of codecs by name, used when reading trajectories.
 #[derive(Clone)]
 pub struct Codecs {
     by_name: HashMap<String, Arc<dyn FrameEncoder>>,
+    max_pixels: u64,
 }
+
+/// Default for [`Codecs::max_pixels`]: 64 megapixels (an 8K display is 33).
+pub const DEFAULT_MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
 impl Default for Codecs {
     /// The built-in codecs: `qoi` and `raw`.
     fn default() -> Self {
-        let mut c = Codecs { by_name: HashMap::new() };
+        let mut c = Codecs { by_name: HashMap::new(), max_pixels: DEFAULT_MAX_PIXELS };
         c.register(Arc::new(QoiEncoder));
         c.register(Arc::new(RawEncoder));
         c
@@ -121,6 +146,54 @@ impl Codecs {
     /// Look up a codec by name; `UnknownCodec` if none is registered.
     pub fn get(&self, name: &str) -> Result<&Arc<dyn FrameEncoder>> {
         self.by_name.get(name).ok_or_else(|| RecordError::UnknownCodec(name.to_string()))
+    }
+
+    /// The largest frame (width × height) readers will decode. Blobs claiming more are rejected
+    /// as corrupt before any allocation, which bounds what a hostile file can make a reader
+    /// allocate to `4 * max_pixels` bytes per frame.
+    pub fn max_pixels(&self) -> u64 {
+        self.max_pixels
+    }
+
+    /// Change [`max_pixels`](Self::max_pixels).
+    pub fn set_max_pixels(&mut self, max_pixels: u64) {
+        self.max_pixels = max_pixels;
+    }
+
+    /// Decode `bytes` with the codec registered as `codec`, enforcing the pixel limit and, when
+    /// `expect` is given, the expected dimensions, before allocating where the codec allows.
+    /// The result is guaranteed to hold exactly `width * height * 4` bytes.
+    pub fn decode_checked(
+        &self,
+        codec: &str,
+        bytes: &[u8],
+        expect: Option<(u32, u32)>,
+        format: cu_core::PixelFormat,
+    ) -> Result<RawImage> {
+        let c = self.get(codec)?;
+        let check = |w: u32, h: u32| -> Result<()> {
+            if u64::from(w) * u64::from(h) > self.max_pixels {
+                return Err(RecordError::Corrupt(format!(
+                    "{codec} frame {w}x{h} exceeds the {} pixel limit",
+                    self.max_pixels
+                )));
+            }
+            match expect {
+                Some((ew, eh)) if (ew, eh) != (w, h) => {
+                    Err(RecordError::Corrupt(format!("{codec} frame is {w}x{h}, expected {ew}x{eh}")))
+                }
+                _ => Ok(()),
+            }
+        };
+        if let Some((w, h)) = c.dimensions(bytes) {
+            check(w, h)?;
+        }
+        let img = c.decode_as(bytes, format)?;
+        check(img.width, img.height)?;
+        if img.data.len() as u64 != u64::from(img.width) * u64::from(img.height) * 4 {
+            return Err(RecordError::Corrupt(format!("{codec} decoder returned a short pixel buffer")));
+        }
+        Ok(img)
     }
 
     /// Every registered codec.

@@ -33,7 +33,7 @@ impl LatencyStats {
             let rank = ((p / 100.0) * n as f64).ceil() as usize;
             Duration::from_micros(samples[rank.clamp(1, n) - 1])
         };
-        let total: u64 = samples.iter().sum();
+        let total: u64 = samples.iter().fold(0u64, |a, &b| a.saturating_add(b));
         LatencyStats {
             count: n,
             errors,
@@ -92,7 +92,7 @@ impl Trajectory {
         let mut loose: Option<PhaseStats> = None;
         let close = |p: &mut PhaseStats, end_us: u64| {
             p.duration = Duration::from_micros(end_us).saturating_sub(p.start);
-            p.idle_time = p.duration.saturating_sub(p.action_time + p.observation_time);
+            p.idle_time = p.duration.saturating_sub(p.action_time.saturating_add(p.observation_time));
         };
         let mut last_end = 0u64;
         for e in &self.events {
@@ -136,11 +136,11 @@ impl Trajectory {
                     p.errors += usize::from(failed);
                     if c.call.is_action() {
                         p.actions += 1;
-                        p.action_time += d;
+                        p.action_time = p.action_time.saturating_add(d);
                     } else {
-                        p.observation_time += d;
+                        p.observation_time = p.observation_time.saturating_add(d);
                     }
-                    last_end = last_end.max(e.t_us + c.dur_us);
+                    last_end = last_end.max(e.end_us());
                 }
                 _ => {}
             }
@@ -162,7 +162,7 @@ impl Trajectory {
                 .into_iter()
                 .map(|(k, (v, e))| (k.to_string(), LatencyStats::from_micros(v, e)))
                 .collect(),
-            idle_time: total.saturating_sub(actions.total + observations.total),
+            idle_time: total.saturating_sub(actions.total.saturating_add(observations.total)),
             action_time: actions.total,
             observation_time: observations.total,
             actions,

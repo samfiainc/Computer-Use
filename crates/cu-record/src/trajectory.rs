@@ -40,6 +40,18 @@ impl std::fmt::Debug for Trajectory {
     }
 }
 
+/// One frame reference yielded by [`Trajectory::frames`].
+#[derive(Debug)]
+pub struct FrameItem<'a> {
+    /// Index into [`Trajectory::events`] of the event that references the frame.
+    pub event: usize,
+    pub seq: u64,
+    pub t_us: u64,
+    pub frame_ref: &'a FrameRef,
+    /// The decoded frame, or why it could not be produced.
+    pub frame: Result<Frame>,
+}
+
 /// A sub-range of a trajectory to keep, for [`Trajectory::trim`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum TrimRange {
@@ -169,7 +181,7 @@ impl Trajectory {
 
     /// Time from the start to the end of the last event (including the last call's duration).
     pub fn duration(&self) -> Duration {
-        let end = self.events.iter().map(|e| e.t_us + e.as_call().map_or(0, |c| c.dur_us)).max().unwrap_or(0);
+        let end = self.events.iter().map(Event::end_us).max().unwrap_or(0);
         Duration::from_micros(end)
     }
 
@@ -201,17 +213,34 @@ impl Trajectory {
     pub fn frame(&self, r: &FrameRef) -> Result<Frame> {
         let hash = r.hash.ok_or_else(|| RecordError::MissingBlob("frame was not recorded".into()))?;
         let (codec, bytes) = self.frame_blob(&hash)?;
-        let img = self.codecs.get(&codec)?.decode(&bytes)?;
-        if (img.width, img.height) != (r.width, r.height) {
-            return Err(RecordError::Corrupt(format!(
-                "frame {hash} decoded as {}x{}, expected {}x{}",
-                img.width, img.height, r.width, r.height
-            )));
-        }
+        let img =
+            self.codecs.decode_checked(&codec, &bytes, Some((r.width, r.height)), r.format).map_err(|e| {
+                match e {
+                    RecordError::Corrupt(m) => RecordError::Corrupt(format!("frame {hash}: {m}")),
+                    other => other,
+                }
+            })?;
         let mut f = Frame::new(img.width, img.height, img.width as usize * 4, r.format, r.bounds, img.data);
         f.sequence = r.sequence;
-        f.captured_at = UNIX_EPOCH + Duration::from_micros(r.captured_unix_us);
+        f.captured_at =
+            UNIX_EPOCH.checked_add(Duration::from_micros(r.captured_unix_us)).unwrap_or(UNIX_EPOCH);
         Ok(f)
+    }
+
+    /// Every frame reference in event order, each decoded lazily as the iterator advances, so
+    /// walking a long recording holds one decoded frame at a time (plus the small delta cache)
+    /// rather than all of them. References whose pixels were not stored yield
+    /// [`RecordError::MissingBlob`].
+    pub fn frames(&self) -> impl Iterator<Item = FrameItem<'_>> {
+        self.events.iter().enumerate().flat_map(move |(index, ev)| {
+            refs(ev).0.into_iter().map(move |r| FrameItem {
+                event: index,
+                seq: ev.seq,
+                t_us: ev.t_us,
+                frame_ref: r,
+                frame: self.frame(r),
+            })
+        })
     }
 
     /// Load a recorded accessibility tree.
@@ -328,7 +357,7 @@ impl Trajectory {
         let mut events: Vec<Event> = keep
             .into_iter()
             .filter(|e| !matches!(e.kind, EventKind::End(_)))
-            .map(|e| Event { t_us: e.t_us - base, ..e.clone() })
+            .map(|e| Event { t_us: e.t_us.saturating_sub(base), ..e.clone() })
             .collect();
         append_end(&mut events);
         let mut header = self.header.clone();
@@ -358,27 +387,28 @@ impl Trajectory {
                 match &mut kind {
                     EventKind::End(_) => continue,
                     EventKind::Call(c) => {
-                        max_id = max_id.max(c.id + 1);
-                        c.id += id_off;
+                        max_id = max_id.max(c.id.saturating_add(1));
+                        c.id = c.id.saturating_add(id_off);
                     }
                     EventKind::Frame(f) => {
                         if let Some(id) = &mut f.call {
-                            max_id = max_id.max(*id + 1);
-                            *id += id_off;
+                            max_id = max_id.max(id.saturating_add(1));
+                            *id = id.saturating_add(id_off);
                         }
                     }
                     EventKind::StepBegin { step, .. } | EventKind::StepEnd { step, .. } => {
-                        max_step = max_step.max(*step + 1);
-                        *step += step_off;
+                        max_step = max_step.max(step.saturating_add(1));
+                        *step = step.saturating_add(step_off);
                     }
                     _ => {}
                 }
-                out.events.push(Event { seq, t_us: ev.t_us + t_off, kind });
+                out.events.push(Event { seq, t_us: ev.t_us.saturating_add(t_off), kind });
                 seq += 1;
             }
-            t_off += part.duration().as_micros() as u64 + gap.as_micros() as u64;
-            id_off += max_id;
-            step_off += max_step;
+            let span = (part.duration().as_micros() as u64).saturating_add(gap.as_micros() as u64);
+            t_off = t_off.saturating_add(span);
+            id_off = id_off.saturating_add(max_id);
+            step_off = step_off.saturating_add(max_step);
             out.blobs.extend(part.blobs.iter().cloned());
             for c in part.codecs.all() {
                 out.codecs.register(c.clone());
@@ -396,7 +426,7 @@ fn append_end(events: &mut Vec<Event>) {
     for e in events.iter() {
         match &e.kind {
             EventKind::Call(_) => end.calls += 1,
-            EventKind::Dropped { frames } => end.dropped_frames += frames,
+            EventKind::Dropped { frames } => end.dropped_frames = end.dropped_frames.saturating_add(*frames),
             _ => {}
         }
         for f in refs(e).0 {
@@ -407,8 +437,8 @@ fn append_end(events: &mut Vec<Event>) {
         }
     }
     end.unique_frames = unique.len() as u64;
-    let seq = events.last().map_or(0, |e| e.seq + 1);
-    let t_us = events.iter().map(|e| e.t_us + e.as_call().map_or(0, |c| c.dur_us)).max().unwrap_or(0);
+    let seq = events.iter().map(|e| e.seq).max().map_or(0, |s| s.saturating_add(1));
+    let t_us = events.iter().map(Event::end_us).max().unwrap_or(0);
     events.push(Event { seq, t_us, kind: EventKind::End(end) });
 }
 

@@ -93,6 +93,22 @@ impl DirWriter {
     }
 }
 
+/// A blob file extension that is safe to splice into a path: short, ASCII alphanumeric. Codec
+/// names come from encoder implementations and, when re-saving, from the file being read, so
+/// anything else (separators, dots, `..`) is replaced rather than trusted.
+pub(crate) fn safe_extension(ext: &str) -> &str {
+    let ok = !ext.is_empty()
+        && ext.len() <= 16
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && ext != "tmp"
+        && ext != "json";
+    if ok {
+        ext
+    } else {
+        "bin"
+    }
+}
+
 impl StoreWriter for DirWriter {
     fn header(&mut self, json: &[u8]) -> io::Result<()> {
         self.event(json)
@@ -104,7 +120,7 @@ impl StoreWriter for DirWriter {
     }
 
     fn frame_blob(&mut self, hash: ContentHash, _codec: &str, ext: &str, bytes: &[u8]) -> io::Result<()> {
-        self.put(PathBuf::from("frames").join(format!("{hash}.{ext}")), bytes)
+        self.put(PathBuf::from("frames").join(format!("{hash}.{}", safe_extension(ext))), bytes)
     }
 
     fn tree_blob(&mut self, hash: ContentHash, json: &[u8]) -> io::Result<()> {
@@ -292,7 +308,7 @@ pub(crate) fn read_path(path: &Path, codecs: &Codecs) -> Result<RawTrajectory> {
         return read_dir(path, &path.join(EVENTS_FILE), codecs);
     }
     let mut magic = [0u8; 8];
-    let n = File::open(path)?.read(&mut magic)?;
+    let n = open_regular(path)?.read(&mut magic)?;
     if n == 8 && &magic == MAGIC {
         read_packed(path)
     } else if n > 0 && magic[0] == b'{' {
@@ -303,8 +319,38 @@ pub(crate) fn read_path(path: &Path, codecs: &Codecs) -> Result<RawTrajectory> {
     }
 }
 
+/// Largest blob a reader will load: generous for a real frame or tree, small enough that a
+/// hostile or mis-linked file cannot exhaust memory.
+pub(crate) const MAX_BLOB_BYTES: u64 = 1 << 30;
+
+/// Open `path` only if it is a regular file (FIFOs would block, devices never end).
+fn open_regular(path: &Path) -> Result<File> {
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() {
+        return Err(RecordError::NotATrajectory(format!("{} is not a regular file", path.display())));
+    }
+    Ok(File::open(path)?)
+}
+
+/// Read a blob that was indexed as a regular, non-symlink file, enforcing the size cap.
+fn read_blob_file(path: &Path) -> Result<Arc<[u8]>> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(RecordError::Corrupt(format!("{} is not a regular file", path.display())));
+    }
+    if meta.len() > MAX_BLOB_BYTES {
+        return Err(RecordError::Corrupt(format!(
+            "{} is larger than {MAX_BLOB_BYTES} bytes",
+            path.display()
+        )));
+    }
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    File::open(path)?.take(MAX_BLOB_BYTES).read_to_end(&mut buf)?;
+    Ok(buf.into())
+}
+
 fn read_dir(root: &Path, events_path: &Path, codecs: &Codecs) -> Result<RawTrajectory> {
-    let mut reader = BufReader::with_capacity(256 * 1024, File::open(events_path)?);
+    let mut reader = BufReader::with_capacity(256 * 1024, open_regular(events_path)?);
     let mut recovery = Recovery::default();
     let mut header = None;
     let mut events = Vec::new();
@@ -361,7 +407,13 @@ impl DirBlobs {
                 Err(e) => return Err(e.into()),
             };
             for entry in entries {
-                let path = entry?.path();
+                let entry = entry?;
+                // Only regular files: a symlink here could point at any file the reader can
+                // open (or at a device that never ends), and blobs are never written as links.
+                if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                    continue;
+                }
+                let path = entry.path();
                 let (Some(stem), Some(ext)) =
                     (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str()))
                 else {
@@ -393,12 +445,12 @@ impl DirBlobs {
 impl BlobSource for DirBlobs {
     fn frame(&self, hash: &ContentHash) -> Option<Result<(String, Arc<[u8]>)>> {
         let (path, codec) = self.frames.get(hash)?;
-        Some(fs::read(path).map(|b| (codec.clone(), b.into())).map_err(Into::into))
+        Some(read_blob_file(path).map(|b| (codec.clone(), b)))
     }
 
     fn tree(&self, hash: &ContentHash) -> Option<Result<Arc<[u8]>>> {
         let path = self.trees.get(hash)?;
-        Some(fs::read(path).map(Into::into).map_err(Into::into))
+        Some(read_blob_file(path))
     }
 
     fn has_frame(&self, hash: &ContentHash) -> bool {
@@ -413,14 +465,19 @@ impl BlobSource for DirBlobs {
 #[derive(Debug)]
 struct PackedBlobs {
     file: Mutex<File>,
-    /// hash -> (chunk offset, payload length, codec)
-    frames: HashMap<ContentHash, (u64, u32, String)>,
+    /// hash -> (chunk offset, payload length, codec, bytes before the encoded frame)
+    frames: HashMap<ContentHash, (u64, u32, String, usize)>,
     trees: HashMap<ContentHash, (u64, u32)>,
 }
 
 impl PackedBlobs {
     /// Read and verify a whole chunk, returning its payload.
     fn chunk(&self, offset: u64, len: u32) -> Result<Vec<u8>> {
+        if u64::from(len) > MAX_BLOB_BYTES {
+            return Err(RecordError::Corrupt(format!(
+                "chunk at byte {offset} is larger than {MAX_BLOB_BYTES} bytes"
+            )));
+        }
         let mut buf = vec![0u8; 5 + len as usize + 4];
         {
             let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
@@ -439,14 +496,19 @@ impl PackedBlobs {
 
 impl BlobSource for PackedBlobs {
     fn frame(&self, hash: &ContentHash) -> Option<Result<(String, Arc<[u8]>)>> {
-        let (offset, len, codec) = self.frames.get(hash)?;
-        let skip = 16 + 1 + codec.len();
-        Some(self.chunk(*offset, *len).map(|p| (codec.clone(), p[skip..].into())))
+        let (offset, len, codec, skip) = self.frames.get(hash)?;
+        Some(self.chunk(*offset, *len).and_then(|p| match p.get(*skip..) {
+            Some(body) => Ok((codec.clone(), body.into())),
+            None => Err(RecordError::Corrupt(format!("frame chunk at byte {offset} is too short"))),
+        }))
     }
 
     fn tree(&self, hash: &ContentHash) -> Option<Result<Arc<[u8]>>> {
         let (offset, len) = self.trees.get(hash)?;
-        Some(self.chunk(*offset, *len).map(|p| p[16..].into()))
+        Some(self.chunk(*offset, *len).and_then(|p| match p.get(16..) {
+            Some(body) => Ok(body.into()),
+            None => Err(RecordError::Corrupt(format!("tree chunk at byte {offset} is too short"))),
+        }))
     }
 
     fn has_frame(&self, hash: &ContentHash) -> bool {
@@ -459,7 +521,7 @@ impl BlobSource for PackedBlobs {
 }
 
 fn read_packed(path: &Path) -> Result<RawTrajectory> {
-    let file = File::open(path)?;
+    let file = open_regular(path)?;
     let total = file.metadata()?.len();
     let mut r = BufReader::with_capacity(256 * 1024, file);
     r.seek(SeekFrom::Start(MAGIC.len() as u64))?;
@@ -515,8 +577,15 @@ fn read_packed(path: &Path) -> Result<RawTrajectory> {
                     let name_len = prefix[16] as usize;
                     let mut name = vec![0u8; name_len.min(len as usize - 17)];
                     r.read_exact(&mut name)?;
-                    frames.insert(hash, (pos, len, String::from_utf8_lossy(&name).into_owned()));
-                    r.seek_relative(i64::from(len) - 17 - name.len() as i64 + 4)?;
+                    // A codec name that overruns the chunk or is not UTF-8 marks a damaged or
+                    // hostile chunk; skip it rather than guess where the pixels start.
+                    match String::from_utf8(name) {
+                        Ok(codec) if codec.len() == name_len => {
+                            frames.insert(hash, (pos, len, codec, 17 + name_len));
+                        }
+                        _ => recovery.skipped.push(pos),
+                    }
+                    r.seek_relative(i64::from(len) - 17 - name_len.min(len as usize - 17) as i64 + 4)?;
                 } else {
                     r.read_exact(&mut prefix[..16])?;
                     let hash = ContentHash::from_bytes(prefix[..16].try_into().expect("16 bytes"));

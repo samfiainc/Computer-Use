@@ -114,12 +114,13 @@ impl FrameEncoder for QoiEncoder {
         if channels != 3 && channels != 4 {
             return Err(corrupt("bad channel count"));
         }
-        let n = width as usize * height as usize;
+        let n = u64::from(width) * u64::from(height);
         let chunks_end = bytes.len() - PADDING.len();
         // Each byte encodes at most 62 pixels; reject headers the payload cannot back.
-        if n > PIXELS_MAX || n > (chunks_end - HEADER_LEN).saturating_mul(62) {
+        if n > PIXELS_MAX as u64 || n > ((chunks_end - HEADER_LEN) as u64).saturating_mul(62) {
             return Err(corrupt("dimensions exceed payload"));
         }
+        let n = n as usize;
         let mut data = Vec::with_capacity(n * 4);
         let mut index = [[0u8; 4]; 64];
         let mut px = [0u8, 0, 0, 255];
@@ -165,6 +166,15 @@ impl FrameEncoder for QoiEncoder {
             data.extend_from_slice(&px);
         }
         Ok(RawImage { width, height, data })
+    }
+
+    fn dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
+        if bytes.get(..4)? != b"qoif" {
+            return None;
+        }
+        let w = u32::from_be_bytes(bytes.get(4..8)?.try_into().ok()?);
+        let h = u32::from_be_bytes(bytes.get(8..12)?.try_into().ok()?);
+        Some((w, h))
     }
 }
 

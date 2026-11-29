@@ -166,12 +166,14 @@ impl TrajectoryWriter {
     pub(crate) fn write_event(&mut self, ev: &Event) -> Result<()> {
         match &ev.kind {
             EventKind::Call(_) => self.stats.calls += 1,
-            EventKind::Dropped { frames } => self.stats.dropped_frames += frames,
+            EventKind::Dropped { frames } => {
+                self.stats.dropped_frames = self.stats.dropped_frames.saturating_add(*frames)
+            }
             _ => {}
         }
         let line = ev.to_json()?;
         self.store.event(line.as_bytes())?;
-        self.next_seq = self.next_seq.max(ev.seq + 1);
+        self.next_seq = self.next_seq.max(ev.seq.saturating_add(1));
         self.stats.events += 1;
         Ok(())
     }

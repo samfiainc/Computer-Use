@@ -383,7 +383,7 @@ pub(crate) fn parse_osworld_timestamp(s: &str) -> Option<u64> {
     let us = if frac.is_empty() { 0 } else { format!("{frac:0<6}")[..6].parse::<u64>().ok()? };
     let days = days_from_civil(i64::from(y), mo, d);
     let secs = days * 86_400 + i64::from(h) * 3600 + i64::from(mi) * 60 + i64::from(sec);
-    u64::try_from(secs).ok().map(|s| s * 1_000_000 + us)
+    u64::try_from(secs).ok().and_then(|s| s.checked_mul(1_000_000)?.checked_add(us))
 }
 
 /// Write `dir/traj.jsonl` (and screenshots) in OSWorld's result layout.
@@ -452,7 +452,13 @@ pub fn export_osworld(
                 let k = actions.len();
                 for (j, action) in actions.into_iter().enumerate() {
                     out.steps += 1;
-                    let ts = osworld_timestamp(traj.header.created_unix_ms * 1000 + e.t_us + j as u64);
+                    let ts = osworld_timestamp(
+                        traj.header
+                            .created_unix_ms
+                            .saturating_mul(1000)
+                            .saturating_add(e.t_us)
+                            .saturating_add(j as u64),
+                    );
                     let mut line = json!({
                         "step_num": out.steps,
                         "action_timestamp": ts,
