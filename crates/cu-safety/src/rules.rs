@@ -1,0 +1,1223 @@
+//! Policy evaluation: pure functions from (operation, target) to a [`Decision`].
+//!
+//! Nothing here touches a backend, a clock or a file, so every rule can be tested with a table.
+
+use std::borrow::Cow;
+
+use cu_core::{
+    Action, AppInfo, ElementId, Error, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
+    WindowId, WindowInfo,
+};
+
+use crate::glob::{any_match, Pattern};
+use crate::policy::{Policy, SensitiveMode};
+
+/// The outcome of evaluating one operation against the policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    /// Allowed only if the [`Confirmer`](crate::Confirmer) approves. Carries why confirmation
+    /// is needed.
+    Confirm(String),
+    /// Refused. Carries the reason shown to the caller in `Error::Blocked`.
+    Deny(String),
+}
+
+impl Decision {
+    pub fn is_allow(&self) -> bool {
+        matches!(self, Decision::Allow)
+    }
+
+    /// The reason attached to a `Confirm` or `Deny`.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Decision::Allow => None,
+            Decision::Confirm(r) | Decision::Deny(r) => Some(r),
+        }
+    }
+
+    fn severity(&self) -> u8 {
+        match self {
+            Decision::Allow => 0,
+            Decision::Confirm(_) => 1,
+            Decision::Deny(_) => 2,
+        }
+    }
+
+    /// The stricter of two decisions; the first wins a tie.
+    pub fn and(self, other: Decision) -> Decision {
+        if other.severity() > self.severity() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// The broad kind of an operation, matching the toggles in [`ActionToggles`](crate::ActionToggles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionClass {
+    Mouse,
+    Keyboard,
+    Element,
+    Launch,
+    Activate,
+    Quit,
+    Open,
+    Wait,
+    Screenshot,
+    /// An action kind this version of the guard does not know; always refused.
+    Unknown,
+}
+
+/// One requested operation in the form the guard evaluates: every pointer position resolved,
+/// borrowed from the caller's arguments.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Op<'a> {
+    MouseMove {
+        to: Point,
+    },
+    Click {
+        at: Point,
+        button: MouseButton,
+        count: u8,
+    },
+    MouseDown {
+        at: Point,
+        button: MouseButton,
+    },
+    MouseUp {
+        at: Point,
+        button: MouseButton,
+    },
+    /// One step of a drag performed through the low-level driver calls.
+    DragTo {
+        to: Point,
+        button: MouseButton,
+    },
+    Drag {
+        path: &'a [Point],
+        button: MouseButton,
+    },
+    Scroll {
+        at: Point,
+        dx: f64,
+        dy: f64,
+    },
+    TypeText {
+        text: &'a str,
+    },
+    /// Press and release. The chord includes modifiers already held down.
+    Key {
+        chord: KeyChord,
+    },
+    /// Press only. The chord includes modifiers already held down.
+    KeyDown {
+        chord: KeyChord,
+    },
+    KeyUp {
+        key: Key,
+    },
+    Wait {
+        ms: u32,
+    },
+    Press {
+        element: &'a ElementId,
+        action: &'a str,
+    },
+    SetValue {
+        element: &'a ElementId,
+        value: &'a str,
+    },
+    Focus {
+        element: &'a ElementId,
+    },
+    Launch {
+        app: &'a str,
+    },
+    Activate {
+        pid: Pid,
+    },
+    Quit {
+        pid: Pid,
+    },
+    FocusWindow {
+        id: WindowId,
+    },
+    Open {
+        target: &'a str,
+    },
+    Capture,
+    /// An [`Action`] variant newer than this crate.
+    Unknown {
+        kind: &'static str,
+    },
+}
+
+impl<'a> Op<'a> {
+    /// Lower an [`Action`]. `cursor` supplies the pointer position for actions that say "at the
+    /// current location"; `held` is the set of modifier keys currently held down.
+    pub fn from_action(
+        action: &'a Action,
+        held: Modifiers,
+        cursor: impl FnOnce() -> Result<Point>,
+    ) -> Result<Self> {
+        let here = |at: &Option<Point>| at.map_or_else(cursor, Ok);
+        Ok(match action {
+            Action::MouseMove { to } => Op::MouseMove { to: *to },
+            Action::Click { at, button, count, .. } => {
+                Op::Click { at: here(at)?, button: *button, count: *count }
+            }
+            Action::MouseDown { at, button } => Op::MouseDown { at: here(at)?, button: *button },
+            Action::MouseUp { at, button } => Op::MouseUp { at: here(at)?, button: *button },
+            Action::Drag { path, button, .. } => Op::Drag { path, button: *button },
+            Action::Scroll { at, dx, dy } => Op::Scroll { at: here(at)?, dx: *dx, dy: *dy },
+            Action::TypeText { text } => Op::TypeText { text },
+            Action::Key { chord } => Op::Key { chord: KeyChord::new(chord.key, chord.modifiers.union(held)) },
+            Action::KeyDown { key } => Op::KeyDown { chord: KeyChord::new(*key, held) },
+            Action::KeyUp { key } => Op::KeyUp { key: *key },
+            Action::Wait { ms } => Op::Wait { ms: *ms },
+            Action::Press { element, action } => {
+                Op::Press { element, action: action.as_deref().unwrap_or("AXPress") }
+            }
+            Action::SetValue { element, value } => Op::SetValue { element, value },
+            Action::Focus { element } => Op::Focus { element },
+            other => Op::Unknown { kind: other.kind() },
+        })
+    }
+
+    /// The snake_case name used in reasons and the audit log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Op::MouseMove { .. } => "mouse_move",
+            Op::Click { .. } => "click",
+            Op::MouseDown { .. } => "mouse_down",
+            Op::MouseUp { .. } => "mouse_up",
+            Op::DragTo { .. } => "drag_to",
+            Op::Drag { .. } => "drag",
+            Op::Scroll { .. } => "scroll",
+            Op::TypeText { .. } => "type_text",
+            Op::Key { .. } => "key",
+            Op::KeyDown { .. } => "key_down",
+            Op::KeyUp { .. } => "key_up",
+            Op::Wait { .. } => "wait",
+            Op::Press { .. } => "press",
+            Op::SetValue { .. } => "set_value",
+            Op::Focus { .. } => "focus",
+            Op::Launch { .. } => "launch",
+            Op::Activate { .. } => "activate",
+            Op::Quit { .. } => "quit",
+            Op::FocusWindow { .. } => "focus_window",
+            Op::Open { .. } => "open",
+            Op::Capture => "capture",
+            Op::Unknown { kind } => kind,
+        }
+    }
+
+    pub fn class(&self) -> ActionClass {
+        match self {
+            Op::MouseMove { .. }
+            | Op::Click { .. }
+            | Op::MouseDown { .. }
+            | Op::MouseUp { .. }
+            | Op::DragTo { .. }
+            | Op::Drag { .. }
+            | Op::Scroll { .. } => ActionClass::Mouse,
+            Op::TypeText { .. } | Op::Key { .. } | Op::KeyDown { .. } | Op::KeyUp { .. } => {
+                ActionClass::Keyboard
+            }
+            Op::Press { .. } | Op::SetValue { .. } | Op::Focus { .. } => ActionClass::Element,
+            Op::Launch { .. } => ActionClass::Launch,
+            Op::Activate { .. } | Op::FocusWindow { .. } => ActionClass::Activate,
+            Op::Quit { .. } => ActionClass::Quit,
+            Op::Open { .. } => ActionClass::Open,
+            Op::Wait { .. } => ActionClass::Wait,
+            Op::Capture => ActionClass::Screenshot,
+            Op::Unknown { .. } => ActionClass::Unknown,
+        }
+    }
+
+    /// Releasing held input. Releases are never rate-limited or counted, so a limit can never
+    /// leave a button or key stuck down.
+    pub fn is_release(&self) -> bool {
+        matches!(self, Op::MouseUp { .. } | Op::KeyUp { .. })
+    }
+
+    /// Whether the operation spends a rate-limit token and counts toward the session total.
+    pub fn is_metered(&self) -> bool {
+        !matches!(
+            self,
+            Op::MouseUp { .. } | Op::KeyUp { .. } | Op::DragTo { .. } | Op::Wait { .. } | Op::Capture
+        )
+    }
+
+    /// Whether performing it can change focus, window stacking or the set of windows, which
+    /// invalidates cached target information.
+    pub fn changes_focus(&self) -> bool {
+        !matches!(
+            self,
+            Op::MouseMove { .. }
+                | Op::DragTo { .. }
+                | Op::Scroll { .. }
+                | Op::TypeText { .. }
+                | Op::KeyUp { .. }
+                | Op::Wait { .. }
+                | Op::Capture
+        )
+    }
+}
+
+/// What an operation is aimed at, as far as the guard could tell. Every field is optional;
+/// an all-`None` view means "nothing identifiable" (for example a point over no window).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TargetView<'a> {
+    pub pid: Option<Pid>,
+    pub app_name: Option<&'a str>,
+    pub bundle_id: Option<&'a str>,
+    pub window_id: Option<WindowId>,
+    pub window_title: Option<&'a str>,
+    pub element_role: Option<&'a str>,
+    pub element_subrole: Option<&'a str>,
+}
+
+impl<'a> TargetView<'a> {
+    pub fn of_window(window: &'a WindowInfo, app: Option<&'a AppInfo>) -> Self {
+        Self {
+            pid: Some(window.pid),
+            app_name: Some(app.map_or(window.app_name.as_str(), |a| a.name.as_str())),
+            bundle_id: app.and_then(|a| a.bundle_id.as_deref()),
+            window_id: Some(window.id),
+            window_title: Some(window.title.as_str()),
+            ..Self::default()
+        }
+    }
+
+    pub fn of_app(app: &'a AppInfo) -> Self {
+        Self {
+            pid: Some(app.pid),
+            app_name: Some(app.name.as_str()),
+            bundle_id: app.bundle_id.as_deref(),
+            ..Self::default()
+        }
+    }
+
+    /// True when no app could be identified.
+    pub fn is_unknown(&self) -> bool {
+        self.app_name.is_none() && self.bundle_id.is_none()
+    }
+
+    /// True when the element is a password field.
+    pub fn is_secure_field(&self) -> bool {
+        const SECURE: &str = "AXSecureTextField";
+        self.element_role == Some(SECURE) || self.element_subrole == Some(SECURE)
+    }
+
+    fn describe_app(&self) -> Cow<'a, str> {
+        match (self.app_name, self.bundle_id) {
+            (Some(name), Some(bundle)) => Cow::Owned(format!("{name} ({bundle})")),
+            (Some(one), None) | (None, Some(one)) => Cow::Borrowed(one),
+            (None, None) => Cow::Borrowed("unknown app"),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DomainPattern {
+    pattern: Pattern,
+    /// `.example.com`, precomputed for literal patterns so subdomains match without allocating.
+    suffix: Option<String>,
+}
+
+impl DomainPattern {
+    fn new(source: &str) -> Self {
+        let source = source.trim().trim_end_matches('.').to_ascii_lowercase();
+        let pattern = Pattern::new(&source);
+        let suffix = pattern.is_literal().then(|| format!(".{source}"));
+        Self { pattern, suffix }
+    }
+
+    fn matches(&self, host: &str) -> bool {
+        if self.pattern.matches(host) {
+            return true;
+        }
+        self.suffix.as_deref().is_some_and(|suffix| {
+            host.len() > suffix.len()
+                && host.is_char_boundary(host.len() - suffix.len())
+                && host[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+        })
+    }
+}
+
+/// A [`Policy`] with its patterns compiled, ready for repeated evaluation.
+#[derive(Debug, Clone)]
+pub struct CompiledPolicy {
+    policy: Policy,
+    app_allow: Vec<Pattern>,
+    app_deny: Vec<Pattern>,
+    title_deny: Vec<Pattern>,
+    sensitive_apps: Vec<Pattern>,
+    settings_apps: Vec<Pattern>,
+    settings_panes: Vec<Pattern>,
+    sensitive_titles: Vec<Pattern>,
+    allow_domains: Vec<DomainPattern>,
+    deny_domains: Vec<DomainPattern>,
+}
+
+fn compile(list: &[String], make: fn(&str) -> Pattern) -> Vec<Pattern> {
+    list.iter().map(|s| make(s)).collect()
+}
+
+fn key_eq(a: Key, b: Key) -> bool {
+    match (a, b) {
+        (Key::Char(x), Key::Char(y)) => x == y || x.to_lowercase().eq(y.to_lowercase()),
+        _ => a == b,
+    }
+}
+
+fn holds_at_least(held: Modifiers, wanted: Modifiers) -> bool {
+    held.union(wanted) == held
+}
+
+/// The scheme (lower-cased) and host of an open target, or why it is malformed.
+fn split_target(target: &str) -> std::result::Result<(String, Option<&str>), &'static str> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("empty target");
+    }
+    if target.chars().any(char::is_control) {
+        return Err("target contains control characters");
+    }
+    let scheme_len = target
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+        .filter(|&i| i >= 2 && target[i..].starts_with(':') && target.as_bytes()[0].is_ascii_alphabetic());
+    let Some(scheme_len) = scheme_len else {
+        // No scheme: a file path.
+        return Ok(("file".to_string(), None));
+    };
+    let scheme = target[..scheme_len].to_ascii_lowercase();
+    let rest = &target[scheme_len + 1..];
+    let Some(after_slashes) = rest.strip_prefix("//") else {
+        // Browsers repair `https:host` and `https:/host` into real URLs, so a hierarchical
+        // scheme without `//` is an attempt to dodge host checks.
+        if matches!(scheme.as_str(), "http" | "https" | "ftp" | "ws" | "wss") || rest.starts_with(['/', '\\'])
+        {
+            return Err("malformed URL: missing // after scheme");
+        }
+        return Ok((scheme, None));
+    };
+    let authority_end = after_slashes.find(['/', '?', '#']).unwrap_or(after_slashes.len());
+    let authority = &after_slashes[..authority_end];
+    if authority.contains(['\\', ' ', '%']) {
+        return Err("malformed URL: illegal character in host");
+    }
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = host_port.strip_prefix('[') {
+        v6.split_once(']').map(|(h, _)| h).ok_or("malformed URL: unterminated IPv6 host")?
+    } else {
+        host_port.split_once(':').map_or(host_port, |(h, _)| h)
+    };
+    let host = host.trim_end_matches('.');
+    Ok((scheme, (!host.is_empty()).then_some(host)))
+}
+
+/// True if the segment `a`–`b` touches `rect`.
+fn segment_hits_rect(a: Point, b: Point, rect: &Rect) -> bool {
+    if rect.is_empty() {
+        return false;
+    }
+    if rect.contains(a) || rect.contains(b) {
+        return true;
+    }
+    // Liang–Barsky clipping of the parametric segment against the four edges.
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in
+        [(-dx, a.x - rect.x), (dx, rect.right() - a.x), (-dy, a.y - rect.y), (dy, rect.bottom() - a.y)]
+    {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+impl CompiledPolicy {
+    /// Validate and compile a policy.
+    pub fn new(policy: Policy) -> Result<Self> {
+        let limits = &policy.limits;
+        if !limits.actions_per_second.is_finite() || limits.actions_per_second < 0.0 {
+            return Err(Error::InvalidArgument(format!(
+                "limits.actions_per_second must be a non-negative number, got {}",
+                limits.actions_per_second
+            )));
+        }
+        if let Some(bad) = policy.regions.deny.iter().find(|r| {
+            ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) || r.width < 0.0 || r.height < 0.0
+        }) {
+            return Err(Error::InvalidArgument(format!("regions.deny has an invalid rectangle: {bad:?}")));
+        }
+        for (name, list) in [("apps.allow", &policy.apps.allow), ("apps.deny", &policy.apps.deny)] {
+            if list.iter().any(|p| p.trim().is_empty()) {
+                return Err(Error::InvalidArgument(format!("{name} contains an empty pattern")));
+            }
+        }
+        Ok(Self {
+            app_allow: compile(&policy.apps.allow, Pattern::new),
+            app_deny: compile(&policy.apps.deny, Pattern::new),
+            title_deny: compile(&policy.windows.deny_titles, Pattern::substring),
+            sensitive_apps: compile(&policy.sensitive.apps, Pattern::new),
+            settings_apps: compile(&policy.sensitive.settings_apps, Pattern::new),
+            settings_panes: compile(&policy.sensitive.settings_panes, Pattern::substring),
+            sensitive_titles: compile(&policy.sensitive.titles, Pattern::substring),
+            allow_domains: policy.urls.allow_domains.iter().map(|d| DomainPattern::new(d)).collect(),
+            deny_domains: policy.urls.deny_domains.iter().map(|d| DomainPattern::new(d)).collect(),
+            policy,
+        })
+    }
+
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// True when app or window-title rules exist, i.e. when failing to identify a target must
+    /// fail closed.
+    pub fn has_target_rules(&self) -> bool {
+        !self.app_allow.is_empty() || !self.app_deny.is_empty() || !self.title_deny.is_empty()
+    }
+
+    /// True when sensitive-context detection is on.
+    pub fn detects_sensitive(&self) -> bool {
+        self.policy.sensitive.mode != SensitiveMode::Allow
+    }
+
+    /// True when evaluating an operation needs to know which app / window it targets.
+    pub fn needs_target(&self) -> bool {
+        self.has_target_rules() || self.detects_sensitive()
+    }
+
+    /// True when keyboard actions should look up the focused element (password-field check).
+    pub fn inspects_focus(&self) -> bool {
+        self.detects_sensitive() && self.policy.sensitive.secure_text_fields
+    }
+
+    fn class_enabled(&self, class: ActionClass) -> bool {
+        let t = &self.policy.actions;
+        match class {
+            ActionClass::Mouse => t.mouse,
+            ActionClass::Keyboard => t.keyboard,
+            ActionClass::Element => t.element,
+            ActionClass::Launch => t.launch,
+            ActionClass::Activate => t.activate,
+            ActionClass::Quit => t.quit,
+            ActionClass::Open => t.open,
+            ActionClass::Screenshot => t.screenshot,
+            ActionClass::Wait => true,
+            ActionClass::Unknown => false,
+        }
+    }
+
+    fn check_text(&self, what: &str, text: &str) -> Decision {
+        let max = self.policy.limits.max_text_len;
+        // Byte length bounds character count from above, so the common case needs no scan.
+        if max != 0 && text.len() > max {
+            let chars = text.chars().count();
+            if chars > max {
+                return Decision::Deny(format!("{what} is {chars} characters, over the limit of {max}"));
+            }
+        }
+        Decision::Allow
+    }
+
+    fn check_chord(&self, chord: KeyChord) -> Decision {
+        if matches!(chord.key, Key::Raw(_)) && !self.policy.keys.allow_raw_keycodes {
+            return Decision::Deny(format!("raw keycode {} is not allowed", chord.key));
+        }
+        if chord.key.is_modifier() {
+            return Decision::Allow;
+        }
+        match self
+            .policy
+            .keys
+            .deny_chords
+            .iter()
+            .find(|d| key_eq(d.key, chord.key) && holds_at_least(chord.modifiers, d.modifiers))
+        {
+            Some(denied) if *denied == chord => Decision::Deny(format!("key chord {chord} is denied")),
+            Some(denied) => Decision::Deny(format!("key chord {chord} is denied (matches {denied})")),
+            None => Decision::Allow,
+        }
+    }
+
+    fn check_point(&self, p: Point) -> Decision {
+        match self.policy.regions.deny.iter().find(|r| r.contains(p)) {
+            Some(r) => Decision::Deny(format!(
+                "point ({}, {}) is inside off-limits region {}x{} at ({}, {})",
+                p.x, p.y, r.width, r.height, r.x, r.y
+            )),
+            None => Decision::Allow,
+        }
+    }
+
+    fn check_path(&self, path: &[Point]) -> Decision {
+        let regions = &self.policy.regions.deny;
+        if regions.is_empty() {
+            return Decision::Allow;
+        }
+        if let [only] = path {
+            return self.check_point(*only);
+        }
+        for pair in path.windows(2) {
+            if let Some(r) = regions.iter().find(|r| segment_hits_rect(pair[0], pair[1], r)) {
+                return Decision::Deny(format!(
+                    "drag path crosses off-limits region {}x{} at ({}, {})",
+                    r.width, r.height, r.x, r.y
+                ));
+            }
+        }
+        Decision::Allow
+    }
+
+    /// Rules for [`AppControl::open`](cu_core::AppControl::open) targets (scheme and domain).
+    pub fn check_open(&self, target: &str) -> Decision {
+        let (scheme, host) = match split_target(target) {
+            Ok(parts) => parts,
+            Err(why) => return Decision::Deny(format!("refusing to open target: {why}")),
+        };
+        let urls = &self.policy.urls;
+        let listed = |list: &[String]| list.iter().any(|s| s.trim().eq_ignore_ascii_case(&scheme));
+        if listed(&urls.deny_schemes) {
+            return Decision::Deny(format!("URL scheme {scheme:?} is denied"));
+        }
+        if !urls.allow_schemes.is_empty() && !listed(&urls.allow_schemes) {
+            return Decision::Deny(format!("URL scheme {scheme:?} is not in the allowed schemes"));
+        }
+        if let Some(host) = host {
+            if self.deny_domains.iter().any(|d| d.matches(host)) {
+                return Decision::Deny(format!("domain {host:?} is denied"));
+            }
+            if !self.allow_domains.is_empty() && !self.allow_domains.iter().any(|d| d.matches(host)) {
+                return Decision::Deny(format!("domain {host:?} is not in the allowed domains"));
+            }
+        }
+        Decision::Allow
+    }
+
+    /// Everything that can be decided from the operation alone, without knowing its target:
+    /// action toggles, key chords, text length, off-limits regions, URL rules.
+    pub fn check_static(&self, op: &Op<'_>) -> Decision {
+        let class = op.class();
+        // Releases stay possible even when a whole class is switched off.
+        if !op.is_release() && !self.class_enabled(class) {
+            return Decision::Deny(match class {
+                ActionClass::Unknown => format!("unsupported action kind {:?}", op.kind()),
+                _ => format!("{} actions are disabled by policy ({})", class_name(class), op.kind()),
+            });
+        }
+        match op {
+            Op::MouseMove { to: p }
+            | Op::Click { at: p, .. }
+            | Op::MouseDown { at: p, .. }
+            | Op::MouseUp { at: p, .. }
+            | Op::DragTo { to: p, .. }
+            | Op::Scroll { at: p, .. } => self.check_point(*p),
+            Op::Drag { path, .. } => self.check_path(path),
+            Op::TypeText { text } => self.check_text("text", text),
+            Op::SetValue { value, .. } => self.check_text("value", value),
+            Op::Key { chord } | Op::KeyDown { chord } => self.check_chord(*chord),
+            Op::Wait { ms } => {
+                let max = self.policy.limits.max_wait_ms;
+                if max != 0 && *ms > max {
+                    Decision::Deny(format!("wait of {ms} ms is over the limit of {max} ms"))
+                } else {
+                    Decision::Allow
+                }
+            }
+            Op::Open { target } => self.check_open(target),
+            _ => Decision::Allow,
+        }
+    }
+
+    /// App allow / deny rules for a named app (`name` and `bundle_id` are each tried against
+    /// every pattern). Returns the reason when the app is off-limits.
+    pub fn app_denied(&self, target: &TargetView<'_>) -> Option<String> {
+        let names = [target.bundle_id, target.app_name];
+        let hit = |patterns: &[Pattern]| names.iter().flatten().any(|n| any_match(patterns, n).is_some());
+        if hit(&self.app_deny) {
+            return Some(format!("app {} is on the deny list", target.describe_app()));
+        }
+        if !self.app_allow.is_empty() && !hit(&self.app_allow) {
+            return Some(if target.is_unknown() {
+                "target is not a window of an allowed app".to_string()
+            } else {
+                format!("app {} is not on the allow list", target.describe_app())
+            });
+        }
+        None
+    }
+
+    /// App and window-title rules. Returns the reason when the target is off-limits.
+    pub fn target_denied(&self, target: &TargetView<'_>) -> Option<String> {
+        if let Some(reason) = self.app_denied(target) {
+            return Some(reason);
+        }
+        let title = target.window_title?;
+        any_match(&self.title_deny, title)
+            .map(|p| format!("window title {title:?} matches denied pattern {:?}", p.as_str()))
+    }
+
+    /// Why the target counts as a sensitive context, if it does. Ignores
+    /// [`SensitiveMode`]; callers decide what to do with the answer.
+    pub fn sensitive_reason(&self, target: &TargetView<'_>) -> Option<String> {
+        let sensitive = &self.policy.sensitive;
+        if sensitive.secure_text_fields && target.is_secure_field() {
+            return Some("target is a secure text field (password entry)".to_string());
+        }
+        let names = [target.bundle_id, target.app_name];
+        let hit = |patterns: &[Pattern]| names.iter().flatten().any(|n| any_match(patterns, n).is_some());
+        if hit(&self.sensitive_apps) {
+            return Some(format!("{} is a sensitive app", target.describe_app()));
+        }
+        let title = target.window_title?;
+        if hit(&self.settings_apps) {
+            if let Some(p) = any_match(&self.settings_panes, title) {
+                return Some(format!("settings pane {title:?} is sensitive (matches {:?})", p.as_str()));
+            }
+        }
+        any_match(&self.sensitive_titles, title)
+            .map(|p| format!("window title {title:?} looks sensitive (matches {:?})", p.as_str()))
+    }
+
+    /// Target-dependent rules for an operation: app lists, window titles, then the
+    /// sensitive-context detector. Hovering (`mouse_move`) and releases are exempt from the
+    /// sensitive check but not from deny rules.
+    pub fn check_target(&self, op: &Op<'_>, target: &TargetView<'_>) -> Decision {
+        if let Some(reason) = self.target_denied(target) {
+            return Decision::Deny(reason);
+        }
+        let mode = self.policy.sensitive.mode;
+        if mode == SensitiveMode::Allow
+            || op.is_release()
+            || matches!(op, Op::MouseMove { .. } | Op::DragTo { .. })
+        {
+            return Decision::Allow;
+        }
+        match self.sensitive_reason(target) {
+            Some(reason) if mode == SensitiveMode::Deny => Decision::Deny(reason),
+            Some(reason) => Decision::Confirm(reason),
+            None => Decision::Allow,
+        }
+    }
+
+    /// Rules for launching an app named by bundle id, name or path. A path such as
+    /// `/Applications/Foo.app` is also checked as `Foo`: a deny entry matching either spelling
+    /// refuses it, and an allow entry matching either spelling permits it.
+    pub fn check_launch(&self, op: &Op<'_>, app: &str) -> Decision {
+        let stem = std::path::Path::new(app)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.strip_suffix(".app").unwrap_or(n))
+            .filter(|stem| *stem != app);
+        self.check_target(
+            op,
+            &TargetView {
+                app_name: Some(stem.unwrap_or(app)),
+                bundle_id: Some(app),
+                ..TargetView::default()
+            },
+        )
+    }
+}
+
+fn class_name(class: ActionClass) -> &'static str {
+    match class {
+        ActionClass::Mouse => "mouse",
+        ActionClass::Keyboard => "keyboard",
+        ActionClass::Element => "element",
+        ActionClass::Launch => "app launch",
+        ActionClass::Activate => "app / window activation",
+        ActionClass::Quit => "app quit",
+        ActionClass::Open => "open",
+        ActionClass::Wait => "wait",
+        ActionClass::Screenshot => "screenshot",
+        ActionClass::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::policy::{ActionToggles, AppRules, WindowRules};
+
+    fn compiled(edit: impl FnOnce(&mut Policy)) -> CompiledPolicy {
+        let mut policy = Policy::default();
+        edit(&mut policy);
+        CompiledPolicy::new(policy).unwrap()
+    }
+
+    fn chord(s: &str) -> KeyChord {
+        s.parse().unwrap()
+    }
+
+    fn pt(x: f64, y: f64) -> Point {
+        Point::new(x, y)
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Want {
+        Allow,
+        Confirm,
+        Deny,
+    }
+
+    fn outcome(d: &Decision) -> Want {
+        match d {
+            Decision::Allow => Want::Allow,
+            Decision::Confirm(_) => Want::Confirm,
+            Decision::Deny(_) => Want::Deny,
+        }
+    }
+
+    #[test]
+    fn key_chords_table() {
+        let default = compiled(|_| {});
+        let raw_ok = compiled(|p| p.keys.allow_raw_keycodes = true);
+        let cases: &[(&CompiledPolicy, &str, Want)] = &[
+            (&default, "cmd+q", Want::Deny),
+            (&default, "cmd+Q", Want::Deny),
+            (&default, "cmd+shift+q", Want::Deny),
+            (&default, "ctrl+cmd+q", Want::Deny),
+            (&default, "cmd+alt+shift+q", Want::Deny),
+            (&default, "q", Want::Allow),
+            (&default, "shift+q", Want::Allow),
+            (&default, "cmd+w", Want::Allow),
+            (&default, "cmd+alt+escape", Want::Deny),
+            (&default, "cmd+alt+shift+escape", Want::Deny),
+            (&default, "escape", Want::Allow),
+            (&default, "cmd+escape", Want::Allow),
+            (&default, "cmd+shift+delete", Want::Deny),
+            (&default, "cmd+delete", Want::Allow),
+            (&default, "cmd+c", Want::Allow),
+            (&default, "raw:12", Want::Deny),
+            (&default, "cmd+raw:12", Want::Deny),
+            (&raw_ok, "raw:12", Want::Allow),
+            (&default, "cmd", Want::Allow),
+        ];
+        for (policy, text, want) in cases {
+            let d = policy.check_static(&Op::Key { chord: chord(text) });
+            assert_eq!(outcome(&d), *want, "{text}: {d:?}");
+            let d = policy.check_static(&Op::KeyDown { chord: chord(text) });
+            assert_eq!(outcome(&d), *want, "key_down {text}: {d:?}");
+        }
+        let d = default.check_static(&Op::Key { chord: chord("cmd+shift+q") });
+        assert_eq!(d.reason(), Some("key chord shift+cmd+q is denied (matches cmd+q)"));
+    }
+
+    #[test]
+    fn held_modifiers_count_toward_chords() {
+        let policy = compiled(|_| {});
+        let q = Action::KeyDown { key: Key::Char('q') };
+        let op = Op::from_action(&q, Modifiers::CMD, || unreachable!()).unwrap();
+        assert_eq!(outcome(&policy.check_static(&op)), Want::Deny);
+        let op = Op::from_action(&q, Modifiers::NONE, || unreachable!()).unwrap();
+        assert_eq!(outcome(&policy.check_static(&op)), Want::Allow);
+        let key = Action::key(chord("shift+q"));
+        let op = Op::from_action(&key, Modifiers::CMD, || unreachable!()).unwrap();
+        assert_eq!(outcome(&policy.check_static(&op)), Want::Deny);
+    }
+
+    #[test]
+    fn toggles_table() {
+        let id = ElementId::new("e");
+        let ops: Vec<(Op<'_>, fn(&mut ActionToggles))> = vec![
+            (Op::Click { at: pt(1.0, 1.0), button: MouseButton::Left, count: 1 }, |t| t.mouse = false),
+            (Op::Scroll { at: pt(1.0, 1.0), dx: 0.0, dy: 5.0 }, |t| t.mouse = false),
+            (Op::TypeText { text: "hi" }, |t| t.keyboard = false),
+            (Op::Key { chord: chord("a") }, |t| t.keyboard = false),
+            (Op::Press { element: &id, action: "AXPress" }, |t| t.element = false),
+            (Op::SetValue { element: &id, value: "v" }, |t| t.element = false),
+            (Op::Launch { app: "Safari" }, |t| t.launch = false),
+            (Op::Activate { pid: 1 }, |t| t.activate = false),
+            (Op::FocusWindow { id: WindowId(1) }, |t| t.activate = false),
+            (Op::Open { target: "https://example.com" }, |t| t.open = false),
+            (Op::Capture, |t| t.screenshot = false),
+        ];
+        let default = compiled(|_| {});
+        for (op, disable) in &ops {
+            assert_eq!(outcome(&default.check_static(op)), Want::Allow, "{op:?}");
+            let off = compiled(|p| disable(&mut p.actions));
+            let d = off.check_static(op);
+            assert_eq!(outcome(&d), Want::Deny, "{op:?}");
+            assert!(d.reason().unwrap().contains("disabled by policy"), "{d:?}");
+        }
+        // Quit is off by default and can be enabled.
+        assert_eq!(outcome(&default.check_static(&Op::Quit { pid: 1 })), Want::Deny);
+        let quit_ok = compiled(|p| p.actions.quit = true);
+        assert_eq!(outcome(&quit_ok.check_static(&Op::Quit { pid: 1 })), Want::Allow);
+        // Releases are possible even with the class disabled; unknown kinds never are.
+        let none = compiled(|p| {
+            p.actions.mouse = false;
+            p.actions.keyboard = false;
+        });
+        assert!(none.check_static(&Op::KeyUp { key: Key::Shift }).is_allow());
+        assert!(none.check_static(&Op::MouseUp { at: pt(0.0, 0.0), button: MouseButton::Left }).is_allow());
+        let permissive = CompiledPolicy::new(Policy::permissive()).unwrap();
+        assert_eq!(outcome(&permissive.check_static(&Op::Unknown { kind: "teleport" })), Want::Deny);
+        assert!(permissive.check_static(&Op::Wait { ms: 1_000_000 }).is_allow());
+    }
+
+    #[test]
+    fn text_and_wait_limits() {
+        let policy = compiled(|p| {
+            p.limits.max_text_len = 5;
+            p.limits.max_wait_ms = 100;
+        });
+        let id = ElementId::new("e");
+        let cases: &[(Op<'_>, Want)] = &[
+            (Op::TypeText { text: "hello" }, Want::Allow),
+            (Op::TypeText { text: "hello!" }, Want::Deny),
+            // Five characters, ten bytes: the limit counts characters.
+            (Op::TypeText { text: "ééééé" }, Want::Allow),
+            (Op::TypeText { text: "éééééé" }, Want::Deny),
+            (Op::SetValue { element: &id, value: "123456" }, Want::Deny),
+            (Op::SetValue { element: &id, value: "" }, Want::Allow),
+            (Op::Wait { ms: 100 }, Want::Allow),
+            (Op::Wait { ms: 101 }, Want::Deny),
+        ];
+        for (op, want) in cases {
+            assert_eq!(outcome(&policy.check_static(op)), *want, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn regions_table() {
+        let policy = compiled(|p| {
+            p.regions.deny = vec![Rect::new(100.0, 100.0, 50.0, 50.0), Rect::new(0.0, 0.0, 1280.0, 24.0)]
+        });
+        let left = MouseButton::Left;
+        let drag = |path: &'static [Point]| Op::Drag { path, button: left };
+        const THROUGH: &[Point] = &[Point::new(50.0, 125.0), Point::new(200.0, 125.0)];
+        const DIAGONAL: &[Point] = &[Point::new(90.0, 160.0), Point::new(160.0, 90.0)];
+        const AROUND: &[Point] = &[Point::new(50.0, 90.0), Point::new(200.0, 90.0), Point::new(200.0, 200.0)];
+        const CORNER_MISS: &[Point] = &[Point::new(90.0, 105.0), Point::new(105.0, 90.0)];
+        const ENDS_INSIDE: &[Point] = &[Point::new(50.0, 50.0), Point::new(120.0, 120.0)];
+        const SINGLE_INSIDE: &[Point] = &[Point::new(120.0, 120.0)];
+        const VERTICAL: &[Point] = &[Point::new(125.0, 50.0), Point::new(125.0, 300.0)];
+        let cases: &[(Op<'_>, Want)] = &[
+            (Op::Click { at: pt(120.0, 120.0), button: left, count: 1 }, Want::Deny),
+            (Op::Click { at: pt(150.0, 120.0), button: left, count: 1 }, Want::Allow),
+            (Op::Click { at: pt(99.9, 120.0), button: left, count: 1 }, Want::Allow),
+            (Op::MouseMove { to: pt(640.0, 10.0) }, Want::Deny),
+            (Op::MouseDown { at: pt(100.0, 100.0), button: left }, Want::Deny),
+            (Op::MouseUp { at: pt(100.0, 100.0), button: left }, Want::Deny),
+            (Op::DragTo { to: pt(149.0, 149.0), button: left }, Want::Deny),
+            (Op::Scroll { at: pt(125.0, 125.0), dx: 0.0, dy: 1.0 }, Want::Deny),
+            (Op::Scroll { at: pt(300.0, 300.0), dx: 0.0, dy: 1.0 }, Want::Allow),
+            (drag(THROUGH), Want::Deny),
+            (drag(DIAGONAL), Want::Deny),
+            (drag(AROUND), Want::Allow),
+            (drag(CORNER_MISS), Want::Allow),
+            (drag(ENDS_INSIDE), Want::Deny),
+            (drag(SINGLE_INSIDE), Want::Deny),
+            (drag(VERTICAL), Want::Deny),
+            (drag(&[]), Want::Allow),
+        ];
+        for (op, want) in cases {
+            assert_eq!(outcome(&policy.check_static(op)), *want, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn open_targets_table() {
+        let default = compiled(|_| {});
+        let domains = compiled(|p| {
+            p.urls.allow_domains = vec!["example.com".into(), "*.corp.test".into()];
+            p.urls.deny_domains = vec!["evil.example.com".into()];
+        });
+        let deny_only = compiled(|p| p.urls.deny_domains = vec!["evil.test".into()]);
+        let files = compiled(|p| p.urls.allow_schemes = vec!["https".into(), "file".into()]);
+        let any_scheme = compiled(|p| {
+            p.urls.allow_schemes.clear();
+            p.urls.deny_schemes = vec!["javascript".into()];
+        });
+        let cases: &[(&CompiledPolicy, &str, Want)] = &[
+            (&default, "https://example.com/path?q=1", Want::Allow),
+            (&default, "HTTP://EXAMPLE.COM", Want::Allow),
+            (&default, "ftp://example.com", Want::Deny),
+            (&default, "file:///etc/passwd", Want::Deny),
+            (&default, "/etc/passwd", Want::Deny),
+            (&default, "~/Documents/notes.txt", Want::Deny),
+            (&default, "x-apple.systempreferences:com.apple.preference.security", Want::Deny),
+            (&default, "javascript:alert(1)", Want::Deny),
+            (&default, "mailto:someone@example.com", Want::Deny),
+            (&default, "", Want::Deny),
+            (&default, "https://exa\nmple.com", Want::Deny),
+            (&default, "https:example.com", Want::Deny),
+            (&default, "https:/example.com", Want::Deny),
+            (&default, "https:\\\\example.com", Want::Deny),
+            (&domains, "https://example.com", Want::Allow),
+            (&domains, "https://www.example.com/a", Want::Allow),
+            (&domains, "https://example.com:8443/a", Want::Allow),
+            (&domains, "https://example.com./a", Want::Allow),
+            (&domains, "https://notexample.com", Want::Deny),
+            (&domains, "https://example.com.evil.test", Want::Deny),
+            (&domains, "https://example.com@evil.test/", Want::Deny),
+            (&domains, "https://evil.test/?example.com", Want::Deny),
+            (&domains, "https://evil.test#@example.com", Want::Deny),
+            (&domains, "https://evil.test\\@example.com", Want::Deny),
+            (&domains, "https://evil.example.com", Want::Deny),
+            (&domains, "https://a.evil.example.com", Want::Deny),
+            (&domains, "https://build.corp.test", Want::Allow),
+            (&domains, "https://corp.test", Want::Deny),
+            (&domains, "https://user:pw@example.com/", Want::Allow),
+            (&domains, "https://ex%61mple.com/", Want::Deny),
+            (&domains, "https://[::1]:8080/", Want::Deny),
+            (&deny_only, "https://evil.test", Want::Deny),
+            (&deny_only, "https://EVIL.test", Want::Deny),
+            (&deny_only, "https://fine.test", Want::Allow),
+            (&deny_only, "https://[::1]/", Want::Allow),
+            (&files, "/Users/someone/report.pdf", Want::Allow),
+            (&files, "file:///Users/someone/report.pdf", Want::Allow),
+            (&files, "http://example.com", Want::Deny),
+            (&any_scheme, "slack://open", Want::Allow),
+            (&any_scheme, "JavaScript:alert(1)", Want::Deny),
+            (&any_scheme, "C:relative", Want::Allow),
+        ];
+        for (policy, target, want) in cases {
+            let d = policy.check_static(&Op::Open { target });
+            assert_eq!(outcome(&d), *want, "{target:?}: {d:?}");
+        }
+    }
+
+    fn target<'a>(app: &'a str, bundle: &'a str, title: &'a str) -> TargetView<'a> {
+        TargetView {
+            pid: Some(1),
+            app_name: Some(app),
+            bundle_id: Some(bundle),
+            window_id: Some(WindowId(1)),
+            window_title: Some(title),
+            ..TargetView::default()
+        }
+    }
+
+    #[test]
+    fn app_and_title_rules_table() {
+        let deny = compiled(|p| {
+            p.apps = AppRules { allow: vec![], deny: vec!["com.apple.Terminal".into(), "*Wallet*".into()] };
+            p.windows = WindowRules { deny_titles: vec!["Private".into(), "secret-*".into()] };
+        });
+        let allow = compiled(|p| {
+            p.apps = AppRules {
+                allow: vec!["com.apple.*".into(), "Notes".into()],
+                deny: vec!["com.apple.Terminal".into()],
+            };
+        });
+        let click = Op::Click { at: pt(1.0, 1.0), button: MouseButton::Left, count: 1 };
+        let cases: &[(&CompiledPolicy, TargetView<'_>, Want)] = &[
+            (&deny, target("Terminal", "com.apple.Terminal", "zsh"), Want::Deny),
+            (&deny, target("Terminal", "COM.APPLE.TERMINAL", "zsh"), Want::Deny),
+            (&deny, target("Safari", "com.apple.Safari", "Start Page"), Want::Allow),
+            (&deny, target("My Wallet Pro", "com.vendor.w", "Home"), Want::Deny),
+            (&deny, target("Safari", "com.apple.Safari", "My private notes"), Want::Deny),
+            (&deny, target("Safari", "com.apple.Safari", "secret-plans"), Want::Deny),
+            (&deny, target("Safari", "com.apple.Safari", "top secret-plans"), Want::Allow),
+            (&deny, TargetView::default(), Want::Allow),
+            (&allow, target("Safari", "com.apple.Safari", "Start Page"), Want::Allow),
+            (&allow, target("Notes", "org.other.notes", "Untitled"), Want::Allow),
+            (&allow, target("Firefox", "org.mozilla.firefox", "Start"), Want::Deny),
+            (&allow, target("Terminal", "com.apple.Terminal", "zsh"), Want::Deny),
+            (&allow, TargetView::default(), Want::Deny),
+        ];
+        for (policy, view, want) in cases {
+            let d = policy.check_target(&click, view);
+            assert_eq!(outcome(&d), *want, "{view:?}: {d:?}");
+        }
+        let d = allow.check_target(&click, &TargetView::default());
+        assert_eq!(d.reason(), Some("target is not a window of an allowed app"));
+        let d = deny.check_target(&click, &target("Terminal", "com.apple.Terminal", "zsh"));
+        assert_eq!(d.reason(), Some("app Terminal (com.apple.Terminal) is on the deny list"));
+    }
+
+    #[test]
+    fn sensitive_contexts_table() {
+        let confirm = compiled(|_| {});
+        let deny = compiled(|p| p.sensitive.mode = SensitiveMode::Deny);
+        let off = compiled(|p| p.sensitive.mode = SensitiveMode::Allow);
+        let no_fields = compiled(|p| p.sensitive.secure_text_fields = false);
+        let secure = TargetView {
+            element_role: Some("AXTextField"),
+            element_subrole: Some("AXSecureTextField"),
+            ..target("Safari", "com.apple.Safari", "Example")
+        };
+        let secure_role = TargetView {
+            element_role: Some("AXSecureTextField"),
+            ..target("Safari", "com.apple.Safari", "Example")
+        };
+        let plain = TargetView {
+            element_role: Some("AXTextField"),
+            ..target("Safari", "com.apple.Safari", "Example")
+        };
+        let click = Op::Click { at: pt(1.0, 1.0), button: MouseButton::Left, count: 1 };
+        let typing = Op::TypeText { text: "x" };
+        let cases: &[(&CompiledPolicy, Op<'_>, TargetView<'_>, Want)] = &[
+            (&confirm, typing, secure, Want::Confirm),
+            (&confirm, typing, secure_role, Want::Confirm),
+            (&confirm, typing, plain, Want::Allow),
+            (&deny, typing, secure, Want::Deny),
+            (&off, typing, secure, Want::Allow),
+            (&no_fields, typing, secure, Want::Allow),
+            (
+                &confirm,
+                click,
+                target("Keychain Access", "com.apple.keychainaccess", "Keychain Access"),
+                Want::Confirm,
+            ),
+            (&confirm, click, target("1Password", "com.1password.1password", "Vault"), Want::Confirm),
+            (&confirm, click, target("SecurityAgent", "com.apple.SecurityAgent", ""), Want::Confirm),
+            (
+                &confirm,
+                click,
+                target("System Settings", "com.apple.systempreferences", "Privacy & Security"),
+                Want::Confirm,
+            ),
+            (
+                &confirm,
+                click,
+                target("System Settings", "com.apple.systempreferences", "Touch ID & Password"),
+                Want::Confirm,
+            ),
+            (
+                &confirm,
+                click,
+                target("System Settings", "com.apple.systempreferences", "Displays"),
+                Want::Allow,
+            ),
+            // Pane names only count inside the settings app.
+            (&confirm, click, target("TextEdit", "com.apple.TextEdit", "Sharing ideas.txt"), Want::Allow),
+            (
+                &confirm,
+                click,
+                target("Safari", "com.apple.Safari", "Riverside Bank – Accounts"),
+                Want::Confirm,
+            ),
+            (&confirm, click, target("Safari", "com.apple.Safari", "Sign in – Example"), Want::Confirm),
+            (&confirm, click, target("Safari", "com.apple.Safari", "PayPal: Send Money"), Want::Confirm),
+            (&confirm, click, target("Safari", "com.apple.Safari", "Rust documentation"), Want::Allow),
+            (&deny, click, target("Safari", "com.apple.Safari", "Riverside Bank"), Want::Deny),
+            (&off, click, target("Safari", "com.apple.Safari", "Riverside Bank"), Want::Allow),
+            // Hovering and releasing never need confirmation.
+            (
+                &confirm,
+                Op::MouseMove { to: pt(1.0, 1.0) },
+                target("Safari", "com.apple.Safari", "Riverside Bank"),
+                Want::Allow,
+            ),
+            (
+                &deny,
+                Op::MouseUp { at: pt(1.0, 1.0), button: MouseButton::Left },
+                target("Safari", "com.apple.Safari", "Riverside Bank"),
+                Want::Allow,
+            ),
+            (&deny, Op::KeyUp { key: Key::Shift }, secure, Want::Allow),
+            (&confirm, click, TargetView::default(), Want::Allow),
+        ];
+        for (policy, op, view, want) in cases {
+            let d = policy.check_target(op, view);
+            assert_eq!(outcome(&d), *want, "{op:?} on {view:?}: {d:?}");
+        }
+    }
+
+    #[test]
+    fn deny_rules_beat_sensitive_confirmation() {
+        let policy = compiled(|p| p.apps.deny = vec!["com.apple.keychainaccess".into()]);
+        let d = policy.check_target(
+            &Op::TypeText { text: "x" },
+            &target("Keychain Access", "com.apple.keychainaccess", "Keychain Access"),
+        );
+        assert_eq!(outcome(&d), Want::Deny);
+    }
+
+    #[test]
+    fn launch_rules_table() {
+        let deny = compiled(|p| p.apps.deny = vec!["Terminal".into(), "com.apple.Terminal".into()]);
+        let allow = compiled(|p| p.apps.allow = vec!["Safari".into(), "com.apple.Safari".into()]);
+        let default = compiled(|_| {});
+        let cases: &[(&CompiledPolicy, &str, Want)] = &[
+            (&deny, "Terminal", Want::Deny),
+            (&deny, "com.apple.Terminal", Want::Deny),
+            (&deny, "/System/Applications/Utilities/Terminal.app", Want::Deny),
+            (&deny, "Safari", Want::Allow),
+            (&allow, "Safari", Want::Allow),
+            (&allow, "com.apple.Safari", Want::Allow),
+            (&allow, "/Applications/Safari.app", Want::Allow),
+            (&allow, "/Applications/Firefox.app", Want::Deny),
+            (&allow, "Firefox", Want::Deny),
+            (&default, "Keychain Access", Want::Confirm),
+            (&default, "/System/Applications/Utilities/Keychain Access.app", Want::Confirm),
+            (&default, "TextEdit", Want::Allow),
+        ];
+        for (policy, app, want) in cases {
+            let op = Op::Launch { app };
+            let d = policy.check_launch(&op, app);
+            assert_eq!(outcome(&d), *want, "{app:?}: {d:?}");
+        }
+    }
+
+    #[test]
+    fn decision_combination() {
+        let (c, d) = (Decision::Confirm("c".into()), Decision::Deny("d".into()));
+        assert_eq!(Decision::Allow.and(c.clone()), c);
+        assert_eq!(c.clone().and(d.clone()), d);
+        assert_eq!(d.clone().and(c.clone()), d);
+        assert_eq!(c.clone().and(Decision::Confirm("other".into())), c);
+        assert_eq!(Decision::Allow.and(Decision::Allow), Decision::Allow);
+    }
+
+    #[test]
+    fn invalid_policies_are_rejected() {
+        for edit in [
+            (|p: &mut Policy| p.limits.actions_per_second = -1.0) as fn(&mut Policy),
+            |p| p.limits.actions_per_second = f64::NAN,
+            |p| p.regions.deny = vec![Rect::new(0.0, 0.0, -5.0, 5.0)],
+            |p| p.regions.deny = vec![Rect::new(f64::INFINITY, 0.0, 5.0, 5.0)],
+            |p| p.apps.deny = vec!["  ".into()],
+        ] {
+            let mut policy = Policy::default();
+            edit(&mut policy);
+            assert!(matches!(CompiledPolicy::new(policy), Err(Error::InvalidArgument(_))));
+        }
+    }
+
+    #[test]
+    fn op_lowering() {
+        let cursor = || Ok(pt(7.0, 8.0));
+        let click =
+            Action::Click { at: None, button: MouseButton::Right, count: 2, modifiers: Modifiers::NONE };
+        assert_eq!(
+            Op::from_action(&click, Modifiers::NONE, cursor).unwrap(),
+            Op::Click { at: pt(7.0, 8.0), button: MouseButton::Right, count: 2 }
+        );
+        let failing = || Err(Error::other("no cursor"));
+        assert!(Op::from_action(&click, Modifiers::NONE, failing).is_err());
+        let press = Action::Press { element: ElementId::new("e"), action: None };
+        let op = Op::from_action(&press, Modifiers::NONE, cursor).unwrap();
+        assert!(matches!(op, Op::Press { action: "AXPress", .. }));
+        assert_eq!(op.class(), ActionClass::Element);
+        assert!(Op::MouseUp { at: pt(0.0, 0.0), button: MouseButton::Left }.is_release());
+        assert!(!Op::KeyUp { key: Key::Shift }.is_metered());
+        assert!(Op::TypeText { text: "" }.is_metered());
+        assert!(!Op::TypeText { text: "" }.changes_focus());
+        assert!(Op::Key { chord: chord("tab") }.changes_focus());
+    }
+}

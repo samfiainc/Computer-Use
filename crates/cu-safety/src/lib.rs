@@ -1,1 +1,32 @@
 //! Policy, guardrails, kill switch and audit log for computer-use actions.
+
+mod abort;
+mod glob;
+mod policy;
+mod rate;
+mod rules;
+
+pub use abort::AbortHandle;
+pub use glob::Pattern;
+pub use policy::{
+    ActionToggles, AppRules, AuditOptions, KeyRules, Limits, Policy, RegionRules, Resolution,
+    ScreenshotRules, SensitiveMode, SensitiveRules, UrlRules, WindowRules,
+};
+pub use rate::{Clock, ManualClock, RateLimiter, SessionLimits, SystemClock};
+pub use rules::{ActionClass, CompiledPolicy, Decision, Op, TargetView};
+
+#[cfg(test)]
+pub(crate) mod test_util {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A fresh, empty directory under the system temp dir, unique per call.
+    pub fn temp_dir(label: &str) -> PathBuf {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("cu-safety-{label}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+}
