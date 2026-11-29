@@ -55,6 +55,7 @@ fn rgba_padded_stride_offset_display_1x() {
         origin: (-1000.0, -600.0),
         format: PixelFormat::Rgba8,
         row_padding: 64,
+        background: common::WHITE,
     };
     let (frame, placed) =
         canvas.render(&[label("Download Report", 120.0, 80.0, 20.0), label("Help", 800.0, 500.0, 18.0)], &[]);
@@ -232,8 +233,8 @@ fn detect_text_boxes_locates_text() {
 #[test]
 fn detect_rectangles_on_bordered_ui() {
     let shapes = [
-        Shape { rect: Rect::new(100.0, 100.0, 400.0, 250.0), gray: 0.2, filled: false },
-        Shape { rect: Rect::new(700.0, 300.0, 300.0, 300.0), gray: 0.3, filled: true },
+        Shape::gray(Rect::new(100.0, 100.0, 400.0, 250.0), 0.2, false),
+        Shape::gray(Rect::new(700.0, 300.0, 300.0, 300.0), 0.3, true),
     ];
     let (frame, _) = Canvas::retina(1280.0, 800.0).render(&[], &shapes);
     let rects = VisionOcr::new().detect_rectangles(&frame, None, 0.05, 16).unwrap();

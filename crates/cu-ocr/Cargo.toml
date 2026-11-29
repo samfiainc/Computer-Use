@@ -54,6 +54,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFAttributedString",
     "CFCGTypes",
     "CFDictionary",
+    "CFNumber",
     "CFString",
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
