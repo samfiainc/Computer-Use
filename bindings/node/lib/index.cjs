@@ -8,6 +8,7 @@ const native = require('./native.cjs');
 const errors = require('./errors.cjs');
 const { convert, InvalidArgumentError, NotFoundError, UnsupportedError } = errors;
 const { FIT_PRESETS, resolveFit, fitSize } = require('./fit.cjs');
+const { abortable, abortReason, signalOf } = require('./abort.cjs');
 
 const BUTTONS = { left: 0, right: 1, middle: 2, back: 3, forward: 4 };
 
@@ -41,6 +42,13 @@ function pointArgs(a, b, c) {
   if (a && typeof a.x === 'number' && typeof a.y === 'number') return [a.x, a.y, b];
   if (a == null || (typeof a === 'object' && !('x' in a) && !('y' in a))) return [undefined, undefined, a ?? b ?? c];
   throw new InvalidArgumentError('invalid argument: expected x and y as numbers, or a { x, y } point');
+}
+
+/** The options bag of a `pointArgs`-style call, found without validating anything. */
+function pointOptions(a, b, c) {
+  if (typeof a === 'number') return c;
+  if (a && typeof a.x === 'number' && typeof a.y === 'number') return b;
+  return a ?? b ?? c;
 }
 
 /**
@@ -81,14 +89,34 @@ function sync(fn) {
   }
 }
 
-// Native entry points validate arguments before queueing work and throw synchronously when
-// they are bad; routing every call through an async function turns that into a rejection.
-async function run(fn) {
+async function converted(fn) {
   try {
     return await fn();
   } catch (error) {
     throw convert(error);
   }
+}
+
+// Native entry points validate arguments before queueing work and throw synchronously when
+// they are bad; routing every call through an async function turns that into a rejection.
+// `options` is the call's options bag (or anything else): its `signal`, if any, can abort the
+// wait. `onAbort` is passed through to `abortable` for natively cancellable operations.
+function run(fn, options, onAbort) {
+  let signal;
+  try {
+    signal = signalOf(options);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  if (signal === undefined) return converted(fn);
+  return abortable(signal, () => converted(fn), onAbort);
+}
+
+const noop = () => {};
+
+/** `press(target, action?, options?)` also accepts `press(target, options)`. */
+function actionArgs(action, options) {
+  return action != null && typeof action === 'object' ? [undefined, action] : [action, options];
 }
 
 const normalizePermissions = (p) => ({
@@ -180,7 +208,7 @@ class Screenshot {
   }
 
   encode(options) {
-    return run(() => this.#frame.encode(encodeOptions('png', options)));
+    return run(() => this.#frame.encode(encodeOptions('png', options)), options);
   }
 
   encodeSync(options) {
@@ -195,8 +223,9 @@ class Screenshot {
     return this.encodeSync({ ...options, format: 'png' }).data;
   }
 
-  async jpeg(options) {
-    return (await run(() => this.#frame.encode(encodeOptions('jpeg', options)))).data;
+  async jpeg(options, callOptions) {
+    const call = callOptions ?? options;
+    return (await run(() => this.#frame.encode(encodeOptions('jpeg', options)), call)).data;
   }
 
   jpegSync(options) {
@@ -204,8 +233,8 @@ class Screenshot {
   }
 
   /** Recognize the text in this frame. */
-  ocr() {
-    return this.#computer.ocr(this);
+  async ocr(options) {
+    return this.#computer.ocr(this, options);
   }
 
   get [Symbol.toStringTag]() {
@@ -238,28 +267,28 @@ class UIElement {
   }
 
   /** Click the centre of the element with the mouse. */
-  click(options) {
+  async click(options) {
     const at = this.center;
-    if (!at) return Promise.reject(new UnsupportedError(`unsupported: ${this.role} has no frame to click`));
+    if (!at) throw new UnsupportedError(`unsupported: ${this.role} has no frame to click`);
     return this.#computer.click(at.x, at.y, options);
   }
 
   /** Perform an accessibility action (default `AXPress`) without moving the mouse. */
-  press(action) {
-    return this.#computer.press(this, action);
+  async press(action, options) {
+    return this.#computer.press(this, action, options);
   }
 
-  setValue(value) {
-    return this.#computer.setValue(this, value);
+  async setValue(value, options) {
+    return this.#computer.setValue(this, value, options);
   }
 
-  focus() {
-    return this.#computer.focus(this);
+  async focus(options) {
+    return this.#computer.focus(this, options);
   }
 
   /** Re-read the element; rejects with `stale_element` when it is gone. */
-  refresh() {
-    return this.#computer.element(this);
+  async refresh(options) {
+    return this.#computer.element(this, options);
   }
 }
 
@@ -292,13 +321,11 @@ class Observation {
   }
 
   /** Act on a mark: an accessibility press when possible, otherwise a click at its point. */
-  click(index) {
+  async click(index, options) {
     const mark = this.mark(index);
-    if (!mark) return Promise.reject(new NotFoundError(`not found: mark ${index}`));
-    if (!mark.action) {
-      return Promise.reject(new UnsupportedError(`unsupported: mark ${index} cannot be acted on`));
-    }
-    return this.#computer.perform(mark.action);
+    if (!mark) throw new NotFoundError(`not found: mark ${index}`);
+    if (!mark.action) throw new UnsupportedError(`unsupported: mark ${index} cannot be acted on`);
+    return this.#computer.perform(mark.action, options);
   }
 
   toString() {
@@ -316,8 +343,8 @@ class Daemon {
     this.socketPath = daemon.socketPath;
   }
 
-  stop() {
-    return run(() => this.#daemon.stop());
+  stop(options) {
+    return run(() => this.#daemon.stop(), options);
   }
 
   [Symbol.asyncDispose]() {
@@ -362,6 +389,8 @@ class MockControls {
 class Computer {
   #n;
   #observation = null;
+  // Settles when the most recently issued action has finished; never rejects.
+  #tail = Promise.resolve();
 
   /** @internal Use `Computer.system()`, `Computer.mock()` or `Computer.connect()`. */
   constructor(nativeComputer) {
@@ -393,18 +422,48 @@ class Computer {
     return this.#n.hasOcr;
   }
 
+  /**
+   * Run an action (anything that changes the machine) in issue order.
+   *
+   * The libuv pool has several threads, so two native calls issued back to back may run in
+   * either order, or interleaved. Actions therefore go through a per-computer FIFO: each one
+   * starts when the one issued before it has finished. `prepare` runs at once, validates and
+   * snapshots the arguments, and returns the thunk that makes the native call when its turn
+   * comes. A signal that aborts while the action is still waiting for its turn guarantees the
+   * native call is never made.
+   */
+  #act(options, prepare) {
+    return run(() => {
+      const signal = signalOf(options);
+      const go = prepare();
+      const turn = this.#tail.then(() => {
+        if (signal !== undefined && signal.aborted) throw abortReason(signal);
+        return go();
+      });
+      this.#tail = turn.then(noop, noop);
+      return turn;
+    }, options);
+  }
+
+  #perform(options, build) {
+    return this.#act(options, () => {
+      const json = actionJson(build());
+      return () => this.#n.perform(json);
+    });
+  }
+
   // --- Screen --------------------------------------------------------------------------------
 
   async screenshot(options) {
-    return new Screenshot(await run(() => this.#n.capture(bag(options))), this);
+    return new Screenshot(await run(() => this.#n.capture(bag(options)), options), this);
   }
 
   screenshotSync(options) {
     return new Screenshot(sync(() => this.#n.captureSync(bag(options))), this);
   }
 
-  async displays() {
-    return JSON.parse(await run(() => this.#n.displays()));
+  async displays(options) {
+    return JSON.parse(await run(() => this.#n.displays(), options));
   }
 
   displaysSync() {
@@ -413,40 +472,50 @@ class Computer {
 
   // --- Pointer and keyboard ------------------------------------------------------------------
 
-  #click(isSync, count, button, a, b, c) {
+  #clickArgs(count, button, a, b, c) {
     const [x, y, o] = pointArgs(a, b, c);
-    const args = [x, y, buttonCode(o?.button ?? button), o?.count ?? count, modifierString(o?.modifiers)];
-    return isSync ? this.#n.clickSync(...args) : this.#n.click(...args);
+    return [x, y, buttonCode(o?.button ?? button), o?.count ?? count, modifierString(o?.modifiers)];
   }
 
-  click(x, y, options) {
-    return run(() => this.#click(false, undefined, undefined, x, y, options));
+  #click(count, button, a, b, c) {
+    return this.#act(pointOptions(a, b, c), () => {
+      const args = this.#clickArgs(count, button, a, b, c);
+      return () => this.#n.click(...args);
+    });
+  }
+
+  #clickSync(count, button, a, b, c) {
+    sync(() => this.#n.clickSync(...this.#clickArgs(count, button, a, b, c)));
+  }
+
+  async click(x, y, options) {
+    return this.#click(undefined, undefined, x, y, options);
   }
 
   clickSync(x, y, options) {
-    sync(() => this.#click(true, undefined, undefined, x, y, options));
+    this.#clickSync(undefined, undefined, x, y, options);
   }
 
-  doubleClick(x, y, options) {
-    return run(() => this.#click(false, 2, undefined, x, y, options));
+  async doubleClick(x, y, options) {
+    return this.#click(2, undefined, x, y, options);
   }
 
   doubleClickSync(x, y, options) {
-    sync(() => this.#click(true, 2, undefined, x, y, options));
+    this.#clickSync(2, undefined, x, y, options);
   }
 
-  rightClick(x, y, options) {
-    return run(() => this.#click(false, undefined, 1, x, y, options));
+  async rightClick(x, y, options) {
+    return this.#click(undefined, 1, x, y, options);
   }
 
   rightClickSync(x, y, options) {
-    sync(() => this.#click(true, undefined, 1, x, y, options));
+    this.#clickSync(undefined, 1, x, y, options);
   }
 
-  move(x, y) {
-    return run(() => {
+  async move(x, y, options) {
+    return this.#act(pointOptions(x, y, options), () => {
       const [px, py] = pointArgs(x, y);
-      return this.#n.move(px, py);
+      return () => this.#n.move(px, py);
     });
   }
 
@@ -457,55 +526,64 @@ class Computer {
     });
   }
 
+  // The action methods are `async` only so that every failure, even a wrong receiver, is a
+  // rejection; the action itself is queued synchronously, in call order.
+
   /** `drag(from, to, options)` or `drag([p0, p1, ...], options)`. */
-  drag(from, to, options) {
+  async drag(from, to, options) {
     const path = Array.isArray(from) ? from : [from, to];
     const o = (Array.isArray(from) ? to : options) || {};
-    return run(() => this.#n.perform(JSON.stringify({ type: 'drag', path, button: wireButton(o.button), durationMs: o.durationMs })));
+    return this.#perform(o, () => ({ type: 'drag', path, button: wireButton(o.button), durationMs: o.durationMs }));
   }
 
-  scroll(dx, dy, at) {
-    return run(() => this.#n.scroll(dx, dy, at?.x, at?.y));
+  async scroll(dx, dy, at, options) {
+    return this.#act(options, () => {
+      const [x, y] = [at?.x, at?.y];
+      return () => this.#n.scroll(dx, dy, x, y);
+    });
   }
 
   scrollSync(dx, dy, at) {
     sync(() => this.#n.scrollSync(dx, dy, at?.x, at?.y));
   }
 
-  type(text) {
-    return run(() => this.#n.type(text));
+  async type(text, options) {
+    return this.#act(options, () => () => this.#n.type(text));
   }
 
   typeSync(text) {
     sync(() => this.#n.typeSync(text));
   }
 
-  key(chord) {
-    return run(() => this.#n.key(chordString(chord)));
+  async key(chord, options) {
+    return this.#act(options, () => {
+      const text = chordString(chord);
+      return () => this.#n.key(text);
+    });
   }
 
   keySync(chord) {
     sync(() => this.#n.keySync(chordString(chord)));
   }
 
-  keyDown(key) {
-    return this.perform({ type: 'key_down', key });
+  async keyDown(key, options) {
+    return this.#perform(options, () => ({ type: 'key_down', key }));
   }
 
-  keyUp(key) {
-    return this.perform({ type: 'key_up', key });
+  async keyUp(key, options) {
+    return this.#perform(options, () => ({ type: 'key_up', key }));
   }
 
-  mouseDown(options) {
-    return run(() => this.#n.perform(JSON.stringify({ type: 'mouse_down', at: options?.at, button: wireButton(options?.button) })));
+  async mouseDown(options) {
+    return this.#perform(options, () => ({ type: 'mouse_down', at: options?.at, button: wireButton(options?.button) }));
   }
 
-  mouseUp(options) {
-    return run(() => this.#n.perform(JSON.stringify({ type: 'mouse_up', at: options?.at, button: wireButton(options?.button) })));
+  async mouseUp(options) {
+    return this.#perform(options, () => ({ type: 'mouse_up', at: options?.at, button: wireButton(options?.button) }));
   }
 
-  async cursorPosition() {
-    const [x, y] = await run(() => this.#n.cursorPosition());
+  async cursorPosition(options) {
+    const [x, y] = await run(() => this.#n.cursorPosition(), options);
     return { x, y };
   }
 
@@ -514,26 +592,26 @@ class Computer {
     return { x, y };
   }
 
-  perform(action) {
-    return run(() => this.#n.perform(actionJson(action)));
+  async perform(action, options) {
+    return this.#perform(options, () => action);
   }
 
   performSync(action) {
     sync(() => this.#n.performSync(actionJson(action)));
   }
 
-  releaseAll() {
-    return run(() => this.#n.releaseAll());
+  async releaseAll(options) {
+    return this.#act(options, () => () => this.#n.releaseAll());
   }
 
   // --- Accessibility -------------------------------------------------------------------------
 
   async tree(options) {
-    return JSON.parse(await run(() => this.#n.tree(bag(options))));
+    return JSON.parse(await run(() => this.#n.tree(bag(options)), options));
   }
 
   async observe(options) {
-    const result = await run(() => this.#n.observe(bag(options)));
+    const result = await run(() => this.#n.observe(bag(options)), options);
     const observation = new Observation(this, JSON.parse(result.json), result.frame());
     this.#observation = observation;
     return observation;
@@ -544,11 +622,9 @@ class Computer {
     return this.#observation;
   }
 
-  clickMark(index) {
-    if (!this.#observation) {
-      return Promise.reject(new NotFoundError(`not found: mark ${index} (call observe() first)`));
-    }
-    return this.#observation.click(index);
+  async clickMark(index, options) {
+    if (!this.#observation) throw new NotFoundError(`not found: mark ${index} (call observe() first)`);
+    return this.#observation.click(index, options);
   }
 
   #hits(json) {
@@ -556,57 +632,61 @@ class Computer {
   }
 
   async find(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 0, bag(options))));
+    return this.#hits(await run(() => this.#n.find(selector, 0, bag(options)), options));
   }
 
   async findFirst(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 1, bag(options))))[0] ?? null;
+    return this.#hits(await run(() => this.#n.find(selector, 1, bag(options)), options))[0] ?? null;
   }
 
   async findOne(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 2, bag(options))))[0];
+    return this.#hits(await run(() => this.#n.find(selector, 2, bag(options)), options))[0];
   }
 
   async findBest(query, options) {
     const { limit, ...tree } = bag(options) || {};
-    return this.#hits(await run(() => this.#n.findBest(query, limit ?? 5, tree)));
+    return this.#hits(await run(() => this.#n.findBest(query, limit ?? 5, tree), options));
   }
 
-  async elementAt(x, y) {
-    const json = await run(() => {
-      const [px, py] = pointArgs(x, y);
-      return this.#n.elementAt(px, py);
-    });
+  async elementAt(x, y, options) {
+    const json = await run(
+      () => {
+        const [px, py] = pointArgs(x, y);
+        return this.#n.elementAt(px, py);
+      },
+      pointOptions(x, y, options),
+    );
     return new UIElement(this, JSON.parse(json));
   }
 
-  async focusedElement() {
-    return new UIElement(this, JSON.parse(await run(() => this.#n.focusedElement())));
+  async focusedElement(options) {
+    return new UIElement(this, JSON.parse(await run(() => this.#n.focusedElement(), options)));
   }
 
-  async element(target) {
-    return new UIElement(this, JSON.parse(await run(() => this.#n.element(elementId(target)))), target?.path);
+  async element(target, options) {
+    return new UIElement(this, JSON.parse(await run(() => this.#n.element(elementId(target)), options)), target?.path);
   }
 
-  press(target, action) {
-    return run(() => this.#n.perform(JSON.stringify({ type: 'press', element: elementId(target), action })));
+  async press(target, action, options) {
+    const [name, o] = actionArgs(action, options);
+    return this.#perform(o, () => ({ type: 'press', element: elementId(target), action: name }));
   }
 
-  setValue(target, value) {
-    return run(() => this.#n.perform(JSON.stringify({ type: 'set_value', element: elementId(target), value })));
+  async setValue(target, value, options) {
+    return this.#perform(options, () => ({ type: 'set_value', element: elementId(target), value }));
   }
 
-  focus(target) {
-    return run(() => this.#n.perform(JSON.stringify({ type: 'focus', element: elementId(target) })));
+  async focus(target, options) {
+    return this.#perform(options, () => ({ type: 'focus', element: elementId(target) }));
   }
 
   // --- Text recognition ----------------------------------------------------------------------
 
-  async ocr(source) {
+  async ocr(source, options) {
     const json =
       source instanceof Screenshot
-        ? await run(() => this.#n.ocr(source.native))
-        : await run(() => this.#n.ocr(undefined, bag(source)));
+        ? await run(() => this.#n.ocr(source.native), options)
+        : await run(() => this.#n.ocr(undefined, bag(source)), options ?? source);
     return JSON.parse(json);
   }
 
@@ -614,7 +694,7 @@ class Computer {
     const o = options || {};
     const fold = (s) => (o.caseSensitive ? s : s.toLowerCase());
     const needle = fold(String(query));
-    const regions = await this.ocr(o.screenshot ?? o.capture);
+    const regions = await this.ocr(o.screenshot ?? o.capture, o.signal ? { signal: o.signal } : undefined);
     const matches = [];
     for (const region of regions) {
       const text = fold(region.text);
@@ -627,60 +707,63 @@ class Computer {
 
   // --- Applications and windows --------------------------------------------------------------
 
-  async apps() {
-    return JSON.parse(await run(() => this.#n.apps()));
+  async apps(options) {
+    return JSON.parse(await run(() => this.#n.apps(), options));
   }
 
   appsSync() {
     return JSON.parse(sync(() => this.#n.appsSync()));
   }
 
-  async frontmostApp() {
-    return JSON.parse(await run(() => this.#n.frontmostApp()));
+  async frontmostApp(options) {
+    return JSON.parse(await run(() => this.#n.frontmostApp(), options));
   }
 
-  async windows() {
-    return JSON.parse(await run(() => this.#n.windows()));
+  async windows(options) {
+    return JSON.parse(await run(() => this.#n.windows(), options));
   }
 
   windowsSync() {
     return JSON.parse(sync(() => this.#n.windowsSync()));
   }
 
-  launch(app) {
-    return run(() => this.#n.launch(app));
+  async launch(app, options) {
+    return this.#act(options, () => () => this.#n.launch(app));
   }
 
   /** Bring an application to the front by pid, or by name / bundle id / path. */
-  async activate(app) {
-    if (typeof app === 'number') return run(() => this.#n.activate(app));
-    await run(() => this.#n.launch(app));
+  async activate(app, options) {
+    if (typeof app === 'number') return this.#act(options, () => () => this.#n.activate(app));
+    await this.#act(options, () => () => this.#n.launch(app));
   }
 
-  quit(pid) {
-    return run(() => this.#n.quit(pid));
+  async quit(pid, options) {
+    return this.#act(options, () => () => this.#n.quit(pid));
   }
 
-  hide(pid) {
-    return run(() => this.#n.hide(pid));
+  async hide(pid, options) {
+    return this.#act(options, () => () => this.#n.hide(pid));
   }
 
-  unhide(pid) {
-    return run(() => this.#n.unhide(pid));
+  async unhide(pid, options) {
+    return this.#act(options, () => () => this.#n.unhide(pid));
   }
 
-  focusWindow(id) {
-    return run(() => this.#n.focusWindow(typeof id === 'number' ? id : id?.id));
+  async focusWindow(id, options) {
+    return this.#act(options, () => {
+      const window = typeof id === 'number' ? id : id?.id;
+      return () => this.#n.focusWindow(window);
+    });
   }
 
-  open(target) {
-    return run(() => this.#n.open(target));
+  async open(target, options) {
+    return this.#act(options, () => () => this.#n.open(target));
   }
 
   // --- Permissions and daemon ----------------------------------------------------------------
 
-  async permissions() {
-    return normalizePermissions(await run(() => this.#n.permissions()));
+  async permissions(options) {
+    return normalizePermissions(await run(() => this.#n.permissions(), options));
   }
 
   permissionsSync() {

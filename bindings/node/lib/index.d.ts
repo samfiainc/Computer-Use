@@ -27,6 +27,26 @@ export interface Rect {
   height: number;
 }
 
+// --- Cancellation --------------------------------------------------------------------------------
+
+/**
+ * Accepted by every promise-returning call, either as its own trailing argument or as part of
+ * the call's options bag.
+ *
+ * - A signal that is **already aborted** rejects the call with `signal.reason` (an `AbortError`
+ *   `DOMException` unless you chose another reason) and nothing is sent to the machine.
+ * - A signal that aborts **while the call is pending** rejects the promise at once with
+ *   `signal.reason`. For an *action* (input, element actions, app control) that was still
+ *   waiting behind earlier actions of the same {@link Computer}, this guarantees it never
+ *   runs. For an action or a read that had already been handed to the native layer, the work
+ *   cannot be recalled: it runs to completion and its outcome is discarded, so the action
+ *   **may have happened**. Actions issued afterwards still wait for it to finish.
+ * - No listener stays behind on the signal, so one signal can be reused for any number of calls.
+ */
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
 // --- Errors --------------------------------------------------------------------------------------
 
 /** The stable, machine-readable error codes. */
@@ -42,6 +62,7 @@ export type ErrorCode =
   | 'platform'
   | 'io'
   | 'ambiguous'
+  | 'internal'
   | 'other';
 
 export type Permission = 'screen_recording' | 'accessibility' | 'input_monitoring' | 'automation';
@@ -120,6 +141,17 @@ export class AmbiguousError extends ComputerUseError {
   constructor(message: string, details?: Record<string, unknown>);
 }
 
+/**
+ * A bug in the native layer that was contained instead of crashing the process: a Rust panic,
+ * or an N-API call that failed unexpectedly. The computer and other objects stay usable.
+ * Please report it.
+ */
+export class InternalError extends ComputerUseError {
+  static readonly code: 'internal';
+  readonly code: 'internal';
+  constructor(message: string, details?: Record<string, unknown>);
+}
+
 // --- Screenshots ---------------------------------------------------------------------------------
 
 /** Size limits applied before encoding. Unset limits do not apply; images are never enlarged. */
@@ -149,7 +181,7 @@ export function fitSize(
 
 export type ImageFormat = 'png' | 'jpeg' | 'qoi' | 'webp';
 
-export interface EncodeOptions {
+export interface EncodeOptions extends CallOptions {
   /** Default `png`. `qoi` is the cheapest to produce; `webp` is lossless and the smallest. */
   format?: ImageFormat;
   /** JPEG quality, 1-100 (default 80). */
@@ -169,7 +201,7 @@ export interface EncodedImage {
   mimeType: string;
 }
 
-export interface CaptureOptions {
+export interface CaptureOptions extends CallOptions {
   /** Capture this display instead of the main one. */
   display?: number;
   /** Capture one window by id. */
@@ -202,10 +234,23 @@ export class Screenshot {
   readonly sequence: number;
   readonly capturedAt: Date;
   /**
-   * The raw pixels, `stride * height` bytes, as a `Buffer` that aliases the native allocation:
-   * no copy is made, and repeated reads return the same object. The memory is shared with the
-   * capture backend and with other screenshots of the same frame, so treat it as **read-only**;
-   * use {@link rgba} when you need pixels you can modify.
+   * The raw pixels as a `Buffer` that aliases the native allocation: no copy is made, and
+   * repeated reads return the same object. Row `y` starts at byte `y * stride`; the Buffer is
+   * normally `stride * height` bytes, but the last row may stop after its `width * 4` pixel
+   * bytes, so do not read padding.
+   *
+   * The memory is shared with the capture backend, with other screenshots of the same frame
+   * (including ones held by other `Computer` objects, by a cache, or by code diffing frames)
+   * and with encoders running on other threads. JavaScript cannot be given a read-only
+   * Buffer, so nothing stops a write, but **a write corrupts every one of those readers**:
+   * treat it as read-only. Use {@link rgba} or `Buffer.from(shot.pixels)` for pixels you can
+   * modify.
+   *
+   * The Buffer keeps the frame's memory alive on its own, after the `Screenshot` and the
+   * `Computer` are gone. It is a copy rather than a view when zero-copy is impossible: in
+   * runtimes that forbid external buffers (Electron), in a second thread (`worker_threads`)
+   * while another thread holds the view of the same frame, and after the view's `ArrayBuffer`
+   * was detached. External buffers cannot be transferred to another thread.
    */
   readonly pixels: Buffer;
   /** A tightly packed RGBA copy (`width * height * 4` bytes) that is safe to mutate. */
@@ -222,10 +267,10 @@ export class Screenshot {
   png(options?: Omit<EncodeOptions, 'format' | 'quality'>): Promise<Buffer>;
   pngSync(options?: Omit<EncodeOptions, 'format' | 'quality'>): Buffer;
   /** Pass a number for just the quality. */
-  jpeg(options?: number | Omit<EncodeOptions, 'format'>): Promise<Buffer>;
+  jpeg(options?: number | Omit<EncodeOptions, 'format'>, call?: CallOptions): Promise<Buffer>;
   jpegSync(options?: number | Omit<EncodeOptions, 'format'>): Buffer;
   /** Recognize the text in this frame. */
-  ocr(): Promise<TextRegion[]>;
+  ocr(options?: CallOptions): Promise<TextRegion[]>;
 }
 
 // --- Input ---------------------------------------------------------------------------------------
@@ -238,7 +283,7 @@ export type ModifierName = 'cmd' | 'shift' | 'alt' | 'ctrl' | 'fn';
 /** Modifier names, as a list or `+`-joined (`"cmd+shift"`). Aliases such as `super`, `option` and `control` work. */
 export type ModifiersInput = string | readonly (ModifierName | (string & {}))[];
 
-export interface ClickOptions {
+export interface ClickOptions extends CallOptions {
   button?: MouseButton;
   /** 1 = single (default), 2 = double, 3 = triple. */
   count?: number;
@@ -246,13 +291,13 @@ export interface ClickOptions {
   modifiers?: ModifiersInput;
 }
 
-export interface DragOptions {
+export interface DragOptions extends CallOptions {
   button?: MouseButton;
   /** Total time to spend moving; 0 (default) is as fast as possible. */
   durationMs?: number;
 }
 
-export interface MouseButtonOptions {
+export interface MouseButtonOptions extends CallOptions {
   /** Where to press or release; the current cursor position when omitted. */
   at?: Point;
   button?: MouseButton;
@@ -321,7 +366,7 @@ export interface Tree {
   truncated: boolean;
 }
 
-export interface TreeOptions {
+export interface TreeOptions extends CallOptions {
   /** Read this application instead of the frontmost one. */
   pid?: number;
   /** Read one window by id. `pid` and `window` are exclusive. */
@@ -363,20 +408,21 @@ export class UIElement implements Omit<ElementData, 'children'> {
   /** Click the centre of the element with the mouse. */
   click(options?: ClickOptions): Promise<void>;
   /** Perform an accessibility action (default `AXPress`) without moving the mouse. */
-  press(action?: string): Promise<void>;
+  press(action?: string, options?: CallOptions): Promise<void>;
+  press(options: CallOptions): Promise<void>;
   /** Set the element's value through accessibility. */
-  setValue(value: string): Promise<void>;
+  setValue(value: string, options?: CallOptions): Promise<void>;
   /** Give the element keyboard focus. */
-  focus(): Promise<void>;
+  focus(options?: CallOptions): Promise<void>;
   /** Re-read the element. Rejects with {@link StaleElementError} when it is gone. */
-  refresh(): Promise<UIElement>;
+  refresh(options?: CallOptions): Promise<UIElement>;
 }
 
 // --- Observations --------------------------------------------------------------------------------
 
 export type ObserveFormat = 'outline' | 'compact' | 'markdown' | 'json' | 'html';
 
-export interface ObserveOptions {
+export interface ObserveOptions extends CallOptions {
   /** How to render {@link Observation.text} (default `outline`). */
   format?: ObserveFormat;
   /** How aggressively to prune the tree (default `balanced`). */
@@ -460,7 +506,7 @@ export class Observation {
   readonly screenshot: Screenshot | null;
   mark(index: number): Mark | null;
   /** Act on a mark: an accessibility press when possible, otherwise a click at its point. */
-  click(index: number): Promise<void>;
+  click(index: number, options?: CallOptions): Promise<void>;
   /** Same as {@link text}. */
   toString(): string;
 }
@@ -510,7 +556,7 @@ export interface TextMatch extends TextRegion {
   center: Point;
 }
 
-export interface FindTextOptions {
+export interface FindTextOptions extends CallOptions {
   /** Match the whole region text instead of a substring. */
   exact?: boolean;
   caseSensitive?: boolean;
@@ -544,12 +590,41 @@ export type MockEvent =
   | { type: 'focus_window'; window: number }
   | { type: 'open'; target: string };
 
+type CanonicalModifiers = Modifiers;
+type CanonicalClick = { at: Point; button: WireButton; click_count: number; modifiers: CanonicalModifiers };
+
+/**
+ * A recorded input call in the toolkit's canonical (serde) form, identical across the Rust,
+ * C, Python and Node surfaces: `{ event, data }`, snake_case throughout.
+ */
+export type CanonicalMockEvent =
+  | { event: 'mouse_move'; data: Point }
+  | { event: 'mouse_down' | 'mouse_up'; data: CanonicalClick }
+  | { event: 'mouse_drag'; data: { to: Point; button: WireButton } }
+  | { event: 'scroll'; data: { at: Point | null; dx: number; dy: number } }
+  | { event: 'key_down' | 'key_up'; data: { key: string; modifiers: CanonicalModifiers } }
+  | { event: 'type_text'; data: string }
+  | { event: 'element_action'; data: { id: string; action: string } }
+  | { event: 'set_value'; data: { id: string; value: string } }
+  | { event: 'focus'; data: string }
+  | { event: 'launch' | 'open'; data: string }
+  | { event: 'activate' | 'quit' | 'focus_window'; data: number };
+
 /** Inspection hooks of {@link Computer.mock}. */
 export interface MockControls {
   /** Everything recorded so far, oldest first. */
   events(): MockEvent[];
   /** Like {@link events}, and clears the log. */
   takeEvents(): MockEvent[];
+  /**
+   * The same log in the toolkit's canonical form (see {@link CanonicalMockEvent}), oldest
+   * first. `take: true` also clears the log.
+   */
+  canonicalEvents(options?: { take?: boolean }): CanonicalMockEvent[];
+  /** Forget everything recorded so far. */
+  clearEvents(): void;
+  /** How many times `releaseAll()` has run; release calls are not part of the event log. */
+  releaseAllCount(): number;
   /** Simulate granting or revoking the Accessibility permission. */
   setTrusted(trusted: boolean): void;
 }
@@ -560,7 +635,7 @@ export class Daemon {
   /** The Unix socket other processes connect to. */
   readonly socketPath: string;
   /** Shut down gracefully; resolves once the daemon has stopped. Safe to call twice. */
-  stop(): Promise<void>;
+  stop(options?: CallOptions): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -601,10 +676,16 @@ export class Computer {
   // Screen
   screenshot(options?: CaptureOptions): Promise<Screenshot>;
   screenshotSync(options?: CaptureOptions): Screenshot;
-  displays(): Promise<DisplayInfo[]>;
+  displays(options?: CallOptions): Promise<DisplayInfo[]>;
   displaysSync(): DisplayInfo[];
 
   // Pointer. Omit the position to act at the current cursor location.
+  //
+  // Actions (everything that changes the machine: pointer, keyboard, element actions, app and
+  // window control) run strictly in the order they were issued on this Computer, one at a
+  // time, whether or not you await them. Reads (screenshot, tree, observe, find, ...) are not
+  // part of that queue, and neither are the `*Sync` twins: await an action before reading its
+  // effect, and do not mix `*Sync` input with pending asynchronous input.
   click(x: number, y: number, options?: ClickOptions): Promise<void>;
   click(at: Point, options?: ClickOptions): Promise<void>;
   click(options?: ClickOptions): Promise<void>;
@@ -623,8 +704,8 @@ export class Computer {
   rightClickSync(x: number, y: number, options?: ClickOptions): void;
   rightClickSync(at: Point, options?: ClickOptions): void;
   rightClickSync(options?: ClickOptions): void;
-  move(x: number, y: number): Promise<void>;
-  move(to: Point): Promise<void>;
+  move(x: number, y: number, options?: CallOptions): Promise<void>;
+  move(to: Point, options?: CallOptions): Promise<void>;
   moveSync(x: number, y: number): void;
   moveSync(to: Point): void;
   /** Press at `from`, move to `to`, release. The button is released even if a move fails. */
@@ -635,30 +716,30 @@ export class Computer {
    * Scroll by a delta in points at `at` (or under the cursor). Positive `dy` reveals content
    * further down; positive `dx` reveals content further right.
    */
-  scroll(dx: number, dy: number, at?: Point): Promise<void>;
+  scroll(dx: number, dy: number, at?: Point | null, options?: CallOptions): Promise<void>;
   scrollSync(dx: number, dy: number, at?: Point): void;
   mouseDown(options?: MouseButtonOptions): Promise<void>;
   mouseUp(options?: MouseButtonOptions): Promise<void>;
-  cursorPosition(): Promise<Point>;
+  cursorPosition(options?: CallOptions): Promise<Point>;
   cursorPositionSync(): Point;
 
   // Keyboard
   /** Type text as Unicode, independent of the keyboard layout. */
-  type(text: string): Promise<void>;
+  type(text: string, options?: CallOptions): Promise<void>;
   typeSync(text: string): void;
   /**
    * Press and release a key or chord: `"Return"`, `"cmd+shift+a"`, `["cmd", "c"]`. Accepts the
    * spellings model tool schemas produce (`ctrl+c`, `super+space`, `Page_Down`).
    */
-  key(chord: string | readonly string[]): Promise<void>;
+  key(chord: string | readonly string[], options?: CallOptions): Promise<void>;
   keySync(chord: string | readonly string[]): void;
-  keyDown(key: string): Promise<void>;
-  keyUp(key: string): Promise<void>;
+  keyDown(key: string, options?: CallOptions): Promise<void>;
+  keyUp(key: string, options?: CallOptions): Promise<void>;
   /** Release every key and button the input driver is holding. */
-  releaseAll(): Promise<void>;
+  releaseAll(options?: CallOptions): Promise<void>;
 
   /** Run any {@link Action}. */
-  perform(action: Action): Promise<void>;
+  perform(action: Action, options?: CallOptions): Promise<void>;
   performSync(action: Action): void;
 
   // Accessibility
@@ -669,7 +750,7 @@ export class Computer {
   /** The most recent {@link observe} result, which {@link clickMark} resolves against. */
   readonly lastObservation: Observation | null;
   /** Act on mark `index` of the most recent {@link observe} result. */
-  clickMark(index: number): Promise<void>;
+  clickMark(index: number, options?: CallOptions): Promise<void>;
   /**
    * Every element matching a selector such as `window[title~="mock"] button:enabled`, in
    * document order. The language is described in `crates/cu-query/SELECTORS.md`.
@@ -686,45 +767,46 @@ export class Computer {
   /** Rank elements against a loose description such as `"ok button"`, best first (default 5). */
   findBest(query: string, options?: TreeOptions & { limit?: number }): Promise<UIElement[]>;
   /** The deepest element at a point. */
-  elementAt(x: number, y: number): Promise<UIElement>;
-  elementAt(at: Point): Promise<UIElement>;
+  elementAt(x: number, y: number, options?: CallOptions): Promise<UIElement>;
+  elementAt(at: Point, options?: CallOptions): Promise<UIElement>;
   /** The element with keyboard focus. */
-  focusedElement(): Promise<UIElement>;
+  focusedElement(options?: CallOptions): Promise<UIElement>;
   /** Re-read one element by handle. */
-  element(target: ElementTarget): Promise<UIElement>;
+  element(target: ElementTarget, options?: CallOptions): Promise<UIElement>;
   /** Perform an accessibility action (default `AXPress`) without moving the mouse. */
-  press(target: ElementTarget, action?: string): Promise<void>;
-  setValue(target: ElementTarget, value: string): Promise<void>;
-  focus(target: ElementTarget): Promise<void>;
+  press(target: ElementTarget, action?: string, options?: CallOptions): Promise<void>;
+  press(target: ElementTarget, options: CallOptions): Promise<void>;
+  setValue(target: ElementTarget, value: string, options?: CallOptions): Promise<void>;
+  focus(target: ElementTarget, options?: CallOptions): Promise<void>;
 
   // Text recognition
   /** Recognize text in a screenshot, or in a fresh capture. */
-  ocr(source?: Screenshot | CaptureOptions): Promise<TextRegion[]>;
+  ocr(source?: Screenshot | CaptureOptions, options?: CallOptions): Promise<TextRegion[]>;
   /** OCR regions containing `query` (case-insensitive substring by default). */
   findText(query: string, options?: FindTextOptions): Promise<TextMatch[]>;
 
   // Applications and windows
-  apps(): Promise<AppInfo[]>;
+  apps(options?: CallOptions): Promise<AppInfo[]>;
   appsSync(): AppInfo[];
-  frontmostApp(): Promise<AppInfo>;
+  frontmostApp(options?: CallOptions): Promise<AppInfo>;
   /** All windows, front to back. */
-  windows(): Promise<WindowInfo[]>;
+  windows(options?: CallOptions): Promise<WindowInfo[]>;
   windowsSync(): WindowInfo[];
   /** Launch (or activate, if running) by bundle id, name or path; resolves to the pid. */
-  launch(app: string): Promise<number>;
+  launch(app: string, options?: CallOptions): Promise<number>;
   /** Bring an application to the front by pid, or by bundle id / name / path. */
-  activate(app: number | string): Promise<void>;
-  quit(pid: number): Promise<void>;
-  hide(pid: number): Promise<void>;
-  unhide(pid: number): Promise<void>;
+  activate(app: number | string, options?: CallOptions): Promise<void>;
+  quit(pid: number, options?: CallOptions): Promise<void>;
+  hide(pid: number, options?: CallOptions): Promise<void>;
+  unhide(pid: number, options?: CallOptions): Promise<void>;
   /** Raise a window and make it key. */
-  focusWindow(window: number | { readonly id: number }): Promise<void>;
+  focusWindow(window: number | { readonly id: number }, options?: CallOptions): Promise<void>;
   /** Open a URL or file path with its default handler. */
-  open(target: string): Promise<void>;
+  open(target: string, options?: CallOptions): Promise<void>;
 
   // Permissions and daemon
   /** Which privacy permissions the backend holds. Never prompts. */
-  permissions(): Promise<Permissions>;
+  permissions(options?: CallOptions): Promise<Permissions>;
   permissionsSync(): Permissions;
   /** Serve this computer to other processes over a Unix socket. */
   serve(socketPath?: string): Daemon;

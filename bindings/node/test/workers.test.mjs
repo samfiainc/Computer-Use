@@ -97,10 +97,13 @@ test('a view owned by another thread is copied here, and taken over once that th
 
 test('main thread and workers use the addon at the same time', async (t) => {
   const computer = Computer.mock();
+  // Let views left by earlier tests be finalized first: a view that was collected but not yet
+  // finalized would make this thread's next export a copy, and the default frame unowned.
+  await settle();
   const shot = await computer.screenshot();
   const pixels = shot.pixels; // main owns the external view of the default frame
   const copy = Buffer.from(pixels);
-  await settle();
+  assert.equal((await computer.screenshot()).pixels, pixels, 'this thread owns the zero-copy view');
   const baseline = native._testViewCount();
 
   const workers = Array.from({ length: 4 }, () => spawn('idle'));
