@@ -1044,3 +1044,17 @@ fn operations_after_release_all_run_normally() {
     d.click(p(1.0, 1.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
     assert_eq!(shown(&d).len(), 3);
 }
+
+#[test]
+fn keypad_keys_carry_the_numeric_pad_flag() {
+    let d = driver();
+    d.key_chord(crate::keycode::parse_chord("shift+kp_5").unwrap()).unwrap();
+    let ev = d.sink().take_events();
+    assert_eq!(
+        ev.iter().map(show).collect::<Vec<_>>(),
+        ["FlagsChanged v0x38", "KeyDown v0x57", "KeyUp^0x57", "FlagsChanged^0x38"]
+    );
+    assert_eq!(flags_of(&ev[1]), SHIFT | F::NUMERIC_PAD);
+    d.key_chord(KeyChord::new(crate::keycode::keypad_key('*').unwrap(), Modifiers::NONE)).unwrap();
+    assert_eq!(flags_of(&d.sink().take_events()[0]), F::NUMERIC_PAD);
+}

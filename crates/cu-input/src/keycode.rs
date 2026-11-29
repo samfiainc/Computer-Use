@@ -403,6 +403,106 @@ pub fn key_target(key: Key) -> Result<KeyTarget> {
     })
 }
 
+/// Keypad keys: `(name, keycode, character it types)`. [`cu_core::Key`] has no keypad variants,
+/// so these travel as `Key::Raw(code)`; the driver adds the `NumericPad` flag CoreGraphics puts
+/// on them (see [`implicit_flags`]). Apps that care about the keypad (spreadsheets, games,
+/// calculators, terminals in application-keypad mode) can tell them apart from the main block.
+pub const KEYPAD: &[(&str, u16, char)] = &[
+    ("kp_0", kvk::KEYPAD_0, '0'),
+    ("kp_1", kvk::KEYPAD_1, '1'),
+    ("kp_2", kvk::KEYPAD_2, '2'),
+    ("kp_3", kvk::KEYPAD_3, '3'),
+    ("kp_4", kvk::KEYPAD_4, '4'),
+    ("kp_5", kvk::KEYPAD_5, '5'),
+    ("kp_6", kvk::KEYPAD_6, '6'),
+    ("kp_7", kvk::KEYPAD_7, '7'),
+    ("kp_8", kvk::KEYPAD_8, '8'),
+    ("kp_9", kvk::KEYPAD_9, '9'),
+    ("kp_decimal", kvk::KEYPAD_DECIMAL, '.'),
+    ("kp_multiply", kvk::KEYPAD_MULTIPLY, '*'),
+    ("kp_plus", kvk::KEYPAD_PLUS, '+'),
+    ("kp_minus", kvk::KEYPAD_MINUS, '-'),
+    ("kp_divide", kvk::KEYPAD_DIVIDE, '/'),
+    ("kp_equals", kvk::KEYPAD_EQUALS, '='),
+    ("kp_enter", kvk::KEYPAD_ENTER, '\u{3}'),
+    ("kp_clear", kvk::KEYPAD_CLEAR, '\u{1b}'),
+];
+
+/// The keypad key that types `c` (`'0'..='9'`, `.`, `*`, `+`, `-`, `/`, `=`), as `Key::Raw`.
+pub fn keypad_key(c: char) -> Option<Key> {
+    KEYPAD.iter().find(|&&(_, _, ch)| ch == c && !ch.is_control()).map(|&(_, code, _)| Key::Raw(code))
+}
+
+/// The canonical `kp_*` name of a keypad keycode.
+pub fn keypad_name(code: u16) -> Option<&'static str> {
+    KEYPAD.iter().find(|&&(_, kc, _)| kc == code).map(|&(name, ..)| name)
+}
+
+fn keypad_from_name(name: &str) -> Option<Key> {
+    let lower = name.trim().to_ascii_lowercase();
+    let rest = ["kp_", "kp", "keypad_", "keypad", "numpad_", "numpad", "num_"]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p).filter(|r| !r.is_empty()))?;
+    let canonical = match rest {
+        "." | "period" | "dot" | "decimal" => "decimal",
+        "*" | "multiply" | "mul" | "times" | "asterisk" => "multiply",
+        "+" | "plus" | "add" => "plus",
+        "-" | "minus" | "subtract" | "sub" => "minus",
+        "/" | "divide" | "div" | "slash" => "divide",
+        "=" | "equals" | "equal" => "equals",
+        "enter" | "return" => "enter",
+        "clear" | "numlock" | "num_lock" => "clear",
+        d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() => d,
+        _ => return None,
+    };
+    KEYPAD
+        .iter()
+        .find(|&&(n, ..)| n.strip_prefix("kp_") == Some(canonical))
+        .map(|&(_, code, _)| Key::Raw(code))
+}
+
+/// [`Key`] parsing plus keypad names: `kp_0`..`kp_9`, `kp_decimal`, `kp_multiply`, `kp_plus`,
+/// `kp_minus`, `kp_divide`, `kp_equals`, `kp_enter`, `kp_clear` (also spelled `keypad_*`,
+/// `numpad_*`, and with symbols such as `kp_+`). Keypad keys come back as `Key::Raw`. Note that
+/// `cu_core` alone parses `kp_enter` as the main Return key; this function keeps it on the
+/// keypad.
+pub fn parse_key(s: &str) -> Result<Key> {
+    match keypad_from_name(s) {
+        Some(k) => Ok(k),
+        None => s.parse(),
+    }
+}
+
+/// [`KeyChord`](cu_core::KeyChord) parsing that also understands keypad keys (see
+/// [`parse_key`]), e.g. `"cmd+kp_plus"`, `"shift+numpad_5"`.
+pub fn parse_chord(s: &str) -> Result<cu_core::KeyChord> {
+    let trimmed = s.trim();
+    let (mods, key) = match trimmed.rsplit_once('+') {
+        // "kp_+" / "cmd+kp_+": the '+' belongs to the key name.
+        Some((head, "")) => {
+            let (m, k) = head.rsplit_once('+').unwrap_or(("", head));
+            let key = format!("{k}+");
+            if keypad_from_name(&key).is_none() {
+                return trimmed.parse();
+            }
+            (m, key)
+        }
+        Some((m, k)) => (m, k.to_string()),
+        None => ("", trimmed.to_string()),
+    };
+    match keypad_from_name(&key) {
+        Some(k) => {
+            let modifiers = if mods.trim().is_empty() {
+                Modifiers::NONE
+            } else {
+                format!("{mods}+a").parse::<cu_core::KeyChord>()?.modifiers
+            };
+            Ok(cu_core::KeyChord::new(k, modifiers))
+        }
+        None => trimmed.parse(),
+    }
+}
+
 /// Flags the system itself attaches to events for `code` (exactly what
 /// `CGEventCreateKeyboardEvent` sets, verified against CoreGraphics for every keycode): Fn +
 /// NumericPad on arrows; Fn on F1–F19, the navigation block and keypad Clear; Help + Fn on
@@ -670,6 +770,42 @@ mod tests {
         assert_eq!(implicit_flags(kvk::ANSI_A), Flags::NONE);
         assert!(is_keypad(kvk::KEYPAD_ENTER));
         assert!(!is_keypad(kvk::UP_ARROW));
+    }
+
+    #[test]
+    fn keypad_names_and_chars() {
+        assert_eq!(parse_key("kp_5").unwrap(), Key::Raw(kvk::KEYPAD_5));
+        assert_eq!(parse_key("NumPad_7").unwrap(), Key::Raw(kvk::KEYPAD_7));
+        assert_eq!(parse_key("kp_enter").unwrap(), Key::Raw(kvk::KEYPAD_ENTER), "stays on the keypad");
+        assert_eq!(parse_key("keypad_+").unwrap(), Key::Raw(kvk::KEYPAD_PLUS));
+        assert_eq!(parse_key("kp_.").unwrap(), Key::Raw(kvk::KEYPAD_DECIMAL));
+        assert_eq!(parse_key("kp_clear").unwrap(), Key::Raw(kvk::KEYPAD_CLEAR));
+        assert_eq!(parse_key("return").unwrap(), Key::Return, "non-keypad names fall through");
+        assert!(parse_key("kp_x").is_err());
+        assert_eq!(keypad_key('9'), Some(Key::Raw(kvk::KEYPAD_9)));
+        assert_eq!(keypad_key('/'), Some(Key::Raw(kvk::KEYPAD_DIVIDE)));
+        assert_eq!(keypad_key('a'), None);
+        assert_eq!(keypad_name(kvk::KEYPAD_EQUALS), Some("kp_equals"));
+        for &(name, code, _) in KEYPAD {
+            assert_eq!(parse_key(name).unwrap(), Key::Raw(code), "{name}");
+            assert!(is_keypad(code), "{name}");
+            assert_eq!(key_target(Key::Raw(code)).unwrap(), KeyTarget::Code(code));
+        }
+    }
+
+    #[test]
+    fn keypad_chords() {
+        let c = parse_chord("cmd+kp_plus").unwrap();
+        assert_eq!(c.key, Key::Raw(kvk::KEYPAD_PLUS));
+        assert_eq!(c.modifiers, Modifiers::CMD);
+        let c = parse_chord("ctrl+shift+kp_+").unwrap();
+        assert_eq!(c.key, Key::Raw(kvk::KEYPAD_PLUS));
+        assert!(c.modifiers.ctrl && c.modifiers.shift);
+        assert_eq!(parse_chord("kp_+").unwrap().key, Key::Raw(kvk::KEYPAD_PLUS));
+        assert_eq!(parse_chord("numpad_0").unwrap().modifiers, Modifiers::NONE);
+        assert_eq!(parse_chord("cmd+shift+t").unwrap(), "cmd+shift+t".parse().unwrap());
+        assert_eq!(parse_chord("cmd++").unwrap().key, Key::Char('+'));
+        assert!(parse_chord("hyper+kp_1").is_err());
     }
 
     #[test]
