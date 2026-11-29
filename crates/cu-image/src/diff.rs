@@ -426,6 +426,7 @@ pub struct SettleDetector {
 }
 
 impl SettleDetector {
+    /// A detector with nothing pushed yet (so not settled).
     pub fn new(options: SettleOptions) -> Self {
         Self { options, last: None, calm_since: None, stable: 0 }
     }

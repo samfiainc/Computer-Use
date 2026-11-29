@@ -48,9 +48,13 @@ use source::Source;
 /// Output image format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Format {
+    /// Lossless and universally accepted; the default.
     #[default]
     Png,
+    /// Lossy baseline JPEG: the smallest files, for model input where exact pixels do not
+    /// matter.
     Jpeg,
+    /// "Quite OK Image": lossless with a trivial decoder; not accepted by model APIs.
     Qoi,
     /// Lossless WebP.
     WebP,
@@ -124,7 +128,9 @@ pub enum PngCompression {
 /// PNG settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PngOptions {
+    /// How hard to compress; see [`PngCompression`].
     pub compression: PngCompression,
+    /// Scanline filter; see [`PngFilter`].
     pub filter: PngFilter,
 }
 
@@ -147,8 +153,11 @@ impl Default for JpegOptions {
 /// Everything [`encode`] needs to know.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EncodeOptions {
+    /// Output format.
     pub format: Format,
+    /// Settings used when `format` is [`Format::Png`].
     pub png: PngOptions,
+    /// Settings used when `format` is [`Format::Jpeg`].
     pub jpeg: JpegOptions,
     /// Keep the alpha channel (PNG, QOI and WebP only). Off by default: screen captures are
     /// opaque, and dropping alpha makes files smaller and encoding faster.
@@ -216,6 +225,7 @@ impl EncodeOptions {
 /// What was produced, and how to map coordinates on it back to the screen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EncodeInfo {
+    /// The format that was produced.
     pub format: Format,
     /// Encoded image width in pixels (after any `fit`).
     pub width: u32,
@@ -248,14 +258,18 @@ impl EncodeInfo {
 /// Encoded bytes borrowed from an [`Encoder`].
 #[derive(Debug, Clone, Copy)]
 pub struct Encoded<'a> {
+    /// The encoded file, valid until the encoder is used again.
     pub bytes: &'a [u8],
+    /// Size and coordinate mapping of the encoded image.
     pub info: EncodeInfo,
 }
 
 /// Base64 or data-URL text borrowed from an [`Encoder`].
 #[derive(Debug, Clone, Copy)]
 pub struct EncodedText<'a> {
+    /// Base64 or `data:` URL text, valid until the encoder is used again.
     pub text: &'a str,
+    /// Size and coordinate mapping of the encoded image.
     pub info: EncodeInfo,
 }
 
@@ -298,6 +312,7 @@ fn encode_webp(view: View<'_>, keep_alpha: bool, packed: &mut Vec<u8>, out: &mut
 }
 
 impl Encoder {
+    /// An encoder with no buffers yet; they are sized by the first frame and then reused.
     pub fn new() -> Self {
         Self::default()
     }

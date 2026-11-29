@@ -8,7 +8,7 @@
 //! * [`convert`] — BGRA↔RGBA and →RGB with NEON / SSSE3 / AVX2 and a scalar reference.
 //! * [`scale`] — 2× box downscale, separable area / bilinear / Catmull-Rom / Lanczos resampling,
 //!   and [`scale::Fit`] helpers that shrink a frame to a model's vision limits.
-//! * [`encode`] — multi-threaded PNG, JPEG and QOI (plus lossless WebP), behind one
+//! * [`encode`](mod@encode) — multi-threaded PNG, JPEG and QOI (plus lossless WebP), behind one
 //!   [`encode::encode`] call or a reusable [`encode::Encoder`] that can also downscale first;
 //!   [`base64`] output and data URLs.
 //! * [`decode`] — PNG / JPEG / QOI / WebP back into a `Frame`.
@@ -19,6 +19,8 @@
 //!
 //! Coordinates follow `cu-core`: [`cu_core::Rect`] is in global points, and [`PixelRect`] is in
 //! pixels of one particular frame.
+
+#![warn(missing_docs)]
 
 pub mod annotate;
 pub mod base64;

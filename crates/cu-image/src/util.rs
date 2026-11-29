@@ -57,33 +57,42 @@ impl<'a> View<'a> {
 /// An axis-aligned rectangle in pixels of a particular frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct PixelRect {
+    /// Left edge, in pixels from the frame's left.
     pub x: u32,
+    /// Top edge, in pixels from the frame's top.
     pub y: u32,
+    /// Width in pixels.
     pub width: u32,
+    /// Height in pixels.
     pub height: u32,
 }
 
 impl PixelRect {
+    /// A rectangle from its top-left corner and size.
     #[inline]
     pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
         Self { x, y, width, height }
     }
 
+    /// One past the rightmost column.
     #[inline]
     pub const fn right(&self) -> u32 {
         self.x + self.width
     }
 
+    /// One past the bottom row.
     #[inline]
     pub const fn bottom(&self) -> u32 {
         self.y + self.height
     }
 
+    /// Number of pixels covered.
     #[inline]
     pub const fn area(&self) -> u64 {
         self.width as u64 * self.height as u64
     }
 
+    /// Whether it covers no pixels.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.width == 0 || self.height == 0

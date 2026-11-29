@@ -15,19 +15,30 @@ use crate::util::PixelRect;
 /// A straight-alpha RGBA colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Color {
+    /// Red, 0..=255.
     pub r: u8,
+    /// Green, 0..=255.
     pub g: u8,
+    /// Blue, 0..=255.
     pub b: u8,
+    /// Opacity: 0 is invisible, 255 replaces what is underneath. Drawn pixels are opaque.
     pub a: u8,
 }
 
 impl Color {
+    /// Opaque black.
     pub const BLACK: Color = Color::rgb(0, 0, 0);
+    /// Opaque white.
     pub const WHITE: Color = Color::rgb(255, 255, 255);
+    /// A saturated red that stands out on typical UI backgrounds.
     pub const RED: Color = Color::rgb(230, 25, 40);
+    /// A saturated green.
     pub const GREEN: Color = Color::rgb(30, 170, 70);
+    /// A saturated blue.
     pub const BLUE: Color = Color::rgb(20, 110, 240);
+    /// A saturated yellow.
     pub const YELLOW: Color = Color::rgb(255, 215, 0);
+    /// A saturated magenta.
     pub const MAGENTA: Color = Color::rgb(230, 30, 200);
 
     /// An opaque colour.
@@ -35,6 +46,7 @@ impl Color {
         Color { r, g, b, a: 255 }
     }
 
+    /// A colour with explicit opacity (straight, not premultiplied, alpha).
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
         Color { r, g, b, a }
     }
@@ -72,13 +84,24 @@ pub const MARK_PALETTE: [Color; 10] = [
 /// One entry of a set-of-marks overlay: a region in global points and its label.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark {
+    /// The marked region, in global points.
     pub rect: Rect,
+    /// Text drawn in the tag, usually a short number the model can refer back to.
     pub label: String,
 }
 
 impl Mark {
+    /// A mark for `rect` (in points) tagged with `label`.
     pub fn new(rect: Rect, label: impl Into<String>) -> Self {
         Self { rect, label: label.into() }
+    }
+}
+
+/// `(rect, label)` pairs convert directly, so a list of them maps straight into marks:
+/// `pairs.into_iter().map(Mark::from).collect::<Vec<_>>()`.
+impl<S: Into<String>> From<(Rect, S)> for Mark {
+    fn from((rect, label): (Rect, S)) -> Self {
+        Mark::new(rect, label)
     }
 }
 
@@ -185,10 +208,12 @@ impl Canvas {
         }
     }
 
+    /// Width in pixels.
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    /// Height in pixels.
     pub fn height(&self) -> u32 {
         self.height
     }
@@ -708,6 +733,7 @@ mod tests {
             Canvas::new(200, 100, PixelFormat::Bgra8, Rect::new(100.0, 50.0, 100.0, 50.0), Color::WHITE);
         let marks = numbered_marks(&[Rect::new(120.0, 70.0, 30.0, 20.0), Rect::new(100.0, 50.0, 10.0, 10.0)]);
         assert_eq!(marks[1].label, "2");
+        assert_eq!(Mark::from((marks[1].rect, "2")), marks[1]);
         let style = MarkStyle { thickness: 1.0, ..MarkStyle::default() };
         let boxes = c.draw_marks(&marks, &style);
         let (c0, c1) = (MARK_PALETTE[0], MARK_PALETTE[1]);
