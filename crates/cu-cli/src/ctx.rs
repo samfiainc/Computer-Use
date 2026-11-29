@@ -276,6 +276,7 @@ impl Ctx {
 
     /// Whether calls reach the base backend directly: no policy guard, dry run or recorder in
     /// between. Only then may a command use a daemon shortcut that bypasses the `Backend`.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn unwrapped(&self) -> bool {
         self.guard.is_none() && self.recorder.is_none() && self.pending_record.is_none()
     }

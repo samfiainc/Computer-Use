@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use cu_core::{Action, Backend, CaptureOptions, Error, Frame, Result};
 use cu_observe::{DeltaRenderOptions, Format, RenderOptions};
-use cu_wait::{DiffScope, FrameDiffer, SampledDiffer, SettleOptions, SettleOutcome, Waiter};
+use cu_wait::{SettleOptions, SettleOutcome, Waiter};
 use serde_json::{json, Value};
 
 use crate::args::Parsed;
@@ -208,6 +208,7 @@ fn settle_through_daemon(
     actions: &[Action],
 ) -> Result<Settled> {
     use cu_daemon::{ActAndObserve, Condition, Transport};
+    use cu_wait::{DiffScope, FrameDiffer, SampledDiffer};
 
     let capture = CaptureOptions::default();
     let baseline = match ctx.settled_frame.take() {
