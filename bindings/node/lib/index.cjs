@@ -33,10 +33,32 @@ function modifierString(modifiers) {
 
 /** Accept `(x, y, options)`, `({x, y}, options)` or `(options)`. */
 function pointArgs(a, b, c) {
-  if (typeof a === 'number') return [a, b, c];
+  if (typeof a === 'number') {
+    // `click(5)` must not fall through to "click wherever the cursor is".
+    if (typeof b !== 'number') throw new InvalidArgumentError('invalid argument: x was given without y');
+    return [a, b, c];
+  }
   if (a && typeof a.x === 'number' && typeof a.y === 'number') return [a.x, a.y, b];
   if (a == null || (typeof a === 'object' && !('x' in a) && !('y' in a))) return [undefined, undefined, a ?? b ?? c];
   throw new InvalidArgumentError('invalid argument: expected x and y as numbers, or a { x, y } point');
+}
+
+/**
+ * An options bag as the native layer may see it. N-API reads properties off any value, so a
+ * number or string passed where options belong would silently mean "all defaults".
+ */
+function bag(options) {
+  if (options == null || typeof options === 'object') return options ?? undefined;
+  throw new InvalidArgumentError(`invalid argument: options must be an object, got ${typeof options}`);
+}
+
+/** The action as JSON; a value JSON cannot represent (BigInt, cycles) is the caller's mistake. */
+function actionJson(action) {
+  try {
+    return JSON.stringify(action);
+  } catch (error) {
+    throw new InvalidArgumentError(`invalid argument: action cannot be serialized: ${error.message}`, { cause: error });
+  }
 }
 
 function chordString(chord) {
@@ -77,7 +99,7 @@ const normalizePermissions = (p) => ({
 const center = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
 function encodeOptions(format, options) {
-  const o = typeof options === 'number' ? { quality: options } : options || {};
+  const o = typeof options === 'number' ? { quality: options } : bag(options) || {};
   let fit = resolveFit(o.fit);
   if (o.maxDimension != null) fit = { ...fit, maxLongEdge: o.maxDimension };
   return { format: o.format || format, quality: o.quality, fit };
@@ -88,6 +110,7 @@ class Screenshot {
   #frame;
   #computer;
   #pixels;
+  #pixelBytes = -1;
 
   /** @internal */
   constructor(frame, computer) {
@@ -129,7 +152,13 @@ class Screenshot {
   }
 
   get pixels() {
-    return (this.#pixels ??= this.#frame.pixels());
+    // A cached Buffer whose ArrayBuffer was detached (`buffer.transfer()`) is useless: its
+    // length drops to zero. Fetch a fresh view instead of handing that out forever.
+    if (this.#pixels === undefined || this.#pixels.length !== this.#pixelBytes) {
+      this.#pixels = this.#frame.pixels();
+      this.#pixelBytes = this.#pixels.length;
+    }
+    return this.#pixels;
   }
 
   rgba() {
@@ -313,6 +342,18 @@ class MockControls {
     return JSON.parse(this.#n.mockEvents(true));
   }
 
+  canonicalEvents(options) {
+    return JSON.parse(this.#n.mockCanonicalEvents(options?.take === true));
+  }
+
+  clearEvents() {
+    this.#n.mockClearEvents();
+  }
+
+  releaseAllCount() {
+    return this.#n.mockReleaseAllCount();
+  }
+
   setTrusted(trusted) {
     this.#n.mockSetTrusted(trusted);
   }
@@ -355,11 +396,11 @@ class Computer {
   // --- Screen --------------------------------------------------------------------------------
 
   async screenshot(options) {
-    return new Screenshot(await run(() => this.#n.capture(options)), this);
+    return new Screenshot(await run(() => this.#n.capture(bag(options))), this);
   }
 
   screenshotSync(options) {
-    return new Screenshot(sync(() => this.#n.captureSync(options)), this);
+    return new Screenshot(sync(() => this.#n.captureSync(bag(options))), this);
   }
 
   async displays() {
@@ -474,11 +515,11 @@ class Computer {
   }
 
   perform(action) {
-    return run(() => this.#n.perform(JSON.stringify(action)));
+    return run(() => this.#n.perform(actionJson(action)));
   }
 
   performSync(action) {
-    sync(() => this.#n.performSync(JSON.stringify(action)));
+    sync(() => this.#n.performSync(actionJson(action)));
   }
 
   releaseAll() {
@@ -488,11 +529,11 @@ class Computer {
   // --- Accessibility -------------------------------------------------------------------------
 
   async tree(options) {
-    return JSON.parse(await run(() => this.#n.tree(options)));
+    return JSON.parse(await run(() => this.#n.tree(bag(options))));
   }
 
   async observe(options) {
-    const result = await run(() => this.#n.observe(options));
+    const result = await run(() => this.#n.observe(bag(options)));
     const observation = new Observation(this, JSON.parse(result.json), result.frame());
     this.#observation = observation;
     return observation;
@@ -515,19 +556,19 @@ class Computer {
   }
 
   async find(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 0, options)));
+    return this.#hits(await run(() => this.#n.find(selector, 0, bag(options))));
   }
 
   async findFirst(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 1, options)))[0] ?? null;
+    return this.#hits(await run(() => this.#n.find(selector, 1, bag(options))))[0] ?? null;
   }
 
   async findOne(selector, options) {
-    return this.#hits(await run(() => this.#n.find(selector, 2, options)))[0];
+    return this.#hits(await run(() => this.#n.find(selector, 2, bag(options))))[0];
   }
 
   async findBest(query, options) {
-    const { limit, ...tree } = options || {};
+    const { limit, ...tree } = bag(options) || {};
     return this.#hits(await run(() => this.#n.findBest(query, limit ?? 5, tree)));
   }
 
@@ -565,7 +606,7 @@ class Computer {
     const json =
       source instanceof Screenshot
         ? await run(() => this.#n.ocr(source.native))
-        : await run(() => this.#n.ocr(undefined, source));
+        : await run(() => this.#n.ocr(undefined, bag(source)));
     return JSON.parse(json);
   }
 
