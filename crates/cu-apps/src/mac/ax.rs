@@ -101,10 +101,17 @@ impl Element {
         let ptr =
             NonNull::new(raw as *mut CFType).ok_or_else(|| Error::NotFound(format!("process {pid}")))?;
         // SAFETY: `ptr` is a +1 retained CFType we now own.
-        let el = Element(unsafe { CFRetained::from_raw(ptr) });
-        // SAFETY: valid element.
+        Ok(Element::new(unsafe { CFRetained::from_raw(ptr) }))
+    }
+
+    /// Wrap an AX element and give it our messaging timeout. The timeout is per element object
+    /// (Apple: setting it on one element "sets it only for that object"), so every element we
+    /// message — not just the application — needs it, or a hung app blocks for the ~6 s default.
+    fn new(element: CFRetained<CFType>) -> Self {
+        let el = Element(element);
+        // SAFETY: valid AX element; a local setting, no IPC.
         unsafe { AXUIElementSetMessagingTimeout(el.raw(), AX_TIMEOUT_SECS) };
-        Ok(el)
+        el
     }
 
     #[inline]
@@ -215,7 +222,7 @@ fn find_window(app: &Element, target: &WindowInfo) -> Result<Element> {
     let array = unsafe { array.cast_unchecked::<CFType>() };
     let elements: Vec<Element> = (0..array.len())
         // SAFETY: index in bounds; we retain each element we keep.
-        .map(|i| Element(unsafe { array.get_unchecked(i as isize) }.retain()))
+        .map(|i| Element::new(unsafe { array.get_unchecked(i as isize) }.retain()))
         .collect();
 
     let mut fallback = None;
