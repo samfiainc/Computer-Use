@@ -173,7 +173,7 @@ pub(crate) fn check_frame(frame: &Frame) -> Result<()> {
 
 /// Allocate a shared pixel buffer of `len` bytes and let `fill` write it.
 pub(crate) fn arc_bytes(len: usize, fill: impl FnOnce(&mut [u8])) -> Arc<[u8]> {
-    let mut arc: Arc<[u8]> = std::iter::repeat(0u8).take(len).collect();
+    let mut arc: Arc<[u8]> = std::iter::repeat_n(0u8, len).collect();
     fill(Arc::get_mut(&mut arc).expect("freshly allocated Arc is unique"));
     arc
 }

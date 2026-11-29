@@ -168,7 +168,7 @@ impl Canvas {
     pub fn new(width: u32, height: u32, format: PixelFormat, bounds: Rect, fill: Color) -> Self {
         let px = Self::encode(format, fill);
         let mut data = vec![0u8; width as usize * height as usize * 4];
-        for p in data.chunks_exact_mut(4) {
+        for p in data.as_chunks_mut::<4>().0.iter_mut() {
             p.copy_from_slice(&px);
         }
         Self { width, height, format, bounds, data, captured_at: SystemTime::now(), sequence: 0 }
@@ -302,12 +302,12 @@ impl Canvas {
         for row in y0..y1 {
             let line = &mut self.data[row * stride + x0 * 4..row * stride + x1 * 4];
             if color.a == 255 {
-                for p in line.chunks_exact_mut(4) {
+                for p in line.as_chunks_mut::<4>().0.iter_mut() {
                     p.copy_from_slice(&px);
                 }
             } else {
                 let a = color.a as u32;
-                for p in line.chunks_exact_mut(4) {
+                for p in line.as_chunks_mut::<4>().0.iter_mut() {
                     for c in 0..3 {
                         // Exact rounding division by 255.
                         let v = px[c] as u32 * a + p[c] as u32 * (255 - a) + 127;

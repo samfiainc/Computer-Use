@@ -54,7 +54,7 @@ fn value_noise(x: u32, y: u32, cell: u32, seed: u32) -> u32 {
 pub fn noise(width: u32, height: u32, seed: u32) -> Frame {
     let mut rng = Rng::new(seed);
     let mut data = vec![0u8; width as usize * height as usize * 4];
-    for p in data.chunks_exact_mut(4) {
+    for p in data.as_chunks_mut::<4>().0.iter_mut() {
         p.copy_from_slice(&(rng.next() | 0xFF00_0000).to_le_bytes());
     }
     Frame::new(
@@ -355,9 +355,9 @@ mod tests {
         assert_eq!(a.scale_x(), 2.0);
         // Plenty of distinct colours, all opaque.
         let colors: std::collections::HashSet<[u8; 4]> =
-            a.data.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+            a.data.as_chunks::<4>().0.iter().map(|p| [p[0], p[1], p[2], p[3]]).collect();
         assert!(colors.len() > 2000, "only {} colours", colors.len());
-        assert!(a.data.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(a.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     #[test]

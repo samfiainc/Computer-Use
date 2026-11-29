@@ -31,7 +31,7 @@ fn test_frame(w: u32, h: u32, pad: usize, format: PixelFormat, seed: u32) -> Fra
 fn rgba_of(f: &Frame, keep_alpha: bool) -> Vec<u8> {
     let mut v = f.to_rgba();
     if !keep_alpha {
-        v.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        v.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     }
     v
 }
@@ -190,7 +190,7 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     assert_eq!(a.len(), b.len());
     let mut se = 0u64;
     let mut n = 0u64;
-    for (p, q) in a.chunks_exact(4).zip(b.chunks_exact(4)) {
+    for (p, q) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter()) {
         for c in 0..3 {
             let d = p[c] as i64 - q[c] as i64;
             se += (d * d) as u64;
@@ -310,7 +310,8 @@ fn qoi_matches_the_reference_implementation() {
                 let reference = if keep_alpha {
                     ::qoi::encode_to_vec(&want, w, h).unwrap()
                 } else {
-                    let rgb: Vec<u8> = want.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+                    let rgb: Vec<u8> =
+                        want.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
                     ::qoi::encode_to_vec(&rgb, w, h).unwrap()
                 };
                 if serial != reference {
@@ -334,7 +335,7 @@ fn qoi_matches_the_reference_implementation() {
                     let px: Vec<u8> = if keep_alpha {
                         px
                     } else {
-                        px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+                        px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect()
                     };
                     assert_eq!(px, want, "{format:?} {w}x{h} alpha={keep_alpha} via reference decoder");
                 }
@@ -512,7 +513,7 @@ proptest! {
         if flat == 0 {
             // Long runs and repeats stress QOI's run/index ops.
             let mut data = f.data.to_vec();
-            for p in data.chunks_exact_mut(4) {
+            for p in data.as_chunks_mut::<4>().0.iter_mut() {
                 p.copy_from_slice(&[(seed % 3) as u8 * 100, 7, 7, 255]);
             }
             f = Frame { data: data.into(), ..f };

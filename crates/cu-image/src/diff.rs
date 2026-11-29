@@ -47,15 +47,15 @@ fn hash_row(row: &[u8], seed: u64) -> u64 {
     const K: [u64; 4] =
         [0x9E37_79B1_85EB_CA87, 0xC2B2_AE3D_27D4_EB4F, 0x1656_67B1_9E37_79F9, 0x27D4_EB2F_1656_67C5];
     let mut lanes = [seed ^ K[0], seed ^ K[1], seed ^ K[2], seed ^ K[3]];
-    let mut chunks = row.chunks_exact(32);
-    for c in &mut chunks {
+    let (chunks, rest) = row.as_chunks::<32>();
+    for c in chunks {
         for (i, lane) in lanes.iter_mut().enumerate() {
             let w = u64::from_le_bytes(c[i * 8..i * 8 + 8].try_into().unwrap());
             *lane = (*lane ^ w).wrapping_mul(K[i]).rotate_left(29);
         }
     }
     let mut h = lanes[0] ^ lanes[1].rotate_left(17) ^ lanes[2].rotate_left(31) ^ lanes[3].rotate_left(47);
-    for c in chunks.remainder().chunks(8) {
+    for c in rest.chunks(8) {
         let mut buf = [0u8; 8];
         buf[..c.len()].copy_from_slice(c);
         h = (h ^ u64::from_le_bytes(buf)).wrapping_mul(K[0]).rotate_left(29);

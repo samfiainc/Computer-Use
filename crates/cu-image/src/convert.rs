@@ -15,7 +15,7 @@ pub mod scalar {
     /// Swap bytes 0 and 2 of every 4-byte pixel (BGRA↔RGBA).
     pub fn swap_rb(src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len(), dst.len());
-        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
@@ -25,7 +25,7 @@ pub mod scalar {
 
     /// In-place [`swap_rb`].
     pub fn swap_rb_in_place(buf: &mut [u8]) {
-        for p in buf.chunks_exact_mut(4) {
+        for p in buf.as_chunks_mut::<4>().0.iter_mut() {
             p.swap(0, 2);
         }
     }
@@ -33,7 +33,7 @@ pub mod scalar {
     /// BGRA → RGB, dropping alpha.
     pub fn bgra_to_rgb(src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len() / 4 * 3, dst.len());
-        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+        for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
@@ -43,7 +43,7 @@ pub mod scalar {
     /// RGBA → RGB, dropping alpha.
     pub fn rgba_to_rgb(src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len() / 4 * 3, dst.len());
-        for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+        for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<3>().0.iter_mut()) {
             d[0] = s[0];
             d[1] = s[1];
             d[2] = s[2];
@@ -53,7 +53,7 @@ pub mod scalar {
     /// RGB → RGBA with opaque alpha.
     pub fn rgb_to_rgba(src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len() / 3 * 4, dst.len());
-        for (s, d) in src.chunks_exact(3).zip(dst.chunks_exact_mut(4)) {
+        for (s, d) in src.as_chunks::<3>().0.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
             d[0] = s[0];
             d[1] = s[1];
             d[2] = s[2];
@@ -64,7 +64,7 @@ pub mod scalar {
     /// RGB → BGRA with opaque alpha.
     pub fn rgb_to_bgra(src: &[u8], dst: &mut [u8]) {
         assert_eq!(src.len() / 3 * 4, dst.len());
-        for (s, d) in src.chunks_exact(3).zip(dst.chunks_exact_mut(4)) {
+        for (s, d) in src.as_chunks::<3>().0.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
             d[0] = s[2];
             d[1] = s[1];
             d[2] = s[0];
@@ -660,7 +660,7 @@ mod tests {
                 scalar::rgb_to_rgba(&src3[..12], &mut want)
             }
             let mut got = pshufb(&src3, mask);
-            got.chunks_exact_mut(4).for_each(|p| p[3] |= 0xFF);
+            got.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] |= 0xFF);
             assert_eq!(got, want);
         }
     }
@@ -746,7 +746,7 @@ mod tests {
             let mut back = vec![0u8; n * 4];
             bgra_to_rgb(src, &mut rgb);
             rgb_to_bgra(&rgb, &mut back);
-            for (a, b) in src.chunks_exact(4).zip(back.chunks_exact(4)) {
+            for (a, b) in src.as_chunks::<4>().0.iter().zip(back.as_chunks::<4>().0.iter()) {
                 prop_assert_eq!(&a[..3], &b[..3]);
                 prop_assert_eq!(b[3], 255);
             }

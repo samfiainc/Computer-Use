@@ -27,7 +27,7 @@ struct Rows<'a, 't> {
 #[inline]
 fn ycbcr_row(src: &[u8], bgra: bool, y: &mut [u8], cb: &mut [u8], cr: &mut [u8]) {
     let (ri, bi) = if bgra { (2, 0) } else { (0, 2) };
-    for (((p, y), cb), cr) in src.chunks_exact(4).zip(y).zip(cb).zip(cr) {
+    for (((p, y), cb), cr) in src.as_chunks::<4>().0.iter().zip(y).zip(cb).zip(cr) {
         let (r, g, b) = (p[ri] as i32, p[1] as i32, p[bi] as i32);
         *y = ((19595 * r + 38470 * g + 7471 * b + 0x7FFF) >> 16) as u8;
         *cb = ((-11059 * r - 21709 * g + 32768 * b + (128 << 16) + 0x7FFF) >> 16) as u8;

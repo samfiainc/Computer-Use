@@ -91,7 +91,7 @@ fn encode_strip(view: Source<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u
     for y in 0..view.height {
         let row = view.row(y, tmp);
         let row = if skip_first && y == 0 { &row[4..] } else { row };
-        for p in row.chunks_exact(4) {
+        for p in row.as_chunks::<4>().0.iter() {
             let px = load(p, bgra, keep_alpha);
             if px == prev {
                 run += 1;
@@ -215,7 +215,7 @@ pub(crate) fn decode(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32, Vec<u8>
     let mut px = [0u8, 0, 0, 255];
     let mut index = [[0u8; 4]; 64];
     let mut run = 0u32;
-    for o in out.chunks_exact_mut(4) {
+    for o in out.as_chunks_mut::<4>().0.iter_mut() {
         if run > 0 {
             run -= 1;
         } else {

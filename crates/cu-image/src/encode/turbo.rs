@@ -100,9 +100,8 @@ trait Sink {
 #[inline(always)]
 fn tokenize<S: Sink>(data: &[u8], sink: &mut S) {
     let mut run = 0u32;
-    let mut chunks = data.chunks_exact(8);
-    for chunk in &mut chunks {
-        let chunk: &[u8; 8] = chunk.try_into().expect("chunks_exact(8)");
+    let (chunks, rest) = data.as_chunks::<8>();
+    for chunk in chunks {
         let word = u64::from_le_bytes(*chunk);
         if word == 0 {
             run += 8;
@@ -131,7 +130,7 @@ fn tokenize<S: Sink>(data: &[u8], sink: &mut S) {
     if run > 0 {
         sink.zero_run(run);
     }
-    sink.literals(chunks.remainder());
+    sink.literals(rest);
 }
 
 /// Symbol counts. Literals are tallied in four interleaved tables so that consecutive equal
@@ -494,7 +493,7 @@ mod tests {
             for (pre, post) in [(1usize, 0usize), (0, 1), (3, 5), (8, 8), (9, 7)] {
                 let mut v = vec![0xABu8; pre];
                 v.extend_from_slice(&zeros);
-                v.extend(std::iter::repeat(0xCD).take(post));
+                v.extend(std::iter::repeat_n(0xCD, post));
                 round_trip(&v);
             }
         }
@@ -528,7 +527,7 @@ mod tests {
         let mut data = Vec::new();
         let (mut a, mut b) = (1usize, 1usize);
         for sym in 1..=30u8 {
-            data.extend(std::iter::repeat(sym).take(a));
+            data.extend(std::iter::repeat_n(sym, a));
             (a, b) = (b, a + b);
         }
         round_trip(&data);
@@ -617,7 +616,7 @@ mod tests {
             let total: u32 = weights.iter().sum::<u32>().max(1);
             let r = noise(len * 2, seed);
             let data: Vec<u8> = r
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| {
                     let mut x = u16::from_le_bytes([c[0], c[1]]) as u32 % total;
                     for (sym, &w) in weights.iter().enumerate() {
@@ -642,9 +641,9 @@ mod tests {
             let mut data = Vec::new();
             for (zero, n, value) in runs {
                 if zero {
-                    data.extend(std::iter::repeat(0u8).take(n));
+                    data.extend(std::iter::repeat_n(0u8, n));
                 } else if value % 3 == 0 {
-                    data.extend(std::iter::repeat(value).take(n % 40));
+                    data.extend(std::iter::repeat_n(value, n % 40));
                 } else {
                     data.extend(noise(n % 64, seed ^ n as u32));
                 }

@@ -78,7 +78,9 @@ impl Filter {
 
     fn resolve(self, sw: usize, sh: usize, dw: usize, dh: usize) -> Filter {
         match self {
-            Filter::Auto if dw <= sw && dh <= sh && sw % dw == 0 && sh % dh == 0 => Filter::Box,
+            Filter::Auto if dw <= sw && dh <= sh && sw.is_multiple_of(dw) && sh.is_multiple_of(dh) => {
+                Filter::Box
+            }
             Filter::Auto => Filter::CatmullRom,
             f => f,
         }
@@ -157,10 +159,10 @@ fn clamp_u8(v: i32) -> u8 {
 /// Horizontal pass over one row of 4-byte pixels.
 #[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 fn hpass_scalar(src: &[u8], dst: &mut [u8], c: &Coeffs) {
-    for (i, out) in dst.chunks_exact_mut(4).enumerate() {
+    for (i, out) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (start, w) = c.window(i);
         let mut acc = [ROUND; 4];
-        for (px, &w) in src[start * 4..].chunks_exact(4).zip(w) {
+        for (px, &w) in src[start * 4..].as_chunks::<4>().0.iter().zip(w) {
             let w = w as i32;
             acc[0] += px[0] as i32 * w;
             acc[1] += px[1] as i32 * w;
@@ -292,7 +294,7 @@ fn vpass(rows: &[&[u8]], weights: &[i16], dst: &mut [u8]) {
 }
 
 fn box2_row_scalar(r0: &[u8], r1: &[u8], dst: &mut [u8], from: usize) {
-    for (i, out) in dst.chunks_exact_mut(4).enumerate().skip(from) {
+    for (i, out) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate().skip(from) {
         let (a, b) = (&r0[i * 8..i * 8 + 8], &r1[i * 8..i * 8 + 8]);
         for ch in 0..4 {
             out[ch] = ((a[ch] as u16 + a[ch + 4] as u16 + b[ch] as u16 + b[ch + 4] as u16 + 2) >> 2) as u8;
@@ -673,7 +675,10 @@ mod tests {
             for (w, h) in [(30, 23), (61, 20), (17, 47), (100, 90), (1, 1), (61, 47)] {
                 let r = resize(&f, w, h, filter).unwrap();
                 assert_eq!((r.width, r.height, r.stride), (w, h, w as usize * 4));
-                assert!(r.data.chunks_exact(4).all(|p| p == [200, 100, 7, 255]), "{filter:?} {w}x{h}");
+                assert!(
+                    r.data.as_chunks::<4>().0.iter().all(|p| *p == [200, 100, 7, 255]),
+                    "{filter:?} {w}x{h}"
+                );
                 assert_eq!(r.bounds, f.bounds);
             }
         }
@@ -932,7 +937,7 @@ mod tests {
                 let rows: Vec<&[u8]> = rows_data.iter().map(|r| &r[..]).collect();
                 let w = random_bytes(taps * 2, (n + taps) as u32);
                 let weights: Vec<i16> =
-                    w.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) / 3).collect();
+                    w.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]]) / 3).collect();
                 let mut a = vec![0u8; len];
                 let mut b = vec![0u8; len];
                 vpass(&rows, &weights, &mut a);
@@ -947,7 +952,7 @@ mod tests {
                     (0..dst_px).map(|i| ((i * 5 + taps) % (src_px - taps + 1)) as u32).collect();
                 let wts = random_bytes(dst_px * taps * 2, (n * 3 + taps) as u32 + 17);
                 let weights: Vec<i16> =
-                    wts.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) / 2).collect();
+                    wts.as_chunks::<2>().0.iter().map(|c| i16::from_le_bytes([c[0], c[1]]) / 2).collect();
                 let c = Coeffs { starts, weights, taps };
                 let mut a = vec![0u8; dst_px * 4];
                 let mut b = vec![0u8; dst_px * 4];
@@ -970,7 +975,7 @@ mod tests {
             });
             for filter in [Filter::Box, Filter::Bilinear] {
                 let r = resize(&f, dw, dh, filter).unwrap();
-                for p in r.data.chunks_exact(4) {
+                for p in r.data.as_chunks::<4>().0.iter() {
                     prop_assert!(p[0] >= lo && p[0] <= lo + span);
                     prop_assert_eq!(p[3], 255);
                 }

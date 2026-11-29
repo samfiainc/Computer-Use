@@ -60,12 +60,12 @@ fn decode_png(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32, Vec<u8>)> {
         png::ColorType::Rgba => rgba.copy_from_slice(&buf[..n * 4]),
         png::ColorType::Rgb => convert::rgb_to_rgba(&buf[..n * 3], &mut rgba),
         png::ColorType::Grayscale => {
-            for (o, &g) in rgba.chunks_exact_mut(4).zip(&buf[..n]) {
+            for (o, &g) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(&buf[..n]) {
                 o.copy_from_slice(&[g, g, g, 255]);
             }
         }
         png::ColorType::GrayscaleAlpha => {
-            for (o, g) in rgba.chunks_exact_mut(4).zip(buf[..n * 2].chunks_exact(2)) {
+            for (o, g) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(buf[..n * 2].as_chunks::<2>().0.iter()) {
                 o.copy_from_slice(&[g[0], g[0], g[0], g[1]]);
             }
         }

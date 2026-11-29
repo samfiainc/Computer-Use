@@ -93,7 +93,7 @@ fn make(w: u32, h: u32, pad: usize, format: PixelFormat, content: Content, seed:
 fn expected_rgba(f: &Frame, keep_alpha: bool) -> Vec<u8> {
     let mut v = f.to_rgba();
     if !keep_alpha {
-        v.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+        v.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
     }
     v
 }
@@ -138,7 +138,9 @@ fn png_crate_decode(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
     let n = (info.width * info.height) as usize;
     let rgba = match info.color_type {
         png::ColorType::Rgba => buf[..n * 4].to_vec(),
-        png::ColorType::Rgb => buf[..n * 3].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        png::ColorType::Rgb => {
+            buf[..n * 3].as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+        }
         other => panic!("unexpected colour type {other:?}"),
     };
     (info.width, info.height, rgba)
@@ -252,7 +254,7 @@ fn qoi_and_jpeg_handle_odd_shapes_and_contents() {
                 let px: Vec<u8> = if keep_alpha {
                     px
                 } else {
-                    px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+                    px.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect()
                 };
                 assert!(px == expected_rgba(&f, keep_alpha), "QOI {w}x{h} {content:?}");
             }
