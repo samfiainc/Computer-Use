@@ -348,6 +348,16 @@ impl AppControl for Apps {
     fn open(&self, target: &str) -> Result<()> {
         self.open_with(target, None)
     }
+
+    /// Hide an app (like ⌘H); same as [`Apps::hide`].
+    fn hide(&self, pid: Pid) -> Result<()> {
+        Apps::hide(self, pid)
+    }
+
+    /// Unhide an app without activating it; same as [`Apps::unhide`].
+    fn unhide(&self, pid: Pid) -> Result<()> {
+        Apps::unhide(self, pid)
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -455,6 +465,12 @@ impl AppControl for Apps {
         unsupported()
     }
     fn open(&self, target: &str) -> Result<()> {
+        unsupported()
+    }
+    fn hide(&self, pid: Pid) -> Result<()> {
+        unsupported()
+    }
+    fn unhide(&self, pid: Pid) -> Result<()> {
         unsupported()
     }
 }
