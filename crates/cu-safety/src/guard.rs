@@ -1534,7 +1534,20 @@ impl Shared {
             .then(|| self.inner.accessibility.tree(&TreeOptions::default()).ok())
             .flatten();
         let trees: Vec<&Element> = tree.iter().map(|t| &t.root).collect();
-        Ok(redaction_rects(&self.policy, &snapshot.windows, &snapshot.apps, &trees))
+        let rects = redaction_rects(&self.policy, &snapshot.windows, &snapshot.apps, &trees);
+        if let Some(tree) = tree {
+            dismantle(tree.root);
+        }
+        Ok(rects)
+    }
+}
+
+/// Drop a tree without recursion: it comes from another application and may be deeper than
+/// `Element`'s derived (recursive) `Drop` survives.
+fn dismantle(root: Element) {
+    let mut stack = vec![root];
+    while let Some(mut e) = stack.pop() {
+        stack.append(&mut e.children);
     }
 }
 
