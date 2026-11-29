@@ -6,7 +6,7 @@ use cu_core::TextRegion;
 
 use crate::computer::{computer, cu_computer_t};
 use crate::error::{cu_status_t, guard, invalid, to_cstring};
-use crate::memory::{borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out, Tagged};
+use crate::memory::{borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out};
 use crate::screen::cu_frame_t;
 use crate::types::cu_rect_t;
 
@@ -19,7 +19,9 @@ pub(crate) struct TextData {
 /// `cu_text_regions_destroy`.
 ///
 /// Thread-safety: immutable; concurrent reads are fine, destroy must not race with them.
-pub struct cu_text_regions_t(Tagged<Vec<TextData>>);
+pub struct cu_text_regions_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_text_regions_t, Vec<TextData>, 0x4355_5458);
 
 /// One run of recognised text.

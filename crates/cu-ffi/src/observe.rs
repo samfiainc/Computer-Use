@@ -11,7 +11,7 @@ use crate::computer::{computer, cu_computer_t};
 use crate::error::{cu_status_t, guard, invalid};
 use crate::memory::{
     borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out, merge_options, opt_str_arg,
-    string_out, Tagged,
+    string_out,
 };
 use crate::types::{cu_point_t, cu_rect_t};
 
@@ -21,7 +21,9 @@ use crate::types::{cu_point_t, cu_rect_t};
 ///
 /// Thread-safety: immutable; concurrent reads are fine, `cu_observation_destroy` must not
 /// race with them. It owns its data and may outlive the computer and tree it came from.
-pub struct cu_observation_t(Tagged<Observation>);
+pub struct cu_observation_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_observation_t, Observation, 0x4355_4f42);
 
 /// Text layout of a rendered observation: one of the `CU_OBSERVE_*` values.

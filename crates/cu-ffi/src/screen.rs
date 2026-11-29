@@ -9,7 +9,7 @@ use crate::computer::{computer, cu_computer_t};
 use crate::error::{cu_status_t, guard, invalid};
 use crate::memory::{
     borrow, buffer_out, check_out, cu_buffer_t, destroy, handle_out, impl_handle, init_out, json_out,
-    slice_arg, Tagged,
+    slice_arg,
 };
 use crate::types::{
     cu_capture_options_t, cu_display_t, cu_pixel_format_t, cu_point_t, cu_rect_t, pixel_format,
@@ -22,7 +22,9 @@ use crate::types::{
 /// Thread-safety: immutable, so any number of threads may read the same frame at once.
 /// `cu_frame_destroy` must not race with other calls on the same handle. A frame owns (a share
 /// of) its pixels and stays valid after the computer that produced it is destroyed.
-pub struct cu_frame_t(Tagged<Frame>);
+pub struct cu_frame_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_frame_t, Frame, 0x4355_4652);
 
 /// Everything about a frame, including a pointer straight into its pixel buffer.

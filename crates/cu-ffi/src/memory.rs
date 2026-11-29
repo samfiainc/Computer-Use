@@ -23,22 +23,21 @@ pub struct cu_buffer_t {
     pub capacity: usize,
 }
 
-/// The heap layout of every handle: a magic number first, so passing the wrong kind of handle
-/// (easy to do from loosely typed FFIs) is reported as `CU_ERR_INVALID_ARGUMENT` instead of
-/// being misread as another type.
+/// The heap allocation behind every handle: a magic number first, so passing the wrong kind
+/// of handle (easy to do from loosely typed FFIs) is reported as `CU_ERR_INVALID_ARGUMENT`
+/// instead of being misread as another type.
 #[repr(C)]
-pub(crate) struct Tagged<T> {
+struct Tagged<T> {
     magic: u32,
-    pub(crate) value: T,
+    value: T,
 }
 
-/// An opaque handle type wrapping a [`Tagged`] value.
-pub(crate) trait Handle: Sized {
+/// An opaque handle type. The public `cu_*_t` structs are never instantiated: a handle is a
+/// pointer to a `Tagged<Inner>` allocation, cast to the opaque type for the caller.
+pub(crate) trait Handle {
     type Inner;
     const MAGIC: u32;
     const NAME: &'static str;
-    fn wrap(tagged: Tagged<Self::Inner>) -> Self;
-    fn tagged(&mut self) -> &mut Tagged<Self::Inner>;
 }
 
 macro_rules! impl_handle {
@@ -47,12 +46,6 @@ macro_rules! impl_handle {
             type Inner = $inner;
             const MAGIC: u32 = $magic;
             const NAME: &'static str = stringify!($ty);
-            fn wrap(tagged: $crate::memory::Tagged<$inner>) -> Self {
-                $ty(tagged)
-            }
-            fn tagged(&mut self) -> &mut $crate::memory::Tagged<$inner> {
-                &mut self.0
-            }
         }
     };
 }
@@ -66,20 +59,19 @@ pub(crate) unsafe fn borrow<'a, T: Handle>(ptr: *const T) -> Result<&'a T::Inner
     if ptr.is_null() {
         return Err(invalid(format!("{} handle is NULL", T::NAME)));
     }
-    // Every handle is a `Tagged<_>` allocation (see `into_handle`), so the magic sits at offset
-    // 0 whatever the handle's real type is.
-    let tagged = ptr.cast::<Tagged<T::Inner>>();
+    // Every handle is a `repr(C)` `Tagged<_>` allocation (see `into_handle`), so the magic sits
+    // at offset 0 whatever the handle's real type is.
     // SAFETY: per the contract the pointer is a live handle, hence at least a readable `u32`.
-    if unsafe { tagged.cast::<u32>().read() } != T::MAGIC {
+    if unsafe { ptr.cast::<u32>().read() } != T::MAGIC {
         return Err(invalid(format!("handle is not a live {}", T::NAME)));
     }
     // SAFETY: the magic matched, so this is a live `Tagged<T::Inner>`.
-    Ok(unsafe { &(*tagged).value })
+    Ok(unsafe { &(*ptr.cast::<Tagged<T::Inner>>()).value })
 }
 
 /// Move a value to the heap and hand ownership to the caller.
 pub(crate) fn into_handle<T: Handle>(value: T::Inner) -> *mut T {
-    Box::into_raw(Box::new(T::wrap(Tagged { magic: T::MAGIC, value })))
+    Box::into_raw(Box::new(Tagged { magic: T::MAGIC, value })).cast()
 }
 
 /// Write a new handle through a checked out-parameter.
@@ -105,9 +97,10 @@ pub(crate) unsafe fn destroy<T: Handle>(ptr: *mut T) {
         }
         // SAFETY: the magic matched, so the pointer came from `into_handle::<T>` and, per the
         // contract, nobody else is using it.
-        let mut handle = unsafe { Box::from_raw(ptr) };
-        handle.tagged().magic = 0;
-        drop(handle);
+        let mut tagged = unsafe { Box::from_raw(ptr.cast::<Tagged<T::Inner>>()) };
+        // Best effort only: makes an immediate use-after-destroy more likely to be caught.
+        tagged.magic = 0;
+        drop(tagged);
     });
 }
 

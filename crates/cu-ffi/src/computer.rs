@@ -8,8 +8,7 @@ use serde_json::{json, Value};
 
 use crate::error::{cu_status_t, guard, invalid};
 use crate::memory::{
-    borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out, opt_str_arg, parse_json,
-    str_arg, Tagged,
+    borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out, opt_str_arg, parse_json, str_arg,
 };
 use crate::screen::cu_frame_t;
 
@@ -47,7 +46,9 @@ impl Computer {
 /// handle at once; the only rule is that `cu_computer_destroy` must not run while another
 /// call on that handle is in progress. Frames, trees and other objects obtained from a
 /// computer own their data and may outlive it.
-pub struct cu_computer_t(Tagged<Computer>);
+pub struct cu_computer_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_computer_t, Computer, 0x4355_434f);
 
 /// Borrow the computer behind a handle.

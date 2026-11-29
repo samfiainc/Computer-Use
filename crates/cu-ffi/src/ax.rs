@@ -9,7 +9,6 @@ use crate::computer::{computer, cu_computer_t};
 use crate::error::{cu_status_t, guard, invalid, to_cstring};
 use crate::memory::{
     borrow, check_out, destroy, handle_out, impl_handle, init_out, json_out, parse_json, str_arg, string_out,
-    Tagged,
 };
 use crate::types::{cu_point_t, cu_rect_t, cu_tree_options_t};
 
@@ -20,7 +19,9 @@ use crate::types::{cu_point_t, cu_rect_t, cu_tree_options_t};
 /// `cu_tree_destroy` must not race with other calls on the same handle. A tree owns its data
 /// and stays valid after its computer is destroyed; the element ids inside it are only
 /// meaningful to the computer that produced it, and only until the UI changes.
-pub struct cu_tree_t(Tagged<Tree>);
+pub struct cu_tree_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_tree_t, Tree, 0x4355_5452);
 
 /// Facts about a tree snapshot.
@@ -66,7 +67,9 @@ impl MatchData {
 ///
 /// Thread-safety: immutable; concurrent reads are fine, `cu_matches_destroy` must not race
 /// with them. The list owns copies of everything it exposes, so it may outlive its tree.
-pub struct cu_matches_t(Tagged<Vec<MatchData>>);
+pub struct cu_matches_t {
+    _opaque: [u8; 0],
+}
 impl_handle!(cu_matches_t, Vec<MatchData>, 0x4355_4d41);
 
 /// One element found by a query.

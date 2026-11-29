@@ -303,32 +303,18 @@ fn run_daemon(
             }
             (StepStatus::Skipped, _) => batch.steps.push(step("skipped", None)),
             (StepStatus::Error, error) => {
-                let (code, message) = error
-                    .as_ref()
-                    .map_or(("other", "step failed"), |e| (e.code.as_str(), e.message.as_str()));
-                batch.steps.push(step("error", Some((code, message))));
-                if batch.first_error.is_none() {
-                    batch.first_error = Some(wire_error(code, message));
-                }
+                // The daemon's own conversion keeps the code, permission and timeout intact.
+                let e = match error {
+                    Some(wire) => wire.clone().into_error(),
+                    None => Error::other("step failed"),
+                };
+                let code = classify(&e).1.to_str().unwrap_or("other");
+                batch.steps.push(step("error", Some((code, &e.to_string()))));
+                batch.first_error.get_or_insert(e);
             }
         }
     }
     Ok(batch)
-}
-
-/// Rebuild an [`Error`] with the right code from a daemon step failure.
-#[cfg(unix)]
-fn wire_error(code: &str, message: &str) -> Error {
-    let m = message.to_string();
-    match code {
-        "not_found" => Error::NotFound(m),
-        "unsupported" => Error::Unsupported(m),
-        "invalid_argument" => Error::InvalidArgument(m),
-        "stale_element" => Error::StaleElement(m),
-        "blocked" => Error::Blocked(m),
-        "cancelled" => Error::Cancelled(m),
-        _ => Error::Other(m),
-    }
 }
 
 /// Execute several actions in order. `actions_json` is a JSON array of the objects
