@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+cu-query = { path = "../cu-query" }
 cu-wait = { path = "../cu-wait" }
 criterion = { version = "0.5", default-features = false }
 
