@@ -189,6 +189,8 @@ struct AbortInner {
     aborted: AtomicBool,
     reason: Mutex<Option<String>>,
     listeners: Mutex<Vec<Weak<Notify>>>,
+    /// A flag owned by someone else that also means "abort" when set.
+    external: Option<Arc<AtomicBool>>,
 }
 
 /// A cancellation flag shared between whoever wants to stop a wait and the wait itself.
@@ -212,6 +214,23 @@ impl AbortSignal {
         Self::default()
     }
 
+    /// A signal that also counts as aborted whenever `flag` is true — a bridge from kill
+    /// switches and cancel tokens that are plain atomic flags. Nothing wakes a sleeping wait
+    /// when such a flag is set, so waits under this signal re-check it at least every
+    /// [`FLAG_POLL`](AbortSignal::FLAG_POLL) instead; [`abort`](AbortSignal::abort) on the
+    /// signal itself still wakes them at once.
+    pub fn from_flag(flag: Arc<AtomicBool>) -> Self {
+        Self { inner: Arc::new(AbortInner { external: Some(flag), ..AbortInner::default() }) }
+    }
+
+    /// How often a wait re-checks a flag given to [`from_flag`](AbortSignal::from_flag).
+    pub const FLAG_POLL: Duration = Duration::from_millis(10);
+
+    /// The longest a wait under this signal may sleep without re-checking it, if bounded.
+    pub fn poll_interval(&self) -> Option<Duration> {
+        self.inner.external.as_ref().map(|_| Self::FLAG_POLL)
+    }
+
     /// Cancel every wait observing this signal.
     pub fn abort(&self) {
         self.abort_with("aborted");
@@ -230,6 +249,7 @@ impl AbortSignal {
     #[inline]
     pub fn is_aborted(&self) -> bool {
         self.inner.aborted.load(Ordering::SeqCst)
+            || self.inner.external.as_ref().is_some_and(|flag| flag.load(Ordering::SeqCst))
     }
 
     /// `Err(Error::Cancelled)` once aborted.
@@ -321,6 +341,16 @@ mod tests {
         assert!(matches!(abort.check(), Err(Error::Cancelled(r)) if r == "kill switch"));
         abort.abort_with("second");
         assert!(abort.error().to_string().contains("kill switch"));
+    }
+
+    #[test]
+    fn an_external_flag_aborts_too() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let abort = AbortSignal::from_flag(flag.clone());
+        assert!(!abort.is_aborted() && abort.poll_interval() == Some(AbortSignal::FLAG_POLL));
+        assert!(AbortSignal::new().poll_interval().is_none());
+        flag.store(true, Ordering::SeqCst);
+        assert!(matches!(abort.clone().check(), Err(Error::Cancelled(_))));
     }
 
     #[test]

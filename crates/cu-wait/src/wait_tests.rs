@@ -516,3 +516,41 @@ fn selectors_drive_element_waits() {
     let err = r.waiter.wait_for_element(gone, ElementState::Exists, &opts(20)).unwrap_err();
     assert!(err.to_string().contains("selector"), "{err}");
 }
+
+#[test]
+fn abort_from_another_thread_interrupts_real_sleeps() {
+    let mock = MockComputer::new();
+    mock.set_frame(solid(64, 64, Rect::new(0.0, 0.0, 64.0, 64.0), [0, 0, 0, 255]));
+    let abort = AbortSignal::new();
+    let waiter = Waiter::new(mock.backend()).with_abort(abort.clone());
+    let started = std::time::Instant::now();
+    let killer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        abort.abort();
+    });
+    // A slow fixed poll, so only a real wake-up can end the wait early.
+    let slow =
+        WaitOptions { timeout: Duration::from_secs(60), poll: PollPolicy::fixed(Duration::from_secs(60)) };
+    let err = waiter.wait_for_element(ok_button(), ElementState::Gone, &slow).unwrap_err();
+    assert!(matches!(err, Error::Cancelled(_)));
+    killer.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(20));
+
+    // Settle under the same (already fired) signal reports cancellation without capturing.
+    let report = waiter.settle(&SettleOptions::default()).unwrap();
+    assert_eq!(report.outcome, SettleOutcome::Cancelled);
+}
+
+#[test]
+fn a_foreign_cancel_flag_is_noticed_within_its_poll_interval() {
+    let r = rig();
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let waiter = r.waiter.clone().with_abort(AbortSignal::from_flag(flag.clone()));
+    r.clock.at(333 * MS, move || flag.store(true, Ordering::SeqCst));
+    let slow =
+        WaitOptions { timeout: Duration::from_secs(60), poll: PollPolicy::fixed(Duration::from_secs(60)) };
+    let err = waiter.wait_for_element(ok_button(), ElementState::Gone, &slow).unwrap_err();
+    assert!(matches!(err, Error::Cancelled(_)));
+    assert_eq!(r.clock.now(), 340 * MS);
+    assert_eq!(waiter.settle(&SettleOptions::default()).unwrap().outcome, SettleOutcome::Cancelled);
+}

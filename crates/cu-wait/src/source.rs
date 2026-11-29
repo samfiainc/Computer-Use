@@ -326,7 +326,8 @@ impl ChangeHub {
             if left.is_zero() {
                 return fired;
             }
-            clock.wait(&self.notify, seen, left);
+            // An abort signal backed by a foreign flag cannot wake us; look at it regularly.
+            clock.wait(&self.notify, seen, abort.poll_interval().map_or(left, |slice| left.min(slice)));
         }
     }
 }
