@@ -358,7 +358,6 @@ pub fn finder() -> Scenario {
         .t("Documents")
         .sub("AXStandardWindow")
         .f(wx, wy, ww, wh)
-        .focused()
         .kids([n("AXSplitGroup").f(wx, wy + 52.0, ww, wh - 74.0).kids([
             sidebar,
             n("AXSplitter").f(wx + 200.0, wy + 52.0, 1.0, wh - 74.0),
@@ -552,7 +551,6 @@ pub fn safari() -> Scenario {
         .t("Rust Programming Language")
         .sub("AXStandardWindow")
         .f(wx, wy, ww, wh)
-        .focused()
         .kids([toolbar, tabs, content])
         .kids(traffic_lights(12.0, wy + 18.0));
     let pid = 600;
@@ -715,7 +713,6 @@ pub fn settings() -> Scenario {
         .t("Appearance")
         .sub("AXStandardWindow")
         .f(wx, wy, ww, wh)
-        .focused()
         .kids([sidebar, n("AXSplitter").f(cx - 1.0, wy, 1.0, wh), content])
         .kids(traffic_lights(wx + 12.0, wy + 18.0))
         .kids([
@@ -881,7 +878,6 @@ pub fn electron() -> Scenario {
     let win = n("AXWindow")
         .t("engineering - Acme Inc - Chatter")
         .f(wx, wy, ww, wh)
-        .focused()
         .kids([wrap(2, Rect::new(wx, wy, ww, wh), web)])
         .kids(traffic_lights(12.0, wy + 12.0));
     let pid = 800;
