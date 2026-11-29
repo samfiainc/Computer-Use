@@ -272,7 +272,7 @@ impl VisionOcr {
             let grown: Vec<Rect> = regions
                 .iter()
                 .zip(&per_region)
-                .map(|(r, lines)| grow_for_cut_lines(*r, lines, scope))
+                .map(|(r, lines)| grow_for_cut_lines(frame, *r, lines, scope))
                 .collect();
             if rounds == 3 || grown == regions {
                 return Ok(Grown { regions, fresh: per_region.into_iter().flatten().collect(), rounds });
@@ -628,22 +628,46 @@ pub(crate) fn merge_hybrid(mut accurate: Vec<TextLine>, fast: Vec<TextLine>) -> 
     accurate
 }
 
-/// `region` grown on every side where a recognised line comes within about a glyph of its
-/// left/right edge, or touches its top/bottom edge (and the edge is not already the edge of `scope`), by three line heights. A glyph cut
-/// by the crop is usually dropped by Vision, so a truncated line ends up to one em short of
-/// the edge.
-fn grow_for_cut_lines(region: Rect, lines: &[TextLine], scope: Rect) -> Rect {
+/// Whether the strip of `frame` between `x0` and `x1` (points) beside `line` has anything
+/// drawn in it: any pixel that differs visibly from the strip's first. The strip is a little
+/// taller than the line, so even a solid bar of ink shows up against what is above and below.
+fn ink_beside(frame: &Frame, line: &Rect, x0: f64, x1: f64) -> bool {
+    let strip = Rect::new(x0, line.y - 0.15 * line.height, x1 - x0, 1.3 * line.height);
+    let Some(p) = region_to_pixels(frame.bounds, frame.width, frame.height, strip) else { return false };
+    let x = p.x as usize * 4..p.right() as usize * 4;
+    let first = &frame.row(p.y)[x.start..x.start + 3];
+    (p.y..p.bottom()).any(|y| {
+        frame.row(y)[x.clone()]
+            .chunks_exact(4)
+            .any(|px| (0..3).map(|c| px[c].abs_diff(first[c]) as u32).sum::<u32>() > 24)
+    })
+}
+
+/// `region` grown by three line heights on every side where the crop cut a line it read.
+///
+/// Left and right: Vision usually drops a glyph the crop cut through, so a truncated line ends
+/// up to an em short of the edge; a line that close to an edge counts as cut only if there is
+/// ink in `frame` just outside the edge (within 0.6 line heights — wider than a word space),
+/// which tells text that continues from text that simply starts there. Top and bottom: a cut
+/// line still reaches the edge, so touching it is the test. Edges on `scope`'s border never grow.
+fn grow_for_cut_lines(frame: &Frame, region: Rect, lines: &[TextLine], scope: Rect) -> Rect {
     let (mut l, mut t, mut r, mut b) = (region.x, region.y, region.right(), region.bottom());
     for line in lines {
-        let g = 3.0 * line.bounds.height.max(1.0);
-        let tol = (1.2 * line.bounds.height).max(DIRTY_PAD / 2.0);
-        if line.bounds.x - region.x < tol && region.x > scope.x {
+        let h = line.bounds.height.max(1.0);
+        let g = 3.0 * h;
+        let tol = (1.2 * h).max(DIRTY_PAD / 2.0);
+        if line.bounds.x - region.x < tol
+            && region.x > scope.x
+            && ink_beside(frame, &line.bounds, region.x - 0.6 * h, region.x)
+        {
             l = l.min(region.x - g);
         }
-        if region.right() - line.bounds.right() < tol && region.right() < scope.right() {
+        if region.right() - line.bounds.right() < tol
+            && region.right() < scope.right()
+            && ink_beside(frame, &line.bounds, region.right(), region.right() + 0.6 * h)
+        {
             r = r.max(region.right() + g);
         }
-        // Vertically a cut line still reaches the edge, so a tight tolerance suffices.
         let vtol = DIRTY_PAD / 2.0;
         if line.bounds.y - region.y < vtol && region.y > scope.y {
             t = t.min(region.y - g);
@@ -680,18 +704,48 @@ mod tests {
 
     #[test]
     fn grows_regions_that_cut_text() {
-        let scope = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+        use cu_core::PixelFormat;
+        // A white 1000x200 pt frame at 1x with "ink" (a dark bar on the text row, y 105..115)
+        // from x = 115 to `ink_end`.
+        let frame = |ink_end: usize| {
+            let (w, h) = (1000usize, 200usize);
+            let mut data = vec![255u8; w * h * 4];
+            for y in 105..115 {
+                data[(y * w + 115) * 4..(y * w + ink_end) * 4].fill(20);
+            }
+            Frame::new(
+                w as u32,
+                h as u32,
+                w * 4,
+                PixelFormat::Bgra8,
+                Rect::new(0.0, 0.0, 1000.0, 200.0),
+                data,
+            )
+        };
+        let scope = Rect::new(0.0, 0.0, 1000.0, 200.0);
         let region = Rect::new(100.0, 100.0, 100.0, 20.0);
-        // A line ending at the right edge: grow right by 3 * 10.
+        // A line read up to just short of the right edge, with ink continuing past it: the
+        // crop cut the word, so grow right by 3 * 10.
         let cut = TextLine::new("Confir", Rect::new(115.0, 105.0, 84.5, 10.0), 1.0);
-        assert_eq!(grow_for_cut_lines(region, &[cut], scope), Rect::new(100.0, 100.0, 130.0, 20.0));
-        // Comfortably inside: unchanged.
+        assert_eq!(
+            grow_for_cut_lines(&frame(230), region, &[cut.clone()], scope),
+            Rect::new(100.0, 100.0, 130.0, 20.0)
+        );
+        // The same reading with nothing drawn beyond the edge: the line just ends there.
+        assert_eq!(grow_for_cut_lines(&frame(199), region, &[cut], scope), region);
+        // Comfortably inside: unchanged whatever lies outside.
         let ok = TextLine::new("Hi", Rect::new(115.0, 105.0, 50.0, 10.0), 1.0);
-        assert_eq!(grow_for_cut_lines(region, &[ok], scope), region);
-        // Touching the scope edge cannot grow further.
-        let edge = Rect::new(0.0, 100.0, 100.0, 20.0);
-        let at_edge = TextLine::new("x", Rect::new(0.5, 105.0, 50.0, 10.0), 1.0);
-        assert_eq!(grow_for_cut_lines(edge, &[at_edge], scope), edge);
+        assert_eq!(grow_for_cut_lines(&frame(230), region, &[ok], scope), region);
+        // Touching the top edge grows upward.
+        let tall = TextLine::new("Tall", Rect::new(130.0, 100.5, 40.0, 12.0), 1.0);
+        assert_eq!(
+            grow_for_cut_lines(&frame(170), region, &[tall], scope),
+            Rect::new(100.0, 64.0, 100.0, 56.0)
+        );
+        // An edge on the scope border cannot grow.
+        let edge = Rect::new(900.0, 100.0, 100.0, 20.0);
+        let at_edge = TextLine::new("x", Rect::new(940.0, 105.0, 59.5, 10.0), 1.0);
+        assert_eq!(grow_for_cut_lines(&frame(1000), edge, &[at_edge], scope), edge);
     }
 
     #[test]
