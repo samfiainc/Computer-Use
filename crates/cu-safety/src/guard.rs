@@ -660,7 +660,7 @@ impl Shared {
         let window = candidate.window.map(|i| &snapshot.windows[i]);
         let view = view_of(snapshot, candidate, None);
         let dock = is_dock(&view) && self.policy.has_target_rules();
-        let menu = self.policy.checks_element_titles() && window.map_or(true, |w| w.layer != 0);
+        let menu = self.policy.checks_element_titles() && window.is_none_or(|w| w.layer != 0);
         if !(dock || menu) {
             return None;
         }

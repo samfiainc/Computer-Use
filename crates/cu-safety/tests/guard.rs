@@ -948,7 +948,14 @@ fn screenshots_hide_denied_windows() {
     assert_eq!(frame.rgba(1699, 200), plain.rgba(1699, 200));
     assert_eq!(frame.rgba(1700, 800), plain.rgba(1700, 800));
     assert_eq!(frame.rgba(10, 10), plain.rgba(10, 10));
-    let blacked = frame.data.chunks_exact(4).zip(plain.data.chunks_exact(4)).filter(|(a, b)| a != b).count();
+    let blacked = frame
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(plain.data.as_chunks::<4>().0.iter())
+        .filter(|(a, b)| a != b)
+        .count();
     assert!(blacked > 470_000 && blacked <= 800 * 600, "{blacked}");
     // Capturing the denied window directly is refused; other windows are fine.
     let reason = blocked(backend.screen.capture(&CaptureOptions::target(CaptureTarget::Window(WindowId(2)))));

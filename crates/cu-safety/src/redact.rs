@@ -134,7 +134,7 @@ pub fn redact_frame(mut frame: Frame, rects: &[Rect]) -> Frame {
         for y in y0..y1 {
             let row = y * stride;
             // Both supported formats keep alpha in the fourth byte.
-            for px in data[row + x0 * 4..row + x1 * 4].chunks_exact_mut(4) {
+            for px in data[row + x0 * 4..row + x1 * 4].as_chunks_mut::<4>().0 {
                 px.copy_from_slice(&[0, 0, 0, 255]);
             }
         }
@@ -334,8 +334,14 @@ mod tests {
         // The original is untouched.
         assert_ne!(frame.rgba(210, 105), [0, 0, 0, 255]);
         // Exactly the covered pixels changed.
-        let changed =
-            frame.data.chunks_exact(4).zip(out.data.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        let changed = frame
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(out.data.as_chunks::<4>().0.iter())
+            .filter(|(a, b)| a != b)
+            .count();
         assert_eq!(changed, 20 * 10);
     }
 
@@ -360,7 +366,7 @@ mod tests {
         assert_eq!(out.rgba(10, 11), frame.rgba(10, 11));
         // Covering everything blacks every pixel.
         let out = apply_redactions(&frame, &[Rect::new(0.0, 0.0, 5000.0, 5000.0)]);
-        assert!(out.data.chunks_exact(4).all(|px| px == [0, 0, 0, 255]));
+        assert!(out.data.as_chunks::<4>().0.iter().all(|px| *px == [0, 0, 0, 255]));
     }
 
     #[test]
