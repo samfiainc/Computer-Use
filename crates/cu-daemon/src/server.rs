@@ -12,7 +12,6 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -24,7 +23,10 @@ use cu_core::{Action, AppInfo, Backend, CaptureOptions, Error, Frame, Pid, Resul
 
 use crate::codec::{cancel_id_hint, decode_client, encode, request_id_hint, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
-use crate::net::{constant_time_eq, prepare_socket_dir, sibling, InstanceLock, Stream};
+use crate::net::{
+    bind_private_socket, constant_time_eq, euid, prepare_socket_dir, sibling, write_all_vectored,
+    write_private_file, InstanceLock, Stream,
+};
 use crate::proto::{
     capability, code, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, HelloOk, OcrSource,
     Reply, ServerMessage, Stats, StepResult, StepStatus, Subscribe, Topic, Transport, VersionInfo, WireError,
@@ -180,12 +182,7 @@ impl Conn {
     /// Write pre-framed bytes, then the blob.
     fn write(&self, framed: &[u8], blob: Option<&[u8]>) -> io::Result<()> {
         let _guard = lock(&self.write);
-        let mut w = &self.stream;
-        w.write_all(framed)?;
-        if let Some(blob) = blob {
-            w.write_all(blob)?;
-        }
-        Ok(())
+        write_all_vectored(&self.stream, &[framed, blob.unwrap_or_default()])
     }
 
     /// Encode and write one message from any thread.
@@ -206,12 +203,7 @@ impl Conn {
         let start = begin_frame(scratch);
         encode(encoding, msg, scratch);
         finish_frame(scratch, start, encoding, blob.map_or(0, <[u8]>::len));
-        let mut w = &self.stream;
-        w.write_all(scratch)?;
-        if let Some(blob) = blob {
-            w.write_all(blob)?;
-        }
-        Ok(())
+        write_all_vectored(&self.stream, &[scratch, blob.unwrap_or_default()])
     }
 
     fn kill(&self) {
@@ -345,7 +337,7 @@ impl Shared {
                 }
                 let ring = ShmRing::create(self.config.shm.slots, self.config.shm.slot_capacity).ok()?;
                 // Remember the name so a later daemon can unlink it if this one is killed.
-                let _ = std::fs::write(sibling(&self.socket_path, "shm"), ring.name());
+                let _ = write_private_file(&sibling(&self.socket_path, "shm"), ring.name().as_bytes());
                 Some(ring)
             })
             .as_ref()
@@ -584,12 +576,7 @@ impl Server {
             }
             let _ = std::fs::remove_file(&shm_note);
         }
-        match std::fs::remove_file(&socket_path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
-        let unix = UnixListener::bind(&socket_path)?;
-        std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
+        let unix = bind_private_socket(&socket_path)?;
         unix.set_nonblocking(true)?;
 
         let tcp = match &config.tcp {
@@ -744,9 +731,9 @@ impl Server {
             return;
         }
         if stream.is_unix() {
-            // SAFETY: geteuid has no preconditions and cannot fail.
-            let me = unsafe { libc::geteuid() };
-            if stream.peer_uid().ok() != Some(me) {
+            // getpeereid / SO_PEERCRED report the credentials the peer had when it called
+            // connect(2); they cannot be forged by the peer.
+            if stream.peer_uid().ok() != Some(euid()) {
                 refuse(&stream, code::UNAUTHORIZED, "only the daemon's own user may connect");
                 return;
             }
@@ -982,7 +969,7 @@ impl Session {
         Session {
             shared,
             conn,
-            reader: FrameReader::new(),
+            reader: FrameReader::for_untrusted_peer(),
             limits,
             cancelled: Vec::new(),
             out: Vec::with_capacity(4096),

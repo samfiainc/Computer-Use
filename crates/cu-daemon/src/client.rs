@@ -25,7 +25,7 @@ use cu_core::{
 
 use crate::codec::{decode, encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
-use crate::net::{default_socket_path, Stream};
+use crate::net::{default_socket_path, euid, write_all_vectored, Stream};
 use crate::proto::{
     capability, code, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk,
     OcrSource, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport, VersionInfo, WireError,
@@ -129,6 +129,24 @@ impl Connection {
                 (Stream::Tcp(TcpStream::connect_timeout(addr, options.connect_timeout)?), Some(token.clone()))
             }
         };
+        // The server half of the peer check: whoever is listening on the socket path must be
+        // this user. Otherwise anyone able to create the path first (a shared /tmp, a planted
+        // directory) could pose as the daemon and receive our input or feed us fake screens.
+        if stream.is_unix() {
+            match stream.peer_uid() {
+                Ok(uid) if uid == euid() => {}
+                Ok(uid) => {
+                    return Err(Error::Io(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "the process listening on the daemon socket runs as uid {uid}, not as this user"
+                        ),
+                    )))
+                }
+                // The daemon may already have closed its end to refuse us; it says why below.
+                Err(_) => {}
+            }
+        }
         // Best effort: on macOS these fail with EINVAL once the daemon has closed its end, and
         // a daemon that refuses the connection does exactly that right after saying why.
         let _ = stream.tune();
@@ -178,8 +196,7 @@ impl Connection {
     }
 
     fn flush(&mut self, blob: Option<&[u8]>) -> io::Result<()> {
-        let mut w = &*self.stream;
-        let result = w.write_all(&self.out).and_then(|()| blob.map_or(Ok(()), |b| w.write_all(b)));
+        let result = write_all_vectored(&*self.stream, &[&self.out, blob.unwrap_or_default()]);
         self.out.clear();
         result
     }
