@@ -539,6 +539,18 @@ mod tests {
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
 
+    /// The report's dependency-free encoder must agree byte for byte with cu-image's SIMD one
+    /// (and decode with it), across every padding case and the SIMD block boundaries.
+    #[test]
+    fn base64_agrees_with_cu_image() {
+        let data: Vec<u8> = (0..4099u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        for n in (0..70).chain([255, 256, 257, 1023, 1024, 1025, 4096, 4097, 4098, 4099]) {
+            let ours = base64(&data[..n]);
+            assert_eq!(ours, cu_image::base64::encode(&data[..n]), "length {n}");
+            assert_eq!(cu_image::base64::decode(&ours).unwrap(), &data[..n]);
+        }
+    }
+
     #[test]
     fn thumbnails_average() {
         // 4x2 frame: left half white, right half black; 2x1 thumbnail.

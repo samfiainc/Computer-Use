@@ -20,6 +20,8 @@ cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
 image-codecs = ["dep:cu-image"]
 
 [dev-dependencies]
+cu-image = { path = "../cu-image" }
+qoi = "0.4"
 cu-wait = { path = "../cu-wait" }
 criterion = { version = "0.5", default-features = false }
 
