@@ -8,8 +8,8 @@ use cu_core::mock::MockComputer;
 use cu_core::{Rect, TextRegion};
 use cu_observe::marks::{extract, MarkOptions};
 use cu_observe::{
-    diff_marks, fixtures, fuse, observe, prune, render, Format, FuseOptions, MatchOptions, ObserveOptions,
-    OcrMode, PruneOptions, RenderOptions,
+    diff_marks, fixtures, fuse, observe, prune, render, Format, FuseOptions, MatchOptions, Observation,
+    ObserveOptions, Observer, OcrMode, Parts, PruneOptions, RenderOptions,
 };
 
 const VIEW: Rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
@@ -116,5 +116,78 @@ fn bench_observe(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, bench_prune, bench_marks_and_render, bench_fuse, bench_observe);
+/// The pipeline alone — prune, extract, focus — on a tree the caller already holds, so the
+/// backend's own cost (for the mock: cloning and dropping the whole tree) is excluded. `sparse`
+/// is the scrolled document of the other benches; `dense` has every node on screen.
+fn bench_pipeline(c: &mut Criterion) {
+    let mut g = c.benchmark_group("pipeline");
+    for n in [1_000, 10_000] {
+        for (name, tree) in [("sparse", fixtures::synthetic(n)), ("dense", fixtures::synthetic_dense(n))] {
+            let parts = Parts { tree: Some(tree), viewport: Some(VIEW), ..Default::default() };
+            let opts = ObserveOptions { ocr: OcrMode::Off, ..Default::default() };
+            g.throughput(Throughput::Elements(n as u64));
+            g.bench_with_input(BenchmarkId::new(format!("from_parts_{name}"), n), &parts, |b, p| {
+                b.iter(|| Observation::from_parts_ref(black_box(p), &opts))
+            });
+            let dropped = ObserveOptions { keep_tree: false, ..opts.clone() };
+            g.bench_with_input(BenchmarkId::new(format!("from_parts_{name}_no_tree"), n), &parts, |b, p| {
+                b.iter(|| Observation::from_parts_ref(black_box(p), &dropped))
+            });
+            // A turn through the stateful observer: pipeline + stable numbering + delta.
+            let mut changed = parts.clone();
+            if let Some(t) = &mut changed.tree {
+                edit_values(&mut t.root);
+            }
+            let mut observer = Observer::new(opts.clone());
+            let mut flip = false;
+            g.bench_function(BenchmarkId::new(format!("observer_turn_{name}"), n), |b| {
+                b.iter(|| {
+                    flip = !flip;
+                    observer.observe_parts(black_box(if flip { &changed } else { &parts })).marks.len()
+                })
+            });
+        }
+    }
+    let table = fixtures::shapes::table(10_000);
+    let parts = Parts { tree: Some(table.tree.clone()), viewport: Some(table.display), ..Default::default() };
+    let opts = ObserveOptions { ocr: OcrMode::Off, ..Default::default() };
+    g.throughput(Throughput::Elements(table.tree.root.count() as u64));
+    g.bench_function("from_parts_table_10k_rows", |b| {
+        b.iter(|| Observation::from_parts_ref(black_box(&parts), &opts))
+    });
+    g.finish();
+}
+
+/// Change the value of every text field, as typing would.
+fn edit_values(e: &mut cu_core::Element) {
+    if e.role == "AXTextField" {
+        e.value = Some("edited".into());
+    }
+    e.children.iter_mut().for_each(edit_values);
+}
+
+fn bench_tokens(c: &mut Criterion) {
+    let s = fixtures::finder();
+    let obs = observe(&s.mock().backend(), &s.options(cu_observe::Profile::Balanced));
+    let text = obs.render(&RenderOptions::default()).text;
+    let mut g = c.benchmark_group("tokens");
+    g.throughput(Throughput::Bytes(text.len() as u64));
+    g.bench_function("heuristic_finder_outline", |b| {
+        b.iter(|| cu_observe::tokens::heuristic(black_box(&text)))
+    });
+    g.bench_function("chars_div4_finder_outline", |b| {
+        b.iter(|| cu_observe::tokens::chars_div4(black_box(&text)))
+    });
+    g.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_prune,
+    bench_marks_and_render,
+    bench_fuse,
+    bench_observe,
+    bench_pipeline,
+    bench_tokens
+);
 criterion_main!(benches);

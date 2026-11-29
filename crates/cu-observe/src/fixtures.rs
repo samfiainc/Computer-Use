@@ -935,36 +935,50 @@ pub fn electron() -> Scenario {
 /// scrolled out of view; there are layout wrappers, text runs, rows and controls in realistic
 /// proportions.
 pub fn synthetic(nodes: usize) -> Tree {
+    synthetic_with_pitch(nodes, 30.0)
+}
+
+/// Like [`synthetic`], but squeezed so that every element is inside the 1280×800 viewport: the
+/// worst case for the pipeline, since nothing can be discarded as off-screen and every node is
+/// classified, merged, sorted and kept or folded.
+pub fn synthetic_dense(nodes: usize) -> Tree {
+    // At least four nodes per block; all blocks must fit between y = 80 and y = 780.
+    synthetic_with_pitch(nodes, 700.0 / (nodes as f64 / 4.0).max(1.0))
+}
+
+fn synthetic_with_pitch(nodes: usize, pitch: f64) -> Tree {
     let mut kids = Vec::new();
     let mut count = 2; // app + window
     let mut i = 0usize;
     while count < nodes {
-        let y = 80.0 + 30.0 * i as f64;
+        let y = 80.0 + pitch * i as f64;
         let x = 20.0 + (i % 3) as f64 * 400.0;
+        // Element heights shrink with the pitch so neighbours never overlap.
+        let (h, th) = ((pitch * 0.9).min(28.0), (pitch * 0.7).min(20.0));
         let block = match i % 4 {
-            0 => group(x, y, 380.0, 28.0).kids([group(x, y, 380.0, 28.0).kids([
-                text(&format!("Label {i}"), x, y, 100.0, 20.0),
-                button(&format!("Action {i}"), x + 200.0, y, 80.0, 24.0),
+            0 => group(x, y, 380.0, h).kids([group(x, y, 380.0, h).kids([
+                text(&format!("Label {i}"), x, y, 100.0, th),
+                button(&format!("Action {i}"), x + 200.0, y, 80.0, th),
             ])]),
-            1 => n("AXRow").f(x, y, 380.0, 28.0).kids([
-                n("AXCell").f(x, y, 190.0, 28.0).kids([
-                    n("AXImage").f(x, y, 16.0, 16.0),
-                    text(&format!("Item {i}"), x + 20.0, y, 150.0, 20.0),
+            1 => n("AXRow").f(x, y, 380.0, h).kids([
+                n("AXCell").f(x, y, 190.0, h).kids([
+                    n("AXImage").f(x, y, 16.0, th),
+                    text(&format!("Item {i}"), x + 20.0, y, 150.0, th),
                 ]),
-                n("AXCell").f(x + 190.0, y, 190.0, 28.0).kids([text("value", x + 190.0, y, 150.0, 20.0)]),
+                n("AXCell").f(x + 190.0, y, 190.0, h).kids([text("value", x + 190.0, y, 150.0, th)]),
             ]),
-            2 => group(x, y, 380.0, 28.0).kids([
-                text(&format!("Paragraph {i} first run"), x, y, 180.0, 20.0),
-                text("second run of text", x + 180.0, y, 180.0, 20.0),
-                n("AXScrollBar").f(x + 370.0, y, 10.0, 28.0),
+            2 => group(x, y, 380.0, h).kids([
+                text(&format!("Paragraph {i} first run"), x, y, 180.0, th),
+                text("second run of text", x + 180.0, y, 180.0, th),
+                n("AXScrollBar").f(x + 370.0, y, 10.0, h),
             ]),
-            _ => group(x, y, 380.0, 28.0).kids([
+            _ => group(x, y, 380.0, h).kids([
                 n("AXCheckBox")
                     .t(&format!("Option {i}"))
                     .v(if i % 8 == 3 { "1" } else { "0" })
-                    .f(x, y, 200.0, 24.0)
+                    .f(x, y, 200.0, th)
                     .press(),
-                n("AXTextField").d("Field").v("abc").f(x + 210.0, y, 160.0, 24.0),
+                n("AXTextField").d("Field").v("abc").f(x + 210.0, y, 160.0, th),
             ]),
         };
         count += block.count();
@@ -999,6 +1013,11 @@ mod tests {
         for n in [1_000, 10_000] {
             let c = synthetic(n).root.count();
             assert!((n..n + 20).contains(&c), "{c}");
+            let dense = synthetic_dense(n);
+            let (pruned, stats) =
+                crate::prune(&dense.root, &crate::PruneOptions::default().with_viewport(DISPLAY));
+            assert_eq!(stats.offscreen, 0, "everything in the dense tree is on screen");
+            assert!(pruned.count() * 3 > n, "{}", pruned.count());
         }
     }
 }

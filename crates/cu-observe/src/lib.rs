@@ -47,6 +47,7 @@ pub mod fuse;
 pub mod fuzzy;
 pub mod marks;
 pub mod observe;
+pub mod observer;
 pub mod prune;
 pub mod render;
 pub mod role;
@@ -61,6 +62,7 @@ pub use observe::{
     observe, observe_with_frame, AppSummary, FocusSummary, Observation, ObservationStats, ObserveOptions,
     OcrMode, Parts, ScreenshotMeta, Timings, WindowSummary,
 };
+pub use observer::{Observer, TurnText};
 pub use prune::{
     prune, prune_report, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats, Pruned,
 };

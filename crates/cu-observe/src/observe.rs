@@ -212,6 +212,9 @@ pub struct Parts {
 }
 
 /// Observe the screen through `backend`. Never fails; see [`Observation::notes`].
+///
+/// Each call numbers marks from scratch. To keep an element's number for as long as it is on
+/// screen, and to get deltas between turns, observe through an [`Observer`](crate::Observer).
 pub fn observe(backend: &Backend, options: &ObserveOptions) -> Observation {
     observe_with_frame(backend, options).0
 }
@@ -221,23 +224,35 @@ pub fn observe_with_frame(backend: &Backend, options: &ObserveOptions) -> (Obser
     let start = Instant::now();
     let mut timings = Timings::default();
     let mut notes = Vec::new();
+    let parts = gather(backend, options, &mut timings, &mut notes);
+    complete(backend, parts, options, timings, notes, start)
+}
+
+/// Ask the backend for everything that does not need pixels: frontmost app, windows, displays,
+/// the accessibility tree and the focused element.
+pub(crate) fn gather(
+    backend: &Backend,
+    options: &ObserveOptions,
+    timings: &mut Timings,
+    notes: &mut Vec<String>,
+) -> Parts {
     let mut parts = Parts::default();
 
     let t = Instant::now();
     match backend.apps.frontmost_app() {
         Ok(a) => parts.app = Some(a),
-        Err(e) => note_error(&mut notes, "frontmost app", &e),
+        Err(e) => note_error(notes, "frontmost app", &e),
     }
     timings.apps_us = micros(t);
 
     let t = Instant::now();
     match backend.apps.windows() {
         Ok(w) => parts.windows = w,
-        Err(e) => note_error(&mut notes, "windows", &e),
+        Err(e) => note_error(notes, "windows", &e),
     }
     match backend.screen.displays() {
         Ok(ds) => parts.viewport = ds.iter().map(|d| d.bounds).reduce(|a, b| a.union(&b)),
-        Err(e) => note_error(&mut notes, "displays", &e),
+        Err(e) => note_error(notes, "displays", &e),
     }
     timings.windows_us = micros(t);
 
@@ -245,14 +260,14 @@ pub fn observe_with_frame(backend: &Backend, options: &ObserveOptions) -> (Obser
         let t = Instant::now();
         match backend.accessibility.tree(&options.tree) {
             Ok(tree) => parts.tree = Some(tree),
-            Err(e) => note_error(&mut notes, "accessibility tree", &e),
+            Err(e) => note_error(notes, "accessibility tree", &e),
         }
         timings.tree_us = micros(t);
         let t = Instant::now();
         match backend.accessibility.focused_element() {
             Ok(e) => parts.focused = Some(e),
             Err(Error::NotFound(_)) => {}
-            Err(e) => note_error(&mut notes, "focused element", &e),
+            Err(e) => note_error(notes, "focused element", &e),
         }
         timings.focus_us = micros(t);
     } else {
@@ -260,15 +275,26 @@ pub fn observe_with_frame(backend: &Backend, options: &ObserveOptions) -> (Obser
             "accessibility tree: Accessibility permission not granted; elements come from OCR only".into(),
         );
     }
+    parts
+}
 
-    let ocr_regions_wanted = |p: &Pending| match options.ocr {
-        OcrMode::Off => false,
-        OcrMode::Always => true,
-        OcrMode::Auto => p.is_poor(options),
-    };
+/// Prune, extract, and (when wanted) capture and fuse OCR, turning gathered `parts` into an
+/// observation.
+pub(crate) fn complete(
+    backend: &Backend,
+    mut parts: Parts,
+    options: &ObserveOptions,
+    mut timings: Timings,
+    mut notes: Vec<String>,
+    start: Instant,
+) -> (Observation, Option<Frame>) {
     let focused = parts.focused.take();
     let mut pending = Pending::new(&parts, options);
-    let want_ocr = ocr_regions_wanted(&pending);
+    let want_ocr = match options.ocr {
+        OcrMode::Off => false,
+        OcrMode::Always => true,
+        OcrMode::Auto => pending.is_poor(options),
+    };
     let mut frame = None;
     if want_ocr || options.screenshot {
         let t = Instant::now();
@@ -288,7 +314,7 @@ pub fn observe_with_frame(backend: &Backend, options: &ObserveOptions) -> (Obser
                 Ok(regions) => pending.fuse(&regions, options),
                 Err(e) => note_error(&mut notes, "ocr", &e),
             }
-            timings.ocr_us = micros(t) - pending.obs.timings.fuse_us;
+            timings.ocr_us = micros(t).saturating_sub(pending.obs.timings.fuse_us);
         } else if backend.ocr.is_none() {
             notes.push("ocr: no text recognizer configured".into());
         }
@@ -437,7 +463,13 @@ impl Observation {
     /// Build an observation from raw parts (no backend calls). OCR regions in `parts` are
     /// always fused. Timings cover only the processing stages.
     pub fn from_parts(parts: Parts, options: &ObserveOptions) -> Observation {
-        let mut pending = Pending::new(&parts, options);
+        Self::from_parts_ref(&parts, options)
+    }
+
+    /// [`Observation::from_parts`] without taking ownership, for callers that keep the raw
+    /// tree (nothing in `parts` is cloned except what ends up in the observation).
+    pub fn from_parts_ref(parts: &Parts, options: &ObserveOptions) -> Observation {
+        let mut pending = Pending::new(parts, options);
         if let Some(regions) = &parts.ocr {
             pending.fuse(regions, options);
         }
@@ -553,13 +585,12 @@ impl Observation {
 
     /// What changed since `prev`.
     pub fn diff(&self, prev: &Observation) -> Delta {
-        let mut d = diff_marks(
-            &prev.marks,
-            &self.marks,
-            prev.tree.as_ref(),
-            self.tree.as_ref(),
-            &MatchOptions::default(),
-        );
+        self.diff_with(prev, &MatchOptions::default())
+    }
+
+    /// [`Observation::diff`] with explicit matching tolerances.
+    pub fn diff_with(&self, prev: &Observation, matching: &MatchOptions) -> Delta {
+        let mut d = diff_marks(&prev.marks, &self.marks, prev.tree.as_ref(), self.tree.as_ref(), matching);
         let name = |o: &Observation| o.app.as_ref().map(|a| a.name.clone());
         if name(prev) != name(self) {
             d.context.push(format!(
