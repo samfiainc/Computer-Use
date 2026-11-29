@@ -2,11 +2,42 @@
 //!
 //! A long-lived daemon holds the macOS permissions, the warm capture stream and the caches;
 //! any process, in any language, connects over a local socket and drives the machine through
-//! it. The protocol is specified in `PROTOCOL.md` next to this crate.
+//! it. That keeps permission prompts to one process, and makes the toolkit usable from Python,
+//! Node, Go or a shell script. The protocol is specified in `PROTOCOL.md` next to this crate,
+//! and `examples/client.py` is a complete client using only the Python standard library.
 //!
-//! * [`proto`] — the messages, shared by both encodings.
-//! * [`codec`] — JSON and compact binary payload encodings.
-//! * [`framing`] — the 12-byte frame header and a buffered frame reader.
+//! * [`server`] — [`Server`], generic over any [`cu_core::Backend`]: Unix socket (same user
+//!   only), optional token-protected TCP, event subscriptions, atomic batches, cancellation,
+//!   kill switch, single-instance lock, idle timeout.
+//! * [`client`] — [`Client`], a blocking client that implements every `cu-core` backend trait,
+//!   so [`Client::backend`] is a drop-in [`cu_core::Backend`]; plus pipelining, zero-copy
+//!   frames ([`FrameView`]) and [`Subscription`]s.
+//! * [`shm`] — the shared-memory frame ring that keeps pixels off the socket.
+//! * [`proto`], [`codec`], [`framing`] — messages, the JSON and binary encodings, and frames.
+//! * [`launchd`] — generate / install / remove a LaunchAgent for the daemon.
+//!
+//! The server, client and shared-memory modules are Unix-only; the protocol types and codecs
+//! build everywhere.
+//!
+//! ```
+//! # #[cfg(unix)] fn main() -> cu_core::Result<()> {
+//! use cu_core::{mock::MockComputer, Action, Point};
+//! use cu_daemon::{Client, Server, ServerConfig};
+//!
+//! // Daemon side: any `Backend` will do; here, the in-memory mock.
+//! let socket = std::env::temp_dir().join(format!("cu-doc-{}.sock", std::process::id()));
+//! let daemon = Server::bind(MockComputer::new().backend(), ServerConfig::at(&socket))?.spawn();
+//!
+//! // Client side, typically another process: an ordinary `Backend`.
+//! let computer = Client::connect(&socket)?.into_backend();
+//! computer.perform(&Action::click(Point::new(320.0, 415.0)))?;
+//! let frame = computer.screenshot()?; // pixels arrive through shared memory
+//! assert_eq!((frame.width, frame.height), (2560, 1600));
+//!
+//! daemon.stop()?;
+//! # Ok(()) }
+//! # #[cfg(not(unix))] fn main() {}
+//! ```
 
 #[cfg(unix)]
 pub mod client;

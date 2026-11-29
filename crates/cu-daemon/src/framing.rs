@@ -164,6 +164,7 @@ impl Default for FrameReader {
 }
 
 /// How far [`FrameReader::scan`] lets the look-ahead buffer grow.
+#[cfg(unix)]
 const MAX_LOOKAHEAD: usize = 1 << 20;
 
 impl FrameReader {
