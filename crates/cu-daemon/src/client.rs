@@ -129,9 +129,11 @@ impl Connection {
                 (Stream::Tcp(TcpStream::connect_timeout(addr, options.connect_timeout)?), Some(token.clone()))
             }
         };
-        stream.tune()?;
-        stream.set_read_timeout(Some(options.connect_timeout))?;
-        stream.set_write_timeout(Some(options.connect_timeout))?;
+        // Best effort: on macOS these fail with EINVAL once the daemon has closed its end, and
+        // a daemon that refuses the connection does exactly that right after saying why.
+        let _ = stream.tune();
+        let _ = stream.set_read_timeout(Some(options.connect_timeout));
+        let _ = stream.set_write_timeout(Some(options.connect_timeout));
         let mut hello = Hello::new(options.name.clone());
         hello.token = token;
         if !options.shm || !stream.is_unix() {
@@ -163,8 +165,8 @@ impl Connection {
             }
             Err(e) => return Err(e),
         }
-        conn.stream.set_read_timeout(options.timeout)?;
-        conn.stream.set_write_timeout(options.timeout)?;
+        let _ = conn.stream.set_read_timeout(options.timeout);
+        let _ = conn.stream.set_write_timeout(options.timeout);
         Ok(conn)
     }
 
@@ -988,7 +990,7 @@ impl Subscription {
 
     fn establish(&mut self, timeout: Option<Duration>) -> Result<()> {
         let mut conn = Connection::open(&self.options)?;
-        conn.stream.set_read_timeout(timeout.or(Some(self.options.connect_timeout)))?;
+        let _ = conn.stream.set_read_timeout(timeout.or(Some(self.options.connect_timeout)));
         conn.queue(&ClientMessage::Request { id: 1, call: Call::Subscribe(self.request.clone()) }, 0);
         conn.flush(None)?;
         self.id = match conn.wait_for(1)? {
@@ -996,7 +998,7 @@ impl Subscription {
             Ok((other, _)) => return Err(unexpected("subscribe", &other)),
             Err(wire) => return Err(wire.into_error()),
         };
-        conn.stream.set_read_timeout(None)?;
+        let _ = conn.stream.set_read_timeout(None);
         self.maps.clear();
         self.conn = Some(conn);
         Ok(())

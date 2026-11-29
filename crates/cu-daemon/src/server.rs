@@ -644,9 +644,18 @@ impl Server {
         let mut threads: Vec<JoinHandle<()>> = Vec::new();
         let mut idle_since = Instant::now();
 
+        let mut was_busy = false;
+
         while !shared.shutdown.load(Ordering::SeqCst) {
+            // The idle clock runs only while nobody is connected, and restarts when the last
+            // client leaves (its thread wakes this loop on the way out).
+            let busy = !lock(&shared.conns).is_empty();
+            if busy || was_busy {
+                idle_since = Instant::now();
+            }
+            was_busy = busy;
             let timeout_ms = match shared.config.idle_timeout {
-                Some(limit) if lock(&shared.conns).is_empty() => {
+                Some(limit) if !busy => {
                     let left = limit.saturating_sub(idle_since.elapsed());
                     if left.is_zero() {
                         shared.request_shutdown("idle timeout");
@@ -697,9 +706,6 @@ impl Server {
                 }
             }
             threads.retain(|t| !t.is_finished());
-            if !lock(&shared.conns).is_empty() || !threads.is_empty() {
-                idle_since = Instant::now();
-            }
         }
         self.finish(watcher, threads);
         Ok(())
@@ -1061,6 +1067,11 @@ impl Session {
             if self.shared.shutdown.load(Ordering::SeqCst) {
                 return;
             }
+            // Responses to a pipeline are held back while more of it is already buffered, and
+            // go out in one write just before this thread would block.
+            if !self.reader.has_buffered_frame(&self.limits) && self.flush().is_err() {
+                return;
+            }
             let (encoding, message, blob, hint) =
                 match self.reader.read_frame(&mut &conn.stream, &self.limits) {
                     Ok(Some(frame)) => {
@@ -1120,8 +1131,8 @@ impl Session {
         result
     }
 
-    /// Queue a response and write it out unless more requests are already waiting in the read
-    /// buffer, in which case a whole pipeline is answered with a single write.
+    /// Queue a response. The serve loop writes the queue out when no further request is
+    /// already buffered, so a whole pipeline is answered with a single write.
     fn respond(&mut self, encoding: Encoding, msg: &ServerMessage, blob: Option<&[u8]>) -> bool {
         let start = begin_frame(&mut self.out);
         encode(encoding, msg, &mut self.out);
@@ -1131,10 +1142,7 @@ impl Session {
             self.out.clear();
             return result.is_ok();
         }
-        if self.out.len() < FLUSH_THRESHOLD && self.reader.has_buffered_frame(&self.limits) {
-            return true;
-        }
-        self.flush().is_ok()
+        self.out.len() < FLUSH_THRESHOLD || self.flush().is_ok()
     }
 
     /// Look for `cancel` messages queued behind the request being served.
