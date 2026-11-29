@@ -288,7 +288,10 @@ impl AuditLog {
         let kept = &target[..end];
         let credentials = kept.find("://").and_then(|scheme_end| {
             let host_start = scheme_end + 3;
-            let host_end = kept[host_start..].find('/').map_or(kept.len(), |i| host_start + i);
+            // The authority ends where browsers end it — `\` included, which they read as `/`
+            // — so `https://evil.test\@good.test/` keeps its real host `evil.test` in the log
+            // instead of being shown as `https://good.test/`.
+            let host_end = kept[host_start..].find(['/', '\\']).map_or(kept.len(), |i| host_start + i);
             kept[host_start..host_end].rfind('@').map(|at| (host_start, host_start + at + 1))
         });
         match credentials {
@@ -601,6 +604,40 @@ mod tests {
         let raw =
             AuditLog::open(dir.join("b.jsonl"), &AuditOptions { redact_urls: false, ..options() }).unwrap();
         assert_eq!(raw.loggable_url("https://example.com/?q=1"), "https://example.com/?q=1");
+    }
+
+    /// The audit log's credential stripping and the policy's URL parser (`url::split`) are two
+    /// readings of the same target: the logged form must name the host the policy judged (or,
+    /// for a target the policy refused as malformed, not parse to some other host).
+    #[test]
+    fn logged_urls_keep_the_host_the_policy_judged() {
+        let dir = temp_dir("audit-url-hosts");
+        let log = AuditLog::open(dir.join("a.jsonl"), &options()).unwrap();
+        let targets = [
+            "https://good.test/path",
+            "https://user:pw@good.test/path",
+            "https://user:p@ss@good.test/",
+            "https://evil.test\\@good.test/",
+            "https://evil.test\\\\@good.test/x",
+            "https://good.test#@evil.test",
+            "https://good.test?@evil.test",
+            "https://good.test/@evil.test",
+            "https://u@good.test:443@evil.test/",
+            "http://[::1]@evil.test/",
+            "ftp://anon@files.test/pub",
+            "wss://tok@sock.test",
+            "custom://user@host.test/x",
+            "mailto:someone@example.com",
+        ];
+        for target in targets {
+            let logged = log.loggable_url(target);
+            let judged = crate::url::split(target).ok().and_then(|t| t.host.map(|h| h.into_owned()));
+            let seen = crate::url::split(&logged).ok().and_then(|t| t.host.map(|h| h.into_owned()));
+            match &judged {
+                Some(_) => assert_eq!(seen, judged, "{target} logged as {logged}"),
+                None => assert_eq!(seen, None, "{target} (refused by the policy) logged as {logged}"),
+            }
+        }
     }
 
     #[test]
