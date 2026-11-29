@@ -43,7 +43,8 @@ impl Default for Tiling {
 pub struct OcrOptions {
     pub level: RecognitionLevel,
     /// BCP-47 language codes in priority order (e.g. `["en-US", "de-DE"]`). Empty keeps
-    /// Vision's default (English).
+    /// Vision's default (English). Unknown codes are silently ignored by Vision; see
+    /// [`VisionOcr::supported_languages`](crate::VisionOcr::supported_languages).
     pub languages: Vec<String>,
     /// Let Vision detect the language (macOS 13+). Costs time; off by default.
     pub auto_detect_language: bool,

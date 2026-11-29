@@ -76,6 +76,20 @@ impl VisionOcr {
         cfg!(target_os = "macos")
     }
 
+    /// Language codes Vision can recognise at `level`, best first. Vision silently ignores
+    /// codes outside this list, so validate user-supplied languages against it.
+    pub fn supported_languages(level: crate::RecognitionLevel) -> Result<Vec<String>> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::vision::supported_languages(level)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = level;
+            Err(unsupported())
+        }
+    }
+
     pub fn clear_cache(&self) {
         self.lock_cache().clear();
     }

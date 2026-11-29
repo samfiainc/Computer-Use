@@ -255,3 +255,29 @@ fn empty_and_tiny_frames() {
     let opts = OcrOptions::default().with_region(Rect::new(5000.0, 5000.0, 10.0, 10.0));
     assert!(VisionOcr::new().recognize_uncached(&frame, &opts).unwrap().lines.is_empty());
 }
+
+#[test]
+fn language_options_apply() {
+    let (frame, placed) = Canvas::retina(800.0, 300.0).render(&[label("Größe ändern über Straße", 50.0, 100.0, 22.0)], &[]);
+    let opts = OcrOptions {
+        level: RecognitionLevel::Accurate,
+        languages: vec!["de-DE".into(), "en-US".into()],
+        language_correction: true,
+        custom_words: vec!["Straße".into()],
+        ..OcrOptions::default()
+    };
+    let ocr = VisionOcr::new();
+    let r = ocr.recognize_uncached(&frame, &opts).unwrap();
+    assert_found(&r, &placed[0]);
+    // Reusing the pooled request with different options re-applies them.
+    let auto = OcrOptions { auto_detect_language: true, ..OcrOptions::accurate() };
+    assert!(ocr.recognize_uncached(&frame, &auto).unwrap().text().contains("ndern"));
+    // Vision ignores unknown codes rather than failing, hence `supported_languages`.
+    let bad = OcrOptions { languages: vec!["xx-INVALID".into()], ..OcrOptions::accurate() };
+    assert!(ocr.recognize_uncached(&frame, &bad).is_ok());
+    for level in [RecognitionLevel::Fast, RecognitionLevel::Accurate] {
+        let langs = VisionOcr::supported_languages(level).unwrap();
+        assert!(langs.iter().any(|l| l == "en-US"), "{level:?}: {langs:?}");
+    }
+    assert!(VisionOcr::supported_languages(RecognitionLevel::Accurate).unwrap().iter().any(|l| l == "de-DE"));
+}

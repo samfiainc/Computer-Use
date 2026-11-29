@@ -146,7 +146,18 @@ impl TextRequest {
     }
 }
 
-/// Checked-out requests return to the pool when dropped.
+/// Language codes Vision can recognise at `level` (macOS 12+).
+pub(crate) fn supported_languages(level: RecognitionLevel) -> Result<Vec<String>> {
+    autoreleasepool(|_| {
+        let mut req = TextRequest::new();
+        req.configure(&OcrOptions { level, ..OcrOptions::default() }, 0);
+        // SAFETY: plain query on a configured request; errors are returned, not thrown.
+        let langs = unsafe { req.request.supportedRecognitionLanguagesAndReturnError() }.map_err(|e| ns_error(&e))?;
+        Ok(langs.iter().map(|l| l.to_string()).collect())
+    })
+}
+
+/// A pool of idle requests; each recognition call checks one out and returns it.
 pub(crate) struct RequestPool {
     free: Mutex<Vec<TextRequest>>,
 }
