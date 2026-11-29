@@ -40,6 +40,7 @@ pub mod cull;
 pub mod diff;
 pub mod error;
 pub mod id;
+pub mod patch;
 pub mod registry;
 pub mod value;
 pub mod walk;

@@ -261,8 +261,6 @@ const SPAWN_THRESHOLD: usize = 6;
 const PROBE_FETCHES: u32 = 4;
 /// A worker hands half of its queue to the shared one when it holds more than this.
 const MAX_LOCAL: usize = 256;
-/// The same bound when the queue is prioritised: smaller, so the global order stays meaningful.
-const MAX_LOCAL_PRIORITISED: usize = 16;
 /// Most tasks a worker takes from the shared queue at once.
 const MAX_GRAB: usize = 64;
 /// Roughly what waking a parked thread costs, and what the walker itself spends per element
@@ -670,7 +668,8 @@ impl<S: Source> Shared<'_, S> {
             let available = global.len();
             if available > 0 {
                 let waiting = self.idle.load(Ordering::Relaxed);
-                let grab = (available / (waiting + 1)).clamp(1, MAX_GRAB);
+                let most = if self.params.prioritise { 1 } else { MAX_GRAB };
+                let grab = (available / (waiting + 1)).clamp(1, most);
                 global.take_front(grab, &mut worker.queue);
                 return true;
             }
@@ -714,10 +713,28 @@ impl<S: Source> Shared<'_, S> {
             while self.step(worker) {}
             return;
         }
-        let max_local = if self.params.prioritise { MAX_LOCAL_PRIORITISED } else { MAX_LOCAL };
+        if self.params.prioritise {
+            // Order matters more than lock traffic here (a prioritised walk is one that expects
+            // to be cut short, and its fetches are slow): every worker takes the single most
+            // important task from the shared queue and puts all children straight back.
+            loop {
+                let count = worker.queue.len();
+                if count > 0 {
+                    self.publish(worker);
+                    let mut global = self.lock();
+                    worker.queue.take_front(count, &mut global);
+                    drop(global);
+                    self.wake.notify_all();
+                }
+                if !self.refill(worker) {
+                    return;
+                }
+                self.step(worker);
+            }
+        }
         loop {
             while self.step(worker) {
-                self.share(worker, max_local);
+                self.share(worker, MAX_LOCAL);
             }
             if !self.refill(worker) {
                 return;
