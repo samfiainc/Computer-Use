@@ -12,12 +12,15 @@ default = []
 image = ["dep:cu-image"]
 # `ElementMatcher::Selector`: wait on cu-query selectors.
 query = ["dep:cu-query"]
+# `AbortSignal::from_abort_handle` / `From<&AbortHandle>`: cu-safety's kill switch cancels waits.
+safety = ["dep:cu-safety"]
 
 [dependencies]
 cu-core.workspace = true
 serde.workspace = true
 cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
 cu-query = { path = "../cu-query", version = "0.1.0", optional = true }
+cu-safety = { path = "../cu-safety", version = "0.1.0", optional = true, default-features = false }
 
 [dev-dependencies]
 cu-image = { path = "../cu-image" }

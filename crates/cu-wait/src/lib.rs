@@ -43,8 +43,10 @@
 //! # Ok::<(), cu_core::Error>(())
 //! ```
 //!
-//! Features: `image` adds [`ImageDiffer`] (cu-image's parallel tile differ) and `query` adds
-//! `ElementMatcher::Selector` (cu-query selectors). Neither is needed for anything above.
+//! Features: `image` adds [`ImageDiffer`] (cu-image's parallel tile differ), `query` adds
+//! `ElementMatcher::Selector` (cu-query selectors), and `safety` adds
+//! `AbortSignal::from_abort_handle` (cu-safety's kill switch cancels waits). None is needed
+//! for anything above.
 
 mod clock;
 mod diff;

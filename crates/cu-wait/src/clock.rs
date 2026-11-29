@@ -266,6 +266,38 @@ impl AbortSignal {
         Error::Cancelled(lock(&self.inner.reason).clone().unwrap_or_else(|| "aborted".into()))
     }
 
+    /// Re-arm the signal after an abort, so later waits under it run again. Waits that already
+    /// returned `Cancelled` stay cancelled; a signal made [`from_flag`](AbortSignal::from_flag)
+    /// still counts as aborted while that flag is set. Like the kill switch's own reset, this
+    /// belongs to the human side of the loop.
+    pub fn reset(&self) {
+        let mut reason = lock(&self.inner.reason);
+        *reason = None;
+        self.inner.aborted.store(false, Ordering::SeqCst);
+    }
+
+    /// A signal that aborts when cu-safety's kill switch `handle` trips (immediately, if it
+    /// already has), with the switch's reason, waking blocked waits at once. Feature `safety`.
+    ///
+    /// Each call registers a hook on `handle` that lives as long as the handle, so convert once
+    /// and reuse the signal rather than converting per wait. Resetting the handle does not
+    /// reset the signal; call [`reset`](AbortSignal::reset) on it too.
+    #[cfg(feature = "safety")]
+    pub fn from_abort_handle(handle: &cu_safety::AbortHandle) -> Self {
+        let signal = AbortSignal::new();
+        let weak = Arc::downgrade(&signal.inner);
+        handle.on_abort(move |reason| {
+            if let Some(inner) = weak.upgrade() {
+                AbortSignal { inner }.abort_with(reason);
+            }
+        });
+        // After registering, so a trip in between is seen one way or the other.
+        if handle.is_aborted() {
+            signal.abort_with(handle.reason().unwrap_or_else(|| "aborted".into()));
+        }
+        signal
+    }
+
     /// Have [`abort`](AbortSignal::abort) wake waiters blocked on `notify`. Registering the
     /// same `Notify` again is a no-op; dropped ones are pruned.
     pub fn listen(&self, notify: &Arc<Notify>) {
@@ -275,6 +307,14 @@ impl AbortSignal {
         if !listeners.iter().any(|w| w.ptr_eq(&target)) {
             listeners.push(target);
         }
+    }
+}
+
+#[cfg(feature = "safety")]
+impl From<&cu_safety::AbortHandle> for AbortSignal {
+    /// See [`AbortSignal::from_abort_handle`].
+    fn from(handle: &cu_safety::AbortHandle) -> Self {
+        AbortSignal::from_abort_handle(handle)
     }
 }
 
@@ -351,6 +391,42 @@ mod tests {
         assert!(AbortSignal::new().poll_interval().is_none());
         flag.store(true, Ordering::SeqCst);
         assert!(matches!(abort.clone().check(), Err(Error::Cancelled(_))));
+    }
+
+    #[test]
+    fn reset_re_arms_with_a_fresh_reason() {
+        let abort = AbortSignal::new();
+        abort.abort_with("first");
+        abort.reset();
+        assert!(abort.check().is_ok());
+        abort.abort_with("second");
+        assert!(matches!(abort.check(), Err(Error::Cancelled(m)) if m == "second"));
+        // A set external flag still wins over a reset.
+        let flag = Arc::new(AtomicBool::new(true));
+        let flagged = AbortSignal::from_flag(flag);
+        flagged.reset();
+        assert!(flagged.is_aborted());
+    }
+
+    #[cfg(feature = "safety")]
+    #[test]
+    fn the_kill_switch_cancels_and_wakes_waits() {
+        let handle = cu_safety::AbortHandle::new();
+        let signal = AbortSignal::from(&handle);
+        let notify = Arc::new(Notify::new());
+        signal.listen(&notify);
+        let seen = notify.generation();
+        assert!(signal.check().is_ok());
+        handle.abort("operator pressed stop");
+        assert!(notify.generation() > seen, "a blocked wait is woken, not left to its next poll");
+        assert!(matches!(signal.check(), Err(Error::Cancelled(m)) if m == "operator pressed stop"));
+        // Already tripped: the signal starts aborted.
+        let late = AbortSignal::from_abort_handle(&handle);
+        assert!(late.is_aborted());
+        // Dropping the signal leaves a harmless hook behind.
+        drop((signal, late));
+        handle.reset();
+        handle.abort("again");
     }
 
     #[test]
