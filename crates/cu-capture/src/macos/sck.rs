@@ -380,6 +380,12 @@ fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
     let status = info.status.unwrap_or(SCFrameStatus::Complete);
     // SAFETY: plain accessor on a live sample buffer.
     let image = unsafe { sample.image_buffer() };
+    let vouches = match status {
+        SCFrameStatus::Complete | SCFrameStatus::Started => image.is_some(),
+        SCFrameStatus::Idle => true,
+        _ => false,
+    };
+    shared.note_sample(arrival, displayed_at, vouches);
     match (status, image) {
         (SCFrameStatus::Complete | SCFrameStatus::Started, Some(image)) => {
             let size = (CVPixelBufferGetWidth(&image), CVPixelBufferGetHeight(&image));
@@ -393,7 +399,11 @@ fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
                         done.saturating_duration_since(displayed_at),
                     );
                 }
-                Err(_) => bump(&shared.counters.frames_rejected),
+                Err(_) => {
+                    bump(&shared.counters.frames_rejected);
+                    // The screen shows something the slot does not hold.
+                    shared.note_sample(arrival, displayed_at, false);
+                }
             }
         }
         // Nothing changed on screen: the frame we hold is still current.

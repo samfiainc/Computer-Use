@@ -60,6 +60,10 @@ impl Platform for MacPlatform {
         display::generation()
     }
 
+    fn refresh_interval(&self, display: u32) -> Option<std::time::Duration> {
+        display::refresh_interval(display)
+    }
+
     fn displays(&self) -> Result<Vec<DisplayInfo>> {
         autoreleasepool(|_| display::query())
     }

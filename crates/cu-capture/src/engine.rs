@@ -26,9 +26,17 @@ const TOPOLOGY_TTL: Duration = Duration::from_secs(1);
 /// failure up to [`STREAM_RETRY_BACKOFF_MAX`].
 const STREAM_RETRY_BACKOFF: Duration = Duration::from_secs(1);
 const STREAM_RETRY_BACKOFF_MAX: Duration = Duration::from_secs(30);
-/// Longest wait for a new stream's first frame before serving captures another way. A stream
-/// that stays silent is kept: it becomes usable as soon as it does deliver.
-const FIRST_FRAME_WAIT: Duration = Duration::from_secs(1);
+/// Shortest wait for a new stream's first frame before serving the capture another way (see
+/// [`first_frame_wait`]). Measured on macOS 26: the first frame arrives 5–8 ms after the start
+/// completes; a one-shot costs about 50 ms, so waiting much longer than this only loses time. A
+/// stream that stays silent is kept: it becomes usable as soon as it does deliver.
+const FIRST_FRAME_WAIT_MIN: Duration = Duration::from_millis(100);
+/// Delivery latency assumed for a stream that has not delivered a sample yet.
+const DEFAULT_DELIVERY_LATENCY: Duration = Duration::from_millis(10);
+/// Bounds on the slack added to the quiet window for delivery latency (see
+/// [`StreamShared::quiet_deadline`]).
+const LATENCY_SLACK_MIN: Duration = Duration::from_millis(3);
+const LATENCY_SLACK_MAX: Duration = Duration::from_millis(25);
 /// Fresh waits a stream may time out, without ever having confirmed an unchanged screen, before
 /// the engine stops expecting such confirmations from it and only waits two frame intervals.
 const SILENT_WAITS_TOLERATED: u32 = 2;
@@ -59,6 +67,12 @@ pub(crate) trait Platform: Send + Sync + 'static {
     /// learns that the display layout changed. Platforms that cannot tell do nothing; the
     /// engine also re-reads the display list on a timer.
     fn on_reconfiguration(&self, _listener: Weak<dyn Fn() + Send + Sync>) {}
+
+    /// Time between two refreshes of a display, when the platform can tell. Bounds how soon a
+    /// stream that has been silent delivers a change.
+    fn refresh_interval(&self, _display: u32) -> Option<Duration> {
+        None
+    }
 
     /// Start delivering frames of `shared.key.source` through `shared` at `shared.key`'s size,
     /// and return once the stream is running (not necessarily once a frame has arrived).
@@ -99,8 +113,18 @@ pub(crate) trait Platform: Send + Sync + 'static {
 /// Nanoseconds since a process-wide reference instant, so access times of different streams
 /// are comparable.
 fn since_epoch(at: Instant) -> u64 {
+    at.saturating_duration_since(epoch()).as_nanos() as u64
+}
+
+fn epoch() -> Instant {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
-    at.saturating_duration_since(*EPOCH.get_or_init(Instant::now)).as_nanos() as u64
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// How long to wait for a new stream's first frame: a few frame intervals, at least
+/// [`FIRST_FRAME_WAIT_MIN`], never more than the configured timeout.
+fn first_frame_wait(config: &CaptureConfig) -> Duration {
+    (config.frame_interval() * 6).max(FIRST_FRAME_WAIT_MIN).min(config.timeout)
 }
 
 const STATE_RUNNING: u8 = 1;
@@ -136,6 +160,17 @@ pub(crate) struct StreamShared {
     pins: AtomicUsize,
     /// Whether the producer ever confirmed an unchanged screen.
     idle_seen: AtomicBool,
+    /// Nanoseconds since [`epoch`] at which the latest sample (frame or idle) arrived; 0 = none.
+    last_sample: AtomicU64,
+    /// Smoothed time from a sample being shown on screen to it arriving here, in nanoseconds
+    /// plus one; 0 = no sample yet.
+    delivery_latency: AtomicU64,
+    /// The latest sample said the screen shows what the slot holds (complete, started or idle),
+    /// rather than that capture is blank, suspended or stopped.
+    current: AtomicBool,
+    /// Display refresh interval in nanoseconds; 0 = unknown (a window, or the platform cannot
+    /// tell).
+    refresh: AtomicU64,
     /// Fresh waits that timed out since the last confirmation.
     silent_waits: AtomicU32,
     idle_stop: Option<Duration>,
@@ -180,6 +215,10 @@ impl StreamShared {
             hub,
             pins: AtomicUsize::new(0),
             idle_seen: AtomicBool::new(false),
+            last_sample: AtomicU64::new(0),
+            delivery_latency: AtomicU64::new(0),
+            current: AtomicBool::new(false),
+            refresh: AtomicU64::new(0),
             silent_waits: AtomicU32::new(0),
             idle_stop: config.idle_stop,
             state: AtomicU8::new(STATE_RUNNING),
@@ -264,7 +303,62 @@ impl StreamShared {
         self.slot.confirm(at);
     }
 
+    /// Producer hook, called for every sample before [`publish`](Self::publish) or
+    /// [`confirm_idle`](Self::confirm_idle): when it arrived, when it was shown, and whether it
+    /// vouches for the screen (`false` for blank, suspended or stopped samples, after which the
+    /// held frame is no longer known to be what is on screen).
+    pub fn note_sample(&self, arrival: Instant, displayed_at: Instant, current: bool) {
+        self.last_sample.store(since_epoch(arrival).max(1), Ordering::Relaxed);
+        let latency =
+            u64::try_from(arrival.saturating_duration_since(displayed_at).as_nanos()).unwrap_or(u64::MAX / 2);
+        let smoothed = match self.delivery_latency.load(Ordering::Relaxed) {
+            0 => latency,
+            old => ((old - 1) * 7 + latency) / 8,
+        };
+        self.delivery_latency.store(smoothed.saturating_add(1), Ordering::Relaxed);
+        self.current.store(current, Ordering::Release);
+    }
+
+    /// Record the refresh interval of the display this stream captures.
+    pub fn set_refresh_interval(&self, interval: Option<Duration>) {
+        let nanos = interval.map_or(0, |i| u64::try_from(i.as_nanos()).unwrap_or(0));
+        self.refresh.store(nanos, Ordering::Relaxed);
+    }
+
     // -- consumer side -------------------------------------------------------------------------
+
+    /// When a fresh capture called at `called` may take this stream's silence as proof that
+    /// the screen has not changed since its latest sample; `None` while that cannot be trusted
+    /// (no sample yet, or the latest one reported blank / suspended / stopped capture).
+    ///
+    /// A change shown at or before `called` is captured at the next display refresh, but no
+    /// sooner than one frame interval after the previous sample (`minimumFrameInterval`), and
+    /// arrives here after the delivery latency. So once
+    /// `max(called + refresh, last sample + frame interval) + latency slack` has passed with
+    /// nothing newer, the held frame was still current at `called`. Measured on macOS 26 with
+    /// a 60 fps cap: samples of a changing screen arrive 17 ms apart (p90 19 ms, max 28 ms),
+    /// delivery latency is 1–5 ms, and a static screen sends nothing at all, which is why
+    /// waiting for an explicit idle sample cost 100 ms plus a one-shot.
+    fn quiet_deadline(&self, called: Instant) -> Option<Instant> {
+        if !self.current.load(Ordering::Acquire) {
+            return None;
+        }
+        let last = match self.last_sample.load(Ordering::Relaxed) {
+            0 => return None,
+            nanos => epoch() + Duration::from_nanos(nanos),
+        };
+        let refresh = match self.refresh.load(Ordering::Relaxed) {
+            0 => self.frame_interval,
+            nanos => Duration::from_nanos(nanos).min(self.frame_interval),
+        };
+        let latency = match self.delivery_latency.load(Ordering::Relaxed) {
+            0 => DEFAULT_DELIVERY_LATENCY,
+            nanos => Duration::from_nanos(nanos - 1),
+        };
+        let slack = (latency * 2).clamp(LATENCY_SLACK_MIN, LATENCY_SLACK_MAX);
+        let earliest = (called + refresh).max(last + self.frame_interval);
+        Some(earliest + slack)
+    }
 
     /// How long a fresh capture should wait for this stream to vouch for its frame.
     ///
@@ -834,12 +928,35 @@ impl<P: Platform> Engine<P> {
             bump(&self.counters.cached_captures);
             return Ok(Some(stream));
         }
-        let wait = shared.fresh_wait(self.config.fresh_wait);
-        let settled =
-            shared.slot.wait_until(wait, || shared.slot.is_confirmed(called) || !shared.is_running());
-        if settled && shared.is_running() && shared.slot.has_frame() {
-            bump(&self.counters.fresh_captures);
-            return Ok(Some(stream));
+        // Answered by a sample shown at or after the call (a changed frame or an idle
+        // confirmation), or by the stream staying quiet long enough that the held frame must
+        // still be current (see `StreamShared::quiet_deadline`). Only a stream that says
+        // neither within `fresh_wait` falls back to a one-shot.
+        let limit = called + shared.fresh_wait(self.config.fresh_wait);
+        loop {
+            if shared.slot.is_confirmed(called) && shared.is_running() {
+                bump(&self.counters.fresh_captures);
+                return Ok(Some(stream));
+            }
+            if !shared.is_running() {
+                break;
+            }
+            let now = Instant::now();
+            let quiet = shared.quiet_deadline(called);
+            if quiet.is_some_and(|quiet| now >= quiet) && shared.slot.has_frame() {
+                bump(&self.counters.fresh_captures);
+                bump(&self.counters.quiet_confirmations);
+                return Ok(Some(stream));
+            }
+            if now >= limit {
+                break;
+            }
+            let until = quiet.map_or(limit, |quiet| quiet.min(limit));
+            shared.slot.wait_until(until.saturating_duration_since(now), || {
+                shared.slot.is_confirmed(called)
+                    || !shared.is_running()
+                    || shared.quiet_deadline(called) != quiet
+            });
         }
         if shared.is_running() {
             shared.silent_waits.fetch_add(1, Ordering::Relaxed);
@@ -914,10 +1031,19 @@ impl<P: Platform> Engine<P> {
             self.sequence.clone(),
             self.hub.clone(),
         ));
+        let display = match key.source {
+            FrameSource::Display(id) => Some(id.0),
+            // A window refreshes with the display showing most of it. (The topology already
+            // loaded: refreshing it here could take the stream-list lock our caller holds.)
+            FrameSource::Window(_) => self.topology.load_full().and_then(|topology| {
+                layout::display_for_region(&topology.displays, bounds).map(|(i, _)| topology.displays[i].id.0)
+            }),
+        };
+        shared.set_refresh_interval(display.and_then(|id| self.platform.refresh_interval(id)));
         let handle = self.platform.start_stream(&shared, &self.config)?;
         // From here on, returning early drops `handle`, which stops the stream.
         bump(&self.counters.streams_started);
-        let wait = self.config.timeout.min(FIRST_FRAME_WAIT);
+        let wait = first_frame_wait(&self.config);
         shared.slot.wait_until(wait, || shared.slot.has_frame() || !shared.is_running());
         if !shared.is_running() {
             return Err(Error::other(
@@ -1047,6 +1173,9 @@ impl<P: Platform> Engine<P> {
         }
         let (bounds, scale, size) = self.window_geometry(window, options, called)?;
         if streamed {
+            // Loaded here, outside the stream-list lock, so a starting window stream can look
+            // up the refresh interval of the display it is on.
+            let _ = self.topology(called);
             let key = StreamKey {
                 source: FrameSource::Window(window),
                 width: size.0,

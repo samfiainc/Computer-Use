@@ -179,6 +179,14 @@ fn scale(id: CGDirectDisplayID) -> f64 {
     }
 }
 
+/// Time between refreshes of the display's current mode (8.3 ms for a 120 Hz ProMotion panel,
+/// as macOS 26 reports it), or `None` when the mode does not say.
+pub(crate) fn refresh_interval(id: CGDirectDisplayID) -> Option<Duration> {
+    let mode = CGDisplayCopyDisplayMode(id)?;
+    let hz = CGDisplayMode::refresh_rate(Some(&mode));
+    (hz.is_finite() && hz >= 1.0).then(|| Duration::from_secs_f64(1.0 / hz))
+}
+
 fn fallback_name(id: CGDirectDisplayID) -> String {
     if CGDisplayIsBuiltin(id) {
         "Built-in Display".to_owned()
@@ -300,6 +308,20 @@ mod tests {
         // Stable across calls.
         assert_eq!(query().unwrap(), displays);
         eprintln!("displays: {displays:?}");
+    }
+
+    #[test]
+    fn refresh_intervals_are_plausible_or_unknown() {
+        let Ok(ids) = display_ids() else { return };
+        for id in ids {
+            if let Some(interval) = refresh_interval(id) {
+                assert!(
+                    (Duration::from_micros(2_000)..=Duration::from_secs(1)).contains(&interval),
+                    "{id}: {interval:?}"
+                );
+            }
+        }
+        assert_eq!(refresh_interval(u32::MAX - 3), None);
     }
 
     #[test]

@@ -110,6 +110,7 @@ fn push_dirty(shared: &StreamShared, tag: u8, dirty: Option<&[PixelRect]>) -> u6
         bounds: shared.bounds,
         displayed_at: Instant::now(),
     };
+    shared.note_sample(Instant::now(), meta.displayed_at, true);
     match shared.copy_mode {
         CopyMode::Eager => shared.publish(meta, dirty, |buffer| fill(buffer, stride, tag)),
         CopyMode::OnDemand => {
@@ -444,10 +445,83 @@ fn fresh_capture_accepts_an_idle_confirmation_of_the_current_frame() {
 }
 
 #[test]
-fn fresh_capture_falls_back_to_a_one_shot_when_the_stream_is_silent() {
+fn a_quiet_stream_answers_a_fresh_capture_within_a_frame_without_a_one_shot() {
+    // A static screen: ScreenCaptureKit sends nothing at all, not even idle samples.
+    let (engine, state) = engine();
+    let before = engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    let stream = only_stream(&state);
+    stream.set_refresh_interval(Some(Duration::from_micros(8_333)));
+    std::thread::sleep(Duration::from_millis(40)); // the last sample is long gone
+    let called = Instant::now();
+    let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();
+    let took = called.elapsed();
+    assert_eq!(frame.sequence, before.sequence, "the held frame is still current");
+    // One refresh plus the minimum latency slack, nowhere near `fresh_wait` (10 s here).
+    assert!(took >= Duration::from_micros(8_333 + 3_000), "{took:?}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    let stats = engine.stats();
+    assert_eq!(
+        (stats.fresh_captures, stats.quiet_confirmations, stats.fresh_fallbacks, stats.one_shot_captures),
+        (1, 1, 0, 0)
+    );
+    assert_eq!(state.display_shots.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn quiet_waits_at_least_one_frame_interval_after_the_latest_sample() {
+    // A sample just arrived: the next one cannot come before the stream's minimum frame
+    // interval (1/60 s by default), so silence only proves something after that.
+    let (engine, state) = engine();
+    engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    let stream = only_stream(&state);
+    let pushed = Instant::now(); // just before the sample is noted
+    push(&stream, 3);
+    let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();
+    assert_eq!(frame.rgba(0, 0)[0], 3);
+    assert!(pushed.elapsed() >= Duration::from_micros(16_666), "{:?}", pushed.elapsed());
+    assert_eq!(engine.stats().quiet_confirmations, 1);
+}
+
+#[test]
+fn a_late_sample_shown_before_the_call_extends_the_quiet_window() {
+    let (engine, state) = engine();
+    engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    let stream = only_stream(&state);
+    std::thread::sleep(Duration::from_millis(40));
+    let shown_before_the_call = Instant::now();
+    let producer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(5));
+        // Arrives after the call but was shown before it: newer pixels, not a confirmation.
+        let arrived = Instant::now();
+        stream.note_sample(arrived, shown_before_the_call, true);
+        let meta = FrameMeta {
+            width: stream.key.width,
+            height: stream.key.height,
+            stride: stream.key.width as usize * 4,
+            format: stream.format,
+            bounds: stream.bounds,
+            displayed_at: shown_before_the_call,
+        };
+        let stride = meta.stride;
+        stream.publish(meta, None, |b| fill(b, stride, 9));
+        arrived
+    });
+    let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();
+    let arrived = producer.join().unwrap();
+    assert_eq!(frame.rgba(0, 0)[0], 9, "the late frame is the answer");
+    assert!(arrived.elapsed() >= Duration::from_micros(16_666), "waited a frame after it");
+    assert_eq!(engine.stats().quiet_confirmations, 1);
+}
+
+#[test]
+fn fresh_capture_falls_back_to_a_one_shot_when_the_stream_is_suspended() {
     let config = CaptureConfig { fresh_wait: Duration::from_millis(60), ..CaptureConfig::default() };
     let (engine, state) = engine_with(config);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    // The latest sample said capture is suspended (or blank): the held frame is not what is on
+    // screen, so silence proves nothing.
+    let now = Instant::now();
+    only_stream(&state).note_sample(now, now, false);
     let started = Instant::now();
     let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();
     assert!(started.elapsed() >= Duration::from_millis(60), "should have waited out fresh_wait");
@@ -456,6 +530,7 @@ fn fresh_capture_falls_back_to_a_one_shot_when_the_stream_is_silent() {
     assert!(frame.sequence > 1, "one-shots draw from the same sequence counter");
     let stats = engine.stats();
     assert_eq!((stats.fresh_fallbacks, stats.one_shot_captures, stats.fresh_captures), (1, 1, 0));
+    assert_eq!(stats.quiet_confirmations, 0);
     assert_eq!(state.display_shots.load(Ordering::SeqCst), 1);
     // The stream itself is untouched and still serves cached captures.
     assert_eq!(engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap().sequence, 1);
@@ -1027,7 +1102,7 @@ fn cached_capture_is_far_below_a_millisecond() {
 // -- fresh waits on streams that never confirm ---------------------------------------------------
 
 #[test]
-fn a_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long() {
+fn an_untrusted_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long() {
     // If the platform only calls back when pixels change, waiting out `fresh_wait` on every
     // fresh capture of a still screen is wasted: a changed frame would have arrived within a
     // couple of frame intervals.
@@ -1035,6 +1110,10 @@ fn a_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long() 
         CaptureConfig { fresh_wait: Duration::from_millis(400), max_fps: 100, ..CaptureConfig::default() };
     let (engine, state) = engine_with(config);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    // Its silence cannot be trusted either (the latest sample did not vouch for the screen),
+    // so the quiet rule does not apply.
+    let now = Instant::now();
+    only_stream(&state).note_sample(now, now, false);
     let timed = || {
         let started = Instant::now();
         let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();

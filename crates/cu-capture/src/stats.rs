@@ -21,6 +21,10 @@ pub struct CaptureStats {
     pub cached_captures: u64,
     /// `max_age_ms == 0` captures answered by waiting for the stream.
     pub fresh_captures: u64,
+    /// Of `fresh_captures`, those answered because the stream stayed quiet (delivered nothing
+    /// newer) for a frame interval plus its delivery latency after the call: the screen had not
+    /// changed, so the held frame was current.
+    pub quiet_confirmations: u64,
     /// Captures that waited for the stream, gave up and used a one-shot instead.
     pub fresh_fallbacks: u64,
     /// One-shot captures performed (windows, fallbacks, or `streaming == false`).
@@ -53,6 +57,7 @@ pub(crate) struct Counters {
     pub last_copy_time: AtomicU64,
     pub cached_captures: AtomicU64,
     pub fresh_captures: AtomicU64,
+    pub quiet_confirmations: AtomicU64,
     pub fresh_fallbacks: AtomicU64,
     pub one_shot_captures: AtomicU64,
     pub streams_started: AtomicU64,
@@ -92,6 +97,7 @@ impl Counters {
             last_copy_time: get_duration(&self.last_copy_time),
             cached_captures: get(&self.cached_captures),
             fresh_captures: get(&self.fresh_captures),
+            quiet_confirmations: get(&self.quiet_confirmations),
             fresh_fallbacks: get(&self.fresh_fallbacks),
             one_shot_captures: get(&self.one_shot_captures),
             streams_started: get(&self.streams_started),
