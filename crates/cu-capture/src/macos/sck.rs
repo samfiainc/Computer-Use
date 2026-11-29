@@ -29,7 +29,7 @@ use objc2_screen_capture_kit::{
 
 use super::main_thread::wait;
 use super::{clock, permission, pixel_buffer};
-use crate::config::{CaptureConfig, ColorSpace};
+use crate::config::{CaptureConfig, ColorSpace, CopyMode};
 use crate::engine::StreamShared;
 use crate::layout::PixelRect;
 use crate::stats::{bump, set_duration};
@@ -211,6 +211,14 @@ impl ContentCache {
 // Configuration
 // ---------------------------------------------------------------------------------------------
 
+/// Surfaces the stream may have outstanding. An on-demand stream parks one of them
+/// indefinitely, so it gets one more than asked for (within the system's limit of 8) to leave
+/// the pipeline the depth the caller configured.
+fn queue_depth(config: &CaptureConfig) -> u32 {
+    let parked = u32::from(config.copy_mode == CopyMode::OnDemand);
+    (config.queue_depth.clamp(3, 8) + parked).min(8)
+}
+
 fn configuration(
     width: u32,
     height: u32,
@@ -225,7 +233,7 @@ fn configuration(
         c.setMinimumFrameInterval(CMTime::new(1, config.max_fps.clamp(1, 240) as i32));
         c.setPixelFormat(pixel_buffer::PIXEL_FORMAT_BGRA);
         c.setShowsCursor(show_cursor);
-        c.setQueueDepth(config.queue_depth.clamp(3, 8) as isize);
+        c.setQueueDepth(queue_depth(config) as isize);
         c.setScalesToFit(true);
         if available!(macos = 14.0) {
             // Fill the requested size exactly instead of letterboxing a rounding-error sliver,
@@ -642,7 +650,6 @@ pub(crate) fn window_shot(
 mod tests {
     use super::pixel_buffer::tests::shared_with;
     use super::*;
-    use crate::config::CopyMode;
 
     fn test_shared() -> Arc<StreamShared> {
         shared_with(CaptureConfig::default())
@@ -934,6 +941,11 @@ mod tests {
         }
         let c = configuration(10, 10, false, &CaptureConfig::default());
         assert!(unsafe { !c.showsCursor() });
+        // An on-demand stream parks one surface, so it asks for one more.
+        let on_demand =
+            |queue_depth| CaptureConfig { copy_mode: CopyMode::OnDemand, queue_depth, ..config.clone() };
+        assert_eq!(unsafe { configuration(10, 10, false, &on_demand(3)).queueDepth() }, 4);
+        assert_eq!(unsafe { configuration(10, 10, false, &on_demand(8)).queueDepth() }, 8);
     }
 
     #[test]
