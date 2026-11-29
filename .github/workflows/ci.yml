@@ -37,6 +37,7 @@ env:
   # Tests the blocking macOS steps do not run; see the comment on the Test steps.
   HOSTED_SKIP: >-
     --skip captures_keep_a_stream_from_idling_out
+    --skip a_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long
     --skip slow_sources_are_pipelined
     --skip speed_step_pause_and_cancel
     --skip the_kill_switch_stops_a_step
@@ -164,7 +165,7 @@ jobs:
         continue-on-error: true
         run: |
           status=0
-          cargo test -p cu-capture --locked --lib -- captures_keep_a_stream_from_idling_out || status=1
+          cargo test -p cu-capture --locked --lib -- captures_keep_a_stream_from_idling_out a_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long || status=1
           cargo test -p cu-ax --locked --lib -- slow_sources_are_pipelined || status=1
           cargo test -p cu-record --locked --test replayer -- speed_step_pause_and_cancel || status=1
           cargo test -p computer-use --locked --test step -- the_kill_switch_stops_a_step || status=1
