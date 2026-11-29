@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 from typing import Callable, List, Tuple
 
@@ -51,6 +52,13 @@ def measure(fn: Callable[[], object], number: int, repeat: int = 5) -> float:
             fn()
         times.append((time.perf_counter() - t0) / number)
     return min(times)
+
+
+class on_thread:
+    """Marks a benchmark to be timed on a non-main thread."""
+
+    def __init__(self, fn: Callable[[], object]) -> None:
+        self.fn = fn
 
 
 def fmt(seconds: float) -> str:
@@ -84,7 +92,12 @@ def main() -> int:
     def noop() -> None:
         pass
 
-    cases: List[Tuple[str, Callable[[], object], int]] = [
+    observer = c.observer(ocr="off")
+    obs = c.observe(ocr="off")
+    annotated = shot.annotate(obs)
+    no_delay = {"type": "delay", "ms": 0}
+
+    cases: List[Tuple[str, object, int]] = [
         ("python no-op call (floor)", noop, n(200_000)),
         ("position()", c.position, n(100_000)),
         ("move(x, y)", lambda: c.move(10, 20), n(100_000)),
@@ -101,6 +114,18 @@ def main() -> int:
         ("observe()", lambda: c.observe(ocr="off"), n(5_000)),
         ("str(observation)", lambda: str(c.observe(ocr="off")), n(5_000)),
         ("anthropic left_click tool call", lambda: tool.execute(click_call), n(5_000)),
+        ("observer.observe() [delta turn]", observer.observe, n(5_000)),
+        ("step(observe=True) [no settle]",
+         lambda: c.step(settle=False, observe=True, observer=observer), n(5_000)),
+        # A cancellable wait made on the main thread runs on a helper thread so that Ctrl-C can
+        # interrupt it; made on any other thread it runs inline. The gap is the price.
+        ("wait_for(delay 0) [main thread]", lambda: c.wait_for(no_delay), n(20_000)),
+        ("wait_for(delay 0) [worker thread]", on_thread(lambda: c.wait_for(no_delay)), n(20_000)),
+        ("wait_for_element('button')", lambda: c.wait_for_element("button"), n(10_000)),
+        ("settle(quiet_ms=1) [2560x1600]", lambda: c.settle(quiet_ms=1, poll_ms=1), n(50)),
+        ("shot.content_hash() [2560x1600]", shot.content_hash, n(50)),
+        ("shot.annotate(observation)", lambda: shot.annotate(obs), n(50)),
+        ("shot.diff(annotated)", lambda: shot.diff(annotated), n(50)),
         ("screenshot().png() [2560x1600]", shot.png, n(20)),
         ("screenshot().jpeg(80) [2560x1600]", shot.jpeg, n(20)),
         ("fit(points=True).png() [1280x800]", lambda: shot.fit(points=True).png(), n(20)),
@@ -113,7 +138,14 @@ def main() -> int:
     print(f"{'benchmark':40} {'per call':>12}")
     print("-" * 54)
     for name, fn, number in cases:
-        per_call = measure(fn, number)
+        if isinstance(fn, on_thread):
+            box: List[float] = []
+            worker = threading.Thread(target=lambda f=fn.fn, k=number: box.append(measure(f, k)))
+            worker.start()
+            worker.join()
+            per_call = box[0]
+        else:
+            per_call = measure(fn, number)
         ctl.clear()  # keep the mock's event log from growing without bound
         print(f"{name:40} {fmt(per_call):>12}")
     events_per_click = 3
