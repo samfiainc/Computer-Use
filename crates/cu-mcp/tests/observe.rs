@@ -305,8 +305,10 @@ fn minimal_profile_and_tool_list_size() {
         full.to_string().len()
     );
     // Before this audit the granular profile was 12,427 characters (~3,100 tokens) without the
-    // `observe` argument on any tool; these budgets keep the list from creeping back up.
-    assert!(f < 12_000, "granular tool list grew to {f} characters");
+    // `observe` argument on any tool; these budgets keep the list from creeping back up. The
+    // granular budget was raised from 12,000 for `wait_for` (~680 characters, ~170 tokens): one
+    // condition wait replaces the guessed `wait` delays and the retries they cause.
+    assert!(f < 12_600, "granular tool list grew to {f} characters");
     assert!(m < 4_800, "minimal tool list grew to {m} characters");
     // Hidden arguments still work on a minimal server.
     let mut hidden = Client::with_config(Config { profile: ToolProfile::Minimal, ..quiet() });

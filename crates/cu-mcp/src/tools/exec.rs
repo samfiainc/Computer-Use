@@ -33,8 +33,6 @@ pub const MAX_URL_CHARS: usize = 8192;
 pub const MAX_NAME_CHARS: usize = 1024;
 /// Longest search text, in bytes.
 pub const MAX_QUERY_CHARS: usize = 1000;
-/// Polling interval for conditional waits.
-const POLL: Duration = Duration::from_millis(150);
 
 type R = Result<ToolOutput, ToolError>;
 
@@ -121,6 +119,7 @@ fn run_tool(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
         "open_url" => open_url(engine, parse(args)?),
         "find_text" => find_text(engine, parse(args)?),
         "wait" => wait(engine, parse(args)?, ctx),
+        "wait_for" => super::wait::wait_for(engine, parse(args)?, ctx),
         "batch" => batch(engine, parse(args)?, ctx),
         "computer" => super::computer::run(engine, parse(args)?, ctx),
         other => Err(ToolError::Invalid(format!("unknown tool {other:?}"))),
@@ -904,6 +903,7 @@ fn find_text(engine: &Engine, a: FindTextArgs) -> R {
 }
 
 fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
+    use super::wait::{Condition, Target};
     let max = engine.config.max_wait_ms;
     for t in [&a.text, &a.element_text, &a.element_role] {
         too_long("text", t.as_deref().map_or(0, str::len), MAX_QUERY_CHARS)?;
@@ -919,57 +919,38 @@ fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
         return Ok(ToolOutput::text(format!("waited {ms} ms")));
     }
     let timeout = Duration::from_millis(u64::from(a.timeout_ms.unwrap_or(10_000).min(max)));
-    let started = Instant::now();
-    let query = Query { text: a.element_text.as_deref(), role: a.element_role.as_deref() };
-    let present = || -> Result<bool, ToolError> {
-        if let Some(text) = &a.text {
-            let frame = engine.backend.screen.capture(&CaptureOptions::default())?;
-            let n = text.to_lowercase();
-            if !engine.backend.recognize_text(&frame)?.iter().any(|r| r.text.to_lowercase().contains(&n)) {
-                return Ok(false);
-            }
-        }
-        if has_element {
-            let t = read_tree(
-                engine,
-                TreeTarget::FocusedApp,
-                None,
-                engine.config.tree_max_nodes.saturating_mul(5),
-                false,
-            )?;
-            if !t.root.iter().any(|(e, _)| query.matches(e)) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    };
+    // Present-together semantics: with `gone`, both must be absent at once.
+    let mut all = Vec::new();
+    if let Some(text) = &a.text {
+        all.push(Condition::Text { needle: text.to_lowercase(), gone: a.gone, seen: None });
+    }
+    if has_element {
+        all.push(Condition::Element {
+            target: Target::Query { text: a.element_text.clone(), role: a.element_role.clone() },
+            state: super::wait::State::Exists,
+            value: None,
+            gone: a.gone,
+            max_nodes: engine.config.tree_max_nodes.saturating_mul(5),
+        });
+    }
+    let condition = if all.len() == 1 { all.remove(0) } else { Condition::All(all) };
     let what = match (&a.text, has_element) {
         (Some(t), false) => format!("text {t:?}"),
         (None, true) => "element".to_string(),
         _ => "text and element".to_string(),
     };
-    loop {
-        ctx.check_cancelled()?;
-        if present()? != a.gone {
-            let ms = started.elapsed().as_millis();
-            return Ok(ToolOutput::text(format!(
-                "{what} {} after {ms} ms",
-                if a.gone { "gone" } else { "found" }
-            )));
-        }
-        let elapsed = started.elapsed();
-        if elapsed >= timeout {
-            return Ok(ToolOutput::error(format!(
-                "timed out after {} ms waiting for {what} to {}",
-                timeout.as_millis(),
-                if a.gone { "disappear" } else { "appear" }
-            )));
-        }
-        ctx.progress(elapsed.as_millis() as f64, Some(timeout.as_millis() as f64), "waiting");
-        if !ctx.cancel.sleep(POLL.min(timeout - elapsed)) {
-            return Err(ToolError::Cancelled);
-        }
-    }
+    Ok(match super::wait::run(engine, ctx, condition, timeout)? {
+        super::wait::Waited::Met(elapsed) => ToolOutput::text(format!(
+            "{what} {} after {} ms",
+            if a.gone { "gone" } else { "found" },
+            elapsed.as_millis()
+        )),
+        super::wait::Waited::TimedOut(_) => ToolOutput::error(format!(
+            "timed out after {} ms waiting for {what} to {}",
+            timeout.as_millis(),
+            if a.gone { "disappear" } else { "appear" }
+        )),
+    })
 }
 
 fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {

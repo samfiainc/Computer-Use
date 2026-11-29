@@ -306,10 +306,12 @@ fn wait_conditions() {
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
     assert!(c.tool_error("wait", json!({})).contains("give ms"));
 
-    // Text that appears later is found by polling.
+    // Text that appears later is found by polling. (Text appears with the pixels that draw it;
+    // recognition is skipped while the screen is unchanged, so the mock repaints too.)
     let mock = c.mock.clone();
     let setter = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(200));
+        mock.set_frame(MockComputer::test_pattern(64, 40, MockComputer::DISPLAY));
         mock.set_text(vec![TextRegion {
             text: "Done".into(),
             bounds: Rect::new(0.0, 0.0, 10.0, 10.0),

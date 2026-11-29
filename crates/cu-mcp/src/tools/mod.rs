@@ -2,6 +2,7 @@
 
 mod computer;
 mod exec;
+mod wait;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -247,6 +248,7 @@ pub const BATCHABLE: &[&str] = &[
     "focus_window",
     "open_url",
     "wait",
+    "wait_for",
     "get_ui_tree",
     "find_elements",
     "find_text",
@@ -270,6 +272,7 @@ pub const OBSERVING: &[&str] = &[
     "focus_window",
     "open_url",
     "wait",
+    "wait_for",
 ];
 
 /// The tools of [`ToolProfile::Minimal`]: enough for a full perceive-act loop.
@@ -626,9 +629,8 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "wait",
             title: "Wait",
-            description: "Pause for `ms`, or poll until `text` is on screen (OCR) or an element matching \
-                          element_text / element_role exists (gone=true: until it disappears). Fails after \
-                          timeout_ms, default 10000."
+            description: "Pause for `ms`. For a condition use wait_for (here: text, element_text/element_role, \
+                          gone, timeout_ms default 10000)."
                 .into(),
             input_schema: object(
                 props(json!({
@@ -636,6 +638,34 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
                     "text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
                     "element_text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
                     "element_role": { "type": "string", "maxLength": 64 },
+                    "gone": { "type": "boolean" },
+                    "timeout_ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
+                    "observe": observe_schema(false)
+                })),
+                &[],
+            ),
+            output_schema: None,
+            annotations: READ,
+        },
+        ToolDef {
+            name: "wait_for",
+            title: "Wait for condition",
+            description: format!(
+                "Wait for a condition instead of guessing a delay: `element` ({}) appears or has `state`/`value`; \
+                 `text` on screen (OCR); `app`/`window` title frontmost; `stable` screen. gone: the opposite. \
+                 timeout_ms default {}.",
+                if cfg!(feature = "query") { "label, index or selector" } else { "label or index" },
+                wait::DEFAULT_TIMEOUT_MS
+            ),
+            input_schema: object(
+                props(json!({
+                    "element": { "type": ["integer", "string"] },
+                    "state": { "type": "string", "enum": ["exists", "enabled", "disabled", "focused"] },
+                    "value": { "type": "string" },
+                    "text": { "type": "string" },
+                    "app": { "type": "string" },
+                    "window": { "type": "string" },
+                    "stable": { "type": "boolean" },
                     "gone": { "type": "boolean" },
                     "timeout_ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
                     "observe": observe_schema(false)
@@ -721,7 +751,16 @@ mod tests {
         let ro = names(&Config { read_only: true, ..Config::default() });
         assert_eq!(
             ro,
-            ["screenshot", "get_ui_tree", "find_elements", "list_apps", "list_windows", "find_text", "wait"]
+            [
+                "screenshot",
+                "get_ui_tree",
+                "find_elements",
+                "list_apps",
+                "list_windows",
+                "find_text",
+                "wait",
+                "wait_for"
+            ]
         );
         assert_eq!(names(&Config { profile: ToolProfile::Computer, ..Config::default() }), ["computer"]);
         let c = Config {
