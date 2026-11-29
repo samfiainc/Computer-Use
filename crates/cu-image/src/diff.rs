@@ -291,37 +291,84 @@ fn merge_tiles(
         let all = rects.iter().fold(PixelRect::default(), |acc, r| acc.union(r));
         return vec![all];
     }
-    // 3. Merge pairs whose bounding box wastes little area.
+    // 3. Merge pairs whose bounding box wastes little area. A rectangle that grew is checked
+    //    again against everything before moving on, and passes repeat until nothing merges,
+    //    so this costs O(n²) per pass rather than restarting from scratch after every merge.
+    let mergeable = |a: &PixelRect, b: &PixelRect| {
+        let (union, sum) = waste(a, b);
+        union as f64 <= sum as f64 * (1.0 + opts.merge_slack)
+    };
     let mut merged = true;
     while merged {
         merged = false;
-        'outer: for i in 0..rects.len() {
-            for j in i + 1..rects.len() {
-                let (union, sum) = waste(&rects[i], &rects[j]);
-                if union as f64 <= sum as f64 * (1.0 + opts.merge_slack) {
+        let mut i = 0;
+        while i < rects.len() {
+            let mut j = i + 1;
+            while j < rects.len() {
+                if mergeable(&rects[i], &rects[j]) {
                     rects[i] = rects[i].union(&rects[j]);
                     rects.swap_remove(j);
                     merged = true;
-                    break 'outer;
+                    j = i + 1;
+                } else {
+                    j += 1;
                 }
             }
+            i += 1;
         }
     }
-    // 4. Still too many: repeatedly merge the pair that wastes the least.
+    // 4. Still too many: repeatedly merge the pair whose union wastes the least area. Each
+    //    rectangle caches its cheapest partner, so a merge only rescans the rectangles whose
+    //    partner just changed: about O(n²) overall instead of O(n³) (a few hundred fragments
+    //    took tens of milliseconds the naive way).
     let max = opts.max_rects.max(1);
-    while rects.len() > max {
-        let mut best = (0, 1, u64::MAX);
-        for i in 0..rects.len() {
-            for j in i + 1..rects.len() {
-                let (union, sum) = waste(&rects[i], &rects[j]);
-                let extra = union.saturating_sub(sum);
-                if extra < best.2 {
-                    best = (i, j, extra);
+    if rects.len() > max {
+        let extra = |a: &PixelRect, b: &PixelRect| {
+            let (union, sum) = waste(a, b);
+            union.saturating_sub(sum)
+        };
+        let n = rects.len();
+        let mut alive = vec![true; n];
+        let best_partner = |k: usize, rects: &[PixelRect], alive: &[bool]| {
+            let mut best = (u64::MAX, usize::MAX);
+            for (m, r) in rects.iter().enumerate() {
+                if m != k && alive[m] {
+                    let c = extra(&rects[k], r);
+                    if c < best.0 {
+                        best = (c, m);
+                    }
+                }
+            }
+            best
+        };
+        let mut best: Vec<(u64, usize)> = (0..n).map(|k| best_partner(k, &rects, &alive)).collect();
+        let mut count = n;
+        while count > max {
+            let i = (0..n).filter(|&k| alive[k]).min_by_key(|&k| (best[k].0, k)).expect("count > max >= 1");
+            let j = best[i].1;
+            rects[i] = rects[i].union(&rects[j]);
+            alive[j] = false;
+            count -= 1;
+            best[i] = best_partner(i, &rects, &alive);
+            for k in 0..n {
+                if !alive[k] || k == i {
+                    continue;
+                }
+                if best[k].1 == i || best[k].1 == j {
+                    best[k] = best_partner(k, &rects, &alive);
+                } else {
+                    let c = extra(&rects[k], &rects[i]);
+                    if c < best[k].0 || (c == best[k].0 && i < best[k].1) {
+                        best[k] = (c, i);
+                    }
                 }
             }
         }
-        rects[best.0] = rects[best.0].union(&rects[best.1]);
-        rects.swap_remove(best.1);
+        let mut k = 0;
+        rects.retain(|_| {
+            k += 1;
+            alive[k - 1]
+        });
     }
     rects.sort_by_key(|r| (r.y, r.x));
     rects

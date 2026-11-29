@@ -229,6 +229,21 @@ fn bench_diff(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("diff/everything_changed", &size), |b| {
             b.iter(|| diff::diff(black_box(&frame), &all, &opts).unwrap())
         });
+        // Isolated changed tiles every third tile in both directions (a few hundred
+        // fragments), merged down to the default 8 rectangles: the worst case for merging.
+        let fragmented = {
+            let mut data = frame.data.to_vec();
+            for ty in (0..frame.height / 32).step_by(3) {
+                for tx in (0..frame.width / 32).step_by(3) {
+                    let i = (ty * 32) as usize * frame.stride + (tx * 32) as usize * 4;
+                    data[i] ^= 0xFF;
+                }
+            }
+            Frame { data: data.into(), ..frame.clone() }
+        };
+        g.bench_function(BenchmarkId::new("diff/fragmented_every_3rd_tile", &size), |b| {
+            b.iter(|| diff::diff(black_box(&frame), &fragmented, &opts).unwrap())
+        });
         g.bench_function(BenchmarkId::new("diff/tolerance_2_identical", &size), |b| {
             let opts = DiffOptions { tolerance: 2, ..opts };
             b.iter(|| diff::diff(black_box(&frame), &same, &opts).unwrap())
