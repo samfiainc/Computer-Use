@@ -57,6 +57,7 @@
 // the macOS backend.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
+mod change;
 mod config;
 mod engine;
 pub mod layout;
@@ -76,8 +77,9 @@ use unsupported::{self as imp, UnsupportedPlatform as NativePlatform};
 
 use cu_core::{CaptureOptions, DisplayInfo, Frame, Result, ScreenCapture};
 
-pub use config::{CaptureConfig, ColorSpace, ScreenCapturerBuilder};
-pub use slot::{FrameMeta, FrameSlot};
+pub use change::{ChangeSignal, ChangeSubscription, FrameChange, FrameSource, Wake};
+pub use config::{CaptureConfig, ColorSpace, CopyMode, ScreenCapturerBuilder};
+pub use slot::{FrameMeta, FrameSlot, FrameView, PixelSource};
 pub use stats::CaptureStats;
 
 /// Whether this process currently has the Screen Recording permission. Never prompts.
@@ -142,6 +144,63 @@ impl ScreenCapturer {
     /// See [`has_permission`].
     pub fn has_permission(&self) -> bool {
         has_permission()
+    }
+
+    /// Capture like [`ScreenCapture::capture`], but lend the pixels to `visit` instead of
+    /// returning an owned [`Frame`].
+    ///
+    /// With [`CopyMode::OnDemand`], a display capture served by a stream is read where
+    /// ScreenCaptureKit keeps it: no copy at all. The view is then in the buffer's native layout
+    /// (BGRA, padded rows) whatever [`CaptureConfig::pixel_format`] says; check `view.format`.
+    /// Every other case captures normally and lends that frame.
+    ///
+    /// `visit` should be quick and must not capture from this capturer with `max_age_ms == 0`:
+    /// it may be holding the buffer the next frame needs.
+    pub fn with_frame<R>(
+        &self,
+        options: &CaptureOptions,
+        visit: impl FnOnce(FrameView<'_>) -> R,
+    ) -> Result<R> {
+        let mut visit = Some(visit);
+        let mut result = None;
+        self.inner.with_frame(options, &mut |view| {
+            if let Some(visit) = visit.take() {
+                result = Some(visit(view));
+            }
+        })?;
+        result.ok_or_else(|| cu_core::Error::other("capture produced no frame"))
+    }
+
+    /// Call `callback` for every frame with new pixels that any stream of this capturer
+    /// delivers, until the returned subscription is dropped. Registering starts nothing: streams
+    /// run while captures or [`watch`](Self::watch) keep them running.
+    ///
+    /// The callback runs on the capture thread, between the system delivering a frame and the
+    /// frame becoming visible to waiting captures: keep it short (set a flag, send on a channel)
+    /// and do not capture with `max_age_ms == 0` from inside it.
+    pub fn on_change(&self, callback: impl Fn(&FrameChange) + Send + Sync + 'static) -> ChangeSubscription {
+        self.inner.on_change(callback)
+    }
+
+    /// A waitable handle on changes from every stream of this capturer. Starts nothing.
+    pub fn changes(&self) -> ChangeSignal {
+        self.inner.changes()
+    }
+
+    /// Watch `options.target` for changes: start the stream(s) a capture with these options
+    /// would use, keep them running (exempt from [`CaptureConfig::idle_stop`]) while the
+    /// returned signal is alive, and report their changed frames through it.
+    ///
+    /// * A display reports every changed frame of that display.
+    /// * A region reports changes whose dirty rectangles touch it (all changes of its displays
+    ///   when the system does not report dirty rectangles).
+    /// * A window gets its own stream, which also sees changes while the window is covered.
+    ///
+    /// Needs the Screen Recording permission and [`CaptureConfig::streaming`]. If a watched
+    /// stream ends (displays reconfigured, window closed or resized, stream evicted by
+    /// [`CaptureConfig::max_streams`]), waits return [`Wake::Stopped`]; call `watch` again.
+    pub fn watch(&self, options: &CaptureOptions) -> Result<ChangeSignal> {
+        self.inner.watch(options)
     }
 }
 

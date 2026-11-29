@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::{Mutex, Once, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use cu_core::{DisplayId, DisplayInfo, Error, Rect, Result};
 use objc2::MainThreadMarker;
@@ -14,11 +15,40 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{ns_string, NSNumber};
 
+use super::main_thread;
+
 const MAX_DISPLAYS: usize = 32;
 
 /// Bumped whenever CoreGraphics reports a finished display reconfiguration. Only advances in
 /// processes that run a main run loop; callers must also re-query on a timer.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+type Listener = Weak<dyn Fn() + Send + Sync>;
+
+/// Called (on the main thread) after every finished reconfiguration.
+static LISTENERS: Mutex<Vec<Listener>> = Mutex::new(Vec::new());
+
+/// Have `listener` called after every display reconfiguration CoreGraphics reports, for as long
+/// as it is alive. Like [`generation`], this only ever fires in processes whose main thread
+/// runs a run loop.
+pub(crate) fn add_listener(listener: Listener) {
+    generation(); // registers the CoreGraphics callback
+    let mut listeners = LISTENERS.lock().unwrap_or_else(PoisonError::into_inner);
+    listeners.retain(|l| l.strong_count() > 0);
+    listeners.push(listener);
+}
+
+fn notify_listeners() {
+    // Call outside the lock: a listener may drop the last reference to another one.
+    let alive: Vec<_> = {
+        let mut listeners = LISTENERS.lock().unwrap_or_else(PoisonError::into_inner);
+        listeners.retain(|l| l.strong_count() > 0);
+        listeners.iter().filter_map(Weak::upgrade).collect()
+    };
+    for listener in alive {
+        listener();
+    }
+}
 
 unsafe extern "C-unwind" fn reconfigured(
     _display: CGDirectDisplayID,
@@ -27,6 +57,8 @@ unsafe extern "C-unwind" fn reconfigured(
 ) {
     if !flags.contains(CGDisplayChangeSummaryFlags::BeginConfigurationFlag) {
         GENERATION.fetch_add(1, Ordering::Relaxed);
+        // A panic must not unwind into CoreGraphics.
+        let _ = std::panic::catch_unwind(notify_listeners);
     }
 }
 
@@ -91,27 +123,53 @@ fn fallback_name(id: CGDirectDisplayID) -> String {
     }
 }
 
-/// Human-readable display names from AppKit, cached until the set of displays changes.
-fn names(ids: &[CGDirectDisplayID]) -> HashMap<CGDirectDisplayID, String> {
-    type Names = HashMap<CGDirectDisplayID, String>;
-    static CACHE: Mutex<Option<(Vec<CGDirectDisplayID>, Names)>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-    match &*cache {
-        Some((known, names)) if known == ids => names.clone(),
-        _ => {
-            let names = screen_names();
-            *cache = Some((ids.to_vec(), names.clone()));
-            names
-        }
-    }
+/// How long to wait for a busy main thread to read the screen names for us.
+const NAMES_PATIENCE: Duration = Duration::from_millis(50);
+/// After the main thread failed to answer in time, how long before asking it again.
+const NAMES_RETRY: Duration = Duration::from_secs(5);
+
+type Names = HashMap<CGDirectDisplayID, String>;
+
+struct NameCache {
+    known: Option<(Vec<CGDirectDisplayID>, Names)>,
+    gave_up: Option<Instant>,
 }
 
-fn screen_names() -> HashMap<CGDirectDisplayID, String> {
-    // SAFETY: `NSScreen.screens`, `deviceDescription` and `localizedName` only read immutable
-    // snapshots of window-server state and do not require the main thread in practice; the
-    // marker exists because the binding types NSScreen as main-thread-only. Nothing obtained
-    // here outlives this function except owned Rust strings.
-    let mtm = unsafe { MainThreadMarker::new_unchecked() };
+static NAMES: Mutex<NameCache> = Mutex::new(NameCache { known: None, gave_up: None });
+
+/// Human-readable display names from AppKit, cached until the set of displays changes.
+///
+/// `NSScreen` is main-thread-only, so the read happens on the main thread whenever something is
+/// servicing it (see [`main_thread::run`]). If the main thread is too busy to answer in time,
+/// this call does without names (callers substitute generic ones) and the answer is cached when
+/// it does arrive.
+fn names(ids: &[CGDirectDisplayID]) -> Names {
+    {
+        let cache = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        match &cache.known {
+            Some((known, names)) if known == ids => return names.clone(),
+            _ => {}
+        }
+        if cache.gave_up.is_some_and(|at| at.elapsed() < NAMES_RETRY) {
+            return Names::new();
+        }
+    }
+    // The lock is not held while waiting for the main thread, which may itself be in here.
+    let wanted = ids.to_vec();
+    let read = move |mtm: MainThreadMarker| {
+        let names = screen_names(mtm);
+        let mut cache = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.known = Some((wanted, names.clone()));
+        cache.gave_up = None;
+        names
+    };
+    main_thread::run(NAMES_PATIENCE, read).unwrap_or_else(|| {
+        NAMES.lock().unwrap_or_else(PoisonError::into_inner).gave_up = Some(Instant::now());
+        Names::new()
+    })
+}
+
+fn screen_names(mtm: MainThreadMarker) -> Names {
     let mut names = HashMap::new();
     for screen in NSScreen::screens(mtm).iter() {
         let description = screen.deviceDescription();
@@ -156,5 +214,24 @@ mod tests {
     #[test]
     fn generation_is_readable() {
         assert_eq!(generation(), generation());
+    }
+
+    #[test]
+    fn listeners_are_called_while_alive() {
+        use std::sync::Arc;
+        let calls = Arc::new(AtomicU64::new(0));
+        let listener: Arc<dyn Fn() + Send + Sync> = {
+            let calls = calls.clone();
+            Arc::new(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        add_listener(Arc::downgrade(&listener));
+        // What the CoreGraphics callback does once a reconfiguration finishes.
+        notify_listeners();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        drop(listener);
+        notify_listeners();
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "a dropped listener is forgotten");
     }
 }

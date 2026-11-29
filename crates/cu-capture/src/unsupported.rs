@@ -35,7 +35,7 @@ impl Platform for UnsupportedPlatform {
 
     fn displays_changed(&self) {}
 
-    fn start_stream(&self, _: &Arc<StreamShared>, _: &DisplayInfo, _: &CaptureConfig) -> Result<()> {
+    fn start_stream(&self, _: &Arc<StreamShared>, _: &CaptureConfig) -> Result<()> {
         unsupported()
     }
 

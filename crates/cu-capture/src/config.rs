@@ -14,6 +14,22 @@ pub enum ColorSpace {
     Display,
 }
 
+/// When a stream copies frames out of the capture system's buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CopyMode {
+    /// Copy every changed frame as it arrives. Captures are a pointer load; a busy screen costs
+    /// one buffer copy per frame whether or not anybody captures.
+    #[default]
+    Eager,
+    /// Keep the newest capture buffer retained and copy only when a capture asks for that
+    /// frame (once per frame, however many captures share it). A stream nobody reads from
+    /// costs nothing but one retained buffer; the first capture of each new frame pays the copy
+    /// (about a millisecond for a Retina display), and
+    /// [`ScreenCapturer::with_frame`](crate::ScreenCapturer::with_frame) reads the buffer in
+    /// place without copying at all.
+    OnDemand,
+}
+
 /// How a [`ScreenCapturer`](crate::ScreenCapturer) captures. Build one with
 /// [`ScreenCapturer::builder`](crate::ScreenCapturer::builder) or start from `Default`.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +60,12 @@ pub struct CaptureConfig {
     /// Streams kept alive at once (distinct display / size / cursor combinations); the least
     /// recently used one is stopped beyond this.
     pub max_streams: usize,
+    /// When stream frames are copied, see [`CopyMode`].
+    pub copy_mode: CopyMode,
+    /// Serve window captures from a persistent per-window stream (which keeps delivering the
+    /// window's own pixels while it is covered by other windows) instead of a one-shot per
+    /// capture. Each captured window then holds one of [`max_streams`](Self::max_streams).
+    pub window_streams: bool,
 }
 
 impl Default for CaptureConfig {
@@ -59,6 +81,8 @@ impl Default for CaptureConfig {
             fresh_wait: Duration::from_millis(100),
             timeout: Duration::from_secs(3),
             max_streams: 4,
+            copy_mode: CopyMode::Eager,
+            window_streams: false,
         }
     }
 }
@@ -146,6 +170,18 @@ impl ScreenCapturerBuilder {
         self
     }
 
+    /// See [`CaptureConfig::copy_mode`].
+    pub fn copy_mode(mut self, mode: CopyMode) -> Self {
+        self.config.copy_mode = mode;
+        self
+    }
+
+    /// See [`CaptureConfig::window_streams`].
+    pub fn window_streams(mut self, enabled: bool) -> Self {
+        self.config.window_streams = enabled;
+        self
+    }
+
     /// Replace the whole configuration.
     pub fn config(mut self, config: CaptureConfig) -> Self {
         self.config = config;
@@ -199,6 +235,8 @@ mod tests {
             .fresh_wait(Duration::from_millis(40))
             .timeout(Duration::from_secs(1))
             .max_streams(2)
+            .copy_mode(CopyMode::OnDemand)
+            .window_streams(true)
             .config;
         assert_eq!(
             built,
@@ -213,6 +251,8 @@ mod tests {
                 fresh_wait: Duration::from_millis(40),
                 timeout: Duration::from_secs(1),
                 max_streams: 2,
+                copy_mode: CopyMode::OnDemand,
+                window_streams: true,
             }
         );
     }

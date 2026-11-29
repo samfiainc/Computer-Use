@@ -3,14 +3,18 @@
 use std::time::SystemTime;
 
 use cu_core::{Error, Frame, PixelFormat, Rect, Result};
+use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetDataSize,
-    CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferIsPlanar,
+    CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+    CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferIsPlanar,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 
+use crate::config::CopyMode;
+use crate::engine::StreamShared;
+use crate::layout::PixelRect;
 use crate::pixels;
-use crate::slot::{FrameMeta, FrameSlot};
+use crate::slot::{FrameMeta, PixelSource};
 
 /// `kCVPixelFormatType_32BGRA` (`'BGRA'`).
 pub(crate) const PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
@@ -52,11 +56,10 @@ impl<'a> LockedPixels<'a> {
         if base.is_null() || width == 0 || height == 0 || stride < width as usize * 4 {
             return Err(Error::other("capture buffer has no usable pixel data"));
         }
-        if CVPixelBufferGetDataSize(buffer) < len {
-            return Err(Error::other("capture buffer is smaller than its dimensions imply"));
-        }
-        // SAFETY: while locked, `base` points to at least `GetDataSize` readable bytes, which was
-        // just checked to cover `len`; the slice's lifetime is tied to the lock by `'a` + Drop.
+        // SAFETY: while locked, the base address of a non-planar buffer points to `height` rows
+        // of `bytesPerRow` bytes, and `len` never exceeds `stride * height`. (The buffer's
+        // reported data size is deliberately not consulted: it is not defined consistently for
+        // IOSurface-backed buffers.) The slice's lifetime is tied to the lock by `'a` + Drop.
         locked.data = unsafe { std::slice::from_raw_parts(base, len) };
         locked.stride = stride;
         locked.width = width;
@@ -86,18 +89,103 @@ impl Drop for LockedPixels<'_> {
     }
 }
 
-/// Copy `buffer` into `slot` as the newest frame. Returns the sequence number.
-pub(crate) fn publish(
-    slot: &FrameSlot,
-    buffer: &CVPixelBuffer,
-    bounds: Rect,
+/// Width, height and stride of a BGRA pixel buffer, read without locking it.
+fn layout(buffer: &CVPixelBuffer) -> Result<(u32, u32, usize)> {
+    let format = CVPixelBufferGetPixelFormatType(buffer);
+    if format != PIXEL_FORMAT_BGRA || CVPixelBufferIsPlanar(buffer) {
+        return Err(Error::Unsupported(format!(
+            "capture buffer has pixel format {:?}, expected BGRA",
+            String::from_utf8_lossy(&format.to_be_bytes())
+        )));
+    }
+    let stride = CVPixelBufferGetBytesPerRow(buffer);
+    let (width, height) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer));
+    match (u32::try_from(width), u32::try_from(height)) {
+        (Ok(width), Ok(height)) if width > 0 && height > 0 && stride >= width as usize * 4 => {
+            Ok((width, height, stride))
+        }
+        _ => Err(Error::other("capture buffer has no usable pixel data")),
+    }
+}
+
+/// A capture buffer kept retained so its pixels can be read later, or never.
+///
+/// Holding the pixel buffer keeps its IOSurface checked out of the stream's surface pool; the
+/// stream is configured with a queue depth that leaves room for the one buffer held here.
+struct RetainedPixels {
+    buffer: CFRetained<CVPixelBuffer>,
+    /// Byte order `fill` must produce.
     format: PixelFormat,
+}
+
+// SAFETY: CoreVideo pixel buffers may be retained, locked read-only, read and released from any
+// thread; nothing here mutates the buffer.
+unsafe impl Send for RetainedPixels {}
+unsafe impl Sync for RetainedPixels {}
+
+impl PixelSource for RetainedPixels {
+    fn fill(&self, out: &mut [u8]) -> bool {
+        let Ok(locked) = LockedPixels::lock(&self.buffer) else {
+            return false;
+        };
+        let stride = locked.output_stride(self.format);
+        if out.len() < pixels::required_len(stride, locked.width, locked.height) {
+            return false;
+        }
+        locked.copy_into(out, stride, self.format);
+        true
+    }
+
+    fn lend(&self, visit: &mut dyn FnMut(&FrameMeta, &[u8])) -> bool {
+        let Ok(locked) = LockedPixels::lock(&self.buffer) else {
+            return false;
+        };
+        let native = FrameMeta {
+            width: locked.width,
+            height: locked.height,
+            stride: locked.stride,
+            format: PixelFormat::Bgra8,
+            bounds: Rect::default(),
+            displayed_at: std::time::Instant::now(),
+        };
+        visit(&native, locked.data);
+        true
+    }
+}
+
+/// Make `buffer` the newest frame of `shared`: copied now, or parked for a copy on demand,
+/// according to the stream's [`CopyMode`]. Returns the sequence number.
+pub(crate) fn publish(
+    shared: &StreamShared,
+    buffer: CFRetained<CVPixelBuffer>,
     displayed_at: std::time::Instant,
+    dirty: Option<&[PixelRect]>,
 ) -> Result<u64> {
-    let locked = LockedPixels::lock(buffer)?;
-    let stride = locked.output_stride(format);
-    let meta = FrameMeta { width: locked.width, height: locked.height, stride, format, bounds, displayed_at };
-    Ok(slot.publish(meta, |out| locked.copy_into(out, stride, format)))
+    let (bounds, format) = (shared.bounds, shared.format);
+    match shared.copy_mode {
+        CopyMode::Eager => {
+            let locked = LockedPixels::lock(&buffer)?;
+            let stride = locked.output_stride(format);
+            let meta = FrameMeta {
+                width: locked.width,
+                height: locked.height,
+                stride,
+                format,
+                bounds,
+                displayed_at,
+            };
+            Ok(shared.publish(meta, dirty, |out| locked.copy_into(out, stride, format)))
+        }
+        CopyMode::OnDemand => {
+            let (width, height, native_stride) = layout(&buffer)?;
+            let stride = match format {
+                PixelFormat::Bgra8 => native_stride,
+                PixelFormat::Rgba8 => width as usize * 4,
+            };
+            let meta = FrameMeta { width, height, stride, format, bounds, displayed_at };
+            Ok(shared.publish_lazy(meta, dirty, Box::new(RetainedPixels { buffer, format })))
+        }
+    }
 }
 
 /// Copy `buffer` into a standalone frame (one-shot captures).
@@ -130,8 +218,30 @@ pub(crate) mod tests {
     use std::ptr::NonNull;
     use std::time::Instant;
 
-    use objc2_core_foundation::CFRetained;
     use objc2_core_video::CVPixelBufferCreate;
+
+    use crate::config::CaptureConfig;
+    use crate::engine::StreamKey;
+    use crate::FrameSource;
+
+    /// The shared state of a stream of display 1 (2x2 pt at 2 px/pt) with `config`.
+    pub(crate) fn shared_with(config: CaptureConfig) -> std::sync::Arc<StreamShared> {
+        let key = StreamKey {
+            source: FrameSource::Display(cu_core::DisplayId(1)),
+            width: 4,
+            height: 4,
+            show_cursor: false,
+        };
+        let bounds = Rect::new(0.0, 0.0, 2.0, 2.0);
+        std::sync::Arc::new(StreamShared::new(
+            key,
+            bounds,
+            2.0,
+            &config,
+            Default::default(),
+            Default::default(),
+        ))
+    }
 
     /// A real CVPixelBuffer whose pixel (x, y) is BGRA `[x, y, x ^ y, 255]`.
     pub(crate) fn make_buffer(width: usize, height: usize, format: u32) -> CFRetained<CVPixelBuffer> {
@@ -187,18 +297,88 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn publishes_into_a_slot_and_recycles() {
-        let slot = FrameSlot::new();
+    fn eager_streams_copy_every_frame_into_recycled_buffers() {
+        let shared = shared_with(CaptureConfig::default());
         let buffer = make_buffer(32, 8, PIXEL_FORMAT_BGRA);
-        let bounds = Rect::new(0.0, 0.0, 16.0, 4.0);
         for expected in 1..=3 {
-            let seq = publish(&slot, &buffer, bounds, PixelFormat::Bgra8, Instant::now()).unwrap();
-            assert_eq!(seq, expected);
+            assert_eq!(publish(&shared, buffer.clone(), Instant::now(), None).unwrap(), expected);
         }
-        let frame = slot.latest().unwrap();
+        let frame = shared.slot.latest().unwrap();
         assert_eq!((frame.width, frame.height, frame.sequence), (32, 8, 3));
-        assert_eq!(frame.scale_x(), 2.0);
+        assert_eq!(frame.bounds, shared.bounds);
         assert_eq!(frame.rgba(31, 7), [31 ^ 7, 7, 31, 255]);
+        assert_eq!(shared.counters.snapshot(1).frames_received, 3);
+        assert_eq!(shared.slot.copies(), 0);
+    }
+
+    #[test]
+    fn on_demand_streams_retain_the_buffer_and_copy_once_when_asked() {
+        use objc2_core_foundation::CFType;
+        let config = CaptureConfig { copy_mode: CopyMode::OnDemand, ..CaptureConfig::default() };
+        let shared = shared_with(config);
+        let buffer = make_buffer(13, 7, PIXEL_FORMAT_BGRA);
+        let retains = || AsRef::<CFType>::as_ref(&*buffer).retain_count();
+        let before = retains();
+        assert_eq!(publish(&shared, buffer.clone(), Instant::now(), None).unwrap(), 1);
+        assert_eq!(retains(), before + 1, "the slot holds the capture buffer itself");
+        assert_eq!(shared.slot.copies(), 0, "nothing is copied until somebody asks");
+
+        // Borrowed in place: native stride, no copy.
+        let stride = CVPixelBufferGetBytesPerRow(&buffer);
+        let seen = shared
+            .slot
+            .with_latest(|view| {
+                assert_eq!(view.rgba(12, 6), [12 ^ 6, 6, 12, 255]);
+                (view.width, view.height, view.stride, view.format, view.bounds, view.sequence)
+            })
+            .unwrap();
+        assert_eq!(seen, (13, 7, stride, PixelFormat::Bgra8, shared.bounds, 1));
+        assert_eq!(shared.slot.copies(), 0);
+
+        let (a, b) = (shared.slot.latest().unwrap(), shared.slot.latest().unwrap());
+        assert_eq!((a.width, a.height, a.stride, a.sequence), (13, 7, stride, 1));
+        assert_eq!(a.rgba(5, 3), [5 ^ 3, 3, 5, 255]);
+        assert!(std::sync::Arc::ptr_eq(&a.data, &b.data));
+        assert_eq!(shared.slot.copies(), 1);
+
+        // The next frame releases the previous buffer.
+        let next = make_buffer(13, 7, PIXEL_FORMAT_BGRA);
+        publish(&shared, next, Instant::now(), None).unwrap();
+        assert_eq!(retains(), before);
+        // Stopping the stream releases whatever is held.
+        shared.stop();
+        assert!(shared.slot.latest().is_none());
+    }
+
+    #[test]
+    fn on_demand_rgba_is_swapped_at_copy_time() {
+        let config = CaptureConfig {
+            copy_mode: CopyMode::OnDemand,
+            pixel_format: PixelFormat::Rgba8,
+            ..CaptureConfig::default()
+        };
+        let shared = shared_with(config);
+        publish(&shared, make_buffer(13, 7, PIXEL_FORMAT_BGRA), Instant::now(), None).unwrap();
+        let frame = shared.slot.latest().unwrap();
+        assert_eq!((frame.format, frame.stride), (PixelFormat::Rgba8, 52));
+        assert_eq!(&frame.row(3)[5 * 4..5 * 4 + 4], &[5 ^ 3, 3, 5, 255]);
+        // A borrowed view shows the buffer as it is: BGRA.
+        let view_format = shared.slot.with_latest(|view| (view.format, view.rgba(5, 3))).unwrap();
+        assert_eq!(view_format, (PixelFormat::Rgba8, [5 ^ 3, 3, 5, 255]), "the copy exists, so it is viewed");
+        publish(&shared, make_buffer(13, 7, PIXEL_FORMAT_BGRA), Instant::now(), None).unwrap();
+        let view_format = shared.slot.with_latest(|view| (view.format, view.rgba(5, 3))).unwrap();
+        assert_eq!(view_format, (PixelFormat::Bgra8, [5 ^ 3, 3, 5, 255]));
+    }
+
+    #[test]
+    fn both_modes_reject_unusable_buffers() {
+        for copy_mode in [CopyMode::Eager, CopyMode::OnDemand] {
+            let shared = shared_with(CaptureConfig { copy_mode, ..CaptureConfig::default() });
+            let planar = make_buffer(8, 8, u32::from_be_bytes(*b"420v"));
+            let err = publish(&shared, planar, Instant::now(), None).unwrap_err();
+            assert!(matches!(err, Error::Unsupported(_)), "{err}");
+            assert!(!shared.slot.has_frame());
+        }
     }
 
     #[test]

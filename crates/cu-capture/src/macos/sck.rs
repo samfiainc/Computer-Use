@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::NonNull;
-use std::sync::mpsc::{sync_channel, RecvTimeoutError};
+use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,24 +13,40 @@ use cu_core::{Error, Frame, Permission, PixelFormat, Rect, Result};
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{available, define_class, msg_send, AnyThread, DefinedClass};
-use objc2_core_foundation::{CFDictionary, CFRetained};
-use objc2_core_graphics::kCGColorSpaceSRGB;
+use objc2::{available, define_class, msg_send, AnyThread, DefinedClass, Message};
+use objc2_core_foundation::{CFDictionary, CFRetained, CGRect};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGRectMakeWithDictionaryRepresentation};
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
-use objc2_foundation::{NSArray, NSError, NSNumber, NSObject, NSObjectProtocol, NSString};
+use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+use objc2_foundation::{
+    NSArray, NSDictionary, NSError, NSNumber, NSObject, NSObjectProtocol, NSString, NSValue,
+};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCFrameStatus, SCRunningApplication, SCScreenshotManager, SCShareableContent,
-    SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamFrameInfoDisplayTime, SCStreamFrameInfoStatus,
-    SCStreamOutput, SCStreamOutputType, SCWindow,
+    SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamErrorDomain, SCStreamFrameInfoDirtyRects,
+    SCStreamFrameInfoDisplayTime, SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType, SCWindow,
 };
 
-use super::{clock, pixel_buffer};
+use super::main_thread::wait;
+use super::{clock, permission, pixel_buffer};
 use crate::config::{CaptureConfig, ColorSpace};
 use crate::engine::StreamShared;
+use crate::layout::PixelRect;
 use crate::stats::{bump, set_duration};
+use crate::FrameSource;
 
 /// `SCStreamErrorUserDeclined`: the user has not granted Screen Recording.
 const SC_ERROR_USER_DECLINED: isize = -3801;
+
+/// Whether ScreenCaptureKit exists on this system (macOS 12.3). Nothing below may be called
+/// without it: its classes would not resolve.
+pub(crate) fn supported() -> bool {
+    available!(macos = 12.3)
+}
+
+fn unsupported() -> Error {
+    Error::Unsupported("ScreenCaptureKit needs macOS 12.3 or later".into())
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -55,26 +72,27 @@ unsafe impl Send for SharedSample {}
 fn error_from_ns(error: *mut NSError, what: &str) -> Error {
     // SAFETY: a non-null error passed to a completion handler is a valid NSError for the
     // duration of the call.
-    match unsafe { error.as_ref() } {
-        Some(error) if error.code() == SC_ERROR_USER_DECLINED => {
-            Error::PermissionDenied(Permission::ScreenRecording)
-        }
-        Some(error) => {
-            Error::platform(error.code() as i64, format!("{what}: {}", error.localizedDescription()))
-        }
+    let error = unsafe { error.as_ref() };
+    // SAFETY: reading an immutable extern constant.
+    let declined = error.is_some_and(|e| {
+        e.code() == SC_ERROR_USER_DECLINED && *e.domain() == *unsafe { SCStreamErrorDomain }
+    });
+    // Whatever the system chose to call it: a failure while the permission is (no longer)
+    // granted is a permission problem. This asks the system again rather than a cached answer.
+    if declined || !permission::recheck() {
+        return Error::PermissionDenied(Permission::ScreenRecording);
+    }
+    match error {
+        Some(error) => Error::platform(
+            error.code() as i64,
+            format!("{what}: {} ({})", error.localizedDescription(), error.domain()),
+        ),
         None => Error::other(format!("{what}: failed without an error")),
     }
 }
 
 fn error_from_retained(error: &NSError, what: &str) -> Error {
     error_from_ns(error as *const NSError as *mut NSError, what)
-}
-
-fn wait<T>(rx: &std::sync::mpsc::Receiver<T>, timeout: Duration, what: &str) -> Result<T> {
-    rx.recv_timeout(timeout).map_err(|e| match e {
-        RecvTimeoutError::Timeout => Error::Timeout(timeout, what.to_owned()),
-        RecvTimeoutError::Disconnected => Error::other(format!("{what}: completion handler was dropped")),
-    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -102,6 +120,9 @@ impl ContentCache {
     }
 
     fn refresh(&self, content: &mut Content, timeout: Duration) -> Result<()> {
+        if !supported() {
+            return Err(unsupported());
+        }
         let (tx, rx) = sync_channel(1);
         let handler = RcBlock::new(move |shareable: *mut SCShareableContent, error: *mut NSError| {
             // SAFETY: a non-null content pointer is a valid object we may retain.
@@ -223,31 +244,99 @@ fn configuration(
 // Sample inspection
 // ---------------------------------------------------------------------------------------------
 
-/// Status and display time (mach absolute time) attached to a stream sample.
-fn frame_info(sample: &CMSampleBuffer) -> (Option<SCFrameStatus>, Option<u64>) {
+/// What ScreenCaptureKit attaches to a stream sample.
+#[derive(Debug, Default, PartialEq)]
+struct FrameInfo {
+    status: Option<SCFrameStatus>,
+    /// When the frame was displayed, as mach absolute time.
+    display_time: Option<u64>,
+    /// The rectangles that changed since the previous frame, as attached (documented to be in
+    /// pixels). Only read when asked for.
+    dirty: Option<Vec<CGRect>>,
+}
+
+fn frame_info(sample: &CMSampleBuffer, want_dirty: bool) -> FrameInfo {
     // SAFETY: `sample` is a live sample buffer; `false` means no array is created on demand.
     let Some(attachments) = (unsafe { sample.sample_attachments_array(false) }) else {
-        return (None, None);
+        return FrameInfo::default();
     };
     if attachments.count() < 1 {
-        return (None, None);
+        return FrameInfo::default();
     }
     // SAFETY: index 0 is in range and holds a CFDictionary kept alive by `attachments`.
     let Some(info) = (unsafe { attachments.value_at_index(0).cast::<CFDictionary>().as_ref() }) else {
-        return (None, None);
+        return FrameInfo::default();
     };
-    let number = |key: &'static NSString| -> Option<Retained<NSNumber>> {
+    let object = |key: &'static NSString| -> Option<Retained<AnyObject>> {
         // SAFETY: NSString keys are toll-free bridged to the CFString keys of this dictionary;
         // values are CF objects, which are valid Objective-C objects we may retain.
         let value = unsafe { info.value(key as *const NSString as *const c_void) } as *mut AnyObject;
-        unsafe { Retained::retain(value) }?.downcast::<NSNumber>().ok()
+        unsafe { Retained::retain(value) }
     };
+    let number = |key| object(key)?.downcast::<NSNumber>().ok();
     // SAFETY: reading immutable extern constants.
-    let (status_key, time_key) = unsafe { (SCStreamFrameInfoStatus, SCStreamFrameInfoDisplayTime) };
-    (
-        number(status_key).map(|n| SCFrameStatus(n.integerValue())),
-        number(time_key).map(|n| n.unsignedLongLongValue()),
-    )
+    let (status_key, time_key, dirty_key) =
+        unsafe { (SCStreamFrameInfoStatus, SCStreamFrameInfoDisplayTime, SCStreamFrameInfoDirtyRects) };
+    FrameInfo {
+        status: number(status_key).map(|n| SCFrameStatus(n.integerValue())),
+        display_time: number(time_key).map(|n| n.unsignedLongLongValue()),
+        dirty: if want_dirty { object(dirty_key).and_then(rect_list) } else { None },
+    }
+}
+
+/// Decode an attached list of rectangles. The header documents `NSValue`-wrapped `CGRect`s;
+/// in practice the entries arrive as `CGRect` dictionary representations. Both are accepted,
+/// anything else makes the whole list unknown.
+fn rect_list(value: Retained<AnyObject>) -> Option<Vec<CGRect>> {
+    let array = value.downcast::<NSArray>().ok()?;
+    let mut rects = Vec::with_capacity(array.len());
+    for item in array.iter() {
+        if let Some(dictionary) = item.downcast_ref::<NSDictionary>() {
+            let mut rect = CGRect::default();
+            // SAFETY: NSDictionary is toll-free bridged to CFDictionary; `rect` is a valid
+            // out-pointer.
+            let ok = unsafe {
+                let dictionary = &*(dictionary as *const NSDictionary).cast::<CFDictionary>();
+                CGRectMakeWithDictionaryRepresentation(Some(dictionary), &mut rect)
+            };
+            if !ok {
+                return None;
+            }
+            rects.push(rect);
+        } else {
+            rects.push(item.downcast_ref::<NSValue>()?.get_rect()?);
+        }
+    }
+    Some(rects)
+}
+
+/// Snap attached dirty rectangles to the pixel grid of a `width` × `height` frame.
+///
+/// Returns `None` (changed area unknown) when any rectangle is not finite or reaches outside
+/// the frame: then they are not in this frame's pixels after all, and guessing a conversion
+/// would report the wrong area.
+fn dirty_pixels(rects: &[CGRect], width: u32, height: u32) -> Option<Vec<PixelRect>> {
+    const SLACK: f64 = 1.0;
+    let (w, h) = (f64::from(width), f64::from(height));
+    let mut out = Vec::with_capacity(rects.len());
+    for rect in rects {
+        let (x0, y0) = (rect.origin.x, rect.origin.y);
+        let (x1, y1) = (x0 + rect.size.width, y0 + rect.size.height);
+        if ![x0, y0, x1, y1].iter().all(|v| v.is_finite())
+            || x0 < -SLACK
+            || y0 < -SLACK
+            || x1 > w + SLACK
+            || y1 > h + SLACK
+        {
+            return None;
+        }
+        let (x0, y0) = (x0.floor().clamp(0.0, w) as u32, y0.floor().clamp(0.0, h) as u32);
+        let (x1, y1) = (x1.ceil().clamp(0.0, w) as u32, y1.ceil().clamp(0.0, h) as u32);
+        if x1 > x0 && y1 > y0 {
+            out.push(PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+        }
+    }
+    Some(out)
 }
 
 fn presentation_instant(sample: &CMSampleBuffer) -> Option<Instant> {
@@ -270,22 +359,23 @@ fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
         return false;
     }
     let arrival = Instant::now();
-    let (status, display_time) = frame_info(sample);
+    let info = frame_info(sample, shared.wants_dirty());
     let displayed_at = clock::display_instant(
-        [display_time.map(clock::instant_from_mach), presentation_instant(sample)],
+        [info.display_time.map(clock::instant_from_mach), presentation_instant(sample)],
         arrival,
         shared.frame_interval,
     );
     // A sample without a status attachment but with pixels is a complete frame.
-    let status = status.unwrap_or(SCFrameStatus::Complete);
+    let status = info.status.unwrap_or(SCFrameStatus::Complete);
     // SAFETY: plain accessor on a live sample buffer.
     let image = unsafe { sample.image_buffer() };
     match (status, image) {
         (SCFrameStatus::Complete | SCFrameStatus::Started, Some(image)) => {
-            match pixel_buffer::publish(&shared.slot, &image, shared.bounds, shared.format, displayed_at) {
+            let size = (CVPixelBufferGetWidth(&image), CVPixelBufferGetHeight(&image));
+            let dirty = info.dirty.and_then(|rects| dirty_pixels(&rects, size.0 as u32, size.1 as u32));
+            match pixel_buffer::publish(shared, image, displayed_at, dirty.as_deref()) {
                 Ok(_) => {
                     let done = Instant::now();
-                    bump(&shared.counters.frames_received);
                     set_duration(&shared.counters.last_copy_time, done - arrival);
                     set_duration(
                         &shared.counters.last_frame_latency,
@@ -295,14 +385,29 @@ fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
                 Err(_) => bump(&shared.counters.frames_rejected),
             }
         }
-        (SCFrameStatus::Idle, _) => {
-            // Nothing changed on screen: the frame we hold is still current.
-            bump(&shared.counters.idle_frames);
-            shared.slot.confirm(displayed_at);
-        }
+        // Nothing changed on screen: the frame we hold is still current.
+        (SCFrameStatus::Idle, _) => shared.confirm_idle(displayed_at),
         _ => {}
     }
     shared.should_idle_stop(arrival)
+}
+
+/// Objects a stream needs until ScreenCaptureKit has finished stopping it. Moved into the stop
+/// completion handler, so they are released only once the stop is done (or abandoned).
+struct KeepAlive {
+    _stream: Retained<SCStream>,
+    _output: Retained<StreamOutput>,
+    _queue: Option<DispatchRetained<DispatchQueue>>,
+}
+
+/// Stop `stream`, keeping `keep` alive until the system reports the stop as finished.
+fn stop_capture(stream: &SCStream, keep: KeepAlive) {
+    let finished = RcBlock::new(move |_error: *mut NSError| {
+        let _ = &keep;
+    });
+    // SAFETY: stopping is asynchronous, allowed from any queue and at most reports an error for
+    // a stream that is not running; the handler matches the expected signature.
+    unsafe { stream.stopCaptureWithCompletionHandler(Some(&finished)) };
 }
 
 struct OutputIvars {
@@ -322,9 +427,18 @@ define_class!(
     unsafe impl SCStreamOutput for StreamOutput {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn stream_did_output(&self, stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-            if kind == SCStreamOutputType::Screen && on_sample(&self.ivars().shared, sample) {
-                // SAFETY: stopping is asynchronous and allowed from the sample queue.
-                unsafe { stream.stopCaptureWithCompletionHandler(None) };
+            if kind != SCStreamOutputType::Screen {
+                return;
+            }
+            let shared = &self.ivars().shared;
+            // A panic must not unwind into ScreenCaptureKit's queue.
+            match catch_unwind(AssertUnwindSafe(|| on_sample(shared, sample))) {
+                Ok(false) => {}
+                Ok(true) => {
+                    let keep = KeepAlive { _stream: stream.retain(), _output: self.retain(), _queue: None };
+                    stop_capture(stream, keep);
+                }
+                Err(_) => shared.fail("capture callback panicked".into()),
             }
         }
     }
@@ -332,7 +446,10 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
-            self.ivars().shared.fail(error_from_retained(error, "stream stopped").to_string());
+            let shared = &self.ivars().shared;
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                shared.fail(error_from_retained(error, "stream stopped").to_string());
+            }));
         }
     }
 );
@@ -345,7 +462,7 @@ impl StreamOutput {
     }
 }
 
-/// A running ScreenCaptureKit stream for one display. Stops when dropped.
+/// A running ScreenCaptureKit stream for one display or window. Stops when dropped.
 pub(crate) struct Stream {
     shared: Arc<StreamShared>,
     stream: Shared<SCStream>,
@@ -355,12 +472,21 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    /// Start capturing `shared.key.display` into `shared.slot`; returns once ScreenCaptureKit
-    /// reports the stream as started.
+    /// Start capturing `shared.key.source` into `shared`; returns once ScreenCaptureKit reports
+    /// the stream as started.
     pub fn start(shared: &Arc<StreamShared>, config: &CaptureConfig, content: &ContentCache) -> Result<Self> {
+        if !supported() {
+            return Err(unsupported());
+        }
         clock::init();
         let key = shared.key;
-        let filter = content.display_filter(key.display, config.exclude_own_windows, config.timeout)?;
+        let filter = match key.source {
+            FrameSource::Display(id) => {
+                content.display_filter(id.0, config.exclude_own_windows, config.timeout)?
+            }
+            // On its own, independent of the desktop: keeps delivering while covered.
+            FrameSource::Window(id) => content.window_filter(id.0, config.timeout)?,
+        };
         let stream_config = configuration(key.width, key.height, key.show_cursor, config);
         let output = StreamOutput::new(shared.clone());
         let attr =
@@ -405,9 +531,15 @@ impl Stream {
 impl Drop for Stream {
     fn drop(&mut self) {
         objc2::rc::autoreleasepool(|_| {
+            // False when the stream already ended by itself (idle stop from its own queue, or
+            // an error): there is nothing left to stop then.
             if self.shared.stop() {
-                // SAFETY: stopping a stream is always allowed; completion is not needed.
-                unsafe { self.stream.0.stopCaptureWithCompletionHandler(None) };
+                let keep = KeepAlive {
+                    _stream: self.stream.0.clone(),
+                    _output: self._output.0.clone(),
+                    _queue: Some(self._queue.clone()),
+                };
+                stop_capture(&self.stream.0, keep);
             }
         });
     }
@@ -417,7 +549,8 @@ impl Drop for Stream {
 // One-shot captures
 // ---------------------------------------------------------------------------------------------
 
-/// Whether `SCScreenshotManager` exists on this system.
+/// Whether `SCScreenshotManager` (and the macOS 14 filter and configuration properties used
+/// with it) exists on this system.
 pub(crate) fn has_screenshot_manager() -> bool {
     available!(macos = 14.0)
 }
@@ -476,6 +609,9 @@ pub(crate) fn display_shot(
 
 /// Pixels per point ScreenCaptureKit would use for `window`, if it knows the window.
 pub(crate) fn window_scale(content: &ContentCache, window: u32, timeout: Duration) -> Option<f64> {
+    if !available!(macos = 14.0) {
+        return None; // `pointPixelScale` does not exist before macOS 14.
+    }
     let filter = content.window_filter(window, timeout).ok()?;
     // SAFETY: `filter` is a live content filter.
     let scale = f64::from(unsafe { filter.0.pointPixelScale() });
@@ -504,28 +640,53 @@ pub(crate) fn window_shot(
 
 #[cfg(test)]
 mod tests {
+    use super::pixel_buffer::tests::shared_with;
     use super::*;
-    use crate::engine::StreamKey;
+    use crate::config::CopyMode;
 
     fn test_shared() -> Arc<StreamShared> {
         shared_with(CaptureConfig::default())
     }
 
-    fn shared_with(config: CaptureConfig) -> Arc<StreamShared> {
-        let display = cu_core::DisplayInfo {
-            id: cu_core::DisplayId(1),
-            bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
-            scale: 2.0,
-            is_main: true,
-            name: None,
-        };
-        let key = StreamKey { display: 1, width: 4, height: 4, show_cursor: false };
-        Arc::new(StreamShared::new(key, &display, &config, Arc::default(), Arc::default()))
-    }
-
     /// A sample buffer like ScreenCaptureKit's: a BGRA image plus an attachment dictionary with
     /// the frame status and display time (omitted when `None`).
     fn sample(status: Option<SCFrameStatus>, display_time: Option<u64>) -> CFRetained<CMSampleBuffer> {
+        sample_with(status, display_time, None)
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+        CGRect::new(
+            objc2_core_foundation::CGPoint::new(x, y),
+            objc2_core_foundation::CGSize::new(width, height),
+        )
+    }
+
+    /// Dirty rectangles the way ScreenCaptureKit delivers them: dictionary representations.
+    fn as_dictionaries(rects: &[CGRect]) -> Retained<AnyObject> {
+        let items: Vec<Retained<AnyObject>> = rects
+            .iter()
+            .map(|r| {
+                let dictionary = objc2_core_graphics::CGRectCreateDictionaryRepresentation(*r);
+                // SAFETY: CFDictionary is toll-free bridged to NSDictionary.
+                unsafe { Retained::retain(CFRetained::as_ptr(&dictionary).as_ptr().cast::<AnyObject>()) }
+                    .unwrap()
+            })
+            .collect();
+        Retained::into_super(Retained::into_super(NSArray::from_retained_slice(&items)))
+    }
+
+    /// Dirty rectangles the way the header documents them: `NSValue`s.
+    fn as_values(rects: &[CGRect]) -> Retained<AnyObject> {
+        let items: Vec<Retained<NSValue>> =
+            rects.iter().map(|r| unsafe { NSValue::valueWithRect(*r) }).collect();
+        Retained::into_super(Retained::into_super(NSArray::from_retained_slice(&items)))
+    }
+
+    fn sample_with(
+        status: Option<SCFrameStatus>,
+        display_time: Option<u64>,
+        dirty: Option<Retained<AnyObject>>,
+    ) -> CFRetained<CMSampleBuffer> {
         use objc2_core_foundation::CFMutableDictionary;
         use objc2_core_media::{
             kCMTimeInvalid, CMSampleTimingInfo, CMVideoFormatDescriptionCreateForImageBuffer,
@@ -557,18 +718,21 @@ mod tests {
 
             let attachments = sample.sample_attachments_array(true).expect("attachments array");
             let info = attachments.value_at_index(0).cast::<CFMutableDictionary>().as_ref().unwrap();
-            let set = |key: &'static NSString, value: Retained<NSNumber>| {
+            let set = |key: &'static NSString, value: &AnyObject| {
                 CFMutableDictionary::set_value(
                     Some(info),
                     key as *const NSString as *const c_void,
-                    Retained::as_ptr(&value).cast(),
+                    (value as *const AnyObject).cast(),
                 );
             };
             if let Some(status) = status {
-                set(SCStreamFrameInfoStatus, NSNumber::new_isize(status.0));
+                set(SCStreamFrameInfoStatus, &NSNumber::new_isize(status.0));
             }
             if let Some(ticks) = display_time {
-                set(SCStreamFrameInfoDisplayTime, NSNumber::new_u64(ticks));
+                set(SCStreamFrameInfoDisplayTime, &NSNumber::new_u64(ticks));
+            }
+            if let Some(dirty) = dirty {
+                set(SCStreamFrameInfoDirtyRects, &dirty);
             }
             sample
         }
@@ -577,16 +741,95 @@ mod tests {
     #[test]
     fn sample_attachments_are_decoded() {
         let ticks = clock::mach_now();
+        let info = frame_info(&sample(Some(SCFrameStatus::Idle), Some(ticks)), true);
         assert_eq!(
-            frame_info(&sample(Some(SCFrameStatus::Idle), Some(ticks))),
-            (Some(SCFrameStatus::Idle), Some(ticks))
+            (info.status, info.display_time, info.dirty),
+            (Some(SCFrameStatus::Idle), Some(ticks), None)
         );
-        assert_eq!(
-            frame_info(&sample(Some(SCFrameStatus::Complete), None)),
-            (Some(SCFrameStatus::Complete), None)
-        );
-        assert_eq!(frame_info(&sample(None, None)), (None, None));
+        let info = frame_info(&sample(Some(SCFrameStatus::Complete), None), false);
+        assert_eq!((info.status, info.display_time), (Some(SCFrameStatus::Complete), None));
+        assert_eq!(frame_info(&sample(None, None), true), FrameInfo::default());
         assert!(presentation_instant(&sample(None, None)).is_none(), "invalid timestamps are ignored");
+    }
+
+    #[test]
+    fn dirty_rectangles_are_decoded_in_either_encoding() {
+        let rects = [rect(0.0, 1.0, 2.0, 2.0), rect(2.5, 0.0, 1.5, 4.0)];
+        for encoded in [as_dictionaries(&rects), as_values(&rects)] {
+            let sample = sample_with(Some(SCFrameStatus::Complete), None, Some(encoded));
+            assert_eq!(frame_info(&sample, true).dirty.as_deref(), Some(&rects[..]));
+            assert_eq!(frame_info(&sample, false).dirty, None, "not decoded unless somebody listens");
+        }
+        // Not a list of rectangles: unknown rather than wrong.
+        let numbers: Vec<Retained<NSNumber>> = vec![NSNumber::new_i32(1)];
+        let junk = Retained::into_super(Retained::into_super(NSArray::from_retained_slice(&numbers)));
+        let sample = sample_with(Some(SCFrameStatus::Complete), None, Some(junk));
+        assert_eq!(frame_info(&sample, true).dirty, None);
+        let not_a_list =
+            Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_i32(1))));
+        let sample = sample_with(Some(SCFrameStatus::Complete), None, Some(not_a_list));
+        assert_eq!(frame_info(&sample, true).dirty, None);
+    }
+
+    #[test]
+    fn dirty_rectangles_snap_outward_to_frame_pixels() {
+        let px = |x, y, width, height| PixelRect { x, y, width, height };
+        assert_eq!(
+            dirty_pixels(&[rect(0.0, 1.0, 2.0, 2.0), rect(2.5, 0.2, 1.2, 3.8)], 4, 4),
+            Some(vec![px(0, 1, 2, 2), px(2, 0, 2, 4)])
+        );
+        // Empty rectangles vanish; an empty list is still a known (empty) answer.
+        assert_eq!(dirty_pixels(&[rect(1.0, 1.0, 0.0, 3.0)], 4, 4), Some(Vec::new()));
+        assert_eq!(dirty_pixels(&[], 4, 4), Some(Vec::new()));
+        // Half a pixel of slack is absorbed, anything beyond the frame is not this frame's
+        // coordinate space: unknown.
+        assert_eq!(dirty_pixels(&[rect(-0.5, 0.0, 4.9, 4.0)], 4, 4), Some(vec![px(0, 0, 4, 4)]));
+        assert_eq!(dirty_pixels(&[rect(0.0, 0.0, 8.0, 8.0)], 4, 4), None);
+        assert_eq!(dirty_pixels(&[rect(0.0, 0.0, f64::NAN, 1.0)], 4, 4), None);
+    }
+
+    #[test]
+    fn changed_frames_notify_watchers_with_dirty_areas_in_points() {
+        for copy_mode in [CopyMode::Eager, CopyMode::OnDemand] {
+            let shared = shared_with(CaptureConfig { copy_mode, ..CaptureConfig::default() });
+            assert!(!shared.wants_dirty());
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let _subscription = {
+                let seen = seen.clone();
+                shared.hub_for_tests().subscribe(move |change| lock(&seen).push(change.clone()))
+            };
+            assert!(shared.wants_dirty());
+
+            let dirty = as_dictionaries(&[rect(2.0, 0.0, 2.0, 4.0)]);
+            on_sample(
+                &shared,
+                &sample_with(Some(SCFrameStatus::Complete), Some(clock::mach_now()), Some(dirty)),
+            );
+            on_sample(&shared, &sample(Some(SCFrameStatus::Idle), Some(clock::mach_now())));
+            on_sample(&shared, &sample(Some(SCFrameStatus::Complete), Some(clock::mach_now())));
+
+            let seen = lock(&seen);
+            assert_eq!(seen.len(), 2, "idle samples are not changes");
+            assert_eq!(seen[0].source, FrameSource::Display(cu_core::DisplayId(1)));
+            assert_eq!((seen[0].sequence, seen[0].bounds), (1, shared.bounds));
+            // 4x4 px over 2x2 pt: the right half.
+            assert_eq!(seen[0].dirty.as_deref(), Some(&[Rect::new(1.0, 0.0, 1.0, 2.0)][..]));
+            assert_eq!((seen[1].sequence, &seen[1].dirty), (2, &None), "no attachment: unknown");
+            assert_eq!(shared.slot.latest().unwrap().sequence, 2);
+        }
+    }
+
+    #[test]
+    fn on_demand_streams_do_not_copy_samples_nobody_reads() {
+        let shared = shared_with(CaptureConfig { copy_mode: CopyMode::OnDemand, ..CaptureConfig::default() });
+        for _ in 0..5 {
+            on_sample(&shared, &sample(Some(SCFrameStatus::Complete), Some(clock::mach_now())));
+        }
+        assert_eq!((shared.slot.published(), shared.slot.copies()), (5, 0));
+        let frame = shared.slot.latest().unwrap();
+        assert_eq!((frame.sequence, frame.rgba(3, 2)), (5, [3 ^ 2, 2, 3, 255]));
+        assert_eq!(shared.slot.copies(), 1);
+        assert_eq!(shared.counters.snapshot(1).frames_received, 5);
     }
 
     #[test]
@@ -706,14 +949,27 @@ mod tests {
 
     #[test]
     fn user_declined_maps_to_permission_denied() {
-        let declined =
-            NSError::new(SC_ERROR_USER_DECLINED, objc2_foundation::ns_string!("SCStreamErrorDomain"));
+        let domain = unsafe { SCStreamErrorDomain };
+        let declined = NSError::new(SC_ERROR_USER_DECLINED, domain);
         assert!(matches!(
             error_from_retained(&declined, "x"),
             Error::PermissionDenied(Permission::ScreenRecording)
         ));
-        let other = NSError::new(-3802, objc2_foundation::ns_string!("SCStreamErrorDomain"));
-        assert!(matches!(error_from_retained(&other, "x"), Error::Platform { code: -3802, .. }));
-        assert!(matches!(error_from_ns(std::ptr::null_mut(), "x"), Error::Other(_)));
+        let other = error_from_retained(&NSError::new(-3802, domain), "x");
+        let foreign = error_from_retained(
+            &NSError::new(SC_ERROR_USER_DECLINED, objc2_foundation::ns_string!("NSCocoaErrorDomain")),
+            "x",
+        );
+        let none = error_from_ns(std::ptr::null_mut(), "x");
+        if permission::has_permission() {
+            assert!(matches!(other, Error::Platform { code: -3802, .. }), "{other}");
+            assert!(matches!(foreign, Error::Platform { code: -3801, .. }), "another domain's -3801");
+            assert!(matches!(none, Error::Other(_)));
+        } else {
+            // Without the permission, every failure is reported as the missing permission.
+            for error in [other, foreign, none] {
+                assert!(matches!(error, Error::PermissionDenied(Permission::ScreenRecording)), "{error}");
+            }
+        }
     }
 }

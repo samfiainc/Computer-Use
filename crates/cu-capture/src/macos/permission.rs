@@ -40,6 +40,18 @@ pub(crate) fn has_permission() -> bool {
     granted
 }
 
+/// Ask the system again, bypassing both caches. Used after a capture call failed: a grant can
+/// be revoked while the process runs, and the failure should then say so.
+pub(crate) fn recheck() -> bool {
+    let granted = CGPreflightScreenCaptureAccess();
+    GRANTED.store(granted, Ordering::Relaxed);
+    if !granted {
+        let now = u64::try_from(epoch().elapsed().as_nanos()).unwrap_or(u64::MAX - 1) + 1;
+        DENIED_AT.store(now, Ordering::Relaxed);
+    }
+    granted
+}
+
 /// Ask the user for Screen Recording access. The system prompt is shown at most once per
 /// process; later calls only report the current state.
 pub(crate) fn request_permission() -> bool {

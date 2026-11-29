@@ -4,8 +4,8 @@
 //! Everything that touches the operating system sits behind [`Platform`], so this logic is
 //! exercised by unit tests against a fake.
 
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
@@ -13,15 +13,25 @@ use cu_core::{
     CaptureOptions, CaptureTarget, DisplayInfo, Error, Frame, PixelFormat, Rect, Result, WindowId,
 };
 
-use crate::config::CaptureConfig;
-use crate::slot::FrameSlot;
+use crate::change::{ChangeHub, ChangeSignal, ChangeSubscription, Event, FrameChange, FrameSource, Pin};
+use crate::config::{CaptureConfig, CopyMode};
+use crate::layout::PixelRect;
+use crate::slot::{FrameMeta, FrameSlot, FrameView, PixelSource};
 use crate::stats::{bump, CaptureStats, Counters};
 use crate::{layout, pixels};
 
 /// How long a display list (and a fast-path entry built from it) is trusted before re-querying.
 const TOPOLOGY_TTL: Duration = Duration::from_secs(1);
-/// Minimum pause between attempts to start a stream after one failed.
+/// Pause between attempts to start a stream after one failed; doubles with every further
+/// failure up to [`STREAM_RETRY_BACKOFF_MAX`].
 const STREAM_RETRY_BACKOFF: Duration = Duration::from_secs(1);
+const STREAM_RETRY_BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// Longest wait for a new stream's first frame before serving captures another way. A stream
+/// that stays silent is kept: it becomes usable as soon as it does deliver.
+const FIRST_FRAME_WAIT: Duration = Duration::from_secs(1);
+/// Fresh waits a stream may time out, without ever having confirmed an unchanged screen, before
+/// the engine stops expecting such confirmations from it and only waits two frame intervals.
+const SILENT_WAITS_TOLERATED: u32 = 2;
 /// One-shot results (and region crops) remembered for reuse.
 const SHOT_CACHE_CAPACITY: usize = 8;
 
@@ -45,14 +55,14 @@ pub(crate) trait Platform: Send + Sync + 'static {
     /// The display list changed; drop anything cached about the old one.
     fn displays_changed(&self);
 
-    /// Start delivering frames of `display` into `shared.slot` at `shared.key`'s size, and
-    /// return once the stream is running (not necessarily once a frame has arrived).
-    fn start_stream(
-        &self,
-        shared: &Arc<StreamShared>,
-        display: &DisplayInfo,
-        config: &CaptureConfig,
-    ) -> Result<Self::Stream>;
+    /// Call `listener` (from any thread, for as long as it is alive) as soon as the platform
+    /// learns that the display layout changed. Platforms that cannot tell do nothing; the
+    /// engine also re-reads the display list on a timer.
+    fn on_reconfiguration(&self, _listener: Weak<dyn Fn() + Send + Sync>) {}
+
+    /// Start delivering frames of `shared.key.source` through `shared` at `shared.key`'s size,
+    /// and return once the stream is running (not necessarily once a frame has arrived).
+    fn start_stream(&self, shared: &Arc<StreamShared>, config: &CaptureConfig) -> Result<Self::Stream>;
 
     /// Capture `display` once at `size` pixels.
     fn display_shot(
@@ -97,10 +107,11 @@ const STATE_RUNNING: u8 = 1;
 const STATE_STOPPED: u8 = 2;
 const STATE_FAILED: u8 = 3;
 
-/// What identifies a stream: one display at one output size with or without the cursor.
+/// What identifies a stream: one display or window at one output size with or without the
+/// cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct StreamKey {
-    pub display: u32,
+    pub source: FrameSource,
     pub width: u32,
     pub height: u32,
     pub show_cursor: bool,
@@ -109,15 +120,24 @@ pub(crate) struct StreamKey {
 /// State shared between a stream's producer (the platform callback) and the engine.
 pub(crate) struct StreamShared {
     pub key: StreamKey,
-    /// Bounds of the display in global points when the stream was started.
+    /// Bounds of the display or window in global points when the stream was started.
     pub bounds: Rect,
-    /// Pixels per point of the display when the stream was started.
+    /// Pixels per point of the display or window when the stream was started.
     pub scale: f64,
     pub slot: FrameSlot,
     /// Byte order frames must be published in.
     pub format: PixelFormat,
+    /// Whether the producer should copy every frame or park it (see [`CopyMode`]).
+    pub copy_mode: CopyMode,
     pub frame_interval: Duration,
     pub counters: Arc<Counters>,
+    hub: Arc<ChangeHub>,
+    /// Change watchers keeping this stream from idling out.
+    pins: AtomicUsize,
+    /// Whether the producer ever confirmed an unchanged screen.
+    idle_seen: AtomicBool,
+    /// Fresh waits that timed out since the last confirmation.
+    silent_waits: AtomicU32,
     idle_stop: Option<Duration>,
     state: AtomicU8,
     /// Nanoseconds since [`epoch`] of the last capture served from this stream.
@@ -126,21 +146,41 @@ pub(crate) struct StreamShared {
 }
 
 impl StreamShared {
+    /// A stream's shared state with nobody listening for its changes.
+    #[cfg(test)]
     pub fn new(
         key: StreamKey,
-        display: &DisplayInfo,
+        bounds: Rect,
+        scale: f64,
         config: &CaptureConfig,
         counters: Arc<Counters>,
         sequence: Arc<AtomicU64>,
     ) -> Self {
+        Self::with_hub(key, bounds, scale, config, counters, sequence, Arc::default())
+    }
+
+    fn with_hub(
+        key: StreamKey,
+        bounds: Rect,
+        scale: f64,
+        config: &CaptureConfig,
+        counters: Arc<Counters>,
+        sequence: Arc<AtomicU64>,
+        hub: Arc<ChangeHub>,
+    ) -> Self {
         Self {
             key,
-            bounds: display.bounds,
-            scale: display.scale,
-            slot: FrameSlot::with_sequence(sequence),
+            bounds,
+            scale,
+            slot: FrameSlot::with_counters(sequence, counters.on_demand_copies.clone()),
             format: config.pixel_format,
+            copy_mode: config.copy_mode,
             frame_interval: config.frame_interval(),
             counters,
+            hub,
+            pins: AtomicUsize::new(0),
+            idle_seen: AtomicBool::new(false),
+            silent_waits: AtomicU32::new(0),
             idle_stop: config.idle_stop,
             state: AtomicU8::new(STATE_RUNNING),
             last_access: AtomicU64::new(since_epoch(Instant::now())),
@@ -148,9 +188,107 @@ impl StreamShared {
         }
     }
 
+    /// The change hub, for tests that subscribe without an engine.
+    #[cfg(test)]
+    pub fn hub_for_tests(&self) -> &Arc<ChangeHub> {
+        &self.hub
+    }
+
     /// Whether this stream was started for `display` as it is laid out now.
     pub fn matches(&self, display: &DisplayInfo) -> bool {
-        display.id.0 == self.key.display && display.bounds == self.bounds && display.scale == self.scale
+        self.key.source == FrameSource::Display(display.id)
+            && display.bounds == self.bounds
+            && display.scale == self.scale
+    }
+
+    // -- producer side -------------------------------------------------------------------------
+
+    /// Whether anybody wants to know which parts of a frame changed. Producers skip extracting
+    /// dirty rectangles when not.
+    #[inline]
+    pub fn wants_dirty(&self) -> bool {
+        self.hub.is_watched()
+    }
+
+    /// Producer hook: a frame with new pixels arrived; copy it in now. `dirty` are the changed
+    /// rectangles in frame pixels, when known. Returns the frame's sequence number.
+    pub fn publish(&self, meta: FrameMeta, dirty: Option<&[PixelRect]>, fill: impl FnOnce(&mut [u8])) -> u64 {
+        let sequence = self.slot.publish(meta, fill);
+        self.published(&meta, sequence, dirty);
+        sequence
+    }
+
+    /// Producer hook: a frame with new pixels arrived; keep `source` and copy only on demand.
+    pub fn publish_lazy(
+        &self,
+        meta: FrameMeta,
+        dirty: Option<&[PixelRect]>,
+        source: Box<dyn PixelSource>,
+    ) -> u64 {
+        let sequence = self.slot.publish_lazy(meta, source);
+        self.published(&meta, sequence, dirty);
+        sequence
+    }
+
+    fn published(&self, meta: &FrameMeta, sequence: u64, dirty: Option<&[PixelRect]>) {
+        bump(&self.counters.frames_received);
+        if !self.hub.is_watched() || meta.width == 0 || meta.height == 0 {
+            return;
+        }
+        let (sx, sy) =
+            (meta.bounds.width / f64::from(meta.width), meta.bounds.height / f64::from(meta.height));
+        let to_points = |r: &PixelRect| {
+            Rect::new(
+                meta.bounds.x + f64::from(r.x) * sx,
+                meta.bounds.y + f64::from(r.y) * sy,
+                f64::from(r.width) * sx,
+                f64::from(r.height) * sy,
+            )
+        };
+        let change = FrameChange {
+            source: self.key.source,
+            sequence,
+            displayed_at: meta.displayed_at,
+            bounds: meta.bounds,
+            dirty: dirty.map(|rects| rects.iter().map(to_points).collect()),
+        };
+        self.hub.emit(&Event::Changed(&change));
+    }
+
+    /// Producer hook: the screen was unchanged at `at`; the held frame is still current.
+    pub fn confirm_idle(&self, at: Instant) {
+        bump(&self.counters.idle_frames);
+        if !self.idle_seen.swap(true, Ordering::Relaxed) {
+            self.silent_waits.store(0, Ordering::Relaxed);
+        }
+        self.slot.confirm(at);
+    }
+
+    // -- consumer side -------------------------------------------------------------------------
+
+    /// How long a fresh capture should wait for this stream to vouch for its frame.
+    ///
+    /// Normally the configured wait. A stream that has never confirmed an unchanged screen and
+    /// keeps letting waits time out evidently only speaks when pixels change, so waiting longer
+    /// than it takes a changed frame to arrive is wasted time.
+    fn fresh_wait(&self, configured: Duration) -> Duration {
+        let silent = !self.idle_seen.load(Ordering::Relaxed)
+            && self.silent_waits.load(Ordering::Relaxed) >= SILENT_WAITS_TOLERATED;
+        if silent {
+            configured.min(self.frame_interval * 2 + Duration::from_millis(2))
+        } else {
+            configured
+        }
+    }
+
+    fn pin(self: &Arc<Self>) -> Pin {
+        self.pins.fetch_add(1, Ordering::SeqCst);
+        let shared = self.clone();
+        Pin::new(move || {
+            shared.pins.fetch_sub(1, Ordering::SeqCst);
+            // The idle clock starts when the last watcher leaves.
+            shared.touch(Instant::now());
+        })
     }
 
     #[inline]
@@ -172,6 +310,12 @@ impl StreamShared {
         Duration::from_nanos(since_epoch(now).saturating_sub(self.last_access()))
     }
 
+    /// Whether nobody has read from or watched the stream for longer than the idle limit.
+    pub fn idle_expired(&self, now: Instant) -> bool {
+        self.pins.load(Ordering::SeqCst) == 0
+            && self.idle_stop.is_some_and(|limit| self.idle_for(now) > limit)
+    }
+
     /// The reason the stream stopped, if it failed.
     pub fn error(&self) -> Option<String> {
         lock(&self.error).clone()
@@ -184,6 +328,7 @@ impl StreamShared {
         if ended {
             self.slot.clear();
             self.slot.notify();
+            self.hub.emit(&Event::Stopped(self.key.source));
         }
         ended
     }
@@ -191,8 +336,7 @@ impl StreamShared {
     /// Producer hook, called after each sample: true exactly once, when nobody has read from
     /// the stream for longer than the idle limit and the producer should now stop it.
     pub fn should_idle_stop(&self, now: Instant) -> bool {
-        let idle = self.idle_stop.is_some_and(|limit| self.idle_for(now) > limit);
-        let stop = idle && self.finish(STATE_STOPPED);
+        let stop = self.idle_expired(now) && self.finish(STATE_STOPPED);
         if stop {
             bump(&self.counters.streams_stopped);
         }
@@ -225,6 +369,76 @@ struct ActiveStream<P: Platform> {
     _handle: P::Stream,
 }
 
+/// The last display request served from a stream, so an identical request can skip everything
+/// but the slot read.
+struct FastEntry<P: Platform> {
+    target: CaptureTarget,
+    max_dimension: Option<u32>,
+    show_cursor: bool,
+    stream: Arc<ActiveStream<P>>,
+    /// When the display layout behind this entry was last verified, and its generation.
+    validated: Instant,
+    generation: u64,
+}
+
+/// The running streams, shared with the housekeeping thread and the reconfiguration listener.
+struct Streams<P: Platform> {
+    list: Mutex<Vec<Arc<ActiveStream<P>>>>,
+    fast: ArcSwapOption<FastEntry<P>>,
+    reaper_running: AtomicBool,
+}
+
+impl<P: Platform> Streams<P> {
+    /// Drop every stream `keep` rejects, and the fast-path entry if it points at one of them.
+    fn retain(&self, list: &mut Vec<Arc<ActiveStream<P>>>, keep: impl Fn(&StreamShared) -> bool) {
+        let before = list.len();
+        list.retain(|s| keep(&s.shared));
+        let orphaned = self.fast.load().as_deref().is_some_and(|entry| !keep(&entry.stream.shared));
+        if orphaned || list.len() != before {
+            // The entry may be the last reference keeping a dropped stream running.
+            self.fast.store(None);
+        }
+    }
+
+    /// Stop streams that ended or that nobody has used for their idle limit. Returns how many
+    /// are left.
+    fn reap(&self, now: Instant) -> usize {
+        let mut list = lock(&self.list);
+        self.retain(&mut list, |shared| shared.is_running() && !shared.idle_expired(now));
+        list.len()
+    }
+
+    /// Idle-stop streams even when the platform stops calling back (a stream only checks its own
+    /// idle limit when a sample arrives). One sleeping thread per capturer, alive only while
+    /// streams are.
+    fn ensure_reaper(self: &Arc<Self>, idle_stop: Option<Duration>) {
+        let Some(limit) = idle_stop else {
+            return;
+        };
+        if self.reaper_running.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let period = (limit / 4).clamp(Duration::from_millis(5), Duration::from_secs(2));
+        let weak = Arc::downgrade(self);
+        let spawned = std::thread::Builder::new().name("cu-capture-idle".into()).spawn(move || loop {
+            std::thread::sleep(period);
+            let Some(streams) = weak.upgrade() else {
+                return;
+            };
+            if streams.reap(Instant::now()) == 0 {
+                streams.reaper_running.store(false, Ordering::SeqCst);
+                // A stream may have started between the count and the flag reset.
+                if lock(&streams.list).is_empty() || streams.reaper_running.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+            }
+        });
+        if spawned.is_err() {
+            self.reaper_running.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------------------------
@@ -254,24 +468,14 @@ impl Topology {
     }
 }
 
-/// The last display request served from a stream, so an identical request can skip everything
-/// but the slot read.
-struct FastEntry<P: Platform> {
-    target: CaptureTarget,
-    max_dimension: Option<u32>,
-    show_cursor: bool,
-    stream: Arc<ActiveStream<P>>,
-    /// When the display layout behind this entry was last verified, and its generation.
-    validated: Instant,
-    generation: u64,
-}
-
-/// A one-shot result, or a region derived from a stream frame, kept for reuse.
+/// A one-shot result, or a region derived from stream frames, kept for reuse.
 struct Shot {
     target: CaptureTarget,
     max_dimension: Option<u32>,
     show_cursor: bool,
     taken: Instant,
+    /// Sequence numbers of the frames a composited region was assembled from.
+    sources: Vec<u64>,
     frame: Frame,
 }
 
@@ -283,30 +487,81 @@ impl Shot {
     }
 }
 
+/// Stream start failures in a row and when the last one happened.
+#[derive(Default)]
+struct StartFailures {
+    count: u32,
+    last: Option<Instant>,
+}
+
+impl StartFailures {
+    fn backing_off(&self) -> bool {
+        let Some(last) = self.last else {
+            return false;
+        };
+        let doublings = self.count.saturating_sub(1).min(16);
+        let pause = STREAM_RETRY_BACKOFF.saturating_mul(1 << doublings).min(STREAM_RETRY_BACKOFF_MAX);
+        last.elapsed() < pause
+    }
+}
+
 pub(crate) struct Engine<P: Platform> {
-    platform: P,
+    platform: Arc<P>,
     config: CaptureConfig,
     counters: Arc<Counters>,
     sequence: Arc<AtomicU64>,
-    fast: ArcSwapOption<FastEntry<P>>,
+    hub: Arc<ChangeHub>,
     topology: ArcSwapOption<Topology>,
-    streams: Mutex<Vec<Arc<ActiveStream<P>>>>,
-    stream_failed_at: Mutex<Option<Instant>>,
+    streams: Arc<Streams<P>>,
+    start_failures: Mutex<StartFailures>,
     shots: Mutex<Vec<Shot>>,
+    /// Kept alive here; the platform only holds it weakly.
+    _reconfigured: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl<P: Platform> Drop for Engine<P> {
+    fn drop(&mut self) {
+        // Stop streams now even if a helper thread momentarily holds the stream set.
+        self.stop();
+    }
 }
 
 impl<P: Platform> Engine<P> {
     pub fn new(platform: P, config: CaptureConfig) -> Self {
+        let platform = Arc::new(platform);
+        let streams = Arc::new(Streams {
+            list: Mutex::new(Vec::new()),
+            fast: ArcSwapOption::const_empty(),
+            reaper_running: AtomicBool::new(false),
+        });
+        // Told about a display reconfiguration right away (where the platform can): stop
+        // trusting the fast path and stop streams of displays that changed, without waiting for
+        // the next capture. Runs on the platform's notification thread, so it never blocks.
+        let reconfigured: Arc<dyn Fn() + Send + Sync> = {
+            let (platform, streams) = (Arc::downgrade(&platform), Arc::downgrade(&streams));
+            Arc::new(move || {
+                let (Some(platform), Some(streams)) = (platform.upgrade(), streams.upgrade()) else {
+                    return;
+                };
+                streams.fast.store(None);
+                let (Ok(displays), Ok(mut list)) = (platform.displays(), streams.list.try_lock()) else {
+                    return; // A capture is busy with the list; it will notice the new generation.
+                };
+                streams.retain(&mut list, |shared| displays.iter().any(|d| shared.matches(d)));
+            })
+        };
+        platform.on_reconfiguration(Arc::downgrade(&reconfigured));
         Self {
             platform,
             config,
             counters: Arc::new(Counters::default()),
             sequence: Arc::new(AtomicU64::new(0)),
-            fast: ArcSwapOption::const_empty(),
+            hub: Arc::default(),
             topology: ArcSwapOption::const_empty(),
-            streams: Mutex::new(Vec::new()),
-            stream_failed_at: Mutex::new(None),
+            streams,
+            start_failures: Mutex::new(StartFailures::default()),
             shots: Mutex::new(Vec::new()),
+            _reconfigured: reconfigured,
         }
     }
 
@@ -315,13 +570,13 @@ impl<P: Platform> Engine<P> {
     }
 
     pub fn stats(&self) -> CaptureStats {
-        let active = lock(&self.streams).iter().filter(|s| s.shared.is_running()).count();
+        let active = lock(&self.streams.list).iter().filter(|s| s.shared.is_running()).count();
         self.counters.snapshot(active as u64)
     }
 
     pub fn stop(&self) {
-        self.fast.store(None);
-        lock(&self.streams).clear();
+        self.streams.fast.store(None);
+        lock(&self.streams.list).clear();
         lock(&self.shots).clear();
     }
 
@@ -341,11 +596,38 @@ impl<P: Platform> Engine<P> {
         }
     }
 
+    /// Like [`capture`](Self::capture), but lends the pixels to `visit` instead of returning an
+    /// owned frame: a display served by an on-demand stream is read in place, without a copy.
+    pub fn with_frame(&self, options: &CaptureOptions, visit: &mut dyn FnMut(FrameView<'_>)) -> Result<()> {
+        let called = Instant::now();
+        validate(options)?;
+        self.platform.ensure_permission()?;
+        if !matches!(options.target, CaptureTarget::MainDisplay | CaptureTarget::Display(_)) {
+            let frame = self.capture(options)?;
+            visit(FrameView::of(&frame));
+            return Ok(());
+        }
+        let topology = self.topology(called)?;
+        let display = topology.resolve(options.target)?;
+        let (native_w, native_h) = layout::native_pixels(display);
+        let size = layout::fit_within(native_w, native_h, options.max_dimension);
+        let key = display_key(display, size, options);
+        if let Some(stream) = self.ready_stream(key, display.bounds, display.scale, options, called)? {
+            if stream.shared.slot.with_latest(&mut *visit).is_some() {
+                bump(&self.counters.borrowed_views);
+                return Ok(());
+            }
+        }
+        let frame = self.display_shot(display, size, options, called)?;
+        visit(FrameView::of(&frame));
+        Ok(())
+    }
+
     /// Serve a repeat of the last display request straight from its stream: a few atomic loads, a
     /// clock read and a reference-count bump.
     #[inline]
     fn fast_path(&self, options: &CaptureOptions, now: Instant) -> Option<Frame> {
-        let guard = self.fast.load();
+        let guard = self.streams.fast.load();
         let entry = guard.as_deref()?;
         let shared = &entry.stream.shared;
         if entry.target != options.target
@@ -361,6 +643,66 @@ impl<P: Platform> Engine<P> {
         shared.touch(now);
         bump(&self.counters.cached_captures);
         Some(frame)
+    }
+
+    // -- change notification -------------------------------------------------------------------
+
+    pub fn on_change(&self, callback: impl Fn(&FrameChange) + Send + Sync + 'static) -> ChangeSubscription {
+        self.hub.subscribe(callback)
+    }
+
+    /// A signal for changes on every stream this engine runs; starts nothing.
+    pub fn changes(&self) -> ChangeSignal {
+        self.hub.signal(Vec::new(), None, None)
+    }
+
+    /// Start (or reuse) the stream(s) behind `options.target`, keep them running for as long as
+    /// the returned signal lives, and report their changes through it.
+    pub fn watch(&self, options: &CaptureOptions) -> Result<ChangeSignal> {
+        let called = Instant::now();
+        validate(options)?;
+        self.platform.ensure_permission()?;
+        if !self.config.streaming {
+            return Err(Error::Unsupported("watching for changes needs CaptureConfig::streaming".into()));
+        }
+        let mut watched: Vec<Arc<StreamShared>> = Vec::new();
+        let mut region = None;
+        match options.target {
+            CaptureTarget::MainDisplay | CaptureTarget::Display(_) => {
+                let topology = self.topology(called)?;
+                let display = topology.resolve(options.target)?;
+                let (native_w, native_h) = layout::native_pixels(display);
+                let size = layout::fit_within(native_w, native_h, options.max_dimension);
+                let key = display_key(display, size, options);
+                watched.push(self.stream_for(key, display.bounds, display.scale)?.shared.clone());
+            }
+            CaptureTarget::Region(wanted) => {
+                let topology = self.topology(called)?;
+                let parts = layout::displays_for_region(&topology.displays, wanted);
+                if parts.is_empty() {
+                    return Err(Error::NotFound(format!("region {wanted:?} is not on any display")));
+                }
+                for (index, _) in parts {
+                    let display = &topology.displays[index];
+                    let key = display_key(display, layout::native_pixels(display), options);
+                    watched.push(self.stream_for(key, display.bounds, display.scale)?.shared.clone());
+                }
+                region = Some(wanted);
+            }
+            CaptureTarget::Window(window) => {
+                let (bounds, scale, size) = self.window_geometry(window, options, called)?;
+                let key = StreamKey {
+                    source: FrameSource::Window(window),
+                    width: size.0,
+                    height: size.1,
+                    show_cursor: options.show_cursor,
+                };
+                watched.push(self.stream_for(key, bounds, scale)?.shared.clone());
+            }
+        }
+        let sources = watched.iter().map(|shared| shared.key.source).collect();
+        let pins: Vec<Pin> = watched.iter().map(StreamShared::pin).collect();
+        Ok(self.hub.signal(sources, region, Some(Pin::group(pins))))
     }
 
     // -- displays ------------------------------------------------------------------------------
@@ -383,10 +725,11 @@ impl<P: Platform> Engine<P> {
         let topology = Arc::new(Topology { displays, checked: now, generation });
         if changed {
             // Streams and cached results describe displays that moved, resized or vanished.
-            self.fast.store(None);
+            self.streams.fast.store(None);
             self.platform.displays_changed();
             lock(&self.shots).clear();
-            lock(&self.streams).retain(|s| topology.displays.iter().any(|d| s.shared.matches(d)));
+            let mut list = lock(&self.streams.list);
+            self.streams.retain(&mut list, |shared| topology.displays.iter().any(|d| shared.matches(d)));
         }
         self.topology.store(Some(topology.clone()));
         Ok(topology)
@@ -399,7 +742,7 @@ impl<P: Platform> Engine<P> {
         let size = layout::fit_within(native_w, native_h, options.max_dimension);
         let (frame, stream) = self.display_frame(display, size, options, called)?;
         if let Some(stream) = stream {
-            self.fast.store(Some(Arc::new(FastEntry {
+            self.streams.fast.store(Some(Arc::new(FastEntry {
                 target: options.target,
                 max_dimension: options.max_dimension,
                 show_cursor: options.show_cursor,
@@ -421,64 +764,104 @@ impl<P: Platform> Engine<P> {
         options: &CaptureOptions,
         called: Instant,
     ) -> Result<(Frame, Option<Arc<ActiveStream<P>>>)> {
-        let key = StreamKey {
-            display: display.id.0,
-            width: size.0,
-            height: size.1,
-            show_cursor: options.show_cursor,
-        };
-        if self.config.streaming {
-            match self.stream_for(key, display) {
-                Ok(stream) => {
-                    let shared = &stream.shared;
-                    shared.touch(Instant::now());
-                    if options.max_age_ms > 0 {
-                        if let Some(frame) = shared.slot.latest() {
-                            bump(&self.counters.cached_captures);
-                            return Ok((frame, Some(stream)));
-                        }
-                    } else {
-                        let wait = self.config.fresh_wait;
-                        let settled = shared
-                            .slot
-                            .wait_until(wait, || shared.slot.is_confirmed(called) || !shared.is_running());
-                        if settled && shared.is_running() {
-                            if let Some(frame) = shared.slot.latest() {
-                                bump(&self.counters.fresh_captures);
-                                return Ok((frame, Some(stream)));
-                            }
-                        }
-                        bump(&self.counters.fresh_fallbacks);
-                    }
-                }
-                Err(denied @ Error::PermissionDenied(_)) => return Err(denied),
-                Err(_) => {} // Streaming is unavailable right now; a one-shot may still work.
+        let key = display_key(display, size, options);
+        if let Some(stream) = self.ready_stream(key, display.bounds, display.scale, options, called)? {
+            // `None` only if the stream ended between the check and the read.
+            if let Some(frame) = stream.shared.slot.latest() {
+                return Ok((frame, Some(stream)));
             }
         }
+        Ok((self.display_shot(display, size, options, called)?, None))
+    }
+
+    /// A one-shot of `display` at `size` pixels, reused within `max_age_ms`.
+    fn display_shot(
+        &self,
+        display: &DisplayInfo,
+        size: (u32, u32),
+        options: &CaptureOptions,
+        called: Instant,
+    ) -> Result<Frame> {
         let target = CaptureTarget::Display(display.id);
         let shot_options = CaptureOptions { max_dimension: Some(size.0.max(size.1)), ..*options };
         if let Some(frame) = self.cached_shot(target, &shot_options, called) {
-            return Ok((frame, None));
+            return Ok(frame);
         }
         bump(&self.counters.one_shot_captures);
         let sequence = self.next_sequence();
         let frame = self.platform.display_shot(display, size, options.show_cursor, &self.config, sequence)?;
-        self.remember_shot(target, &shot_options, &frame);
-        Ok((frame, None))
+        self.remember_shot(target, &shot_options, &frame, Vec::new());
+        Ok(frame)
     }
 
     fn next_sequence(&self) -> u64 {
         self.sequence.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    // -- streams -------------------------------------------------------------------------------
+
+    /// The stream for `key`, if streaming is on and it holds a frame that answers `options`
+    /// right now: any frame for `max_age_ms > 0`, one confirmed current after `called`
+    /// otherwise (waiting for that confirmation). `None` means "use a one-shot".
+    fn ready_stream(
+        &self,
+        key: StreamKey,
+        bounds: Rect,
+        scale: f64,
+        options: &CaptureOptions,
+        called: Instant,
+    ) -> Result<Option<Arc<ActiveStream<P>>>> {
+        if !self.config.streaming {
+            return Ok(None);
+        }
+        let stream = match self.stream_for(key, bounds, scale) {
+            Ok(stream) => stream,
+            Err(denied @ Error::PermissionDenied(_)) => return Err(denied),
+            Err(_) => return Ok(None), // Streaming is unavailable right now; a one-shot may work.
+        };
+        let shared = &stream.shared;
+        shared.touch(Instant::now());
+        if !shared.slot.has_frame() {
+            // Started but has not delivered anything yet: nothing to wait for.
+            return Ok(None);
+        }
+        if options.max_age_ms > 0 {
+            bump(&self.counters.cached_captures);
+            return Ok(Some(stream));
+        }
+        let wait = shared.fresh_wait(self.config.fresh_wait);
+        let settled =
+            shared.slot.wait_until(wait, || shared.slot.is_confirmed(called) || !shared.is_running());
+        if settled && shared.is_running() && shared.slot.has_frame() {
+            bump(&self.counters.fresh_captures);
+            return Ok(Some(stream));
+        }
+        if shared.is_running() {
+            shared.silent_waits.fetch_add(1, Ordering::Relaxed);
+        }
+        bump(&self.counters.fresh_fallbacks);
+        Ok(None)
+    }
+
     /// The running stream for `key`, started if needed.
-    fn stream_for(&self, key: StreamKey, display: &DisplayInfo) -> Result<Arc<ActiveStream<P>>> {
-        let mut streams = lock(&self.streams);
-        streams.retain(|s| s.shared.is_running());
-        if let Some(stream) = streams.iter().find(|s| s.shared.key == key && s.shared.matches(display)) {
+    fn stream_for(&self, key: StreamKey, bounds: Rect, scale: f64) -> Result<Arc<ActiveStream<P>>> {
+        let is_window = matches!(key.source, FrameSource::Window(_));
+        let mut streams = lock(&self.streams.list);
+        self.streams.retain(&mut streams, |shared| {
+            // A window that changed size needs a stream of the new size; the old one is useless.
+            let resized = is_window
+                && shared.key.source == key.source
+                && (shared.bounds.width != bounds.width || shared.bounds.height != bounds.height);
+            shared.is_running() && !resized
+        });
+        // Displays must be laid out as when the stream started; a window may have moved.
+        let usable = |shared: &StreamShared| {
+            shared.key == key && (is_window || (shared.bounds == bounds && shared.scale == scale))
+        };
+        if let Some(stream) = streams.iter().find(|s| usable(&s.shared)) {
             return Ok(stream.clone());
         }
-        if lock(&self.stream_failed_at).is_some_and(|at| at.elapsed() < STREAM_RETRY_BACKOFF) {
+        if lock(&self.start_failures).backing_off() {
             return Err(Error::other("stream start failed recently; not retrying yet"));
         }
         // Make room first so the new stream never pushes the total past the limit.
@@ -486,82 +869,149 @@ impl<P: Platform> Engine<P> {
             let oldest = (0..streams.len()).min_by_key(|&i| streams[i].shared.last_access()).unwrap_or(0);
             streams.swap_remove(oldest);
             // The fast path may still point at the evicted stream; do not let it keep it alive.
-            self.fast.store(None);
+            self.streams.fast.store(None);
         }
-        match self.start_stream(key, display) {
+        match self.start_stream(key, bounds, scale) {
             Ok(stream) => {
+                *lock(&self.start_failures) = StartFailures::default();
                 streams.push(stream.clone());
+                drop(streams);
+                self.streams.ensure_reaper(self.config.idle_stop);
                 Ok(stream)
             }
             Err(error) => {
                 if !matches!(error, Error::PermissionDenied(_)) {
                     bump(&self.counters.stream_errors);
-                    *lock(&self.stream_failed_at) = Some(Instant::now());
+                    let mut failures = lock(&self.start_failures);
+                    failures.count += 1;
+                    failures.last = Some(Instant::now());
                 }
                 Err(error)
             }
         }
     }
 
-    /// Start a stream and wait for its first frame.
-    fn start_stream(&self, key: StreamKey, display: &DisplayInfo) -> Result<Arc<ActiveStream<P>>> {
-        let shared = Arc::new(StreamShared::new(
+    /// Start a stream and give it a moment to deliver its first frame.
+    fn start_stream(&self, key: StreamKey, bounds: Rect, scale: f64) -> Result<Arc<ActiveStream<P>>> {
+        let shared = Arc::new(StreamShared::with_hub(
             key,
-            display,
+            bounds,
+            scale,
             &self.config,
             self.counters.clone(),
             self.sequence.clone(),
+            self.hub.clone(),
         ));
-        let handle = self.platform.start_stream(&shared, display, &self.config)?;
+        let handle = self.platform.start_stream(&shared, &self.config)?;
         // From here on, returning early drops `handle`, which stops the stream.
         bump(&self.counters.streams_started);
-        let timeout = self.config.timeout;
-        let got_frame = shared
-            .slot
-            .wait_until(timeout, || shared.slot.latest_sequence().is_some() || !shared.is_running());
+        let wait = self.config.timeout.min(FIRST_FRAME_WAIT);
+        shared.slot.wait_until(wait, || shared.slot.has_frame() || !shared.is_running());
         if !shared.is_running() {
             return Err(Error::other(
                 shared.error().unwrap_or_else(|| "stream stopped while starting".into()),
             ));
         }
-        if !got_frame {
-            return Err(Error::Timeout(timeout, "waiting for the first stream frame".into()));
-        }
+        // No frame yet is not an error: the platform reported the stream as running, and a
+        // stream is only obliged to speak when pixels change. Captures use one-shots until it
+        // does (see `ready_stream`).
         Ok(Arc::new(ActiveStream { shared, _handle: handle }))
     }
 
     // -- regions -------------------------------------------------------------------------------
 
     fn capture_region(&self, options: &CaptureOptions, region: Rect, called: Instant) -> Result<Frame> {
-        let off_screen = || Error::NotFound(format!("region {region:?} is not on any display"));
         let topology = self.topology(called)?;
-        let (index, clipped) =
-            layout::display_for_region(&topology.displays, region).ok_or_else(off_screen)?;
-        let display = &topology.displays[index];
+        let parts = layout::displays_for_region(&topology.displays, region);
+        match parts.as_slice() {
+            [] => Err(Error::NotFound(format!("region {region:?} is not on any display"))),
+            [(index, clipped)] => {
+                self.region_on_display(options, &topology.displays[*index], *clipped, called)
+            }
+            _ => self.region_across_displays(options, &topology, &parts, called),
+        }
+    }
+
+    /// The part `clipped` of `display`, cut from its native-resolution frame.
+    fn display_part(
+        &self,
+        options: &CaptureOptions,
+        display: &DisplayInfo,
+        clipped: Rect,
+        called: Instant,
+    ) -> Result<(Frame, PixelRect, Rect)> {
         // Crop from the native-resolution frame, then scale only the crop.
         let source = CaptureOptions { max_dimension: None, ..*options };
         let (frame, _) = self.display_frame(display, layout::native_pixels(display), &source, called)?;
+        let (rect, bounds) = layout::region_to_pixels(frame.bounds, frame.width, frame.height, clipped)
+            .ok_or_else(|| {
+                Error::NotFound(format!("region {clipped:?} is not on display {}", display.id.0))
+            })?;
+        Ok((frame, rect, bounds))
+    }
 
+    fn region_on_display(
+        &self,
+        options: &CaptureOptions,
+        display: &DisplayInfo,
+        clipped: Rect,
+        called: Instant,
+    ) -> Result<Frame> {
+        let (frame, rect, bounds) = self.display_part(options, display, clipped, called)?;
         // Same source frame as last time: hand back the crop made then.
-        let reuse = |s: &&Shot| s.is_for(options.target, options) && s.frame.sequence == frame.sequence;
+        let reuse = |s: &&Shot| {
+            s.is_for(options.target, options) && s.sources.is_empty() && s.frame.sequence == frame.sequence
+        };
         if let Some(hit) = lock(&self.shots).iter().find(reuse) {
             return Ok(hit.frame.clone());
         }
-        let (rect, bounds) = layout::region_to_pixels(frame.bounds, frame.width, frame.height, clipped)
-            .ok_or_else(off_screen)?;
         let cropped = pixels::crop(&frame, rect, bounds);
         let (width, height) = layout::fit_within(rect.width, rect.height, options.max_dimension);
         let out = pixels::downscale(&cropped, width, height);
-        self.remember_shot(options.target, options, &out);
+        self.remember_shot(options.target, options, &out, Vec::new());
+        Ok(out)
+    }
+
+    /// A region lying on several displays: crop each display's part and assemble them at the
+    /// highest pixel density involved, so nothing is lost.
+    fn region_across_displays(
+        &self,
+        options: &CaptureOptions,
+        topology: &Topology,
+        parts: &[(usize, Rect)],
+        called: Instant,
+    ) -> Result<Frame> {
+        let mut pieces = Vec::with_capacity(parts.len());
+        for &(index, clipped) in parts {
+            pieces.push(self.display_part(options, &topology.displays[index], clipped, called)?);
+        }
+        let sources: Vec<u64> = pieces.iter().map(|(frame, ..)| frame.sequence).collect();
+        // Every source frame unchanged: hand back the composite made then.
+        let reuse = |s: &&Shot| s.is_for(options.target, options) && s.sources == sources;
+        if let Some(hit) = lock(&self.shots).iter().find(reuse) {
+            return Ok(hit.frame.clone());
+        }
+        let scale =
+            pieces.iter().map(|(frame, ..)| frame.scale_x()).fold(0.0, f64::max).max(f64::MIN_POSITIVE);
+        let crops: Vec<Frame> =
+            pieces.iter().map(|(frame, rect, bounds)| pixels::crop(frame, *rect, *bounds)).collect();
+        let whole = pixels::composite(&crops, scale, self.next_sequence());
+        let (width, height) = layout::fit_within(whole.width, whole.height, options.max_dimension);
+        let out = pixels::downscale(&whole, width, height);
+        bump(&self.counters.composited_regions);
+        self.remember_shot(options.target, options, &out, sources);
         Ok(out)
     }
 
     // -- windows -------------------------------------------------------------------------------
 
-    fn capture_window(&self, options: &CaptureOptions, window: WindowId, called: Instant) -> Result<Frame> {
-        if let Some(frame) = self.cached_shot(options.target, options, called) {
-            return Ok(frame);
-        }
+    /// Current bounds, pixels per point and capture size of a window.
+    fn window_geometry(
+        &self,
+        window: WindowId,
+        options: &CaptureOptions,
+        called: Instant,
+    ) -> Result<(Rect, f64, (u32, u32))> {
         let bounds = self
             .platform
             .window_bounds(window.0)
@@ -573,11 +1023,39 @@ impl<P: Platform> Engine<P> {
         };
         let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
         let size = layout::fit_within(pixels(bounds.width), pixels(bounds.height), options.max_dimension);
+        Ok((bounds, scale, size))
+    }
+
+    fn capture_window(&self, options: &CaptureOptions, window: WindowId, called: Instant) -> Result<Frame> {
+        let streamed = self.config.streaming && self.config.window_streams;
+        if !streamed {
+            if let Some(frame) = self.cached_shot(options.target, options, called) {
+                return Ok(frame);
+            }
+        }
+        let (bounds, scale, size) = self.window_geometry(window, options, called)?;
+        if streamed {
+            let key = StreamKey {
+                source: FrameSource::Window(window),
+                width: size.0,
+                height: size.1,
+                show_cursor: options.show_cursor,
+            };
+            if let Some(stream) = self.ready_stream(key, bounds, scale, options, called)? {
+                if let Some(frame) = stream.shared.slot.latest() {
+                    // The stream knows the window's pixels, not where it is now.
+                    return Ok(Frame { bounds, ..frame });
+                }
+            }
+            if let Some(frame) = self.cached_shot(options.target, options, called) {
+                return Ok(frame);
+            }
+        }
         bump(&self.counters.one_shot_captures);
         let sequence = self.next_sequence();
         let frame =
             self.platform.window_shot(window.0, bounds, size, options.show_cursor, &self.config, sequence)?;
-        self.remember_shot(options.target, options, &frame);
+        self.remember_shot(options.target, options, &frame, Vec::new());
         Ok(frame)
     }
 
@@ -607,7 +1085,13 @@ impl<P: Platform> Engine<P> {
         Some(hit.frame.clone())
     }
 
-    fn remember_shot(&self, target: CaptureTarget, options: &CaptureOptions, frame: &Frame) {
+    fn remember_shot(
+        &self,
+        target: CaptureTarget,
+        options: &CaptureOptions,
+        frame: &Frame,
+        sources: Vec<u64>,
+    ) {
         let mut shots = lock(&self.shots);
         shots.retain(|s| !s.is_for(target, options));
         if shots.len() >= SHOT_CACHE_CAPACITY {
@@ -618,8 +1102,18 @@ impl<P: Platform> Engine<P> {
             max_dimension: options.max_dimension,
             show_cursor: options.show_cursor,
             taken: Instant::now(),
+            sources,
             frame: frame.clone(),
         });
+    }
+}
+
+fn display_key(display: &DisplayInfo, size: (u32, u32), options: &CaptureOptions) -> StreamKey {
+    StreamKey {
+        source: FrameSource::Display(display.id),
+        width: size.0,
+        height: size.1,
+        show_cursor: options.show_cursor,
     }
 }
 

@@ -66,6 +66,42 @@ pub fn display_for_region(displays: &[DisplayInfo], region: Rect) -> Option<(usi
     best
 }
 
+/// Every display a region lies on, with the part of the region on each: the main display
+/// first, then by overlap area. Displays whose part is already covered by an earlier entry
+/// (mirrored displays) are left out.
+pub fn displays_for_region(displays: &[DisplayInfo], region: Rect) -> Vec<(usize, Rect)> {
+    if region.is_empty() {
+        return Vec::new();
+    }
+    let mut parts: Vec<(usize, Rect)> = displays
+        .iter()
+        .enumerate()
+        .filter_map(|(index, display)| Some((index, display.bounds.intersection(&region)?)))
+        .collect();
+    parts.sort_by(|(a, ra), (b, rb)| {
+        (displays[*b].is_main.cmp(&displays[*a].is_main)).then(rb.area().total_cmp(&ra.area())).then(a.cmp(b))
+    });
+    let mut kept: Vec<(usize, Rect)> = Vec::with_capacity(parts.len());
+    for (index, part) in parts {
+        if !kept.iter().any(|(_, earlier)| earlier.contains_rect(&part)) {
+            kept.push((index, part));
+        }
+    }
+    kept
+}
+
+/// Where a part covering `part` (global points) lands on a canvas whose top-left is `origin`
+/// and which holds `scale` pixels per point, clipped to the canvas size.
+pub fn canvas_rect(origin: (f64, f64), scale: f64, canvas: (u32, u32), part: Rect) -> PixelRect {
+    let (width, height) = (canvas.0.max(1), canvas.1.max(1));
+    let edge = |v: f64, lo: u32, hi: u32| ((v * scale).round().max(0.0).min(f64::from(hi)) as u32).max(lo);
+    let x0 = edge(part.x - origin.0, 0, width - 1);
+    let y0 = edge(part.y - origin.1, 0, height - 1);
+    let x1 = edge(part.right() - origin.0, x0 + 1, width);
+    let y1 = edge(part.bottom() - origin.1, y0 + 1, height);
+    PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
 /// Map a region in global points onto the pixel grid of a frame covering `bounds`.
 ///
 /// The region is clipped to the frame and snapped outward to whole pixels, so the result always
@@ -171,6 +207,39 @@ mod tests {
         assert!(display_for_region(&displays, Rect::new(5000.0, 5000.0, 10.0, 10.0)).is_none());
         assert!(display_for_region(&displays, Rect::new(10.0, 10.0, 0.0, 10.0)).is_none());
         assert!(display_for_region(&[], Rect::new(0.0, 0.0, 10.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn every_display_under_a_region_is_listed_main_first() {
+        let displays = two_displays();
+        let parts = displays_for_region(&displays, Rect::new(-300.0, 10.0, 400.0, 100.0));
+        assert_eq!(
+            parts,
+            vec![(0, Rect::new(0.0, 10.0, 100.0, 100.0)), (1, Rect::new(-300.0, 10.0, 300.0, 100.0))]
+        );
+        assert_eq!(
+            displays_for_region(&displays, Rect::new(10.0, 10.0, 5.0, 5.0)),
+            vec![(0, Rect::new(10.0, 10.0, 5.0, 5.0))]
+        );
+        assert!(displays_for_region(&displays, Rect::new(5000.0, 0.0, 5.0, 5.0)).is_empty());
+        assert!(displays_for_region(&displays, Rect::new(0.0, 0.0, 0.0, 5.0)).is_empty());
+
+        // A mirror of the main display adds nothing.
+        let mut mirrored = displays.clone();
+        mirrored.push(display(3, Rect::new(0.0, 0.0, 1512.0, 982.0), 1.0, false));
+        assert_eq!(displays_for_region(&mirrored, Rect::new(10.0, 10.0, 5.0, 5.0)).len(), 1);
+    }
+
+    #[test]
+    fn canvas_rect_places_parts_on_the_pixel_grid() {
+        // Canvas for a region starting at x = -30 at 2 px per point, 80x40 px.
+        let rect = canvas_rect((-30.0, 0.0), 2.0, (80, 40), Rect::new(0.0, 0.0, 10.0, 20.0));
+        assert_eq!(rect, PixelRect { x: 60, y: 0, width: 20, height: 40 });
+        let rect = canvas_rect((-30.0, 0.0), 2.0, (80, 40), Rect::new(-30.0, 0.0, 30.0, 20.0));
+        assert_eq!(rect, PixelRect { x: 0, y: 0, width: 60, height: 40 });
+        // Never empty, never outside the canvas.
+        let rect = canvas_rect((0.0, 0.0), 1.0, (10, 10), Rect::new(9.9, 9.9, 500.0, 0.01));
+        assert_eq!(rect, PixelRect { x: 9, y: 9, width: 1, height: 1 });
     }
 
     #[test]

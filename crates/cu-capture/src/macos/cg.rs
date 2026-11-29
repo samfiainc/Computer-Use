@@ -13,6 +13,7 @@ use objc2_core_graphics::{
     CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 
+use super::cursor::{self, Cursor};
 use crate::pixels;
 
 /// Current bounds of a window in global points, or `None` if no such window exists. Needs no
@@ -35,7 +36,8 @@ pub(crate) fn window_bounds(window: CGWindowID) -> Option<Rect> {
         .then(|| Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height))
 }
 
-/// Capture a display with `CGDisplayCreateImage`. The cursor is never included.
+/// Capture a display with `CGDisplayCreateImage`. The cursor is never included; pass one to
+/// [`image_to_frame`] to have it drawn.
 #[allow(deprecated)]
 pub(crate) fn display_image(display: u32) -> Result<CFRetained<CGImage>> {
     objc2_core_graphics::CGDisplayCreateImage(display)
@@ -70,7 +72,8 @@ fn is_native_bgra(image: &CGImage) -> bool {
 ///
 /// Images that are already 8-bit BGRA at the requested size are copied row by row; anything
 /// else (other layouts, wide colour, or a different size) is redrawn by CoreGraphics into an
-/// sRGB BGRA bitmap, which also performs the scaling.
+/// sRGB BGRA bitmap, which also performs the scaling. A `cursor` is drawn on top where it
+/// overlaps `bounds`.
 pub(crate) fn image_to_frame(
     image: &CGImage,
     width: u32,
@@ -78,6 +81,7 @@ pub(crate) fn image_to_frame(
     bounds: Rect,
     format: PixelFormat,
     sequence: u64,
+    cursor: Option<&Cursor>,
 ) -> Result<Frame> {
     let (src_w, src_h) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
     if src_w == 0 || src_h == 0 || width == 0 || height == 0 {
@@ -87,10 +91,12 @@ pub(crate) fn image_to_frame(
     let mut data = pixels::zeroed(stride * height as usize);
     let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
 
-    let direct = (src_w, src_h) == (width as usize, height as usize) && is_native_bgra(image);
+    let overlay = cursor.and_then(|c| Some((&*c.image, cursor::placement(c.frame, bounds, width, height)?)));
+    let direct =
+        overlay.is_none() && (src_w, src_h) == (width as usize, height as usize) && is_native_bgra(image);
     let copied = direct && copy_backing_store(image, out, stride, width, height);
     if !copied {
-        draw(image, out, stride, width, height)?;
+        draw(image, overlay, out, stride, width, height)?;
     }
     if format == PixelFormat::Rgba8 {
         pixels::swap_red_blue_in_place(out, stride, width, height);
@@ -112,7 +118,16 @@ fn copy_backing_store(image: &CGImage, out: &mut [u8], stride: usize, width: u32
     true
 }
 
-fn draw(image: &CGImage, out: &mut [u8], stride: usize, width: u32, height: u32) -> Result<()> {
+/// Draw `image` scaled to fill a `width` × `height` BGRA bitmap in `out`, then `overlay` (an
+/// image and its rectangle in bitmap coordinates, origin bottom-left) on top.
+fn draw(
+    image: &CGImage,
+    overlay: Option<(&CGImage, CGRect)>,
+    out: &mut [u8],
+    stride: usize,
+    width: u32,
+    height: u32,
+) -> Result<()> {
     // SAFETY: reading an immutable extern constant.
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
         .or_else(CGColorSpace::new_device_rgb)
@@ -135,6 +150,9 @@ fn draw(image: &CGImage, out: &mut [u8], stride: usize, width: u32, height: u32)
     CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
     let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(f64::from(width), f64::from(height)));
     CGContext::draw_image(Some(&context), rect, Some(image));
+    if let Some((sprite, at)) = overlay {
+        CGContext::draw_image(Some(&context), at, Some(sprite));
+    }
     Ok(())
 }
 
@@ -186,14 +204,14 @@ mod tests {
         let image = make_image(9, 5, 12, true);
         assert!(is_native_bgra(&image));
         let bounds = Rect::new(1.0, 2.0, 9.0, 5.0);
-        let frame = image_to_frame(&image, 9, 5, bounds, PixelFormat::Bgra8, 7).unwrap();
+        let frame = image_to_frame(&image, 9, 5, bounds, PixelFormat::Bgra8, 7, None).unwrap();
         assert_eq!((frame.width, frame.height, frame.stride, frame.sequence), (9, 5, 36, 7));
         for y in 0..5u32 {
             for x in 0..9u32 {
                 assert_eq!(frame.rgba(x, y), [(x * 8) as u8, (y * 8) as u8, 100, 255]);
             }
         }
-        let rgba = image_to_frame(&image, 9, 5, bounds, PixelFormat::Rgba8, 7).unwrap();
+        let rgba = image_to_frame(&image, 9, 5, bounds, PixelFormat::Rgba8, 7, None).unwrap();
         assert_eq!(&rgba.row(4)[8 * 4..], &[64, 32, 100, 255]);
     }
 
@@ -202,7 +220,7 @@ mod tests {
         let image = make_image(9, 5, 0, false);
         assert!(!is_native_bgra(&image));
         let frame =
-            image_to_frame(&image, 9, 5, Rect::new(0.0, 0.0, 9.0, 5.0), PixelFormat::Bgra8, 1).unwrap();
+            image_to_frame(&image, 9, 5, Rect::new(0.0, 0.0, 9.0, 5.0), PixelFormat::Bgra8, 1, None).unwrap();
         for (x, y) in [(0u32, 0u32), (8, 0), (0, 4), (8, 4), (3, 2)] {
             let [r, g, b, a] = frame.rgba(x, y);
             let close = |got: u8, want: u32| (i32::from(got) - want as i32).abs() <= 2;
@@ -217,14 +235,62 @@ mod tests {
     #[test]
     fn a_different_size_is_scaled_by_coregraphics() {
         let image = make_image(16, 8, 0, true);
-        let frame =
-            image_to_frame(&image, 8, 4, Rect::new(0.0, 0.0, 16.0, 8.0), PixelFormat::Bgra8, 1).unwrap();
+        let frame = image_to_frame(&image, 8, 4, Rect::new(0.0, 0.0, 16.0, 8.0), PixelFormat::Bgra8, 1, None)
+            .unwrap();
         assert_eq!((frame.width, frame.height, frame.stride), (8, 4, 32));
         assert_eq!(frame.scale_x(), 0.5);
         // Gradient direction survives: red grows with x, green with y.
         assert!(frame.rgba(7, 0)[0] > frame.rgba(0, 0)[0] + 60);
         assert!(frame.rgba(0, 3)[1] > frame.rgba(0, 0)[1] + 20);
         assert!(frame.data.chunks_exact(4).all(|p| p[3] == 255));
+    }
+
+    /// A solid opaque BGRA image.
+    fn solid(width: usize, height: usize, bgra: [u8; 4]) -> CFRetained<CGImage> {
+        let bytes: Vec<u8> = std::iter::repeat(bgra).take(width * height).flatten().collect();
+        let data = CFData::from_bytes(&bytes);
+        let provider = CGDataProvider::with_cf_data(Some(&data)).unwrap();
+        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).unwrap();
+        let info = CGBitmapInfo(CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0);
+        unsafe {
+            CGImage::new(
+                width,
+                height,
+                8,
+                32,
+                width * 4,
+                Some(&space),
+                info,
+                Some(&provider),
+                std::ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        }
+        .unwrap()
+    }
+
+    #[test]
+    fn a_cursor_is_drawn_where_it_is_on_screen() {
+        // A blue 16x8 pt display at (100, 50) captured at 2 px/pt, with a red 4x2 pt cursor
+        // whose top-left is at (104, 52): pixels x 8..16, y 4..8 from the top.
+        let screen = solid(32, 16, [255, 0, 0, 255]);
+        let sprite = Cursor { image: solid(8, 4, [0, 0, 255, 255]), frame: Rect::new(104.0, 52.0, 4.0, 2.0) };
+        let bounds = Rect::new(100.0, 50.0, 16.0, 8.0);
+        let frame = image_to_frame(&screen, 32, 16, bounds, PixelFormat::Bgra8, 1, Some(&sprite)).unwrap();
+        let is = |x, y, red: bool| {
+            let [r, _, b, a] = frame.rgba(x, y);
+            a == 255 && if red { r > 200 && b < 50 } else { b > 200 && r < 50 }
+        };
+        assert!(is(9, 5, true) && is(14, 6, true), "inside the cursor: {:?}", frame.rgba(9, 5));
+        assert!(is(6, 5, false) && is(17, 5, false) && is(10, 2, false) && is(10, 9, false));
+        // Same capture scaled down by CoreGraphics: the cursor scales with it.
+        let small = image_to_frame(&screen, 16, 8, bounds, PixelFormat::Rgba8, 1, Some(&sprite)).unwrap();
+        assert!(small.rgba(5, 2)[0] > 200 && small.rgba(1, 2)[2] > 200 && small.rgba(5, 5)[2] > 200);
+        // A cursor on another display leaves the direct-copy path untouched.
+        let elsewhere = Cursor { frame: Rect::new(0.0, 0.0, 4.0, 2.0), ..sprite };
+        let plain = image_to_frame(&screen, 32, 16, bounds, PixelFormat::Bgra8, 1, Some(&elsewhere)).unwrap();
+        assert!(plain.data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
     }
 
     #[test]

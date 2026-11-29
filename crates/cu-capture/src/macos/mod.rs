@@ -2,12 +2,14 @@
 
 mod cg;
 mod clock;
+mod cursor;
 mod display;
+mod main_thread;
 mod permission;
 mod pixel_buffer;
 mod sck;
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use cu_core::{DisplayInfo, Error, Frame, Rect, Result};
 use objc2::rc::autoreleasepool;
@@ -34,7 +36,7 @@ fn with_fallback(
     via_sck: impl FnOnce() -> Result<Frame>,
     via_cg: impl FnOnce() -> Result<Frame>,
 ) -> Result<Frame> {
-    let sck_result = if sck::has_screenshot_manager() {
+    let sck_result = if sck::supported() && sck::has_screenshot_manager() {
         via_sck()
     } else {
         Err(Error::Unsupported("SCScreenshotManager needs macOS 14".into()))
@@ -66,13 +68,20 @@ impl Platform for MacPlatform {
         autoreleasepool(|_| self.content.clear());
     }
 
-    fn start_stream(
-        &self,
-        shared: &Arc<StreamShared>,
-        _display: &DisplayInfo,
-        config: &CaptureConfig,
-    ) -> Result<Self::Stream> {
-        autoreleasepool(|_| sck::Stream::start(shared, config, &self.content))
+    fn on_reconfiguration(&self, listener: Weak<dyn Fn() + Send + Sync>) {
+        display::add_listener(listener);
+    }
+
+    fn start_stream(&self, shared: &Arc<StreamShared>, config: &CaptureConfig) -> Result<Self::Stream> {
+        autoreleasepool(|_| {
+            let started = sck::Stream::start(shared, config, &self.content);
+            if matches!(&started, Err(error) if !matches!(error, Error::PermissionDenied(_))) {
+                // The cached display / window object may be what the system rejected; look
+                // everything up again for the next attempt.
+                self.content.clear();
+            }
+            started
+        })
     }
 
     fn display_shot(
@@ -89,7 +98,9 @@ impl Platform for MacPlatform {
                 || sck::display_shot(&self.content, id, bounds, size, show_cursor, config, sequence),
                 || {
                     let image = cg::display_image(id)?;
-                    cg::image_to_frame(&image, size.0, size.1, bounds, config.pixel_format, sequence)
+                    let cursor = show_cursor.then(cursor::current).flatten();
+                    let format = config.pixel_format;
+                    cg::image_to_frame(&image, size.0, size.1, bounds, format, sequence, cursor.as_ref())
                 },
             )
         })
@@ -100,7 +111,7 @@ impl Platform for MacPlatform {
     }
 
     fn window_scale(&self, window: u32, config: &CaptureConfig) -> Option<f64> {
-        if sck::has_screenshot_manager() && permission::has_permission() {
+        if sck::supported() && sck::has_screenshot_manager() && permission::has_permission() {
             autoreleasepool(|_| sck::window_scale(&self.content, window, config.timeout))
         } else {
             None
@@ -121,7 +132,9 @@ impl Platform for MacPlatform {
                 || sck::window_shot(&self.content, window, bounds, size, show_cursor, config, sequence),
                 || {
                     let image = cg::window_image(window)?;
-                    cg::image_to_frame(&image, size.0, size.1, bounds, config.pixel_format, sequence)
+                    let cursor = show_cursor.then(cursor::current).flatten();
+                    let format = config.pixel_format;
+                    cg::image_to_frame(&image, size.0, size.1, bounds, format, sequence, cursor.as_ref())
                 },
             )
         })

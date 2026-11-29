@@ -33,6 +33,13 @@ pub struct CaptureStats {
     pub streams_stopped: u64,
     /// Streams running right now.
     pub active_streams: u64,
+    /// Frames copied because a capture asked for them ([`CopyMode::OnDemand`](crate::CopyMode)).
+    pub on_demand_copies: u64,
+    /// Captures answered by lending pixels to
+    /// [`ScreenCapturer::with_frame`](crate::ScreenCapturer::with_frame) straight from a stream.
+    pub borrowed_views: u64,
+    /// Region captures assembled from more than one display.
+    pub composited_regions: u64,
 }
 
 /// Lock-free counters behind [`CaptureStats`].
@@ -51,6 +58,10 @@ pub(crate) struct Counters {
     pub streams_started: AtomicU64,
     pub stream_errors: AtomicU64,
     pub streams_stopped: AtomicU64,
+    /// Shared with every stream's slot.
+    pub on_demand_copies: std::sync::Arc<AtomicU64>,
+    pub borrowed_views: AtomicU64,
+    pub composited_regions: AtomicU64,
 }
 
 #[inline]
@@ -87,6 +98,9 @@ impl Counters {
             stream_errors: get(&self.stream_errors),
             streams_stopped: get(&self.streams_stopped),
             active_streams,
+            on_demand_copies: get(&self.on_demand_copies),
+            borrowed_views: get(&self.borrowed_views),
+            composited_regions: get(&self.composited_regions),
         }
     }
 }

@@ -173,6 +173,45 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
     }
 }
 
+/// Assemble frames of adjacent areas (parts of a region on different displays) into one frame
+/// at `scale` pixels per point.
+///
+/// The result covers the bounding box of the parts' `bounds`; each part is resampled to `scale`
+/// (box filter when shrinking, pixel repetition when enlarging) and placed by its bounds, later
+/// parts over earlier ones. Pixels no part covers are transparent black. The result takes the
+/// first part's format, the oldest timestamp and `sequence`.
+///
+/// # Panics
+/// If `parts` is empty.
+pub fn composite(parts: &[Frame], scale: f64, sequence: u64) -> Frame {
+    let first = parts.first().expect("composite needs at least one part");
+    let bounds = parts.iter().skip(1).fold(first.bounds, |all, part| all.union(&part.bounds));
+    let px = |points: f64| (points * scale).round().max(1.0) as u32;
+    let (width, height) = (px(bounds.width), px(bounds.height));
+    let stride = width as usize * BPP;
+    let mut data = zeroed(stride * height as usize);
+    let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
+    for part in parts {
+        let at = crate::layout::canvas_rect((bounds.x, bounds.y), scale, (width, height), part.bounds);
+        let part = convert(downscale(part, at.width, at.height), first.format);
+        let row = at.width as usize * BPP;
+        for y in 0..at.height as usize {
+            let dst = (at.y as usize + y) * stride + at.x as usize * BPP;
+            out[dst..dst + row].copy_from_slice(&part.data[y * part.stride..][..row]);
+        }
+    }
+    Frame {
+        width,
+        height,
+        stride,
+        format: first.format,
+        bounds,
+        data,
+        captured_at: parts.iter().map(|part| part.captured_at).min().unwrap_or(first.captured_at),
+        sequence,
+    }
+}
+
 /// Convert a frame to `format`, copying only when a channel swap is needed.
 pub fn convert(frame: Frame, format: PixelFormat) -> Frame {
     if frame.format == format {
@@ -337,6 +376,50 @@ mod tests {
         let src = gradient(4, 4, 0);
         let out = downscale(&src, 4, 4);
         assert!(Arc::ptr_eq(&src.data, &out.data));
+    }
+
+    #[test]
+    fn composite_places_parts_by_their_bounds_at_a_common_scale() {
+        let solid = |w: u32, h: u32, value: u8, bounds: Rect| {
+            let mut frame = Frame::new(
+                w,
+                h,
+                w as usize * 4,
+                PixelFormat::Bgra8,
+                bounds,
+                vec![value; (w * h * 4) as usize],
+            );
+            frame.sequence = u64::from(value);
+            frame
+        };
+        // Left part: 3x2 pt at 1 px/pt. Right part: 1x2 pt at 2 px/pt, starting 1 pt lower.
+        let left = solid(3, 2, 10, Rect::new(-3.0, 0.0, 3.0, 2.0));
+        let right = solid(2, 4, 20, Rect::new(0.0, 1.0, 1.0, 2.0));
+        let out = composite(&[left.clone(), right], 2.0, 77);
+        assert_eq!(out.bounds, Rect::new(-3.0, 0.0, 4.0, 3.0));
+        assert_eq!((out.width, out.height, out.stride, out.sequence), (8, 6, 32, 77));
+        assert_eq!(out.rgba(0, 0), [10; 4]);
+        assert_eq!(out.rgba(5, 3), [10; 4], "the 1x part is enlarged to the common scale");
+        assert_eq!(out.rgba(6, 2), [20; 4]);
+        assert_eq!(out.rgba(7, 5), [20; 4]);
+        assert_eq!(out.rgba(6, 0), [0; 4], "nothing covers the top-right corner");
+        assert_eq!(out.rgba(0, 5), [0; 4], "nor the bottom-left one");
+        assert_eq!(out.pixel_to_point(6.0, 2.0), cu_core::Point::new(0.0, 1.0));
+
+        // A single part at its own scale comes back pixel for pixel.
+        let alone = composite(std::slice::from_ref(&left), 1.0, 5);
+        assert_eq!((alone.width, alone.height, alone.bounds), (3, 2, left.bounds));
+        assert_eq!(&alone.data[..], &left.data[..]);
+        // Mixed formats are converted to the first part's.
+        let rgba = Frame {
+            format: PixelFormat::Rgba8,
+            bounds: Rect::new(0.0, 0.0, 1.0, 1.0),
+            ..solid(1, 1, 0, Rect::default())
+        };
+        let mut bgra = solid(1, 1, 0, Rect::new(1.0, 0.0, 1.0, 1.0));
+        bgra.data = Arc::from([1u8, 2, 3, 4]);
+        let mixed = composite(&[rgba, bgra], 1.0, 1);
+        assert_eq!((mixed.format, &mixed.data[4..]), (PixelFormat::Rgba8, &[3u8, 2, 1, 4][..]));
     }
 
     #[test]
