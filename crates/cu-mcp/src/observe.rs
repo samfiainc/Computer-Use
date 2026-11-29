@@ -171,7 +171,7 @@ impl TreeRequest {
 
 /// One read of the UI, not yet shown to the model.
 pub(crate) enum Reading {
-    Tree(Tree),
+    Tree(Box<Tree>),
     #[cfg(feature = "observe")]
     Marks(Box<cu_observe::Observation>),
 }
@@ -206,7 +206,10 @@ impl Reading {
             Reading::Marks(o) => {
                 o.app.as_ref().map(|a| a.pid).hash(&mut h);
                 for m in &o.marks {
-                    m.describe().hash(&mut h);
+                    (m.index, &m.role, &m.label, &m.value).hash(&mut h);
+                    for word in m.states.words() {
+                        word.hash(&mut h);
+                    }
                     if let Some(f) = &m.frame {
                         for v in [f.x, f.y, f.width, f.height] {
                             v.to_bits().hash(&mut h);
@@ -233,7 +236,7 @@ pub(crate) fn read(engine: &Engine, req: &TreeRequest) -> Result<Reading, ToolEr
         options.ocr = cu_observe::OcrMode::Off;
         return Ok(Reading::Marks(Box::new(cu_observe::observe(&engine.backend, &options))));
     }
-    Ok(Reading::Tree(engine.backend.accessibility.tree(&req.options(engine))?))
+    Ok(Reading::Tree(Box::new(engine.backend.accessibility.tree(&req.options(engine))?)))
 }
 
 /// Show a reading to the model: assign indices, remember it for the next diff, and return the

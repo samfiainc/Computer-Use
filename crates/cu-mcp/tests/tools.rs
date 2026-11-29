@@ -111,7 +111,7 @@ fn click_maps_screenshot_pixels_to_points() {
 #[test]
 fn elements_by_index_and_id() {
     let mut c = client();
-    let tree = c.ok("get_ui_tree", json!({}));
+    let tree = c.ok("get_ui_tree", json!({ "detail": "full" }));
     let t = text(&tree);
     assert!(
         t.starts_with(
@@ -145,7 +145,8 @@ fn elements_by_index_and_id() {
         ]
     );
     // The tree reflects the new state.
-    assert!(text(&c.ok("get_ui_tree", json!({}))).contains("value=\"Sam\" @150,170 100x12 focused"));
+    assert!(text(&c.ok("get_ui_tree", json!({ "detail": "full" })))
+        .contains("value=\"Sam\" @150,170 100x12 focused"));
 
     assert!(c
         .tool_error("press_element", json!({ "element": 4, "action": "show_menu" }))
@@ -342,9 +343,10 @@ fn batch_runs_steps_and_observes_once() {
     assert_eq!(ev.len(), 6);
 
     // UI tree observation, element steps.
-    c.ok("get_ui_tree", json!({}));
+    c.ok("get_ui_tree", json!({ "detail": "full" }));
     let r = c.ok("batch", json!({ "actions": [{ "tool": "set_value", "element": 3, "value": "x" }, { "tool": "press_element", "element": 4 }], "observe": "ui_tree" }));
-    assert!(text(&r).contains("value=\"x\""));
+    // (`value="x"` in the built-in listing, `= "x"` in cu-observe's outline.)
+    assert!(text(&r).contains("\"x\""), "{}", text(&r));
     assert_eq!(c.mock.take_events().len(), 2);
 }
 
@@ -456,7 +458,9 @@ fn points_coordinate_space() {
     c.ok("screenshot", json!({}));
     c.ok("click", json!({ "x": 300, "y": 400 }));
     assert_eq!(c.mock.take_events()[0], InputEvent::MouseMove(Point::new(300.0, 400.0)));
-    assert!(text(&c.ok("get_ui_tree", json!({}))).contains("[4] button \"OK\" @300,400 80x30"));
+    assert!(
+        text(&c.ok("get_ui_tree", json!({ "detail": "full" }))).contains("[4] button \"OK\" @300,400 80x30")
+    );
 }
 
 #[test]

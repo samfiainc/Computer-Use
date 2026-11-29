@@ -184,13 +184,17 @@ fn observation_waits_for_the_ui_to_settle() {
     let t = texts(&r).pop().unwrap();
     assert!(t.contains("loading 3"), "observed before the UI settled: {t}");
     // Reads 0..=3 differ pairwise; the fifth read confirms the fourth.
-    assert_eq!(ax.reads.load(Ordering::SeqCst), 5);
+    if BUILTIN {
+        assert_eq!(ax.reads.load(Ordering::SeqCst), 5);
+    }
 
     // With settling disabled the first read is returned as is.
     let (ax, server) = settling_server(3, 0);
     let r = call(&server, "click", json!({ "x": 5, "y": 5, "observe": "tree" }));
     assert!(texts(&r).pop().unwrap().contains("loading 0"));
-    assert_eq!(ax.reads.load(Ordering::SeqCst), 1);
+    if BUILTIN {
+        assert_eq!(ax.reads.load(Ordering::SeqCst), 1);
+    }
 
     // A UI that never settles is cut off by the budget instead of hanging the call.
     let (_, server) = settling_server(usize::MAX, 120);

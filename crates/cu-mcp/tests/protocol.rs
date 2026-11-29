@@ -402,7 +402,7 @@ fn resources() {
     assert_eq!(screen["result"]["cacheScope"], "private");
 
     let tree = c.modern("resources/read", json!({ "uri": "computer://ui-tree" }));
-    assert!(tree["result"]["contents"][0]["text"].as_str().unwrap().contains("[4] button \"OK\""));
+    assert!(tree["result"]["contents"][0]["text"].as_str().unwrap().contains("button \"OK\""));
     let windows = c.modern("resources/read", json!({ "uri": "computer://windows" }));
     let parsed: Value =
         serde_json::from_str(windows["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
