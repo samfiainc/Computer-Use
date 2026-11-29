@@ -57,7 +57,9 @@
 //! assert!(handle.report().is_exact());
 //! ```
 
+pub mod check;
 pub mod codec;
+pub mod diff;
 mod error;
 mod event;
 mod hash;
@@ -70,7 +72,9 @@ mod report;
 mod script;
 mod stats;
 mod store;
+pub mod testing;
 mod trajectory;
+pub mod viewer;
 mod writer;
 
 pub use codec::{Codecs, FrameEncoder, QoiEncoder, RawEncoder, RawImage};
