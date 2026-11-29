@@ -11,9 +11,10 @@ use cu_core::{Error, Result};
 use flate2::{Compress, Compression, FlushCompress, Status};
 use rayon::prelude::*;
 
+use super::source::Source;
 use super::{turbo, PngCompression, PngFilter, PngOptions};
 use crate::convert::{convert_row, Layout};
-use crate::util::{set_len, View};
+use crate::util::set_len;
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const ADLER_BASE: u64 = 65_521;
@@ -104,6 +105,8 @@ struct Strip {
     prev: Vec<u8>,
     cur: Vec<u8>,
     trial: Vec<u8>,
+    /// One on-the-fly downscaled source row (fused 2x path only).
+    half: Vec<u8>,
     compress: Option<(u8, Compress)>,
     adler: u32,
     crc: u32,
@@ -111,7 +114,7 @@ struct Strip {
 }
 
 impl Strip {
-    fn fill(&mut self, view: View<'_>, y0: usize, y1: usize, layout: Layout, filter: PngFilter) {
+    fn fill(&mut self, view: Source<'_>, y0: usize, y1: usize, layout: Layout, filter: PngFilter) {
         let bpp = layout.bytes();
         let row_bytes = view.width * bpp;
         let line = row_bytes + 1;
@@ -119,7 +122,7 @@ impl Strip {
         if filter == PngFilter::None {
             for (i, out) in self.raw.chunks_exact_mut(line).enumerate() {
                 out[0] = 0;
-                convert_row(view.format, view.row(y0 + i), layout, &mut out[1..]);
+                convert_row(view.format, view.row(y0 + i, &mut self.half), layout, &mut out[1..]);
             }
             return;
         }
@@ -128,13 +131,13 @@ impl Strip {
         if y0 == 0 {
             self.prev.fill(0);
         } else {
-            convert_row(view.format, view.row(y0 - 1), layout, &mut self.prev);
+            convert_row(view.format, view.row(y0 - 1, &mut self.half), layout, &mut self.prev);
         }
         if filter == PngFilter::Adaptive {
             set_len(&mut self.trial, row_bytes);
         }
         for (i, out) in self.raw.chunks_exact_mut(line).enumerate() {
-            convert_row(view.format, view.row(y0 + i), layout, &mut self.cur);
+            convert_row(view.format, view.row(y0 + i, &mut self.half), layout, &mut self.cur);
             let (tag, body) = out.split_first_mut().expect("line has a filter byte");
             match filter {
                 PngFilter::Adaptive => {
@@ -234,7 +237,7 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
 }
 
 pub(crate) fn encode(
-    view: View<'_>,
+    view: Source<'_>,
     options: &PngOptions,
     keep_alpha: bool,
     parallel: bool,

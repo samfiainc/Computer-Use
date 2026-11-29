@@ -118,6 +118,36 @@ fn bench_encode(c: &mut Criterion) {
         g.bench_function(BenchmarkId::new("png_fresh_encoder", &size), |b| {
             b.iter(|| cu_image::encode(black_box(&frame), &EncodeOptions::png()).unwrap())
         });
+        // Reference points: the `png` and `jpeg-encoder` crates at their default settings.
+        // `png` cannot take BGRA, so it gets RGB converted outside the timed loop (its best
+        // case); `jpeg-encoder` reads the BGRA frame directly.
+        let rgb = convert::to_rgb_vec(&frame);
+        g.bench_function(BenchmarkId::new("ref_png_crate_default", &size), |b| {
+            b.iter(|| {
+                let mut out = Vec::new();
+                let mut e = png::Encoder::new(&mut out, frame.width, frame.height);
+                e.set_color(png::ColorType::Rgb);
+                e.set_depth(png::BitDepth::Eight);
+                let mut w = e.write_header().unwrap();
+                w.write_image_data(black_box(&rgb)).unwrap();
+                w.finish().unwrap();
+                out.len()
+            })
+        });
+        g.bench_function(BenchmarkId::new("ref_jpeg_encoder_q80", &size), |b| {
+            b.iter(|| {
+                let mut out = Vec::new();
+                jpeg_encoder::Encoder::new(&mut out, 80)
+                    .encode(
+                        black_box(&frame.data),
+                        frame.width as u16,
+                        frame.height as u16,
+                        jpeg_encoder::ColorType::Bgra,
+                    )
+                    .unwrap();
+                out.len()
+            })
+        });
     }
     g.finish();
 }
@@ -154,6 +184,19 @@ fn bench_pipeline(c: &mut Criterion) {
         for (name, options) in cases {
             g.bench_function(BenchmarkId::new(name, &size), |b| {
                 b.iter(|| enc.encode_data_url(black_box(&frame), &options).unwrap().text.len())
+            });
+        }
+        // The same Fit::POINTS output the unfused way — downscale into a new frame, then
+        // encode it — to show what the fused path saves. The bytes are identical.
+        for (name, options) in [
+            ("png_points_two_step", EncodeOptions::png()),
+            ("jpeg_q80_points_two_step", EncodeOptions::jpeg(80)),
+        ] {
+            g.bench_function(BenchmarkId::new(name, &size), |b| {
+                b.iter(|| {
+                    let half = scale::downscale_2x(black_box(&frame)).unwrap();
+                    enc.encode_data_url(&half, &options).unwrap().text.len()
+                })
             });
         }
     }

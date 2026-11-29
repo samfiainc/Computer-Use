@@ -301,7 +301,7 @@ fn box2_row_scalar(r0: &[u8], r1: &[u8], dst: &mut [u8], from: usize) {
 }
 
 #[inline]
-fn box2_row(r0: &[u8], r1: &[u8], dst: &mut [u8]) {
+pub(crate) fn box2_row(r0: &[u8], r1: &[u8], dst: &mut [u8]) {
     #[cfg(target_arch = "aarch64")]
     let done = neon::box2_row(r0, r1, dst);
     #[cfg(not(target_arch = "aarch64"))]

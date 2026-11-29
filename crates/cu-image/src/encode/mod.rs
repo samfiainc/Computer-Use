@@ -36,12 +36,14 @@
 mod jpeg;
 mod png;
 pub(crate) mod qoi;
+mod source;
 mod turbo;
 
 use cu_core::{Error, Frame, Point, Rect, Result};
 
 use crate::scale::{resize_view_into, Filter, Fit};
 use crate::util::View;
+use source::Source;
 
 /// Output image format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -305,23 +307,35 @@ impl Encoder {
             return Err(Error::InvalidArgument("cannot encode an empty frame".into()));
         }
         let (w, h) = options.fit.map_or((frame.width, frame.height), |fit| fit.size_for(frame));
-        let source = View::of(frame);
-        let view = if (w, h) == (frame.width, frame.height) {
-            source
-        } else {
+        let resized = (w, h) != (frame.width, frame.height);
+        // An exact halving with the box filter (what `Fit::POINTS` asks of a Retina capture)
+        // is fused into the encoders: each strip averages its own rows on the fly. The bytes
+        // are identical to downscaling first; see `source.rs`. WebP takes whole images, so it
+        // keeps the two-step path.
+        let fused_half = resized
+            && options.format != Format::WebP
+            && matches!(options.filter, Filter::Auto | Filter::Box)
+            && (w as u64 * 2, h as u64 * 2) == (frame.width as u64, frame.height as u64);
+        if resized && !fused_half {
             resize_view_into(
-                source,
+                View::of(frame),
                 w as usize,
                 h as usize,
                 options.filter,
                 &mut self.scaled,
                 &mut self.packed,
             );
-            View::tight(&self.scaled, w as usize, h as usize, frame.format)
+        }
+        let source = if fused_half {
+            Source::half(View::of(frame))
+        } else if resized {
+            Source::direct(View::tight(&self.scaled, w as usize, h as usize, frame.format))
+        } else {
+            Source::direct(View::of(frame))
         };
         match options.format {
             Format::Png => png::encode(
-                view,
+                source,
                 &options.png,
                 options.keep_alpha,
                 options.parallel,
@@ -329,12 +343,19 @@ impl Encoder {
                 &mut self.out,
             )?,
             Format::Jpeg => {
-                jpeg::encode(view, &options.jpeg, options.parallel, &mut self.jpeg, &mut self.out)?
+                jpeg::encode(source, &options.jpeg, options.parallel, &mut self.jpeg, &mut self.out)?
             }
             Format::Qoi => {
-                qoi::encode(view, options.keep_alpha, options.parallel, &mut self.qoi, &mut self.out)?
+                qoi::encode(source, options.keep_alpha, options.parallel, &mut self.qoi, &mut self.out)?
             }
-            Format::WebP => encode_webp(view, options.keep_alpha, &mut self.packed, &mut self.out)?,
+            Format::WebP => {
+                let view = if resized {
+                    View::tight(&self.scaled, w as usize, h as usize, frame.format)
+                } else {
+                    View::of(frame)
+                };
+                encode_webp(view, options.keep_alpha, &mut self.packed, &mut self.out)?
+            }
         }
         Ok(EncodeInfo {
             format: options.format,

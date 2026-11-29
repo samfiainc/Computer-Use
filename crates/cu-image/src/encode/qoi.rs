@@ -10,7 +10,7 @@
 use cu_core::{Error, PixelFormat, Result};
 use rayon::prelude::*;
 
-use crate::util::View;
+use super::source::Source;
 
 const OP_INDEX: u8 = 0x00;
 const OP_DIFF: u8 = 0x40;
@@ -63,7 +63,7 @@ impl Out {
 
 /// Encode rows of `view` into `out` (cleared first). `first` is true for the strip that
 /// starts the image, which may rely on the decoder's initial state.
-fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>) {
+fn encode_strip(view: Source<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>, tmp: &mut Vec<u8>) {
     let bgra = view.format == PixelFormat::Bgra8;
     buf.clear();
     // Worst case is one 5-byte op per pixel.
@@ -76,7 +76,7 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>
     let mut skip_first = false;
     if !first && view.pixels() > 0 {
         index[0] = 0x0100_0000; // hashes to slot 11, so it can never be found in slot 0
-        let px = load(view.row(0), bgra, keep_alpha);
+        let px = load(view.row(0, tmp), bgra, keep_alpha);
         let [r, g, b, a] = px.to_le_bytes();
         if keep_alpha {
             out.push([OP_RGBA, r, g, b, a]);
@@ -89,7 +89,7 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>
     }
     let mut run = 0u8;
     for y in 0..view.height {
-        let row = view.row(y);
+        let row = view.row(y, tmp);
         let row = if skip_first && y == 0 { &row[4..] } else { row };
         for p in row.chunks_exact(4) {
             let px = load(p, bgra, keep_alpha);
@@ -142,14 +142,14 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>
     unsafe { buf.set_len(len) };
 }
 
-/// Reusable per-strip buffers.
+/// Reusable per-strip buffers: the encoded bytes and one downscaled row (fused 2x path).
 #[derive(Default)]
 pub(crate) struct QoiState {
-    strips: Vec<Vec<u8>>,
+    strips: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 pub(crate) fn encode(
-    view: View<'_>,
+    view: Source<'_>,
     keep_alpha: bool,
     parallel: bool,
     state: &mut QoiState,
@@ -168,12 +168,12 @@ pub(crate) fn encode(
     let rows_per = view.height.div_ceil(n);
     let n = view.height.div_ceil(rows_per);
     if state.strips.len() < n {
-        state.strips.resize_with(n, Vec::new);
+        state.strips.resize_with(n, Default::default);
     }
     let strips = &mut state.strips[..n];
-    let work = |(i, buf): (usize, &mut Vec<u8>)| {
+    let work = |(i, (buf, tmp)): (usize, &mut (Vec<u8>, Vec<u8>))| {
         let (y0, y1) = (i * rows_per, ((i + 1) * rows_per).min(view.height));
-        encode_strip(view.rows(y0, y1), keep_alpha, i == 0, buf);
+        encode_strip(view.rows(y0, y1), keep_alpha, i == 0, buf, tmp);
     };
     if n > 1 {
         strips.par_iter_mut().enumerate().for_each(work);
@@ -181,13 +181,13 @@ pub(crate) fn encode(
         strips.iter_mut().enumerate().for_each(work);
     }
     out.clear();
-    out.reserve(14 + strips.iter().map(Vec::len).sum::<usize>() + END.len());
+    out.reserve(14 + strips.iter().map(|(s, _)| s.len()).sum::<usize>() + END.len());
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(view.width as u32).to_be_bytes());
     out.extend_from_slice(&(view.height as u32).to_be_bytes());
     out.push(if keep_alpha { 4 } else { 3 });
     out.push(0); // sRGB with linear alpha
-    for s in strips.iter() {
+    for (s, _) in strips.iter() {
         out.extend_from_slice(s);
     }
     out.extend_from_slice(&END);

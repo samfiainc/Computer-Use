@@ -11,12 +11,16 @@ use cu_core::{Error, PixelFormat, Result};
 use jpeg_encoder::{Encoder as JpegEncoder, ImageBuffer, JpegColorType, SamplingFactor};
 use rayon::prelude::*;
 
+use std::cell::RefCell;
+
+use super::source::Source;
 use super::JpegOptions;
-use crate::util::View;
 
 /// Feeds strided BGRA/RGBA rows to `jpeg-encoder` as Y, Cb, Cr planes.
-struct Rows<'a> {
-    view: View<'a>,
+struct Rows<'a, 't> {
+    view: Source<'a>,
+    /// One downscaled row for the fused 2x path (`fill_buffers` only gets `&self`).
+    tmp: &'t RefCell<Vec<u8>>,
 }
 
 /// BT.601 full-range RGB → YCbCr in 16.16 fixed point (the JFIF conversion).
@@ -31,7 +35,7 @@ fn ycbcr_row(src: &[u8], bgra: bool, y: &mut [u8], cb: &mut [u8], cr: &mut [u8])
     }
 }
 
-impl ImageBuffer for Rows<'_> {
+impl ImageBuffer for Rows<'_, '_> {
     fn get_jpeg_color_type(&self) -> JpegColorType {
         JpegColorType::Ycbcr
     }
@@ -51,8 +55,9 @@ impl ImageBuffer for Rows<'_> {
         b0.resize(start + w, 0);
         b1.resize(start + w, 0);
         b2.resize(start + w, 0);
+        let mut tmp = self.tmp.borrow_mut();
         ycbcr_row(
-            self.view.row(y as usize),
+            self.view.row(y as usize, &mut tmp),
             self.view.format == PixelFormat::Bgra8,
             &mut b0[start..],
             &mut b1[start..],
@@ -61,7 +66,12 @@ impl ImageBuffer for Rows<'_> {
     }
 }
 
-fn encode_strip(view: View<'_>, options: &JpegOptions, out: &mut Vec<u8>) -> std::result::Result<(), String> {
+fn encode_strip(
+    view: Source<'_>,
+    options: &JpegOptions,
+    out: &mut Vec<u8>,
+    tmp: &mut Vec<u8>,
+) -> std::result::Result<(), String> {
     out.clear();
     let mut enc = JpegEncoder::new(&mut *out, options.quality.clamp(1, 100));
     enc.set_sampling_factor(if options.chroma_subsampling {
@@ -69,7 +79,12 @@ fn encode_strip(view: View<'_>, options: &JpegOptions, out: &mut Vec<u8>) -> std
     } else {
         SamplingFactor::F_1_1
     });
-    enc.encode_image(Rows { view }).map_err(|e| e.to_string())
+    // Lend the reusable row buffer to `fill_buffers`, which only gets `&self`. Keeping a plain
+    // `Vec` in the state (rather than a `RefCell`) keeps `Encoder` `Sync`.
+    let cell = RefCell::new(std::mem::take(tmp));
+    let result = enc.encode_image(Rows { view, tmp: &cell }).map_err(|e| e.to_string());
+    *tmp = cell.into_inner();
+    result
 }
 
 /// Offsets of interest in a baseline JPEG produced by `jpeg-encoder`.
@@ -103,14 +118,14 @@ fn parse(jpeg: &[u8]) -> Option<Layout> {
     }
 }
 
-/// Reusable per-strip output buffers.
+/// Reusable per-strip buffers: output, error, and one downscaled row (fused 2x path).
 #[derive(Default)]
 pub(crate) struct JpegState {
-    strips: Vec<(Vec<u8>, Option<String>)>,
+    strips: Vec<(Vec<u8>, Option<String>, Vec<u8>)>,
 }
 
 pub(crate) fn encode(
-    view: View<'_>,
+    view: Source<'_>,
     options: &JpegOptions,
     parallel: bool,
     state: &mut JpegState,
@@ -134,8 +149,11 @@ pub(crate) fn encode(
         if parallel { (view.pixels() / 100_000).clamp(1, rayon::current_num_threads() * 3) } else { 1 };
     let rows_per = mcu_rows.div_ceil(want).max(1);
     let n = mcu_rows.div_ceil(rows_per);
+    if state.strips.is_empty() {
+        state.strips.push(Default::default());
+    }
     if n == 1 || rows_per > max_rows {
-        return encode_strip(view, options, out)
+        return encode_strip(view, options, out, &mut state.strips[0].2)
             .map_err(|e| Error::other(format!("JPEG encoding failed: {e}")));
     }
 
@@ -143,25 +161,25 @@ pub(crate) fn encode(
         state.strips.resize_with(n, Default::default);
     }
     let strips = &mut state.strips[..n];
-    strips.par_iter_mut().enumerate().for_each(|(i, (buf, err))| {
+    strips.par_iter_mut().enumerate().for_each(|(i, (buf, err, tmp))| {
         let (y0, y1) = (i * rows_per * mcu, ((i + 1) * rows_per * mcu).min(view.height));
-        *err = encode_strip(view.rows(y0, y1), options, buf).err();
+        *err = encode_strip(view.rows(y0, y1), options, buf, tmp).err();
     });
-    if let Some(e) = strips.iter().find_map(|(_, e)| e.as_ref()) {
+    if let Some(e) = strips.iter().find_map(|(_, e, _)| e.as_ref()) {
         return Err(Error::other(format!("JPEG encoding failed: {e}")));
     }
 
     let broken = || Error::other("unexpected JPEG structure from encoder");
     let first = parse(&strips[0].0).ok_or_else(broken)?;
     out.clear();
-    out.reserve(strips.iter().map(|(b, _)| b.len()).sum::<usize>() + 16);
+    out.reserve(strips.iter().map(|(b, _, _)| b.len()).sum::<usize>() + 16);
     // Headers of the first strip, with the real height and a restart interval added.
     out.extend_from_slice(&strips[0].0[..first.sos_at]);
     out[first.height_at..first.height_at + 2].copy_from_slice(&(view.height as u16).to_be_bytes());
     out.extend_from_slice(&[0xFF, 0xDD, 0x00, 0x04]);
     out.extend_from_slice(&((mcu_cols * rows_per) as u16).to_be_bytes());
     out.extend_from_slice(&strips[0].0[first.sos_at..first.scan_at]);
-    for (i, (buf, _)) in strips.iter().enumerate() {
+    for (i, (buf, _, _)) in strips.iter().enumerate() {
         let layout = parse(buf).ok_or_else(broken)?;
         if i > 0 {
             out.extend_from_slice(&[0xFF, 0xD0 + ((i - 1) % 8) as u8]);

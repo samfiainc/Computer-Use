@@ -528,3 +528,64 @@ proptest! {
         prop_assert_eq!(&decode(&q).unwrap().data[..], &want[..]);
     }
 }
+
+#[test]
+fn fused_half_downscale_is_bit_identical_to_downscaling_first() {
+    // Even sizes take the fused path; the bytes must equal downscale_2x + encode. Sizes are
+    // chosen to cover one strip, many strips, a single-row result and padded strides.
+    let mut enc = Encoder::new();
+    for (w, h, pad) in [(2, 2, 0), (6, 2, 4), (62, 46, 8), (1200, 980, 0), (2048, 8, 12), (1600, 1204, 4)] {
+        let f = test_frame(w, h, pad, PixelFormat::Bgra8, w ^ h);
+        let half = crate::scale::downscale_2x(&f).unwrap();
+        for keep_alpha in [false, true] {
+            for parallel in [true, false] {
+                for base in [
+                    EncodeOptions::png(),
+                    EncodeOptions {
+                        png: PngOptions {
+                            compression: PngCompression::Level(1),
+                            filter: PngFilter::Adaptive,
+                        },
+                        ..EncodeOptions::png()
+                    },
+                    EncodeOptions::jpeg(80),
+                    EncodeOptions {
+                        jpeg: JpegOptions { quality: 90, chroma_subsampling: false },
+                        ..EncodeOptions::jpeg(90)
+                    },
+                    EncodeOptions::qoi(),
+                ] {
+                    let plain = EncodeOptions { keep_alpha, parallel, ..base };
+                    let want = encode(&half, &plain).unwrap();
+                    for filter in [Filter::Auto, Filter::Box] {
+                        let opts = plain.with_fit(Fit::POINTS).with_filter(filter);
+                        let got = enc.encode(&f, &opts).unwrap();
+                        assert_eq!((got.info.width, got.info.height), (w / 2, h / 2));
+                        assert!(got.bytes == &want[..], "{w}x{h}+{pad} {opts:?}");
+                    }
+                }
+            }
+        }
+    }
+    // Odd sizes and other filters are not fused and still agree with the two-step path.
+    let f = test_frame(301, 201, 4, PixelFormat::Rgba8, 9);
+    for (fit, filter) in
+        [(Fit::POINTS, Filter::Auto), (Fit::max_dimension(150), Filter::Box), (Fit::POINTS, Filter::Bilinear)]
+    {
+        let (w, h) = fit.size_for(&f);
+        let scaled = crate::scale::resize(&f, w, h, filter).unwrap();
+        let opts = EncodeOptions::png().with_fit(fit).with_filter(filter);
+        assert_eq!(
+            encode(&f, &opts).unwrap(),
+            encode(&scaled, &EncodeOptions::png()).unwrap(),
+            "{fit:?} {filter:?}"
+        );
+    }
+}
+
+#[test]
+fn encoder_stays_send_and_sync() {
+    fn check<T: Send + Sync>() {}
+    check::<Encoder>();
+    check::<EncodeOptions>();
+}
