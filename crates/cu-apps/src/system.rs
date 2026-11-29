@@ -1,0 +1,174 @@
+//! Cheap system facts useful to agents: OS version, displays, appearance, locale.
+
+use cu_core::{DisplayInfo, Rect, Result, WindowInfo};
+use serde::{Deserialize, Serialize};
+
+use crate::window::covers_display;
+
+/// The running macOS version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct OsVersion {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+}
+
+impl OsVersion {
+    /// Whether this version is at least `major.minor`.
+    pub fn at_least(&self, major: u32, minor: u32) -> bool {
+        (self.major, self.minor) >= (major, minor)
+    }
+}
+
+impl std::fmt::Display for OsVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+/// A one-shot summary of the machine state an agent usually wants up front.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemInfo {
+    pub os_version: OsVersion,
+    /// Active displays, main first.
+    pub displays: Vec<DisplayInfo>,
+    /// Dark appearance is selected system-wide.
+    pub dark_mode: bool,
+    /// Current locale identifier, e.g. `en_US`.
+    pub locale: String,
+}
+
+/// The running macOS version (`NSProcessInfo.operatingSystemVersion`).
+pub fn os_version() -> Result<OsVersion> {
+    imp::os_version()
+}
+
+/// Active displays, main first, with bounds in global points and backing scale. Display names
+/// are not filled in (that needs `NSScreen`, which is main-thread-only).
+pub fn displays() -> Result<Vec<DisplayInfo>> {
+    imp::displays()
+}
+
+/// Whether the system appearance is Dark (reads the global `AppleInterfaceStyle` preference;
+/// in "Auto" mode this reflects the current resolved appearance).
+pub fn dark_mode() -> Result<bool> {
+    imp::dark_mode()
+}
+
+/// The user's current locale identifier, e.g. `en_US` or `fr_CA`.
+pub fn locale() -> Result<String> {
+    imp::locale()
+}
+
+/// Everything above in one call.
+pub fn system_info() -> Result<SystemInfo> {
+    Ok(SystemInfo { os_version: os_version()?, displays: displays()?, dark_mode: dark_mode()?, locale: locale()? })
+}
+
+/// The display containing most of `rect`, if any.
+pub fn display_for<'d>(rect: &Rect, displays: &'d [DisplayInfo]) -> Option<&'d DisplayInfo> {
+    displays
+        .iter()
+        .filter_map(|d| d.bounds.intersection(rect).map(|i| (i.area(), d)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, d)| d)
+}
+
+/// Heuristic: the window covers a whole display, as native full-screen and most "presentation"
+/// windows do. Cheap (no Accessibility needed); use the AX-backed
+/// [`Apps::is_fullscreen`](crate::Apps::is_fullscreen) for a definitive answer.
+pub fn looks_fullscreen(window: &WindowInfo, displays: &[DisplayInfo]) -> bool {
+    window.layer == 0 && displays.iter().any(|d| covers_display(&window.bounds, &d.bounds))
+}
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::OsVersion;
+    use cu_core::{DisplayInfo, Result};
+    use objc2_core_foundation::{kCFPreferencesAnyApplication, CFLocale, CFPreferencesCopyAppValue, CFString};
+    use objc2_foundation::NSProcessInfo;
+
+    pub fn os_version() -> Result<OsVersion> {
+        let v = NSProcessInfo::processInfo().operatingSystemVersion();
+        Ok(OsVersion { major: v.majorVersion as u32, minor: v.minorVersion as u32, patch: v.patchVersion as u32 })
+    }
+
+    pub fn displays() -> Result<Vec<DisplayInfo>> {
+        crate::mac::cg::displays()
+    }
+
+    pub fn dark_mode() -> Result<bool> {
+        let key = CFString::from_static_str("AppleInterfaceStyle");
+        // SAFETY: kCFPreferencesAnyApplication is a valid static CFString.
+        let app = unsafe { kCFPreferencesAnyApplication };
+        let value = CFPreferencesCopyAppValue(&key, app);
+        Ok(value
+            .and_then(|v| v.downcast_ref::<CFString>().map(|s| s.to_string()))
+            .is_some_and(|s| s.eq_ignore_ascii_case("dark")))
+    }
+
+    pub fn locale() -> Result<String> {
+        Ok(CFLocale::current().and_then(|l| l.identifier()).map(|id| id.to_string()).unwrap_or_default())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod imp {
+    use super::OsVersion;
+    use cu_core::{DisplayInfo, Error, Result};
+
+    fn unsupported<T>() -> Result<T> {
+        Err(Error::Unsupported("system info is macOS-only".into()))
+    }
+    pub fn os_version() -> Result<OsVersion> {
+        unsupported()
+    }
+    pub fn displays() -> Result<Vec<DisplayInfo>> {
+        unsupported()
+    }
+    pub fn dark_mode() -> Result<bool> {
+        unsupported()
+    }
+    pub fn locale() -> Result<String> {
+        unsupported()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cu_core::{DisplayId, WindowId};
+
+    fn display(id: u32, x: f64, w: f64, h: f64) -> DisplayInfo {
+        DisplayInfo { id: DisplayId(id), bounds: Rect::new(x, 0.0, w, h), scale: 2.0, is_main: id == 1, name: None }
+    }
+
+    fn window(bounds: Rect) -> WindowInfo {
+        WindowInfo { id: WindowId(1), pid: 1, app_name: "A".into(), title: String::new(), bounds, layer: 0, on_screen: true }
+    }
+
+    #[test]
+    fn version_ordering() {
+        let v = OsVersion { major: 14, minor: 2, patch: 1 };
+        assert!(v.at_least(14, 2) && v.at_least(13, 9) && !v.at_least(14, 3) && !v.at_least(15, 0));
+        assert_eq!(v.to_string(), "14.2.1");
+    }
+
+    #[test]
+    fn picks_display_with_most_overlap() {
+        let ds = [display(1, 0.0, 1728.0, 1117.0), display(2, 1728.0, 2560.0, 1440.0)];
+        let w = Rect::new(1600.0, 100.0, 800.0, 600.0);
+        assert_eq!(display_for(&w, &ds).unwrap().id, DisplayId(2));
+        assert!(display_for(&Rect::new(-5000.0, 0.0, 10.0, 10.0), &ds).is_none());
+    }
+
+    #[test]
+    fn fullscreen_heuristic() {
+        let ds = [display(1, 0.0, 1728.0, 1117.0), display(2, 1728.0, 2560.0, 1440.0)];
+        assert!(looks_fullscreen(&window(Rect::new(1728.0, 0.0, 2560.0, 1440.0)), &ds));
+        assert!(!looks_fullscreen(&window(Rect::new(0.0, 33.0, 1728.0, 1084.0)), &ds));
+        let mut overlay = window(Rect::new(0.0, 0.0, 1728.0, 1117.0));
+        overlay.layer = 25;
+        assert!(!looks_fullscreen(&overlay, &ds));
+    }
+}
