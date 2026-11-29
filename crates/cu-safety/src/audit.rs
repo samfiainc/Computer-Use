@@ -150,10 +150,24 @@ impl<'a> AuditRecord<'a> {
 
 struct Writer {
     file: File,
+    /// Bytes in the live file, including those still pending.
     size: u64,
     seq: u64,
+    /// Scratch space for encoding one record.
     buf: Vec<u8>,
+    /// Encoded records not yet written (only used with `buffer_bytes`).
+    pending: Vec<u8>,
     last_error: Option<String>,
+}
+
+impl Writer {
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !self.pending.is_empty() {
+            self.file.write_all(&self.pending)?;
+            self.pending.clear();
+        }
+        Ok(())
+    }
 }
 
 /// Writer for the audit log. Cheap to share behind an `Arc`; appends are serialized by an
@@ -207,7 +221,14 @@ impl AuditLog {
             key,
             session,
             failed: AtomicBool::new(false),
-            writer: Mutex::new(Writer { file, size, seq: 0, buf: Vec::with_capacity(512), last_error: None }),
+            writer: Mutex::new(Writer {
+                file,
+                size,
+                seq: 0,
+                buf: Vec::with_capacity(512),
+                pending: Vec::new(),
+                last_error: None,
+            }),
         })
     }
 
@@ -306,7 +327,15 @@ impl AuditLog {
             if max != 0 && writer.size != 0 && writer.size + buf.len() as u64 > max {
                 self.rotate(writer)?;
             }
-            writer.file.write_all(&buf)?;
+            let batch = self.options.buffer_bytes;
+            if batch != 0 && record.outcome.performed() || !writer.pending.is_empty() {
+                writer.pending.extend_from_slice(&buf);
+                if !record.outcome.performed() || writer.pending.len() >= batch {
+                    writer.flush()?;
+                }
+            } else {
+                writer.file.write_all(&buf)?;
+            }
             writer.size += buf.len() as u64;
             writer.seq = record.seq;
             Ok(())
@@ -316,6 +345,7 @@ impl AuditLog {
     }
 
     fn rotate(&self, writer: &mut Writer) -> Result<()> {
+        writer.flush()?;
         let keep = self.options.max_files;
         if keep == 0 {
             // Nothing is kept: start the file over.
@@ -345,9 +375,23 @@ impl AuditLog {
         self.append(&mut record).is_ok()
     }
 
-    /// Flush file contents to stable storage (`fsync`). Appends are not synced individually.
+    /// Write out any records still buffered in memory (see [`AuditOptions::buffer_bytes`]).
+    pub fn flush(&self) -> Result<()> {
+        Ok(self.lock().flush()?)
+    }
+
+    /// Flush, then force file contents to stable storage (`fsync`). Appends are not synced
+    /// individually.
     pub fn sync(&self) -> Result<()> {
-        Ok(self.lock().file.sync_data()?)
+        let mut writer = self.lock();
+        writer.flush()?;
+        Ok(writer.file.sync_data()?)
+    }
+}
+
+impl Drop for AuditLog {
+    fn drop(&mut self) {
+        let _ = self.lock().flush();
     }
 }
 
@@ -594,6 +638,49 @@ mod tests {
         let gap = records.last().unwrap();
         assert_eq!(gap.action, "audit_gap");
         assert!(gap.reason.as_deref().unwrap().starts_with("one or more records were lost: "));
+    }
+
+    #[test]
+    fn buffered_mode_batches_performed_actions_only() {
+        let path = temp_dir("audit-buffered").join("audit.jsonl");
+        let opts = AuditOptions { buffer_bytes: 4096, ..options() };
+        let lines = |path: &Path| std::fs::read_to_string(path).unwrap().lines().count();
+        let log = AuditLog::open(&path, &opts).unwrap();
+        for _ in 0..5 {
+            log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
+        }
+        assert_eq!(lines(&path), 0, "performed actions wait in memory");
+        // A refusal is written at once and takes the backlog with it, in order.
+        log.append(&mut AuditRecord::new("key", Outcome::Denied)).unwrap();
+        assert_eq!(lines(&path), 6);
+        log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
+        assert_eq!(lines(&path), 6);
+        log.flush().unwrap();
+        assert_eq!(lines(&path), 7);
+        // The buffer empties itself once it is full ...
+        for _ in 0..190 {
+            log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
+        }
+        let written = lines(&path);
+        assert!(written > 7 && written < 197, "{written}");
+        // ... and when the log is dropped.
+        drop(log);
+        assert_eq!(lines(&path), 197);
+        let seqs: Vec<u64> = AuditReader::open(&path).unwrap().map(|r| r.unwrap().seq).collect();
+        assert_eq!(seqs, (1..=197).collect::<Vec<_>>());
+
+        // Rotation keeps buffered records in the right file and order.
+        let path = temp_dir("audit-buffered-rotate").join("audit.jsonl");
+        let log =
+            AuditLog::open(&path, &AuditOptions { buffer_bytes: 300, max_bytes: 1000, ..options() }).unwrap();
+        for _ in 0..60 {
+            log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
+        }
+        drop(log);
+        let seqs: Vec<u64> = AuditReader::open_all(&path).unwrap().map(|r| r.unwrap().seq).collect();
+        assert!(seqs.windows(2).all(|w| w[1] == w[0] + 1), "{seqs:?}");
+        assert_eq!(seqs.last(), Some(&60));
+        assert!(AuditReader::files(&path).iter().all(|f| std::fs::metadata(f).unwrap().len() <= 1000));
     }
 
     #[test]

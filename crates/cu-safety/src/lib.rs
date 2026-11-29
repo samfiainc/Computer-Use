@@ -18,7 +18,7 @@ pub use policy::{
     ScreenshotRules, SensitiveMode, SensitiveRules, UrlRules, WindowRules,
 };
 pub use rate::{Clock, ManualClock, RateLimiter, SessionLimits, SystemClock};
-pub use redact::{apply_redactions, redaction_rects, secure_field_rects};
+pub use redact::{apply_redactions, redact_frame, redaction_rects, secure_field_rects};
 pub use rules::{ActionClass, CompiledPolicy, Decision, Op, TargetView};
 
 #[cfg(test)]

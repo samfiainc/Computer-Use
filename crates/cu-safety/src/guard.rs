@@ -15,7 +15,7 @@ use crate::abort::AbortHandle;
 use crate::audit::{AuditLog, AuditRecord, Outcome};
 use crate::policy::Policy;
 use crate::rate::{Clock, RateLimiter, SessionLimits, SystemClock};
-use crate::redact::{apply_redactions, redaction_rects};
+use crate::redact::{redact_frame, redaction_rects};
 use crate::rules::{CompiledPolicy, Decision, Op, TargetView};
 
 /// What a [`Confirmer`] is asked to approve.
@@ -982,7 +982,7 @@ impl GuardedScreen {
             .flatten();
         let trees: Vec<&Element> = tree.iter().map(|t| &t.root).collect();
         let rects = redaction_rects(&s.policy, &snapshot.windows, &snapshot.apps, &trees);
-        Ok((apply_redactions(&frame, &rects), rects.len()))
+        Ok((redact_frame(frame, &rects), rects.len()))
     }
 }
 

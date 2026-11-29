@@ -9,7 +9,7 @@ use cu_core::{
     WindowId, WindowInfo,
 };
 
-use crate::glob::{any_match, Pattern};
+use crate::glob::{Folded, Pattern, PatternSet};
 use crate::policy::{Policy, SensitiveMode};
 
 /// The outcome of evaluating one operation against the policy.
@@ -352,19 +352,42 @@ impl DomainPattern {
 #[derive(Debug, Clone)]
 pub struct CompiledPolicy {
     policy: Policy,
-    app_allow: Vec<Pattern>,
-    app_deny: Vec<Pattern>,
-    title_deny: Vec<Pattern>,
-    sensitive_apps: Vec<Pattern>,
-    settings_apps: Vec<Pattern>,
-    settings_panes: Vec<Pattern>,
-    sensitive_titles: Vec<Pattern>,
+    app_allow: PatternSet,
+    app_deny: PatternSet,
+    title_deny: PatternSet,
+    sensitive_apps: PatternSet,
+    settings_apps: PatternSet,
+    settings_panes: PatternSet,
+    sensitive_titles: PatternSet,
     allow_domains: Vec<DomainPattern>,
     deny_domains: Vec<DomainPattern>,
 }
 
-fn compile(list: &[String], make: fn(&str) -> Pattern) -> Vec<Pattern> {
-    list.iter().map(|s| make(s)).collect()
+/// The target's names, case-folded once for all the pattern sets.
+struct Names<'a> {
+    bundle: Option<Folded<'a>>,
+    app: Option<Folded<'a>>,
+    title: Option<Folded<'a>>,
+}
+
+impl<'a> Names<'a> {
+    fn of(target: &TargetView<'a>) -> Self {
+        Self {
+            bundle: target.bundle_id.map(Folded::new),
+            app: target.app_name.map(Folded::new),
+            title: target.window_title.map(Folded::new),
+        }
+    }
+
+    /// Whether the bundle id or the app name matches a pattern of `set`.
+    fn app_in(&self, set: &PatternSet) -> bool {
+        !set.is_empty()
+            && [&self.bundle, &self.app].into_iter().flatten().any(|n| set.find(n.as_str()).is_some())
+    }
+
+    fn title_in<'s>(&self, set: &'s PatternSet) -> Option<&'s Pattern> {
+        set.find(self.title.as_ref()?.as_str())
+    }
 }
 
 fn key_eq(a: Key, b: Key) -> bool {
@@ -468,19 +491,29 @@ impl CompiledPolicy {
         }) {
             return Err(Error::InvalidArgument(format!("regions.deny has an invalid rectangle: {bad:?}")));
         }
-        for (name, list) in [("apps.allow", &policy.apps.allow), ("apps.deny", &policy.apps.deny)] {
+        for (name, list) in [
+            ("apps.allow", &policy.apps.allow),
+            ("apps.deny", &policy.apps.deny),
+            ("windows.deny_titles", &policy.windows.deny_titles),
+            ("sensitive.apps", &policy.sensitive.apps),
+            ("sensitive.settings_apps", &policy.sensitive.settings_apps),
+            ("sensitive.settings_panes", &policy.sensitive.settings_panes),
+            ("sensitive.titles", &policy.sensitive.titles),
+            ("urls.allow_domains", &policy.urls.allow_domains),
+            ("urls.deny_domains", &policy.urls.deny_domains),
+        ] {
             if list.iter().any(|p| p.trim().is_empty()) {
                 return Err(Error::InvalidArgument(format!("{name} contains an empty pattern")));
             }
         }
         Ok(Self {
-            app_allow: compile(&policy.apps.allow, Pattern::new),
-            app_deny: compile(&policy.apps.deny, Pattern::new),
-            title_deny: compile(&policy.windows.deny_titles, Pattern::substring),
-            sensitive_apps: compile(&policy.sensitive.apps, Pattern::new),
-            settings_apps: compile(&policy.sensitive.settings_apps, Pattern::new),
-            settings_panes: compile(&policy.sensitive.settings_panes, Pattern::substring),
-            sensitive_titles: compile(&policy.sensitive.titles, Pattern::substring),
+            app_allow: PatternSet::new(&policy.apps.allow, Pattern::new),
+            app_deny: PatternSet::new(&policy.apps.deny, Pattern::new),
+            title_deny: PatternSet::new(&policy.windows.deny_titles, Pattern::substring),
+            sensitive_apps: PatternSet::new(&policy.sensitive.apps, Pattern::new),
+            settings_apps: PatternSet::new(&policy.sensitive.settings_apps, Pattern::new),
+            settings_panes: PatternSet::new(&policy.sensitive.settings_panes, Pattern::substring),
+            sensitive_titles: PatternSet::new(&policy.sensitive.titles, Pattern::substring),
             allow_domains: policy.urls.allow_domains.iter().map(|d| DomainPattern::new(d)).collect(),
             deny_domains: policy.urls.deny_domains.iter().map(|d| DomainPattern::new(d)).collect(),
             policy,
@@ -649,15 +682,20 @@ impl CompiledPolicy {
         }
     }
 
-    /// App allow / deny rules for a named app (`name` and `bundle_id` are each tried against
-    /// every pattern). Returns the reason when the app is off-limits.
+    /// App allow / deny rules. Returns the reason when the app is off-limits. The bundle id
+    /// and the app name are each tried against every pattern.
     pub fn app_denied(&self, target: &TargetView<'_>) -> Option<String> {
-        let names = [target.bundle_id, target.app_name];
-        let hit = |patterns: &[Pattern]| names.iter().flatten().any(|n| any_match(patterns, n).is_some());
-        if hit(&self.app_deny) {
+        if self.app_allow.is_empty() && self.app_deny.is_empty() {
+            return None;
+        }
+        self.app_denied_in(target, &Names::of(target))
+    }
+
+    fn app_denied_in(&self, target: &TargetView<'_>, names: &Names<'_>) -> Option<String> {
+        if names.app_in(&self.app_deny) {
             return Some(format!("app {} is on the deny list", target.describe_app()));
         }
-        if !self.app_allow.is_empty() && !hit(&self.app_allow) {
+        if !self.app_allow.is_empty() && !names.app_in(&self.app_allow) {
             return Some(if target.is_unknown() {
                 "target is not a window of an allowed app".to_string()
             } else {
@@ -669,33 +707,42 @@ impl CompiledPolicy {
 
     /// App and window-title rules. Returns the reason when the target is off-limits.
     pub fn target_denied(&self, target: &TargetView<'_>) -> Option<String> {
-        if let Some(reason) = self.app_denied(target) {
+        if !self.has_target_rules() {
+            return None;
+        }
+        self.target_denied_in(target, &Names::of(target))
+    }
+
+    fn target_denied_in(&self, target: &TargetView<'_>, names: &Names<'_>) -> Option<String> {
+        if let Some(reason) = self.app_denied_in(target, names) {
             return Some(reason);
         }
-        let title = target.window_title?;
-        any_match(&self.title_deny, title)
-            .map(|p| format!("window title {title:?} matches denied pattern {:?}", p.as_str()))
+        let pattern = names.title_in(&self.title_deny)?;
+        let title = target.window_title.unwrap_or_default();
+        Some(format!("window title {title:?} matches denied pattern {:?}", pattern.as_str()))
     }
 
     /// Why the target counts as a sensitive context, if it does. Ignores
     /// [`SensitiveMode`]; callers decide what to do with the answer.
     pub fn sensitive_reason(&self, target: &TargetView<'_>) -> Option<String> {
-        let sensitive = &self.policy.sensitive;
-        if sensitive.secure_text_fields && target.is_secure_field() {
+        self.sensitive_reason_in(target, &Names::of(target))
+    }
+
+    fn sensitive_reason_in(&self, target: &TargetView<'_>, names: &Names<'_>) -> Option<String> {
+        if self.policy.sensitive.secure_text_fields && target.is_secure_field() {
             return Some("target is a secure text field (password entry)".to_string());
         }
-        let names = [target.bundle_id, target.app_name];
-        let hit = |patterns: &[Pattern]| names.iter().flatten().any(|n| any_match(patterns, n).is_some());
-        if hit(&self.sensitive_apps) {
+        if names.app_in(&self.sensitive_apps) {
             return Some(format!("{} is a sensitive app", target.describe_app()));
         }
         let title = target.window_title?;
-        if hit(&self.settings_apps) {
-            if let Some(p) = any_match(&self.settings_panes, title) {
+        if names.app_in(&self.settings_apps) {
+            if let Some(p) = names.title_in(&self.settings_panes) {
                 return Some(format!("settings pane {title:?} is sensitive (matches {:?})", p.as_str()));
             }
         }
-        any_match(&self.sensitive_titles, title)
+        names
+            .title_in(&self.sensitive_titles)
             .map(|p| format!("window title {title:?} looks sensitive (matches {:?})", p.as_str()))
     }
 
@@ -703,17 +750,21 @@ impl CompiledPolicy {
     /// sensitive-context detector. Hovering (`mouse_move`) and releases are exempt from the
     /// sensitive check but not from deny rules.
     pub fn check_target(&self, op: &Op<'_>, target: &TargetView<'_>) -> Decision {
-        if let Some(reason) = self.target_denied(target) {
-            return Decision::Deny(reason);
-        }
         let mode = self.policy.sensitive.mode;
-        if mode == SensitiveMode::Allow
-            || op.is_release()
-            || matches!(op, Op::MouseMove { .. } | Op::DragTo { .. })
-        {
+        let detect = mode != SensitiveMode::Allow
+            && !op.is_release()
+            && !matches!(op, Op::MouseMove { .. } | Op::DragTo { .. });
+        if !detect && !self.has_target_rules() {
             return Decision::Allow;
         }
-        match self.sensitive_reason(target) {
+        let names = Names::of(target);
+        if let Some(reason) = self.target_denied_in(target, &names) {
+            return Decision::Deny(reason);
+        }
+        if !detect {
+            return Decision::Allow;
+        }
+        match self.sensitive_reason_in(target, &names) {
             Some(reason) if mode == SensitiveMode::Deny => Decision::Deny(reason),
             Some(reason) => Decision::Confirm(reason),
             None => Decision::Allow,
@@ -1193,6 +1244,8 @@ mod tests {
             |p| p.regions.deny = vec![Rect::new(0.0, 0.0, -5.0, 5.0)],
             |p| p.regions.deny = vec![Rect::new(f64::INFINITY, 0.0, 5.0, 5.0)],
             |p| p.apps.deny = vec!["  ".into()],
+            |p| p.sensitive.titles.push(String::new()),
+            |p| p.urls.deny_domains = vec!["".into()],
         ] {
             let mut policy = Policy::default();
             edit(&mut policy);

@@ -113,22 +113,33 @@ pub fn redaction_rects(
 /// widened to whole pixels and clipped to the frame. When nothing overlaps the frame the
 /// original is returned as is (sharing its pixel buffer), so the no-op case costs nothing.
 pub fn apply_redactions(frame: &Frame, rects: &[Rect]) -> Frame {
+    redact_frame(frame.clone(), rects)
+}
+
+/// [`apply_redactions`] for a frame the caller owns: when nothing else shares its pixel buffer
+/// the rectangles are painted in place, without copying the image.
+pub fn redact_frame(mut frame: Frame, rects: &[Rect]) -> Frame {
     let spans: Vec<(usize, usize, usize, usize)> =
-        rects.iter().filter_map(|r| pixel_span(frame, r)).collect();
+        rects.iter().filter_map(|r| pixel_span(&frame, r)).collect();
     if spans.is_empty() {
-        return frame.clone();
+        return frame;
     }
-    let mut data = frame.data.to_vec();
+    if Arc::get_mut(&mut frame.data).is_none() {
+        // Shared with someone else (a capture cache, the caller): paint a private copy.
+        frame.data = Arc::from(&frame.data[..]);
+    }
+    let stride = frame.stride;
+    let Some(data) = Arc::get_mut(&mut frame.data) else { return frame };
     for (x0, x1, y0, y1) in spans {
         for y in y0..y1 {
-            let row = y * frame.stride;
+            let row = y * stride;
             // Both supported formats keep alpha in the fourth byte.
             for px in data[row + x0 * 4..row + x1 * 4].chunks_exact_mut(4) {
                 px.copy_from_slice(&[0, 0, 0, 255]);
             }
         }
     }
-    Frame { data: Arc::from(data), ..frame.clone() }
+    frame
 }
 
 /// The half-open pixel range `(x0, x1, y0, y1)` a rectangle covers in a frame, if any.
@@ -350,6 +361,24 @@ mod tests {
         // Covering everything blacks every pixel.
         let out = apply_redactions(&frame, &[Rect::new(0.0, 0.0, 5000.0, 5000.0)]);
         assert!(out.data.chunks_exact(4).all(|px| px == [0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn owned_frames_are_painted_in_place() {
+        let frame = MockComputer::test_pattern(64, 64, Rect::new(0.0, 0.0, 64.0, 64.0));
+        let buffer = frame.data.as_ptr();
+        let rect = [Rect::new(8.0, 8.0, 4.0, 4.0)];
+        // Sole owner: same allocation, no copy.
+        let out = redact_frame(frame, &rect);
+        assert_eq!(out.data.as_ptr(), buffer);
+        assert_eq!(out.rgba(9, 9), [0, 0, 0, 255]);
+        // Shared: the other holder's pixels are left alone.
+        let shared = MockComputer::test_pattern(64, 64, Rect::new(0.0, 0.0, 64.0, 64.0));
+        let keeper = shared.clone();
+        let out = redact_frame(shared, &rect);
+        assert_ne!(out.data.as_ptr(), keeper.data.as_ptr());
+        assert_eq!(out.rgba(9, 9), [0, 0, 0, 255]);
+        assert_ne!(keeper.rgba(9, 9), [0, 0, 0, 255]);
     }
 
     #[test]

@@ -340,6 +340,11 @@ pub struct AuditOptions {
     pub max_files: u32,
     /// Refuse further actions if a record cannot be written.
     pub required: bool,
+    /// `0` (the default) writes every record to the file immediately, one `write` call each.
+    /// A positive value batches records of *performed* actions in memory until this many
+    /// bytes are pending, trading durability on a crash for speed; refusals and aborts are
+    /// always written at once, together with everything pending.
+    pub buffer_bytes: usize,
 }
 
 impl Default for AuditOptions {
@@ -352,6 +357,7 @@ impl Default for AuditOptions {
             max_bytes: 16 * 1024 * 1024,
             max_files: 5,
             required: true,
+            buffer_bytes: 0,
         }
     }
 }
