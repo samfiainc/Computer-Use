@@ -196,21 +196,45 @@ pub fn set_keyboard_authentication(enabled: bool) {
     AUTHENTICATE_KEYS.store(enabled, Ordering::Relaxed);
 }
 
-/// The `SLSEventRecord *` inside a `CGEvent`. Layout per SkyLight's type encoding:
-/// `{CFRuntimeBase (16 bytes), uint32_t, SLSEventRecord *}`, so the pointer sits at offset 24
-/// on 64-bit; 32 and 16 are probed as the reference implementation does.
+extern "C" {
+    /// `size_t malloc_size(const void *)`: the size of the malloc block at `ptr`, or 0 when
+    /// `ptr` is not the start of a live malloc block. Accepts any pointer.
+    fn malloc_size(ptr: *const c_void) -> usize;
+}
+
+/// Offset of the `SLSEventRecord *` in a `CGEvent`. Layout per SkyLight's type encoding:
+/// `{CFRuntimeBase (16 bytes), uint32_t, SLSEventRecord *}`.
+const RECORD_OFFSET: usize = 24;
+
+/// Whether a `CGEvent` block of `event_size` bytes contains the record pointer. On macOS 26
+/// the whole object is exactly 32 bytes, so nothing past offset 24 may be read.
+fn record_slot_in_bounds(event_size: usize) -> bool {
+    event_size >= RECORD_OFFSET + std::mem::size_of::<usize>()
+}
+
+/// Whether `p` is the start of a live malloc block (what a real `SLSEventRecord *` is).
+fn is_heap_block(p: *const c_void) -> bool {
+    // SAFETY: `malloc_size` accepts arbitrary pointers and only looks them up in the zones.
+    !p.is_null() && p.cast::<usize>().is_aligned() && unsafe { malloc_size(p) } > 0
+}
+
+/// The `SLSEventRecord *` inside a `CGEvent`, or null when the object does not look like the
+/// expected layout (it is then never dereferenced or handed to SkyLight).
 ///
 /// # Safety
-/// `event` must point to a live `CGEvent` (every CGEvent object is larger than 40 bytes).
+/// `event` must point to a live `CGEvent`.
 unsafe fn event_record(event: *const c_void) -> *mut c_void {
-    for offset in [24usize, 32, 16] {
-        // SAFETY: in bounds of the CGEvent object per the caller's contract.
-        let p = unsafe { std::ptr::read_unaligned(event.cast::<u8>().add(offset).cast::<*mut c_void>()) };
-        if !p.is_null() && (p as usize) % std::mem::align_of::<usize>() == 0 {
-            return p;
-        }
+    // SAFETY: `event` is a live CF object, allocated with malloc.
+    if !record_slot_in_bounds(unsafe { malloc_size(event) }) {
+        return std::ptr::null_mut();
     }
-    std::ptr::null_mut()
+    // SAFETY: the block is at least `RECORD_OFFSET + 8` bytes long (checked above).
+    let p = unsafe { std::ptr::read_unaligned(event.cast::<u8>().add(RECORD_OFFSET).cast::<*mut c_void>()) };
+    if is_heap_block(p) {
+        p
+    } else {
+        std::ptr::null_mut()
+    }
 }
 
 /// Stamp the routing fields and window location the SkyLight route expects. Separate from
@@ -326,8 +350,33 @@ mod tests {
                 unicode: None,
             }))
             .unwrap();
+        let ptr = (&*cg as *const CGEvent).cast::<c_void>();
         // SAFETY: live CGEvent.
-        let rec = unsafe { event_record((&*cg as *const CGEvent).cast()) };
+        let rec = unsafe { event_record(ptr) };
         assert!(!rec.is_null(), "layout assumption still holds on this macOS");
+        // SAFETY: the record slot is in bounds (event_record checked the block size).
+        let slot =
+            unsafe { std::ptr::read_unaligned(ptr.cast::<u8>().add(RECORD_OFFSET).cast::<*mut c_void>()) };
+        assert_eq!(rec, slot, "only the documented offset is used");
+    }
+
+    #[test]
+    fn record_slot_must_fit_inside_the_event_block() {
+        // macOS 26 allocates exactly 32 bytes per CGEvent: offset 24 fits, nothing beyond.
+        assert!(record_slot_in_bounds(32));
+        assert!(!record_slot_in_bounds(31));
+        assert!(!record_slot_in_bounds(24));
+        assert!(!record_slot_in_bounds(0), "not a malloc block");
+    }
+
+    #[test]
+    fn only_live_heap_blocks_count_as_records() {
+        static NOT_HEAP: u64 = 0;
+        let boxed = Box::new([0u64; 32]);
+        assert!(is_heap_block(boxed.as_ptr().cast()));
+        assert!(!is_heap_block(std::ptr::null()));
+        assert!(!is_heap_block(std::ptr::addr_of!(NOT_HEAP).cast()));
+        assert!(!is_heap_block(8 as *const c_void));
+        assert!(!is_heap_block(boxed.as_ptr().cast::<u8>().wrapping_add(3).cast()), "misaligned");
     }
 }
