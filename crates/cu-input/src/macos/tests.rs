@@ -43,7 +43,14 @@ fn mouse_events_round_trip() {
         (EventType::OtherMouseDragged, 4, 1),
         (EventType::MouseMoved, 0, 0),
     ] {
-        let ev = SynthEvent::Mouse(MouseEvent { kind, at: Point::new(123.5, -40.25), button, click_state: click, flags: SHIFT_L });
+        let ev = SynthEvent::Mouse(MouseEvent {
+            kind,
+            at: Point::new(123.5, -40.25),
+            button,
+            click_state: click,
+            flags: SHIFT_L,
+            delta: (12.0, -3.0),
+        });
         let e = s.construct(&ev).unwrap();
         assert_eq!(CGEvent::r#type(Some(&e)).0, kind.raw());
         let loc = CGEvent::location(Some(&e));
@@ -52,6 +59,8 @@ fn mouse_events_round_trip() {
         assert_eq!(int(&e, CGEventField::MouseEventButtonNumber), i64::from(button));
         assert_eq!(CGEvent::flags(Some(&e)).0 & Flags::MANAGED.0, SHIFT_L.0);
         assert_eq!(int(&e, CGEventField::EventSourceUserData), SYNTHETIC_USER_DATA);
+        assert_eq!(int(&e, CGEventField::MouseEventDeltaX), 12);
+        assert_eq!(int(&e, CGEventField::MouseEventDeltaY), -3);
     }
 }
 

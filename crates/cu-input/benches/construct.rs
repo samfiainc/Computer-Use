@@ -44,6 +44,7 @@ fn construct(c: &mut Criterion) {
         button: 0,
         click_state: 1,
         flags: Flags::NONE,
+        delta: (0.0, 0.0),
     });
     let key = SynthEvent::Key(KeyEvent { kind: EventType::KeyDown, keycode: 0, down: true, flags: Flags::COMMAND, unicode: None });
     let text = SynthEvent::Key(KeyEvent {

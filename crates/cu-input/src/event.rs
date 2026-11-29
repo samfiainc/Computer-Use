@@ -281,6 +281,9 @@ pub struct MouseEvent {
     /// `kCGMouseEventClickState`: 1 single, 2 double, 3 triple. 0 for plain moves.
     pub click_state: i64,
     pub flags: Flags,
+    /// Relative motion since the previous pointer position (`kCGMouseEventDeltaX/Y`), as a
+    /// physical mouse reports it; read by pointer-lock apps and games. Zero for presses.
+    pub delta: (f64, f64),
 }
 
 /// A key press, release, or modifier change.

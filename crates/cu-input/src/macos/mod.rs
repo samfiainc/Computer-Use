@@ -145,6 +145,10 @@ impl CgSink {
                 .ok_or_else(|| fail("CGEventCreateMouseEvent"))?;
                 CGEvent::set_integer_value_field(Some(&e), CGEventField::MouseEventClickState, m.click_state);
                 CGEvent::set_integer_value_field(Some(&e), CGEventField::MouseEventButtonNumber, i64::from(m.button));
+                if m.delta != (0.0, 0.0) {
+                    CGEvent::set_double_value_field(Some(&e), CGEventField::MouseEventDeltaX, m.delta.0);
+                    CGEvent::set_double_value_field(Some(&e), CGEventField::MouseEventDeltaY, m.delta.1);
+                }
                 (e, m.flags)
             }
             SynthEvent::Key(k) => {

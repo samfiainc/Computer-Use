@@ -47,14 +47,13 @@ impl Default for EasedMotion {
 impl EasedMotion {
     /// Travel time and number of steps for a move of `distance` points.
     pub fn plan(&self, distance: f64) -> (Duration, usize) {
-        if !(distance > 0.0) {
+        if distance.is_nan() || distance <= 0.0 {
             return (Duration::ZERO, 1);
         }
         let speed = if self.speed > 0.0 { self.speed } else { f64::INFINITY };
         let secs = (distance / speed)
             .clamp(self.min_duration.as_secs_f64(), self.max_duration.as_secs_f64().max(self.min_duration.as_secs_f64()));
         let rate = if self.rate_hz > 0.0 { self.rate_hz } else { 120.0 };
-        // At least one step per few points so short hops still look continuous, at most rate.
         let steps = (secs * rate).ceil().max(1.0) as usize;
         (Duration::from_secs_f64(secs), steps)
     }
@@ -92,8 +91,8 @@ pub fn resample(path: &[Point], count: usize) -> Vec<Point> {
     let count = count.max(1);
     let lengths: Vec<f64> = path.windows(2).map(|w| w[0].distance(w[1])).collect();
     let total: f64 = lengths.iter().sum();
-    if !(total > 0.0) {
-        return vec![last; 1];
+    if total.is_nan() || total <= 0.0 {
+        return vec![last];
     }
     let mut out = Vec::with_capacity(count);
     let (mut seg, mut seg_start) = (0usize, 0.0f64);

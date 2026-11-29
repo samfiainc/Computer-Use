@@ -227,7 +227,7 @@ impl<S: EventSink> Ctx<'_, S> {
         let flags = self.st.modifier_flags();
         for b in 0..=u32::from(MAX_BUTTON) {
             if mask & (1 << b) != 0 {
-                let ev = MouseEvent { kind: EventType::mouse_up(b), at, button: b, click_state: 1, flags };
+                let ev = MouseEvent { kind: EventType::mouse_up(b), at, button: b, click_state: 1, flags, delta: (0.0, 0.0) };
                 if let Err(e) = self.post(SynthEvent::Mouse(ev)) {
                     first_err.get_or_insert(e);
                 }
@@ -239,23 +239,31 @@ impl<S: EventSink> Ctx<'_, S> {
     // ---- mouse -------------------------------------------------------------------------------
 
     fn post_mouse(&mut self, kind: EventType, at: Point, button: u32, click_state: i64, flags: Flags) -> Result<()> {
-        self.post(SynthEvent::Mouse(MouseEvent { kind, at, button, click_state, flags }))
+        self.post(SynthEvent::Mouse(MouseEvent { kind, at, button, click_state, flags, delta: (0.0, 0.0) }))
+    }
+
+    /// A move or drag from `from` to `to`, carrying the relative motion.
+    fn post_motion(&mut self, kind: EventType, from: Point, to: Point, button: u32, click_state: i64, flags: Flags) -> Result<()> {
+        let delta = (to.x - from.x, to.y - from.y);
+        self.post(SynthEvent::Mouse(MouseEvent { kind, at: to, button, click_state, flags, delta }))
     }
 
     /// Move the pointer, as drag events for `button` if given, honouring the motion config.
     fn travel(&mut self, to: Point, kind: EventType, button: u32, click_state: i64) -> Result<()> {
         let flags = self.st.modifier_flags();
+        let from = self.sink.cursor_position()?;
         match self.st.cfg.motion {
-            Motion::Instant => self.post_mouse(kind, to, button, click_state, flags),
+            Motion::Instant => self.post_motion(kind, from, to, button, click_state, flags),
             Motion::Eased(m) => {
-                let from = self.sink.cursor_position()?;
                 let (duration, steps) = m.plan(from.distance(to));
                 let pause = duration / steps as u32;
+                let mut prev = from;
                 for (i, p) in eased_path(from, to, steps, m.curvature).enumerate() {
                     if i > 0 {
                         self.sleep(pause);
                     }
-                    self.post_mouse(kind, p, button, click_state, flags)?;
+                    self.post_motion(kind, prev, p, button, click_state, flags)?;
+                    prev = p;
                 }
                 Ok(())
             }
@@ -311,9 +319,11 @@ impl<S: EventSink> Ctx<'_, S> {
         self.button(true, first, button, 1, ModMask::NONE)?;
         let kind = EventType::mouse_dragged(button);
         let flags = self.st.modifier_flags();
+        let mut prev = first;
         if duration.is_zero() || rest.is_empty() {
             for &p in rest {
-                self.post_mouse(kind, p, button, 1, flags)?;
+                self.post_motion(kind, prev, p, button, 1, flags)?;
+                prev = p;
             }
         } else {
             let rate = match self.st.cfg.motion {
@@ -325,7 +335,8 @@ impl<S: EventSink> Ctx<'_, S> {
             let pause = duration / points.len() as u32;
             for p in points {
                 self.sleep(pause);
-                self.post_mouse(kind, p, button, 1, flags)?;
+                self.post_motion(kind, prev, p, button, 1, flags)?;
+                prev = p;
             }
         }
         self.button(false, last, button, 1, ModMask::NONE)

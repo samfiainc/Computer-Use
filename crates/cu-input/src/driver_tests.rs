@@ -189,6 +189,24 @@ fn moves_while_held_are_drags() {
 }
 
 #[test]
+fn moves_and_drags_carry_relative_deltas() {
+    let d = driver();
+    d.sink().set_cursor(p(10.0, 10.0));
+    d.mouse_move(p(15.0, 7.0)).unwrap();
+    d.drag(&[p(15.0, 7.0), p(20.0, 7.0), p(20.0, 17.0)], MouseButton::Left, Duration::ZERO).unwrap();
+    let deltas: Vec<(f64, f64)> = d
+        .sink()
+        .take_events()
+        .iter()
+        .map(|e| match e {
+            SynthEvent::Mouse(m) => m.delta,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(deltas, [(5.0, -3.0), (0.0, 0.0), (0.0, 0.0), (5.0, 0.0), (0.0, 10.0), (0.0, 0.0)]);
+}
+
+#[test]
 fn drag_sequence_and_explicit_drag_to() {
     let d = driver();
     d.drag(&[p(0.0, 0.0), p(5.0, 5.0), p(10.0, 10.0)], MouseButton::Left, Duration::ZERO).unwrap();
