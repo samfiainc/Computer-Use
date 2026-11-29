@@ -162,7 +162,9 @@ impl Monitor {
         // Learn the current apps up front so their exits are reported (and caches invalidated)
         // the moment they happen, even if nobody ever asks for the app list.
         objc2::rc::autoreleasepool(|_| {
-            if let Some(diff) = Registry::get().refresh(Duration::ZERO) {
+            // Only if nobody scanned yet: a later scan would swallow process launches that a
+            // waiter is entitled to see.
+            if let Some(diff) = Registry::get().refresh(Duration::MAX) {
                 let out = self.absorb_quiet(&diff, true);
                 self.emit_all(out);
             }
@@ -332,7 +334,7 @@ impl Monitor {
         if !added.is_empty() {
             // Establish baselines synchronously, so a change the caller makes right after
             // declaring interest is observed rather than absorbed into the baseline.
-            objc2::rc::autoreleasepool(|_| self.seed(added));
+            objc2::rc::autoreleasepool(|_| self.seed(added, old));
         }
         let removed = ChangeMask(old.0 & !mask.0);
         if removed.contains(ChangeMask::WINDOWS) {
@@ -343,14 +345,16 @@ impl Monitor {
         }
     }
 
-    fn seed(&self, added: ChangeMask) {
+    fn seed(&self, added: ChangeMask, old: ChangeMask) {
         if added.contains(ChangeMask::FRONTMOST) {
             let front = current_front();
             self.lock().front = front;
         }
         if added.intersects(ChangeMask::APPS | ChangeMask::PROCESSES) {
             if let Some(diff) = Registry::get().refresh(Duration::ZERO) {
-                let out = self.absorb_quiet(&diff, true);
+                // Process changes since the last scan are old news to a new watcher, but not to
+                // one that was already watching.
+                let out = self.absorb_quiet(&diff, !old.contains(ChangeMask::PROCESSES));
                 self.emit_all(out);
             }
         }

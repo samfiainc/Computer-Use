@@ -72,11 +72,12 @@ impl Registry {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Re-scan if the last scan is older than `max_age`. Returns what changed, or `None` if the
-    /// cached scan was fresh enough (or `proc_listpids` failed).
+    /// Re-scan if the last scan is older than `max_age` (`Duration::MAX`: only if never
+    /// scanned). Returns what changed, or `None` if the cached scan was fresh enough (or
+    /// `proc_listpids` failed).
     pub fn refresh(&self, max_age: Duration) -> Option<Refresh> {
         let mut st = self.lock();
-        if st.refreshed.is_some_and(|t| t.elapsed() < max_age) {
+        if st.refreshed.is_some_and(|t| max_age == Duration::MAX || t.elapsed() < max_age) {
             return None;
         }
         let mut new = std::mem::take(&mut st.scratch);
