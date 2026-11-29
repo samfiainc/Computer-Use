@@ -105,8 +105,9 @@ accepted by methods that take none.
 | `app_visibility` | `hide` and `unhide` are implemented. |
 | `act_and_observe` | `act_and_observe` is implemented. |
 | `screen_permission` | `screen_permission` is implemented. |
+| `event_drops` | `stats` includes `events_dropped`. |
 
-The last five were added after the first release. A client must not send a method whose
+The last six were added after the first release. A client must not send a method whose
 capability was not granted — an older daemon answers it with `invalid_request` — and an old
 client never sends them, so mixing versions in either direction is safe.
 
@@ -276,8 +277,10 @@ switch — so an agent loop stops instead of treating it as one refused action.
 ### 5.1 `stats`
 
 `{uptime_ms, connections, connections_total, requests, errors, events_sent, busy_us,
-frames_shm, frames_shm_reused, frames_inline, subscriptions, kill_switch}` — counters since the
-daemon started; `busy_us` is the total time spent inside request handlers.
+frames_shm, frames_shm_reused, frames_inline, subscriptions, kill_switch, events_dropped}` —
+counters since the daemon started; `busy_us` is the total time spent inside request handlers.
+`events_dropped` (events discarded because a client fell behind, across all connections) is
+present only when capability `event_drops` was granted.
 
 ### 5.2 `batch`
 
@@ -527,7 +530,9 @@ ActAndObserve    actions [Action], stop_on_error bool, until Option<Condition>, 
 WaitOutcome      met bool, waited_us u64, checks u32
 Observation      batch BatchReport, wait Option<WaitOutcome>, frame Option<FrameInfo>
 VersionInfo      server str, version str, protocol u32, capabilities [str], methods [str], pid u32
-Stats            the twelve fields of section 5.1 in order (u64/u32 as varints, kill_switch bool)
+Stats            the first twelve fields of section 5.1 in order (u64/u32 as varints, kill_switch bool),
+                 then events_dropped (varint) only with capability event_drops; it is the last
+                 field of its message, so a decoder reads it when bytes remain
 DisplayInfo      id u32, bounds Rect, scale f64, is_main bool, name Option<str>
 WindowInfo       id u32, pid i32, app_name str, title str, bounds Rect, layer i32, on_screen bool
 AppInfo          pid i32, name str, bundle_id Option<str>, path Option<str>, active bool, hidden bool

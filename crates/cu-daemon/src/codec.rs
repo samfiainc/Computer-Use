@@ -947,20 +947,60 @@ bin_struct!(Observation { batch, wait, frame });
 bin_struct!(StepResult { status, error, elapsed_us });
 bin_struct!(BatchReport { steps, completed, aborted });
 bin_struct!(VersionInfo { server, version, protocol, capabilities, methods, pid });
-bin_struct!(Stats {
-    uptime_ms,
-    connections,
-    connections_total,
-    requests,
-    errors,
-    events_sent,
-    busy_us,
-    frames_shm,
-    frames_shm_reused,
-    frames_inline,
-    subscriptions,
-    kill_switch,
-});
+impl Bin for Stats {
+    fn put(&self, w: &mut Vec<u8>) {
+        let Stats {
+            uptime_ms,
+            connections,
+            connections_total,
+            requests,
+            errors,
+            events_sent,
+            busy_us,
+            frames_shm,
+            frames_shm_reused,
+            frames_inline,
+            subscriptions,
+            kill_switch,
+            events_dropped,
+        } = self;
+        uptime_ms.put(w);
+        connections.put(w);
+        connections_total.put(w);
+        requests.put(w);
+        errors.put(w);
+        events_sent.put(w);
+        busy_us.put(w);
+        frames_shm.put(w);
+        frames_shm_reused.put(w);
+        frames_inline.put(w);
+        subscriptions.put(w);
+        kill_switch.put(w);
+        // Capability `event_drops` only: a trailing field, last in its message.
+        if let Some(n) = events_dropped {
+            n.put(w);
+        }
+    }
+
+    fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        Ok(Stats {
+            uptime_ms: Bin::get(r)?,
+            connections: Bin::get(r)?,
+            connections_total: Bin::get(r)?,
+            requests: Bin::get(r)?,
+            errors: Bin::get(r)?,
+            events_sent: Bin::get(r)?,
+            busy_us: Bin::get(r)?,
+            frames_shm: Bin::get(r)?,
+            frames_shm_reused: Bin::get(r)?,
+            frames_inline: Bin::get(r)?,
+            subscriptions: Bin::get(r)?,
+            kill_switch: Bin::get(r)?,
+            // `stats` is always the last thing in its message, so anything left is the field.
+            events_dropped: if r.remaining() > 0 { Some(Bin::get(r)?) } else { None },
+        })
+    }
+}
 
 bin_enum!(Call {
     unit {

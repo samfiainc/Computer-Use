@@ -596,3 +596,37 @@ fn a_long_batch_ends_when_its_client_hangs_up() {
     assert_eq!(reply["result"]["completed"], 2, "{reply}");
     assert!(daemon.mock.take_events().contains(&InputEvent::TypeText("kept".into())));
 }
+
+#[test]
+fn stats_report_dropped_events_only_to_clients_that_asked() {
+    use cu_daemon::codec::{decode, encode, Encoding};
+    use cu_daemon::{Reply, ServerMessage, Stats};
+    let dir = common::temp_dir();
+    let path = dir.join("s.sock");
+    let server = cu_daemon::Server::bind(MockComputer::new().backend(), cu_daemon::ServerConfig::at(&path))
+        .unwrap()
+        .spawn();
+    let client = Client::connect(&path).unwrap();
+    assert!(client.has_capability(capability::EVENT_DROPS));
+    assert_eq!(client.stats().unwrap().events_dropped, Some(0));
+    server.stop().unwrap();
+    // Without the capability the binary layout is the original twelve fields, byte for byte.
+    let old = Stats { uptime_ms: 5, kill_switch: true, ..Stats::default() };
+    let mut bytes = Vec::new();
+    encode(
+        Encoding::Binary,
+        &ServerMessage::Response { id: 1, reply: Reply::Stats(old.clone()) },
+        &mut bytes,
+    );
+    let mut with = Vec::new();
+    let new = Stats { events_dropped: Some(300), ..old.clone() };
+    encode(Encoding::Binary, &ServerMessage::Response { id: 1, reply: Reply::Stats(new.clone()) }, &mut with);
+    assert_eq!(&with[..bytes.len()], &bytes[..], "the new field is strictly trailing");
+    assert_eq!(with.len(), bytes.len() + 2);
+    for (b, want) in [(bytes, old), (with, new)] {
+        assert_eq!(
+            decode::<ServerMessage>(Encoding::Binary, &b).unwrap(),
+            ServerMessage::Response { id: 1, reply: Reply::Stats(want) }
+        );
+    }
+}

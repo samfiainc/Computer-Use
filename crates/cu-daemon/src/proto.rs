@@ -42,6 +42,8 @@ pub mod capability {
     pub const ACT_AND_OBSERVE: &str = "act_and_observe";
     /// `screen_permission`: whether the daemon's backend may capture the screen.
     pub const SCREEN_PERMISSION: &str = "screen_permission";
+    /// `stats` also reports `events_dropped`.
+    pub const EVENT_DROPS: &str = "event_drops";
 
     /// Everything a client built from this crate knows how to use. A server that predates a
     /// capability simply does not grant it, and the client then avoids the methods behind it.
@@ -57,6 +59,7 @@ pub mod capability {
         APP_VISIBILITY,
         ACT_AND_OBSERVE,
         SCREEN_PERMISSION,
+        EVENT_DROPS,
     ];
 }
 
@@ -794,6 +797,11 @@ pub struct Stats {
     pub frames_inline: u64,
     pub subscriptions: u32,
     pub kill_switch: bool,
+    /// Events dropped because a client fell behind (superseded frame events first), across all
+    /// connections. Present only when capability `event_drops` was granted: in the binary
+    /// encoding it is an extra trailing field an older client could not decode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events_dropped: Option<u64>,
 }
 
 /// A successful response body.

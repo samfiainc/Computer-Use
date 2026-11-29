@@ -85,7 +85,7 @@ impl Session {
         let _ = self.flush();
         let shared = &self.shared;
         shared.drop_subscriptions(&self.conn, None);
-        lock(&shared.conns).remove(&self.conn.id);
+        shared.retire(&self.conn);
         self.conn.kill();
         shared.wake();
     }
@@ -151,7 +151,8 @@ impl Session {
             | capability::ELEMENT_PID
             | capability::APP_VISIBILITY
             | capability::ACT_AND_OBSERVE
-            | capability::SCREEN_PERMISSION => true,
+            | capability::SCREEN_PERMISSION
+            | capability::EVENT_DROPS => true,
             _ => false,
         };
         let mut granted: Vec<String> = Vec::new();
@@ -665,7 +666,14 @@ impl Session {
                 methods: Call::METHODS.iter().map(|m| m.to_string()).collect(),
                 pid: std::process::id(),
             }),
-            Call::Stats => Reply::Stats(shared.stats()),
+            Call::Stats => {
+                let mut stats = shared.stats();
+                let granted = self.conn.capabilities.get();
+                if granted.is_some_and(|c| c.iter().any(|c| c == capability::EVENT_DROPS)) {
+                    stats.events_dropped = Some(shared.events_dropped());
+                }
+                Reply::Stats(stats)
+            }
             Call::Subscribe(request) => self.subscribe(request)?,
             Call::Unsubscribe { subscription } => {
                 if shared.drop_subscriptions(&self.conn, Some(subscription)) == 0 {

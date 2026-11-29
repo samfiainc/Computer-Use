@@ -184,6 +184,8 @@ struct Counters {
     frames_shm: AtomicU64,
     frames_shm_reused: AtomicU64,
     frames_inline: AtomicU64,
+    /// Events dropped on connections that have since closed.
+    events_dropped_closed: AtomicU64,
 }
 
 struct Shared {
@@ -380,6 +382,21 @@ impl Shared {
             frames_inline: c.frames_inline.load(Ordering::Relaxed),
             subscriptions: lock(&self.subs).len() as u32,
             kill_switch: self.kill.load(Ordering::Relaxed),
+            events_dropped: None,
+        }
+    }
+
+    /// Events dropped across all connections, open and closed.
+    fn events_dropped(&self) -> u64 {
+        let live: u64 = lock(&self.conns).values().map(|c| c.dropped_events.load(Ordering::Relaxed)).sum();
+        self.counters.events_dropped_closed.load(Ordering::Relaxed).saturating_add(live)
+    }
+
+    /// Forget a closed connection, keeping its dropped-event count in the total.
+    fn retire(&self, conn: &Conn) {
+        if lock(&self.conns).remove(&conn.id).is_some() {
+            let dropped = conn.dropped_events.load(Ordering::Relaxed);
+            self.counters.events_dropped_closed.fetch_add(dropped, Ordering::Relaxed);
         }
     }
 
