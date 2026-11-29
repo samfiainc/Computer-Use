@@ -17,6 +17,12 @@ pub trait ScreenCapture: Send + Sync {
     fn displays(&self) -> Result<Vec<DisplayInfo>>;
 
     fn capture(&self, options: &CaptureOptions) -> Result<Frame>;
+
+    /// Whether capture is permitted (Screen Recording on macOS), checked without ever
+    /// prompting. `None` when the backend cannot tell, e.g. a remote client.
+    fn has_permission(&self) -> Option<bool> {
+        None
+    }
 }
 
 pub trait InputDriver: Send + Sync {

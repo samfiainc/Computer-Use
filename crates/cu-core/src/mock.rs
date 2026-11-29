@@ -12,7 +12,9 @@ use crate::{
     Rect, Result, ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
 };
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum InputEvent {
     MouseMove(Point),
     MouseDown { at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers },
@@ -49,6 +51,7 @@ struct State {
 pub struct MockComputer {
     state: Arc<Mutex<State>>,
     sequence: Arc<AtomicU64>,
+    releases: Arc<AtomicU64>,
 }
 
 impl Default for MockComputer {
@@ -111,7 +114,11 @@ impl MockComputer {
             frame: Self::default_frame(),
             trusted: true,
         };
-        Self { state: Arc::new(Mutex::new(state)), sequence: Arc::new(AtomicU64::new(0)) }
+        Self {
+            state: Arc::new(Mutex::new(state)),
+            sequence: Arc::new(AtomicU64::new(0)),
+            releases: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     /// The default 2560x1600 screen contents, painted once per process and shared.
@@ -153,6 +160,17 @@ impl MockComputer {
     /// Everything recorded so far, oldest first.
     pub fn events(&self) -> Vec<InputEvent> {
         self.lock().events.clone()
+    }
+
+    /// How many times `release_all` has been called. Kept out of [`events`](Self::events) so
+    /// exact event-sequence assertions are not disturbed by cleanup calls.
+    pub fn release_all_count(&self) -> u64 {
+        self.releases.load(Ordering::Relaxed)
+    }
+
+    /// Forget everything recorded so far.
+    pub fn clear_events(&self) {
+        self.lock().events.clear();
     }
 
     pub fn take_events(&self) -> Vec<InputEvent> {
@@ -287,6 +305,11 @@ impl InputDriver for MockComputer {
 
     fn type_text(&self, text: &str) -> Result<()> {
         self.record(InputEvent::TypeText(text.to_string()));
+        Ok(())
+    }
+
+    fn release_all(&self) -> Result<()> {
+        self.releases.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }

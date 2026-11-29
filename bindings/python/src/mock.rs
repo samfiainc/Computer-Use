@@ -116,6 +116,7 @@ fn event_dict<'py>(py: Python<'py>, e: &InputEvent) -> PyResult<Bound<'py, PyDic
             d.set_item("target", target)?;
             "open"
         }
+        _ => "unknown",
     };
     d.set_item("type", ty)?;
     Ok(d)

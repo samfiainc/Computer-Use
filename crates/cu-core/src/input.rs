@@ -75,6 +75,21 @@ impl Modifiers {
     }
 }
 
+impl FromStr for Modifiers {
+    type Err = Error;
+
+    /// Parses `"cmd+shift"`-style lists; the empty string is no modifiers.
+    fn from_str(s: &str) -> Result<Self, Error> {
+        let mut modifiers = Modifiers::NONE;
+        for token in s.split('+').map(str::trim).filter(|t| !t.is_empty()) {
+            if !modifiers.apply_name(&token.to_ascii_lowercase()) {
+                return Err(Error::InvalidArgument(format!("unknown modifier {token:?}")));
+            }
+        }
+        Ok(modifiers)
+    }
+}
+
 macro_rules! named_keys {
     ($($variant:ident => $name:literal $(| $alias:literal)*),* $(,)?) => {
         /// A key, independent of keyboard layout where possible.
@@ -294,6 +309,8 @@ mod tests {
         assert_eq!("super".parse::<KeyChord>().unwrap().key, Key::Command);
         assert!("hyper+x".parse::<KeyChord>().is_err());
         assert!("cmd+".parse::<KeyChord>().is_err());
+        assert_eq!("Cmd + shift".parse::<Modifiers>().unwrap(), Modifiers::CMD.union(Modifiers::SHIFT));
+        assert!("".parse::<Modifiers>().unwrap().is_empty());
     }
 
     #[test]

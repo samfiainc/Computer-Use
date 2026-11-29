@@ -295,6 +295,7 @@ pub(crate) fn event_json(event: &InputEvent) -> Value {
         InputEvent::Quit(pid) => json!({"type": "quit", "pid": pid}),
         InputEvent::FocusWindow(id) => json!({"type": "focus_window", "window": id}),
         InputEvent::Open(target) => json!({"type": "open", "target": target}),
+        _ => json!({ "type": "unknown" }),
     }
 }
 
