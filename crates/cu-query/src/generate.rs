@@ -31,7 +31,8 @@ impl Index<'_> {
     /// 3. the role alone, when the tree has only one such element;
     /// 4. any of the above scoped to the nearest ancestor that itself has a unique selector:
     ///    `#sidebar button[title="Add"]`;
-    /// 5. position among the matches under such an ancestor: `#sidebar row:nth(3)`;
+    /// 5. position among the matches under such an ancestor: `#sidebar row:nth(3)`,
+    ///    `#toolbar button[title="Add"]:first`;
     /// 6. position in the whole tree: `button:nth(17)`.
     ///
     /// Every result is verified against this tree before it is returned, so it always selects
@@ -73,9 +74,9 @@ impl Index<'_> {
             at = self.parent(ancestor);
         }
 
-        // Positional: least specific local description first, so the index stays meaningful
-        // ("the third row under #sidebar").
-        let plain = locals.last().cloned().unwrap_or_default();
+        // Positional: number the matches of the most specific description, so unrelated
+        // elements appearing later do not shift the index.
+        let plain = locals.first().cloned().unwrap_or_default();
         for anchor in anchors.iter().map(Some).chain([None]) {
             if let Some(sel) = self.positional(anchor, &plain, node) {
                 return Some(sel);

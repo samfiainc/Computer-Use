@@ -163,6 +163,8 @@ struct Query {
     words: Vec<String>,
     /// The words that were not consumed as role hints.
     label_words: Vec<String>,
+    /// The words that were.
+    role_words: Vec<String>,
     /// Canonical roles / subroles the query hints at.
     roles: Vec<&'static str>,
 }
@@ -175,12 +177,14 @@ impl Query {
         let words = if meaningful.is_empty() { all } else { meaningful };
         let mut roles: Vec<&'static str> = Vec::new();
         let mut label_words = Vec::new();
+        let mut role_words = Vec::new();
         let mut i = 0;
         'words: while i < words.len() {
             // Longest phrase first: "pop up button" before "button".
             for len in (1..=3.min(words.len() - i)).rev() {
                 if let Some(found) = roles_for(&words[i..i + len].concat()) {
                     roles.extend(found);
+                    role_words.extend_from_slice(&words[i..i + len]);
                     i += len;
                     continue 'words;
                 }
@@ -190,7 +194,7 @@ impl Query {
         }
         roles.sort_unstable();
         roles.dedup();
-        Query { words, label_words, roles }
+        Query { words, label_words, role_words, roles }
     }
 
     fn names_role(&self, role: &str) -> bool {
@@ -208,11 +212,12 @@ impl Query {
                 Some((tokens(text), weight))
             })
             .collect();
-        let text = |words: &[String]| {
-            fields.iter().map(|(toks, weight)| text_similarity(words, toks) * weight).fold(0.0f32, f32::max)
+        let best = |score: &dyn Fn(&[String]) -> f32| {
+            fields.iter().map(|(toks, weight)| score(toks) * weight).fold(0.0f32, f32::max)
         };
 
-        // Reading A: role words are hints, the rest is the label.
+        // Reading A: role words are hints, the rest is the label. A role word that also occurs
+        // in the element's text ("close tab button" / "Close Tab") counts as a label word there.
         let hinted = if self.label_words.is_empty() {
             if role_matched {
                 0.6
@@ -220,14 +225,19 @@ impl Query {
                 0.0
             }
         } else {
-            match text(&self.label_words) {
+            let label = best(&|toks| {
+                let echoed = self.role_words.iter().filter(|w| toks.iter().any(|t| word_similarity(w, t) > 0.0));
+                let words: Vec<String> = self.label_words.iter().chain(echoed).cloned().collect();
+                text_similarity(&words, toks)
+            });
+            match label {
                 l if l <= 0.0 => 0.0,
                 l if self.roles.is_empty() => l,
                 l => 0.7 * l + if role_matched { 0.3 } else { 0.0 },
             }
         };
         // Reading B: the whole query is the label ("Close Window" is a button, not a window).
-        let literal = if self.roles.is_empty() { 0.0 } else { 0.9 * text(&self.words) };
+        let literal = if self.roles.is_empty() { 0.0 } else { 0.9 * best(&|toks| text_similarity(&self.words, toks)) };
 
         let mut score = hinted.max(literal);
         if !el.enabled {
