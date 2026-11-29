@@ -156,7 +156,8 @@ pub enum StopReason {
 }
 
 /// What to do when the model is stuck: the same tool calls, turn after turn, with the screen
-/// unchanged after each.
+/// unchanged after each. "Unchanged" is judged from the executor's screenshots, so turns that
+/// take none (fast tools only) never count as stuck.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StuckPolicy {
     /// Consecutive identical, ineffective turns that count as stuck (at least 2).
