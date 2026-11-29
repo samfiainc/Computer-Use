@@ -6,9 +6,9 @@ use serde_json::json;
 use crate::args::{Command, Opt, COMMANDS, GLOBAL_OPTS};
 use crate::output::Out;
 
-fn flags(opts: &[Opt]) -> Vec<String> {
-    let mut v: Vec<String> = opts.iter().map(|o| format!("--{}", o.long)).collect();
-    v.extend(opts.iter().filter_map(|o| o.short.map(|c| format!("-{c}"))));
+fn flags<'a>(opts: impl Iterator<Item = &'a Opt> + Clone) -> Vec<String> {
+    let mut v: Vec<String> = opts.clone().map(|o| format!("--{}", o.long)).collect();
+    v.extend(opts.filter_map(|o| o.short.map(|c| format!("-{c}"))));
     v
 }
 
@@ -19,18 +19,23 @@ fn names(c: &Command) -> impl Iterator<Item = &'static str> + '_ {
 fn bash() -> String {
     let commands: Vec<&str> = COMMANDS.iter().flat_map(names).collect();
     let mut s = String::from("# bash completion for cu\n_cu() {\n    local cur cmd i\n    cur=\"${COMP_WORDS[COMP_CWORD]}\"\n    cmd=\"\"\n    for ((i = 1; i < COMP_CWORD; i++)); do\n        case \"${COMP_WORDS[i]}\" in\n            -*) ;;\n            *) cmd=\"${COMP_WORDS[i]}\"; break ;;\n        esac\n    done\n");
-    s.push_str(&format!("    local globals=\"{}\"\n", flags(GLOBAL_OPTS).join(" ")));
+    s.push_str(&format!("    local globals=\"{}\"\n", flags(GLOBAL_OPTS.iter()).join(" ")));
     s.push_str(&format!(
         "    if [[ -z \"$cmd\" ]]; then\n        COMPREPLY=($(compgen -W \"{} $globals\" -- \"$cur\"))\n        return\n    fi\n    local opts=\"\"\n    case \"$cmd\" in\n",
         commands.join(" ")
     ));
     for c in COMMANDS {
-        let mut words = flags(c.opts);
+        let mut words = flags(c.all_opts());
         match c.name {
             "completions" => words.extend(["bash", "zsh", "fish"].map(String::from)),
             "daemon" => words
                 .extend(["run", "start", "status", "stop", "install-launchd", "uninstall"].map(String::from)),
-            "permissions" => words.extend(["status", "request", "open"].map(String::from)),
+            "permissions" => words.extend(["status", "request", "open", "explain"].map(String::from)),
+            "mcp" => words.extend(
+                ["config", "claude-code", "claude-desktop", "codex", "cursor", "vscode"].map(String::from),
+            ),
+            "policy" => words.extend(["lint", "show", "presets"].map(String::from)),
+            "trajectory" => words.extend(["diff", "scrub", "view"].map(String::from)),
             "help" => words.extend(COMMANDS.iter().map(|c| c.name.to_string())),
             _ => {}
         }
@@ -62,8 +67,7 @@ fn zsh() -> String {
     s.push_str("    )\n    if (( CURRENT == 2 )); then\n        _describe -t commands 'cu command' commands\n        return\n    fi\n    case ${words[2]} in\n");
     for c in COMMANDS {
         let specs: Vec<String> = c
-            .opts
-            .iter()
+            .all_opts()
             .map(|o| {
                 let value = if o.value.is_some() { ":value:_files" } else { "" };
                 format!("'--{}[{}]{}'", o.long, zsh_escape(o.help), value)
@@ -96,7 +100,7 @@ fn fish() -> String {
             c.name,
             fish_escape(c.summary)
         ));
-        for o in c.opts {
+        for o in c.all_opts() {
             let short = o.short.map(|ch| format!(" -s {ch}")).unwrap_or_default();
             let req = if o.value.is_some() { " -r" } else { "" };
             s.push_str(&format!(

@@ -59,11 +59,108 @@ fn mock_status(ctx: &mut Ctx) -> Result<Status> {
     })
 }
 
-fn current_status(ctx: &mut Ctx) -> Result<Status> {
+/// Whose permissions a status describes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Mock,
+    /// This process (in-process backend).
+    Process,
+    /// The daemon commands go through: it is the process that touches the machine.
+    Daemon,
+}
+
+impl Scope {
+    fn name(self) -> &'static str {
+        match self {
+            Scope::Mock => "mock",
+            Scope::Process => "process",
+            Scope::Daemon => "daemon",
+        }
+    }
+}
+
+/// What a backend in another process can tell about its grants, without ever prompting:
+/// Accessibility through `is_trusted`, Screen Recording through `has_permission` or, when the
+/// backend cannot say, a tiny in-memory capture. Synthetic input and Input Monitoring have no
+/// read-only probe over the daemon protocol and stay `unknown`.
+fn remote_status(backend: &Backend) -> Status {
+    let ax = if backend.accessibility.is_trusted() { State::Granted } else { State::Denied };
+    let screen = match backend.screen.has_permission() {
+        Some(true) => State::Granted,
+        Some(false) => State::Denied,
+        None => {
+            let probe =
+                CaptureOptions { max_dimension: Some(16), max_age_ms: 1000, ..CaptureOptions::default() };
+            match backend.screen.capture(&probe) {
+                Ok(_) => State::Granted,
+                Err(Error::PermissionDenied(_)) => State::Denied,
+                Err(_) => State::Unknown,
+            }
+        }
+    };
+    Status {
+        screen_recording: screen,
+        accessibility: ax,
+        input_monitoring: State::Unknown,
+        post_events: State::Unknown,
+    }
+}
+
+/// The permissions that matter for the backend commands will use, and whose they are.
+fn current_status(ctx: &mut Ctx) -> Result<(Status, Scope)> {
     if ctx.g.mock {
-        mock_status(ctx)
-    } else {
-        system::status()
+        return Ok((mock_status(ctx)?, Scope::Mock));
+    }
+    // A daemon is "in use" when commands would go through it: forced, or its socket answers.
+    let wants_daemon = match ctx.g.daemon {
+        crate::args::DaemonMode::Never => false,
+        crate::args::DaemonMode::Force => true,
+        crate::args::DaemonMode::Auto => ctx.socket_path().exists(),
+    };
+    if wants_daemon {
+        let backend = ctx.backend()?;
+        if matches!(ctx.source(), Some(Source::Daemon(_))) {
+            return Ok((remote_status(&backend), Scope::Daemon));
+        }
+    }
+    Ok((system::status()?, Scope::Process))
+}
+
+/// The executable of another process (`ps`), for saying which binary a daemon is.
+fn executable_of(pid: u32) -> Option<String> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !path.is_empty()).then_some(path)
+}
+
+/// Who to grant a permission to, as a sentence.
+fn grant_hint(ctx: &Ctx, scope: Scope, p: Permission) -> String {
+    match scope {
+        Scope::Mock => format!("(mock) {p} would be granted to the app that launched cu"),
+        Scope::Daemon => {
+            let socket = ctx.socket_path();
+            let who = match crate::cmd::daemon::probe(&socket) {
+                Ok(info) => match executable_of(info.pid) {
+                    Some(exe) => format!("the cu daemon (pid {}, {exe})", info.pid),
+                    None => format!("the cu daemon (pid {})", info.pid),
+                },
+                Err(_) => "the cu daemon".to_string(),
+            };
+            format!(
+                "Commands go through {who}, so its grants are the ones that count. macOS attributes them \
+                 to the app that started the daemon (the terminal that ran `cu daemon start`), or to the \
+                 cu binary itself when launchd started it (`cu daemon install-launchd`): enable that entry \
+                 under System Settings > Privacy & Security > {p}, then restart the daemon \
+                 (`cu daemon stop && cu daemon start`)."
+            )
+        }
+        Scope::Process => system::explain(p).unwrap_or_else(|_| {
+            format!("Enable the app that launched cu under System Settings > Privacy & Security > {p}.")
+        }),
     }
 }
 
@@ -97,11 +194,98 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let target = p.pos.get(1).map(|v| perm(v)).transpose()?;
     match action {
         "status" | "check" => {
-            let status = current_status(ctx)?;
+            let (status, scope) = current_status(ctx)?;
             let mut value = status_value(&status);
             value["responsible_process_note"] =
                 json!("permissions belong to the app that launched cu (your terminal or agent host)");
-            Ok(Out::new(value, status_text(&status)))
+            value["scope"] = json!(scope.name());
+            let mut text = status_text(&status);
+            match scope {
+                Scope::Mock => {}
+                Scope::Daemon => {
+                    let socket = ctx.socket_path();
+                    let info = crate::cmd::daemon::probe(&socket).ok();
+                    let pid = info.as_ref().map(|i| i.pid);
+                    let exe = pid.and_then(executable_of);
+                    value["daemon"] = json!({ "socket": socket, "pid": pid, "executable": exe });
+                    // The daemon answers for what it can be asked without prompting.
+                    value["all_granted"] =
+                        json!(status.screen_recording.is_granted() && status.accessibility.is_granted());
+                    value["missing"] = json!([
+                        (Permission::ScreenRecording, status.screen_recording),
+                        (Permission::Accessibility, status.accessibility)
+                    ]
+                    .iter()
+                    .filter(|(_, st)| *st == State::Denied || *st == State::NotDetermined)
+                    .map(|(p, _)| permission_slug(*p))
+                    .collect::<Vec<_>>());
+                    text = format!(
+                        "permissions of the daemon at {} (pid {}{}), which performs the commands:\n{text}\n\
+                         post-events and input-monitoring cannot be asked of a daemon without acting",
+                        socket.display(),
+                        pid.map_or("?".to_string(), |p| p.to_string()),
+                        exe.as_deref().map(|e| format!(", {e}")).unwrap_or_default(),
+                    );
+                    // This process's own grants matter only for --no-daemon; show them when known.
+                    if let Ok(own) = system::status() {
+                        value["process"] = status_value(&own);
+                    }
+                }
+                Scope::Process => {}
+            }
+            if scope != Scope::Mock {
+                if let Ok(attribution) = system::attribution() {
+                    let who = attribution["responsible_name"].as_str().unwrap_or("?").to_string();
+                    let own = if scope == Scope::Daemon {
+                        "this process's own permissions (used with --no-daemon)"
+                    } else {
+                        "permissions"
+                    };
+                    text.push_str(&format!("\nmacOS attributes {own} to: {who}"));
+                    value["attribution"] = attribution;
+                }
+            }
+            let missing: Vec<Permission> = [
+                (Permission::ScreenRecording, status.screen_recording),
+                (Permission::Accessibility, status.accessibility),
+            ]
+            .iter()
+            .filter(|(_, st)| *st == State::Denied || *st == State::NotDetermined)
+            .map(|(p, _)| *p)
+            .collect();
+            if !missing.is_empty() && scope != Scope::Mock {
+                let hints: Vec<Value> = missing
+                    .iter()
+                    .map(|p| json!({ "permission": permission_slug(*p), "how": grant_hint(ctx, scope, *p) }))
+                    .collect();
+                for h in &hints {
+                    text.push_str(&format!("\n\n{}", h["how"].as_str().unwrap_or_default()));
+                }
+                value["grant"] = json!(hints);
+            }
+            Ok(Out::new(value, text))
+        }
+        "explain" | "why" => {
+            let which = match target {
+                Some(Perm::Core(p)) => vec![p],
+                Some(Perm::PostEvents) => vec![Permission::Accessibility],
+                None => vec![Permission::ScreenRecording, Permission::Accessibility],
+            };
+            let scope =
+                if mock { Scope::Mock } else { current_status(ctx).map_or(Scope::Process, |(_, s)| s) };
+            let rows: Vec<(Permission, String)> =
+                which.into_iter().map(|p| (p, grant_hint(ctx, scope, p))).collect();
+            let mut value = json!({
+                "scope": scope.name(),
+                "explanations": rows.iter().map(|(p, how)| json!({ "permission": permission_slug(*p), "how": how })).collect::<Vec<_>>(),
+            });
+            if !mock {
+                if let Ok(attribution) = system::attribution() {
+                    value["attribution"] = attribution;
+                }
+            }
+            let text = rows.iter().map(|(_, how)| how.as_str()).collect::<Vec<_>>().join("\n\n");
+            Ok(Out::new(value, text))
         }
         "request" => {
             let target = target
@@ -128,7 +312,7 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             Ok(Out::new(json!({ "opened": url }), format!("opened {url}")))
         }
         other => Err(Error::InvalidArgument(format!(
-            "unknown permissions action {other:?} (status, request, open)"
+            "unknown permissions action {other:?} (status, request, open, explain)"
         ))),
     }
 }
@@ -210,10 +394,17 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         checks.push(json!({ "name": name, "ok": ok, "detail": detail }));
     };
 
+    let build = if cfg!(feature = "system") { "full" } else { "thin" };
     check(
         "cu",
         true,
-        format!("{} ({}-{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
+        format!(
+            "{} ({}-{}), {build} build{}",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            if build == "thin" { ": drives the machine only through a daemon" } else { "" }
+        ),
     );
     if !ctx.g.mock {
         match system::os_version() {
@@ -235,25 +426,60 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         }
     }
 
-    let status = current_status(ctx).unwrap_or(Status {
-        screen_recording: State::Unknown,
-        accessibility: State::Unknown,
-        input_monitoring: State::Unknown,
-        post_events: State::Unknown,
-    });
+    let t = Instant::now();
+    let backend = ctx.backend();
+    let init_us = t.elapsed().as_secs_f64() * 1e6;
+    let source = ctx.source().map_or("none", Source::name).to_string();
+    let (status, scope) = current_status(ctx).unwrap_or((
+        Status {
+            screen_recording: State::Unknown,
+            accessibility: State::Unknown,
+            input_monitoring: State::Unknown,
+            post_events: State::Unknown,
+        },
+        Scope::Process,
+    ));
+    let whose = match scope {
+        Scope::Daemon => " (of the daemon)",
+        _ => "",
+    };
     for (name, st) in [
         ("screen-recording", status.screen_recording),
         ("accessibility", status.accessibility),
         ("post-events", status.post_events),
     ] {
-        check(&format!("permission {name}"), st.is_granted(), st.name().to_string());
+        // Over a daemon, what cannot be asked without acting is not a warning.
+        let ok = st.is_granted() || (scope == Scope::Daemon && st == State::Unknown);
+        check(&format!("permission {name}{whose}"), ok, st.name().to_string());
+    }
+    // The guided part: for everything that is missing, exactly what to enable and for whom.
+    let mut todo: Vec<Value> = Vec::new();
+    let needs = |st: State| st == State::Denied || st == State::NotDetermined;
+    let ax_missing = needs(status.accessibility) || needs(status.post_events);
+    for (p, missing, what) in [
+        (
+            Permission::ScreenRecording,
+            needs(status.screen_recording),
+            "screenshots, OCR and --settle / --observe",
+        ),
+        (Permission::Accessibility, ax_missing, "reading the UI tree, element actions and synthetic input"),
+    ] {
+        if missing {
+            todo.push(json!({
+                "permission": permission_slug(p),
+                "needed_for": what,
+                "how": grant_hint(ctx, scope, p),
+                "open": format!("cu permissions open {}", permission_slug(p)),
+            }));
+        }
     }
 
-    let t = Instant::now();
-    let backend = ctx.backend();
-    let init_us = t.elapsed().as_secs_f64() * 1e6;
-    let source = ctx.source().map_or("none", Source::name).to_string();
     let samples = match &backend {
+        Ok(b) if p.has("no-latency") => {
+            let _ = b;
+            check("backend", true, format!("{source} (ready in {})", fmt_us(init_us)));
+            Vec::new()
+        }
         Ok(b) => {
             check("backend", true, format!("{source} (ready in {})", fmt_us(init_us)));
             let screen_ok = ctx.g.mock
@@ -268,6 +494,21 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         }
     };
 
+    if todo.is_empty() {
+        lines.push("\nnothing to grant: cu can see and control this Mac".to_string());
+    } else {
+        lines.push("\nwhat to grant:".to_string());
+        for (i, t) in todo.iter().enumerate() {
+            lines.push(format!(
+                "  {}. {} (needed for {})\n     {}\n     open the pane: {}",
+                i + 1,
+                t["permission"].as_str().unwrap_or_default(),
+                t["needed_for"].as_str().unwrap_or_default(),
+                t["how"].as_str().unwrap_or_default(),
+                t["open"].as_str().unwrap_or_default()
+            ));
+        }
+    }
     if !samples.is_empty() {
         lines.push(format!("\nlatency over {n} samples ({source}):"));
         lines.push(format!("  {:<22} {:>10} {:>10} {:>10}", "primitive", "min", "median", "p90"));
@@ -294,12 +535,44 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let value = json!({
         "checks": checks,
         "permissions": status_value(&status),
+        "permission_scope": scope.name(),
+        "grant": todo,
+        "build": build,
+        "attribution": if ctx.g.mock { None } else { system::attribution().ok() },
         "backend": source,
         "backend_init_us": init_us,
         "daemon": daemon.ok().map(|d| json!({ "socket": socket, "pid": d.pid, "version": d.version, "ping_us": d.ping_us })),
         "latency": latency,
     });
     Ok(Out::new(value, lines.join("\n")))
+}
+
+/// `bench`: hand over to the `cu-bench` binary next to this one, or on PATH.
+pub fn bench(p: &Parsed) -> Result<Out> {
+    let name = if cfg!(windows) { "cu-bench.exe" } else { "cu-bench" };
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name)));
+    let on_path =
+        || std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|c| c.is_file());
+    let Some(bin) = beside.filter(|c| c.is_file()).or_else(on_path) else {
+        return Err(Error::NotFound(
+            "cu-bench is not installed next to cu or on PATH; build it with \
+             `cargo install --path crates/cu-bench`"
+                .into(),
+        ));
+    };
+    let mut command = std::process::Command::new(&bin);
+    command.args(&p.pos);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Replace this process: cu-bench owns the terminal, its output and its exit code.
+        Err(Error::Io(command.exec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status()?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 #[cfg(test)]

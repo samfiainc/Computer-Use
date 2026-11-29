@@ -55,8 +55,10 @@ pub fn windows(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
 }
 
 pub fn launch(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
-    let pid = ctx.backend()?.apps.launch(p.arg(0))?;
-    Ok(Out::new(json!({ "pid": pid }), pid.to_string()))
+    crate::cmd::act::around(ctx, p, None, |backend| {
+        let pid = backend.apps.launch(p.arg(0))?;
+        Ok(Out::new(json!({ "pid": pid }), pid.to_string()))
+    })
 }
 
 /// Run an app-control call on the pid named by the first argument.
@@ -67,8 +69,10 @@ fn on_app(
 ) -> Result<Out> {
     let backend = ctx.backend()?;
     let pid = parse::app_pid(&backend, p.arg(0))?;
-    f(backend.apps.as_ref(), pid)?;
-    Ok(Out::new(json!({ "pid": pid }), ""))
+    crate::cmd::act::around(ctx, p, None, |backend| {
+        f(backend.apps.as_ref(), pid)?;
+        Ok(Out::new(json!({ "pid": pid }), ""))
+    })
 }
 
 pub fn activate(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
@@ -89,11 +93,15 @@ pub fn unhide(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
 
 pub fn focus_window(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let id = parse::window_id(p.arg(0))?;
-    ctx.backend()?.apps.focus_window(id)?;
-    Ok(Out::new(json!({ "window": id }), ""))
+    crate::cmd::act::around(ctx, p, None, |backend| {
+        backend.apps.focus_window(id)?;
+        Ok(Out::new(json!({ "window": id }), ""))
+    })
 }
 
 pub fn open(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
-    ctx.backend()?.apps.open(p.arg(0))?;
-    Ok(Out::new(json!({ "target": p.arg(0) }), ""))
+    crate::cmd::act::around(ctx, p, None, |backend| {
+        backend.apps.open(p.arg(0))?;
+        Ok(Out::new(json!({ "target": p.arg(0) }), ""))
+    })
 }

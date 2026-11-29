@@ -43,6 +43,15 @@ pub struct Command {
     pub raw_after: Option<usize>,
     /// Extra help text.
     pub details: &'static str,
+    /// A shared option group ([`ACT_OPTS`], [`INPUT_OPTS`]) accepted on top of `opts`.
+    pub group: &'static [Opt],
+}
+
+impl Command {
+    /// Every option the command accepts: its own, then its shared group.
+    pub fn all_opts(&self) -> impl Iterator<Item = &'static Opt> + Clone {
+        self.opts.iter().chain(self.group.iter())
+    }
 }
 
 /// Options every command accepts, before or after the command name.
@@ -53,11 +62,54 @@ pub static GLOBAL_OPTS: &[Opt] = &[
     sw("no-daemon", "Never use the daemon; drive the machine in-process"),
     val("socket", "PATH", "Daemon socket (default: $CU_DAEMON_SOCKET or ~/.cu/run/daemon.sock)"),
     sw("dry-run", "Validate and log actions without performing them"),
-    val("policy", "FILE", "Safety policy file, TOML or JSON (also CU_POLICY)"),
+    val(
+        "policy",
+        "FILE|PRESET",
+        "Safety policy: a TOML/JSON file, or read-only, single-app:<bundle>, browser-only, supervised (also CU_POLICY)",
+    ),
     Opt { long: "quiet", short: Some('q'), value: None, help: "Print nothing on success" },
     sw("timing", "Print how long the command took to stderr"),
     Opt { long: "help", short: Some('h'), value: None, help: "Show help" },
 ];
+
+/// Options of every acting command: wait for the UI to settle, then look.
+pub static ACT_OPTS: &[Opt] = &[
+    sw("settle", "After acting, wait until the screen is stable; say whether anything changed"),
+    val(
+        "observe",
+        "MODE",
+        "After acting and settling, print none, tree, diff or screenshot (implies --settle)",
+    ),
+    val("settle-timeout", "MS", "Stop waiting for stability after MS (default 3000)"),
+    val("settle-quiet", "MS", "How long the screen must stay unchanged (default 100; 200 via the daemon)"),
+    val("observe-output", "PATH", "Where --observe screenshot writes its PNG"),
+];
+
+/// Options of the pointer and keyboard commands: [`ACT_OPTS`] plus background delivery.
+pub static INPUT_OPTS: &[Opt] = &[
+    val("window", "ID", "Deliver in the background to this window: no cursor movement, no activation"),
+    val("app", "APP", "Deliver in the background to this app (pid, name or bundle id)"),
+    sw("settle", "After acting, wait until the screen is stable; say whether anything changed"),
+    val(
+        "observe",
+        "MODE",
+        "After acting and settling, print none, tree, diff or screenshot (implies --settle)",
+    ),
+    val("settle-timeout", "MS", "Stop waiting for stability after MS (default 3000)"),
+    val("settle-quiet", "MS", "How long the screen must stay unchanged (default 100; 200 via the daemon)"),
+    val("observe-output", "PATH", "Where --observe screenshot writes its PNG"),
+];
+
+const SETTLE_HELP: &str = "--settle waits (through cu-wait) until the screen has stopped changing, or until \
+it is clear that nothing is going to happen, and reports `settled`, `still changing` or `nothing changed` \
+(in --json: `changed`, `settle.effect`, `settle.nothing_changed`). --observe tree|diff|screenshot also \
+prints the settled UI. Through a daemon the action, the wait and the capture are one round trip.";
+
+const INPUT_HELP: &str = "--window ID / --app APP deliver the input to one app in the background through \
+cu-input's window-targeted mode (CGEventPostToPid): the user's cursor does not move and the app is not \
+activated. Points outside the window are refused (exit 7) rather than misdelivered; keys go to the app's \
+key window. In-process only (not through a daemon). UNVERIFIED: no automated test of this toolkit posts \
+real events, so delivery to real apps is untested; Chromium and Catalyst apps reportedly ignore this route.";
 
 const TARGET_OPTS_HELP: &str = "TARGET is a mark index from `cu tree` (e.g. 3 or [3]), `id:<element id>`, \
 or a selector (see `cu find --help`).";
@@ -73,7 +125,7 @@ macro_rules! either {
 }
 
 macro_rules! cmd {
-    ($name:literal, $args:literal, $min:expr, $max:expr, $summary:literal, [$($opt:expr),* $(,)?] $(, aliases = [$($alias:literal),*])? $(, raw_after = $raw:expr)? $(, details = $details:expr)?) => {
+    ($name:literal, $args:literal, $min:expr, $max:expr, $summary:literal, [$($opt:expr),* $(,)?] $(, aliases = [$($alias:literal),*])? $(, raw_after = $raw:expr)? $(, details = $details:expr)? $(, group = $group:expr)?) => {
         Command {
             name: $name,
             aliases: &[$($($alias),*)?],
@@ -84,6 +136,7 @@ macro_rules! cmd {
             max: $max,
             raw_after: either!(None $(, Some($raw))?),
             details: either!("" $(, $details)?),
+            group: either!(&[] $(, $group)?),
         }
     };
 }
@@ -146,7 +199,7 @@ result carries the size, bounds and, unless -o is given, the base64 image."),
         sw("click", "Click the best match"),
         val("window", "ID", "Only this window"),
         val("region", "X,Y,W,H", "Only this region"),
-    ]),
+    ], group = ACT_OPTS),
     cmd!("displays", "", 0, Some(0), "List displays", []),
     cmd!("windows", "", 0, Some(0), "List windows, front to back", [
         val("app", "APP", "Only this app (pid, name or bundle id)"),
@@ -160,47 +213,47 @@ result carries the size, bounds and, unless -o is given, the base64 image."),
         sw("double", "Double-click"),
         sw("right", "Right-click"),
         val("mods", "LIST", "Held modifiers, e.g. cmd,shift"),
-    ]),
-    cmd!("move", "X Y", 2, Some(2), "Move the mouse", [], aliases = ["mouse-move"]),
+    ], group = INPUT_OPTS),
+    cmd!("move", "X Y", 2, Some(2), "Move the mouse", [], aliases = ["mouse-move"], group = INPUT_OPTS),
     cmd!("drag", "X1 Y1 X2 Y2 [X Y]...", 4, None, "Drag through points", [
         val("duration", "MS", "Time to spend moving"),
         val("button", "B", "left (default), right or middle"),
-    ]),
+    ], group = INPUT_OPTS),
     cmd!("scroll", "DIRECTION [POINTS] | DX DY | DY", 1, Some(2), "Scroll at the cursor or a point", [
         val("at", "X,Y", "Scroll here instead of under the cursor"),
     ], details = "DIRECTION is up, down, left or right (default 100 points). Positive DY reveals content \
-further down."),
+further down.", group = INPUT_OPTS),
     cmd!("type", "TEXT...", 0, None, "Type text (layout independent)", [
         sw("stdin", "Read the text from stdin"),
         sw("submit", "Press Return afterwards"),
-    ]),
+    ], group = INPUT_OPTS),
     cmd!("key", "CHORD...", 1, None, "Press key chords, e.g. cmd+shift+t, return", [
         val("repeat", "N", "Press each chord N times"),
-    ]),
+    ], group = INPUT_OPTS),
     cmd!("click-element", "TARGET", 1, Some(1), "Click an element (accessibility press when possible)", [
         sw("mouse", "Always click with the mouse at the element's centre"),
         val("button", "B", "Mouse button for --mouse clicks"),
         val("count", "N", "Clicks for --mouse clicks"),
         val("app", "APP", "App to search (default: frontmost)"),
-    ], details = TARGET_OPTS_HELP),
+    ], details = TARGET_OPTS_HELP, group = ACT_OPTS),
     cmd!("press", "TARGET", 1, Some(1), "Perform an accessibility action on an element", [
         val("action", "NAME", "Action name (default AXPress)"),
         val("app", "APP", "App to search (default: frontmost)"),
-    ], details = TARGET_OPTS_HELP),
+    ], details = TARGET_OPTS_HELP, group = ACT_OPTS),
     cmd!("set-value", "TARGET VALUE", 2, Some(2), "Set an element's value through accessibility", [
         val("app", "APP", "App to search (default: frontmost)"),
-    ], details = TARGET_OPTS_HELP),
+    ], details = TARGET_OPTS_HELP, group = ACT_OPTS),
     cmd!("focus-element", "TARGET", 1, Some(1), "Give an element keyboard focus", [
         val("app", "APP", "App to search (default: frontmost)"),
-    ], details = TARGET_OPTS_HELP),
+    ], details = TARGET_OPTS_HELP, group = ACT_OPTS),
     // --- apps
-    cmd!("launch", "APP", 1, Some(1), "Launch (or activate) an app by name, bundle id or path", []),
-    cmd!("activate", "APP", 1, Some(1), "Bring a running app to the front", []),
-    cmd!("quit", "APP", 1, Some(1), "Quit a running app", []),
-    cmd!("hide", "APP", 1, Some(1), "Hide a running app", []),
-    cmd!("unhide", "APP", 1, Some(1), "Unhide a running app", []),
-    cmd!("focus-window", "ID", 1, Some(1), "Raise a window and make it key", []),
-    cmd!("open", "URL|PATH", 1, Some(1), "Open a URL or file with its default app", []),
+    cmd!("launch", "APP", 1, Some(1), "Launch (or activate) an app by name, bundle id or path", [], group = ACT_OPTS),
+    cmd!("activate", "APP", 1, Some(1), "Bring a running app to the front", [], group = ACT_OPTS),
+    cmd!("quit", "APP", 1, Some(1), "Quit a running app", [], group = ACT_OPTS),
+    cmd!("hide", "APP", 1, Some(1), "Hide a running app", [], group = ACT_OPTS),
+    cmd!("unhide", "APP", 1, Some(1), "Unhide a running app", [], group = ACT_OPTS),
+    cmd!("focus-window", "ID", 1, Some(1), "Raise a window and make it key", [], group = ACT_OPTS),
+    cmd!("open", "URL|PATH", 1, Some(1), "Open a URL or file with its default app", [], group = ACT_OPTS),
     // --- flow
     cmd!("wait", "[MS]", 0, Some(1), "Sleep, or wait for text, an element, a window or an app", [
         val("text", "TEXT", "Until OCR sees this text"),
@@ -208,35 +261,72 @@ further down."),
         val("window", "TITLE", "Until a window title contains TITLE"),
         val("app", "NAME", "Until this app is frontmost"),
         sw("gone", "Wait for the condition to stop holding instead"),
+        val("state", "STATE", "With --element: exists (default), enabled, disabled, focused or gone"),
+        val("value", "TEXT", "With --element: until its value contains TEXT"),
+        sw("stable", "Until the screen has stopped changing (settle)"),
+        sw("screen-change", "Until the screen differs from how it looks now"),
+        sw("focus-change", "Until keyboard focus moves to another element"),
+        val("region", "X,Y,W,H", "Limit --text, --stable and --screen-change to this region"),
+        val("quiet-ms", "MS", "With --stable: how long the screen must stay unchanged (default 100)"),
         val("timeout", "MS", "Give up after MS (default 10000)"),
-        val("interval", "MS", "Poll every MS (default 100)"),
-    ]),
+        val("interval", "MS", "Poll every MS (default: adaptive, 8 ms backing off to 64 ms)"),
+    ], details = "Waits run on cu-wait: the condition is checked at once, then polled with adaptive back-off \
+(or at a fixed --interval), and several conditions must all hold. A wait that runs out of time exits 5."),
     cmd!("run", "SCRIPT|-", 0, Some(1), "Run a JSON / JSONL / text script, or a stdin session", [
         sw("keep-going", "Continue after a failing step"),
+        sw("settle", "Settle after every acting step that does not say otherwise"),
+        val("observe", "MODE", "Observe after every acting step: none, tree, diff or screenshot"),
+        val("settle-timeout", "MS", "Default --settle-timeout for the steps"),
+        val("settle-quiet", "MS", "Default --settle-quiet for the steps"),
     ], aliases = ["session"], details = "Each step is a cu-core action ({\"type\":\"click\",\"at\":{\"x\":1,\"y\":2}}), a \
 command object ({\"cmd\":\"tree\",\"args\":[\"--format\",\"compact\"],\"id\":7}), an argv array, or a \
 command line (`click 10 20`). With `-` (or no script) steps are read from stdin and answered one JSON \
-line each, so a harness can keep one warm process open."),
+line each, so a harness can keep one warm process open. Acting steps take --settle / --observe like the \
+commands do (`click 10 20 --observe diff`); an action object takes \"settle\": true and \"observe\": \"tree\"."),
     // --- setup
-    cmd!("permissions", "[status|request|open] [PERMISSION]", 0, Some(2), "Check, request or open settings for permissions", [],
+    cmd!("permissions", "[status|request|open|explain] [PERMISSION]", 0, Some(2), "Check, request or open settings for permissions", [],
         details = "PERMISSION is screen-recording, accessibility, input-monitoring or post-events. `request` may show \
-a one-time system prompt; `open` opens System Settings at the right pane."),
-    cmd!("doctor", "", 0, Some(0), "Diagnose permissions, versions and latency of read-only primitives", [
+a one-time system prompt; `open` opens System Settings at the right pane; `explain` says which app macOS \
+attributes the permission to and where to enable it. When commands go through a daemon, `status` reports the \
+daemon's grants (it is the process that touches the machine), next to this process's own."),
+    cmd!("doctor", "", 0, Some(0), "First-run check: what to grant, to which app, and a latency self-test", [
         val("iterations", "N", "Samples per primitive (default 20)"),
-    ]),
-    cmd!("mcp", "", 0, Some(0), "Serve the Model Context Protocol on stdio or HTTP", [
+        sw("no-latency", "Skip the latency self-test"),
+    ], details = "Read-only: checks the build, macOS, the daemon and each permission, says exactly which app to \
+enable in System Settings (macOS attributes permissions to the app that launched cu, not to cu), then times \
+the read-only primitives. Nothing is clicked, typed, launched or prompted for."),
+    cmd!("mcp", "[config CLIENT]", 0, Some(2), "Serve the Model Context Protocol, or print a client's configuration", [
         sw("http", "Serve Streamable HTTP instead of stdio"),
         val("addr", "HOST:PORT", "HTTP address (default 127.0.0.1:8765)"),
         val("token", "TOKEN", "Require this bearer token over HTTP (also CU_MCP_TOKEN)"),
+        sw("allow-remote", "HTTP: permit a non-loopback --addr (requires a token of 16+ characters)"),
+        val("allowed-origin", "ORIGIN", "HTTP: extra allowed browser Origin (repeatable)"),
+        val("allowed-host", "HOST", "HTTP: extra accepted Host header (repeatable)"),
         sw("tools", "List the exposed tools and exit"),
-    ], details = "Configuration comes from CU_MCP_* environment variables (CU_MCP_PROFILE, CU_MCP_READ_ONLY, \
-CU_MCP_ALLOW, CU_MCP_DENY, CU_MCP_MAX_DIMENSION, CU_MCP_IMAGE_FORMAT, CU_MCP_JPEG_QUALITY, \
-CU_MCP_COORDINATES, CU_MCP_LOG)."),
+        val("profile", "P", "Tool surface: granular (default), minimal, computer or both"),
+        val("observe", "MODE", "What acting tools return by default: none, tree, diff or screenshot"),
+        val("settle-ms", "MS", "Longest wait for the UI to settle before an observation (default 600)"),
+        sw("read-only", "Expose only read-only tools"),
+        val("allow", "LIST", "Expose only these tools (comma separated)"),
+        val("deny", "LIST", "Never expose these tools (comma separated)"),
+        val("max-dim", "PX", "Longest screenshot edge in pixels (default 1280)"),
+        val("image-format", "FMT", "Screenshot format: jpeg (default) or png"),
+        val("coordinates", "SPACE", "Coordinate space the model uses: screenshot (default) or points"),
+        val("name", "NAME", "config: the server name to register (default computer)"),
+    ], details = "Flags override the matching CU_MCP_* environment variables (CU_MCP_PROFILE, CU_MCP_OBSERVE, \
+CU_MCP_SETTLE_MS, CU_MCP_READ_ONLY, CU_MCP_ALLOW, CU_MCP_DENY, CU_MCP_MAX_DIMENSION, CU_MCP_IMAGE_FORMAT, \
+CU_MCP_JPEG_QUALITY, CU_MCP_COORDINATES, CU_MCP_TREE_TOKENS, CU_MCP_OPEN_URL_SCHEMES, CU_MCP_PAGE_SIZE, \
+CU_MCP_LOG). The server is built with cu-mcp's full feature set: SIMD image encoding, the pruned and \
+budgeted UI outline, and cu-query selectors. Over HTTP it binds loopback only unless --allow-remote is \
+given, which also requires a token.\n\n`cu mcp config CLIENT` prints the configuration for claude-code, \
+claude-desktop, codex, cursor or vscode, pointing at this binary; the serving flags given with it (profile, \
+observe, read-only, ..., or --http with --addr/--token) are written into the snippet."),
     cmd!("daemon", "run|start|status|stop|install-launchd|uninstall", 1, Some(1), "Manage the persistent daemon", [
         val("idle-timeout", "SECS", "run/start: exit after this long without clients"),
         val("tcp", "ADDR", "run/start: also listen on this loopback TCP address"),
         val("token", "TOKEN", "run/start: token for TCP clients (16+ bytes)"),
         val("label", "LABEL", "install-launchd/uninstall: launchd label"),
+        sw("no-events", "run/start: do not watch for app and focus changes to push to subscribers"),
         sw("no-load", "install-launchd: write the plist but do not load it"),
         val("dir", "DIR", "install-launchd/uninstall: plist directory instead of ~/Library/LaunchAgents (implies --no-load)"),
     ], details = "Commands use a live daemon automatically; `--no-daemon` and `--daemon` force the choice."),
@@ -244,17 +334,57 @@ CU_MCP_COORDINATES, CU_MCP_LOG)."),
         sw("packed", "Write a single packed file instead of a directory"),
         sw("no-frames", "Do not store screenshot pixels"),
         sw("keep-text", "Store typed text and set values verbatim (default: salted hashes) so replays retype them"),
+        val("redact", "MODE", "default (hash typed text), strict (also element values), keep-text or none"),
+        val("redact-region", "X,Y,W,H", "Paint this rectangle (global points) out of every stored frame (repeatable)"),
+        sw("action-frames", "Also store a screenshot before and after every action (a baseline for replay --check)"),
+        sw("no-trees", "Do not store accessibility trees"),
+        sw("no-delta", "Store every frame whole instead of as deltas (readable by format 1.0)"),
+        val("keyframe-interval", "N", "Store a full frame at least every N frames (default 30)"),
+        val("delta-tile", "PX", "Delta tile edge in pixels (default 64)"),
+        val("title", "TEXT", "Title stored in the trajectory header"),
     ], raw_after = 1, details = "Example: cu record traj/ run script.jsonl"),
     cmd!("replay", "PATH", 1, Some(1), "Re-execute a recorded trajectory", [
         val("speed", "X", "Playback speed (1 = real time, 0 = back to back; default 1)"),
         sw("keep-going", "Continue after a failing step"),
-    ]),
+        val("check", "FILE", "Evaluate these assertions against what the replay observes (- for stdin)"),
+    ], details = "--check re-records the replay in memory, looking at the UI tree, the screen or its text \
+after each action an assertion mentions, then evaluates the assertions (`after action 2: exists \
+AXButton[title=\"OK\"]`, `at end: screen matches baseline within 0.02`, `at end: no errors`; see \
+cu-record's check module). The replayed recording is the baseline. `after step N` positions refer to \
+recorder steps, which a replay does not have: use `after action N` or `at end`. A failed or inconclusive \
+assertion fails the command."),
+    cmd!("trajectory", "diff A B | scrub IN OUT | view PATH", 2, Some(3), "Compare, scrub or browse recorded trajectories", [
+        val("point-tolerance", "PT", "diff: pointer positions this close count as equal"),
+        sw("no-observations", "diff: compare actions only; view: leave observations out"),
+        sw("exit-code", "diff: exit 1 when the trajectories are not equivalent"),
+        sw("packed", "scrub: write a single packed file instead of a directory"),
+        val("redact", "MODE", "scrub: default (hash typed text), strict (also element values) or none"),
+        val("literal", "TEXT", "scrub: replace this exact string everywhere with [redacted] (repeatable)"),
+        val("redact-region", "X,Y,W,H", "scrub: paint this rectangle out of every frame (repeatable)"),
+        sw("drop-frames", "scrub: remove all frame pixels"),
+        sw("drop-trees", "scrub: remove all accessibility trees"),
+        sw("drop-annotations", "scrub: replace notes and reasoning with [redacted]"),
+        Opt { long: "output", short: Some('o'), value: Some("PATH"), help: "view: write the HTML viewer to PATH" },
+        val("title", "TEXT", "view: page title"),
+        val("max-dim", "PX", "view: longest edge of embedded frames"),
+    ], aliases = ["traj"], details = "diff compares two runs of the same script: structure, results, timing \
+and observations. scrub writes a redacted copy (the original is untouched; delete it yourself once the copy \
+is verified). view writes a self-contained interactive HTML viewer."),
     cmd!("report", "PATH", 1, Some(1), "Summarise a trajectory as text, Markdown or HTML", [
         sw("markdown", "Full Markdown report"),
         sw("html", "Self-contained HTML report"),
         Opt { long: "output", short: Some('o'), value: Some("PATH"), help: "Write the report to PATH" },
         sw("thumbnails", "Embed screen thumbnails"),
     ]),
+    cmd!("policy", "lint|show|presets [FILE|PRESET]", 1, Some(2), "Check or print a safety policy", [
+        sw("strict", "lint: fail on warnings too, not only on dangers"),
+    ], details = "lint parses and compiles the policy and lists settings that defeat themselves or leave a door \
+open; dangers exit 7. show prints the effective policy as JSON (useful to turn a preset into a file to \
+edit). Presets: read-only, single-app:<bundle id or name>, browser-only, supervised. `supervised` asks on \
+the terminal before every consequential action and refuses when stdin is not a terminal."),
+    cmd!("bench", "[ARGS]...", 0, None, "Run the cu-bench latency suite (passes ARGS through)", [],
+        raw_after = 0, details = "Runs the `cu-bench` binary found next to `cu` or on PATH with the given \
+arguments (`cu bench --help` shows its own help). Build it with `cargo install --path crates/cu-bench`."),
     cmd!("completions", "bash|zsh|fish", 1, Some(1), "Print a shell completion script", []),
     cmd!("version", "", 0, Some(0), "Print version information", []),
     cmd!("help", "[COMMAND]", 0, Some(1), "Show help for a command", []),
@@ -343,6 +473,11 @@ impl Parsed {
                 .map(Some)
                 .map_err(|_| Error::InvalidArgument(format!("--{long}: {v:?} is not a valid number"))),
         }
+    }
+
+    /// Every value given for a repeatable option, in order.
+    pub fn all(&self, long: &str) -> Vec<&str> {
+        self.opts.iter().filter(|(l, _)| *l == long).filter_map(|(_, v)| v.as_deref()).collect()
     }
 
     /// Positional `i`, which the command table guarantees exists when `i < cmd.min`.
@@ -488,7 +623,7 @@ pub fn parse_command(cmd: &'static Command, argv: &[String], globals: &mut Globa
             continue;
         }
         let (name, inline) = split_inline(token);
-        if let Some(opt) = lookup(cmd.opts, name) {
+        if let Some(opt) = lookup(cmd.opts, name).or_else(|| lookup(cmd.group, name)) {
             let value = take_value(opt, inline, argv, &mut i)?;
             parsed.opts.push((opt.long, value));
         } else if let Some(opt) = lookup(GLOBAL_OPTS, name) {
@@ -590,7 +725,7 @@ fn opt_synopsis(o: &Opt) -> String {
     s
 }
 
-fn push_opts(out: &mut String, opts: &[Opt]) {
+fn push_opts(out: &mut String, opts: &[&Opt]) {
     let width = opts.iter().map(|o| opt_synopsis(o).len()).max().unwrap_or(0);
     for o in opts {
         let syn = opt_synopsis(o);
@@ -609,7 +744,7 @@ pub fn main_help() -> String {
         out.push_str(&format!("  {:width$}  {}\n", c.name, c.summary));
     }
     out.push_str("\nOptions (accepted by every command):\n");
-    push_opts(&mut out, GLOBAL_OPTS);
+    push_opts(&mut out, &GLOBAL_OPTS.iter().collect::<Vec<_>>());
     out.push_str("  -V, --version      Print the version\n");
     out.push_str(
         "\nCoordinates are global logical points, origin top-left of the main display.\n\
@@ -636,9 +771,20 @@ pub fn command_help(cmd: &Command) -> String {
         out.push_str(cmd.details);
         out.push('\n');
     }
-    if !cmd.opts.is_empty() {
+    if std::ptr::eq(cmd.group, INPUT_OPTS) {
+        out.push('\n');
+        out.push_str(INPUT_HELP);
+        out.push('\n');
+    }
+    if !cmd.group.is_empty() {
+        out.push('\n');
+        out.push_str(SETTLE_HELP);
+        out.push('\n');
+    }
+    if !cmd.opts.is_empty() || !cmd.group.is_empty() {
         out.push_str("\nOptions:\n");
-        push_opts(&mut out, cmd.opts);
+        let all: Vec<&Opt> = cmd.all_opts().collect();
+        push_opts(&mut out, &all);
     }
     out.push_str(
         "\nGlobal options: --json --mock --daemon --no-daemon --socket --dry-run --policy -q --timing\n",
@@ -731,7 +877,9 @@ mod tests {
             for a in c.aliases {
                 assert!(names.insert(a), "duplicate alias {a}");
             }
-            for o in c.opts {
+            let mut longs = std::collections::HashSet::new();
+            for o in c.all_opts() {
+                assert!(longs.insert(o.long), "{} has --{} twice", c.name, o.long);
                 assert!(
                     lookup(GLOBAL_OPTS, &format!("--{}", o.long)).is_none(),
                     "{} shadows a global",

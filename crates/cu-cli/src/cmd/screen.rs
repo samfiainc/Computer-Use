@@ -180,9 +180,6 @@ pub fn find_text(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let Some(best) = hits.first() else {
         return Err(Error::NotFound(format!("no text on screen matches {query:?}")));
     };
-    if p.has("click") {
-        ctx.backend()?.perform(&Action::click(best.bounds.center()))?;
-    }
     let shown: Vec<&TextRegion> = if p.has("all") { hits.clone() } else { vec![best] };
     let text = shown
         .iter()
@@ -193,7 +190,14 @@ pub fn find_text(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         .collect::<Vec<_>>()
         .join("\n");
     let matches: Vec<Value> = shown.iter().map(|r| match_value(r)).collect();
-    Ok(Out::new(json!({ "matches": matches, "clicked": p.has("click") }), text))
+    if !p.has("click") {
+        return Ok(Out::new(json!({ "matches": matches, "clicked": false }), text));
+    }
+    let click = Action::click(best.bounds.center());
+    crate::cmd::act::around(ctx, p, None, |backend| {
+        backend.perform(&click)?;
+        Ok(Out::new(json!({ "matches": matches, "clicked": true }), text))
+    })
 }
 
 #[cfg(test)]

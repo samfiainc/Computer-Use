@@ -121,7 +121,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>> {
 }
 
 /// Commands that make no sense inside a script or session.
-const NOT_IN_SCRIPTS: &[&str] = &["run", "mcp", "record", "completions"];
+const NOT_IN_SCRIPTS: &[&str] = &["run", "mcp", "record", "completions", "bench"];
 
 /// Execute one step; returns the command name and its result.
 pub fn exec_step(ctx: &mut Ctx, step: &Step) -> (String, Result<Out>) {
@@ -154,9 +154,21 @@ fn run_action(ctx: &mut Ctx, mut action: Value) -> Result<Out> {
             action["element"] = json!(id);
         }
     }
+    // `"settle": true` / `"observe": "tree"` on an action object, like the flags on a command.
+    let after = match action.as_object_mut() {
+        Some(map) => crate::cmd::act::After::from_step(ctx, map)?,
+        None => None,
+    };
     let action: Action =
         serde_json::from_value(action).map_err(|e| Error::InvalidArgument(format!("invalid action: {e}")))?;
-    crate::cmd::input::perform_all(ctx, vec![action])
+    if after.is_none() {
+        return crate::cmd::input::perform_all(ctx, vec![action]);
+    }
+    let actions = [action];
+    crate::cmd::act::around_with(ctx, after, Some(&actions), |backend| {
+        backend.perform(&actions[0])?;
+        Ok(Out::new(json!({ "actions": actions }), ""))
+    })
 }
 
 fn run_argv(ctx: &mut Ctx, argv: &[String]) -> Result<Out> {

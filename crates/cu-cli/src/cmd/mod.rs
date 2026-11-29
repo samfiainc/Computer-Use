@@ -1,10 +1,12 @@
 //! Command implementations and the dispatcher.
 
+pub mod act;
 pub mod apps;
 pub mod completions;
 pub mod daemon;
 pub mod input;
 pub mod mcp;
+pub mod policy;
 pub mod record;
 pub mod screen;
 pub mod script;
@@ -58,6 +60,9 @@ pub fn dispatch(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         "record" => record::record(ctx, p),
         "replay" => record::replay(ctx, p),
         "report" => record::report(ctx, p),
+        "policy" => policy::policy(p),
+        "trajectory" => record::trajectory(ctx, p),
+        "bench" => setup::bench(p),
         "completions" => completions::completions(p.arg(0)),
         other => Err(Error::InvalidArgument(format!("`{other}` is not runnable here"))),
     }
@@ -66,6 +71,8 @@ pub fn dispatch(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
 /// `run SCRIPT` executes a file; `run` / `run -` serves a stdin session.
 fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let path = p.pos.first().map(String::as_str).unwrap_or("-");
+    // `run --settle` / `run --observe MODE`: the default for every acting step.
+    ctx.default_after = act::After::from_args(ctx, p)?;
     if path == "-" {
         let stdin = std::io::stdin();
         let mut stdout = std::io::stdout().lock();

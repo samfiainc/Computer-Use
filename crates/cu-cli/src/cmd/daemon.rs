@@ -94,8 +94,11 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     // The daemon owns the machine; it never forwards to another daemon.
     ctx.g.daemon = crate::args::DaemonMode::Never;
     let backend = ctx.backend()?;
-    let server = cu_daemon::Server::bind(backend, config)?;
+    let server = cu_daemon::Server::bind(backend.clone(), config)?;
     let socket = server.socket_path().to_path_buf();
+    if !p.has("no-events") {
+        watch_changes(backend, server.handle());
+    }
     if !ctx.g.quiet {
         eprintln!(
             "cu daemon {} listening on {} ({})",
@@ -106,6 +109,42 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     }
     server.run()?;
     Ok(Out::new(json!({ "socket": socket, "stopped": true }), ""))
+}
+
+/// Push app and focus changes to the daemon's subscribers through [`ServerHandle::notify`], so
+/// they hear about them within one tick instead of at their own next poll.
+///
+/// The changes are found by polling the backend the daemon serves (cu-wait's
+/// `PollingSource`: frontmost app and the set of running apps, two cheap calls per tick), and
+/// only while somebody is subscribed. Frame events stay on the daemon's own per-subscription
+/// polling: a capture per tick is too expensive to run for every daemon.
+///
+/// [`ServerHandle::notify`]: cu_daemon::ServerHandle::notify
+#[cfg(unix)]
+fn watch_changes(backend: cu_core::Backend, handle: cu_daemon::ServerHandle) {
+    use cu_wait::{ChangeKind, ChangeKinds, PollingSource};
+
+    const TICK: Duration = Duration::from_millis(50);
+    const IDLE: Duration = Duration::from_millis(250);
+    let watch = move || {
+        let source = PollingSource::new(backend).with_kinds(ChangeKinds::FRONTMOST_APP | ChangeKinds::APPS);
+        while !handle.is_shutting_down() {
+            if handle.stats().subscriptions == 0 {
+                std::thread::sleep(IDLE);
+                continue;
+            }
+            let fired = source.poll_once();
+            if fired.contains(ChangeKind::FrontmostApp) {
+                handle.notify(cu_daemon::Change::Focus);
+            }
+            if fired.contains(ChangeKind::Apps) {
+                handle.notify(cu_daemon::Change::Apps);
+            }
+            std::thread::sleep(TICK);
+        }
+    };
+    // Without the thread the daemon still works; subscriptions just poll for themselves.
+    let _ = std::thread::Builder::new().name("cu-daemon-watch".into()).spawn(watch);
 }
 
 #[cfg(unix)]
@@ -136,6 +175,9 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         if let Some(v) = p.get(key) {
             cmd.arg(format!("--{key}")).arg(v);
         }
+    }
+    if p.has("no-events") {
+        cmd.arg("--no-events");
     }
     let log = socket.with_extension("log");
     if let Some(dir) = log.parent() {
@@ -169,7 +211,12 @@ fn status(ctx: &mut Ctx) -> Result<Out> {
     let socket = ctx.socket_path();
     let info = probe(&socket)?;
     let s = &info.stats;
-    let text = format!(
+    // Read the counters through their serialized form, so fields a newer cu-daemon adds (and
+    // ones this build does not know by name) still show up.
+    let stats = serde_json::to_value(s).map_err(|e| Error::other(e.to_string()))?;
+    let count = |key: &str| stats.get(key).and_then(serde_json::Value::as_u64);
+    let dropped = ["dropped_events", "events_dropped"].iter().find_map(|k| count(k));
+    let mut text = format!(
         "running: pid {} version {} at {}\nping {:.0} µs, uptime {:.1} s, {} client(s), {} request(s), {} error(s){}",
         info.pid,
         info.version,
@@ -181,6 +228,25 @@ fn status(ctx: &mut Ctx) -> Result<Out> {
         s.errors,
         if s.kill_switch { ", KILL SWITCH ENGAGED" } else { "" }
     );
+    text.push_str(&format!(
+        "\nconnections: {} now, {} since start; busy {:.1} ms in handlers",
+        s.connections,
+        s.connections_total,
+        s.busy_us as f64 / 1000.0
+    ));
+    text.push_str(&format!(
+        "\nevents: {} subscription(s), {} sent, {}",
+        s.subscriptions,
+        s.events_sent,
+        match dropped {
+            Some(n) => format!("{n} dropped"),
+            None => "dropped count not reported by this daemon".to_string(),
+        }
+    ));
+    text.push_str(&format!(
+        "\nframes: {} via shared memory ({} reused), {} inline",
+        s.frames_shm, s.frames_shm_reused, s.frames_inline
+    ));
     Ok(Out::new(
         json!({
             "running": true,
@@ -189,7 +255,9 @@ fn status(ctx: &mut Ctx) -> Result<Out> {
             "version": info.version,
             "protocol": info.protocol,
             "ping_us": info.ping_us,
-            "stats": s,
+            "stats": stats,
+            "connections": { "current": s.connections, "total": s.connections_total },
+            "events": { "subscriptions": s.subscriptions, "sent": s.events_sent, "dropped": dropped },
         }),
         text,
     ))
@@ -232,8 +300,13 @@ fn install(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     agent.args =
         vec!["daemon".into(), "run".into(), "--socket".into(), ctx.socket_path().display().to_string()];
     if let Some(policy) = &ctx.g.policy {
-        let abs = std::fs::canonicalize(policy)?;
-        agent.args.extend(["--policy".into(), abs.display().to_string()]);
+        // A preset travels by name; a file by absolute path (launchd starts in `/`).
+        let policy = if crate::cmd::policy::is_preset(policy) {
+            policy.clone()
+        } else {
+            std::fs::canonicalize(policy)?
+        };
+        agent.args.extend(["--policy".into(), policy.display().to_string()]);
     }
     if let Some(home) = std::env::var_os("HOME") {
         let logs = Path::new(&home).join("Library/Logs/cu-daemon.log");

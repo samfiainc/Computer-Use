@@ -122,6 +122,28 @@ mod imp {
         let v = cu_apps::system::os_version()?;
         Ok((v.to_string(), v.at_least(13, 0)))
     }
+
+    pub fn attribution() -> Result<serde_json::Value> {
+        let a = permissions::attribution();
+        let mut value = serde_json::to_value(&a).map_err(|e| cu_core::Error::other(e.to_string()))?;
+        value["responsible_name"] = serde_json::json!(a.responsible.display_name());
+        Ok(value)
+    }
+
+    pub fn explain(p: Permission) -> Result<String> {
+        Ok(permissions::attribution().explain(p))
+    }
+
+    pub fn background_input(
+        target: &crate::ctx::Background,
+    ) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
+        use computer_use::input::{InputConfig, SystemInput, WindowTarget};
+        let target = match (target.window, target.bounds) {
+            (Some(window), Some(bounds)) => WindowTarget::window(target.pid, window, bounds),
+            _ => WindowTarget::app(target.pid),
+        };
+        Ok(std::sync::Arc::new(SystemInput::for_window(target, InputConfig::default())?))
+    }
 }
 
 #[cfg(not(feature = "system"))]
@@ -156,6 +178,20 @@ mod imp {
     pub fn os_version() -> Result<(String, bool)> {
         thin()
     }
+
+    pub fn attribution() -> Result<serde_json::Value> {
+        thin()
+    }
+
+    pub fn explain(_p: Permission) -> Result<String> {
+        thin()
+    }
+
+    pub fn background_input(
+        _target: &crate::ctx::Background,
+    ) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
+        thin()
+    }
 }
 
 /// The in-process backend (`computer_use::system_backend()`).
@@ -181,4 +217,22 @@ pub fn open_settings(p: Permission) -> Result<()> {
 /// The OS version, and whether it is supported (macOS 13+).
 pub fn os_version() -> Result<(String, bool)> {
     imp::os_version()
+}
+
+/// Which process macOS (TCC) attributes this process's permissions to: `process`,
+/// `responsible`, `host`, `method`, `chain`, plus `responsible_name` (what System Settings
+/// most likely lists).
+pub fn attribution() -> Result<serde_json::Value> {
+    imp::attribution()
+}
+
+/// Where to grant `p` for this process, and what to do afterwards, in one paragraph.
+pub fn explain(p: Permission) -> Result<String> {
+    imp::explain(p)
+}
+
+/// An input driver that delivers to one app window in the background (cu-input's
+/// window-targeted mode).
+pub fn background_input(target: &crate::ctx::Background) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
+    imp::background_input(target)
 }

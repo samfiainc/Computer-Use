@@ -10,13 +10,19 @@ use crate::ctx::Ctx;
 use crate::output::Out;
 use crate::parse;
 
-/// Perform actions in order and report them.
+/// Perform actions in order and report them (no settling, no background target): what a
+/// bare cu-core action step in a script does.
 pub fn perform_all(ctx: &mut Ctx, actions: Vec<Action>) -> Result<Out> {
     let backend = ctx.backend()?;
     for a in &actions {
         backend.perform(a)?;
     }
     Ok(Out::new(json!({ "actions": actions }), ""))
+}
+
+/// Perform a command's actions, honouring its `--settle`, `--observe`, `--window` and `--app`.
+fn perform(ctx: &mut Ctx, p: &Parsed, actions: Vec<Action>) -> Result<Out> {
+    crate::cmd::act::perform_input(ctx, p, actions)
 }
 
 pub fn click(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
@@ -37,21 +43,21 @@ pub fn click(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         return Err(Error::InvalidArgument("--count must be at least 1".into()));
     }
     let modifiers = parse::modifiers(p.get("mods"))?;
-    perform_all(ctx, vec![Action::Click { at, button, count, modifiers }])
+    perform(ctx, p, vec![Action::Click { at, button, count, modifiers }])
 }
 
 pub fn mouse_move(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
-    perform_all(ctx, vec![Action::MouseMove { to: parse::point(p.arg(0), p.arg(1))? }])
+    perform(ctx, p, vec![Action::MouseMove { to: parse::point(p.arg(0), p.arg(1))? }])
 }
 
 pub fn drag(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
-    if p.pos.len() % 2 != 0 {
+    if !p.pos.len().is_multiple_of(2) {
         return Err(Error::InvalidArgument("drag takes pairs of coordinates".into()));
     }
     let path = p.pos.chunks(2).map(|c| parse::point(&c[0], &c[1])).collect::<Result<Vec<_>>>()?;
     let button = parse::button(p.get("button"))?;
     let duration_ms = p.num::<u32>("duration")?.unwrap_or(0);
-    perform_all(ctx, vec![Action::Drag { path, button, duration_ms }])
+    perform(ctx, p, vec![Action::Drag { path, button, duration_ms }])
 }
 
 /// Default scroll distance for a bare direction, in points.
@@ -79,7 +85,7 @@ pub fn scroll_delta(pos: &[String]) -> Result<(f64, f64)> {
 pub fn scroll(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let (dx, dy) = scroll_delta(&p.pos)?;
     let at = p.get("at").map(parse::point_pair).transpose()?;
-    perform_all(ctx, vec![Action::Scroll { at, dx, dy }])
+    perform(ctx, p, vec![Action::Scroll { at, dx, dy }])
 }
 
 pub fn type_text(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
@@ -100,7 +106,7 @@ pub fn type_text(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     if p.has("submit") {
         actions.push(Action::Key { chord: KeyChord::new(Key::Return, Modifiers::NONE) });
     }
-    perform_all(ctx, actions)
+    perform(ctx, p, actions)
 }
 
 pub fn key(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
@@ -112,7 +118,7 @@ pub fn key(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             actions.push(Action::Key { chord });
         }
     }
-    perform_all(ctx, actions)
+    perform(ctx, p, actions)
 }
 
 #[cfg(test)]

@@ -257,9 +257,8 @@ fn need_id(t: &Target) -> Result<ElementId> {
     t.id.clone().ok_or_else(|| Error::Unsupported(format!("{} has no accessibility handle", t.describe)))
 }
 
-fn act(ctx: &mut Ctx, target: &Target, action: Action) -> Result<Out> {
-    ctx.backend()?.perform(&action)?;
-    Ok(Out::new(json!({ "target": target.describe, "actions": [action] }), ""))
+fn act(ctx: &mut Ctx, p: &Parsed, target: &Target, action: Action) -> Result<Out> {
+    crate::cmd::act::perform(ctx, p, vec![action], json!({ "target": target.describe }))
 }
 
 pub fn click_element(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
@@ -276,23 +275,23 @@ pub fn click_element(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     } else {
         t.click.clone().ok_or_else(|| Error::Unsupported(format!("{} cannot be clicked", t.describe)))?
     };
-    act(ctx, &t, action)
+    act(ctx, p, &t, action)
 }
 
 pub fn press(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let t = resolve_target(ctx, p.arg(0), Some(p))?;
     let action = Action::Press { element: need_id(&t)?, action: p.get("action").map(str::to_string) };
-    act(ctx, &t, action)
+    act(ctx, p, &t, action)
 }
 
 pub fn set_value(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let t = resolve_target(ctx, p.arg(0), Some(p))?;
     let action = Action::SetValue { element: need_id(&t)?, value: p.arg(1).to_string() };
-    act(ctx, &t, action)
+    act(ctx, p, &t, action)
 }
 
 pub fn focus_element(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let t = resolve_target(ctx, p.arg(0), Some(p))?;
     let action = Action::Focus { element: need_id(&t)? };
-    act(ctx, &t, action)
+    act(ctx, p, &t, action)
 }
