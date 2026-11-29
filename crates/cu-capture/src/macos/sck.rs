@@ -835,6 +835,9 @@ mod tests {
     #[test]
     fn complete_samples_are_published_with_their_display_time() {
         let shared = test_shared();
+        // Building the first sample loads CoreMedia and CoreVideo, which must not count as
+        // frame latency.
+        drop(sample(None, None));
         let before = Instant::now();
         assert!(!on_sample(&shared, &sample(Some(SCFrameStatus::Complete), Some(clock::mach_now()))));
         let frame = shared.slot.latest().expect("frame published");

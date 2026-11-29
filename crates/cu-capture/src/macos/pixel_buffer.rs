@@ -389,7 +389,14 @@ pub(crate) mod tests {
         let mut raw: *mut CVPixelBuffer = std::ptr::null_mut();
         // SAFETY: valid attributes and out-pointer.
         let status = unsafe {
-            CVPixelBufferCreate(None, width, height, PIXEL_FORMAT_BGRA, Some(attributes), NonNull::from(&mut raw))
+            CVPixelBufferCreate(
+                None,
+                width,
+                height,
+                PIXEL_FORMAT_BGRA,
+                Some(attributes),
+                NonNull::from(&mut raw),
+            )
         };
         assert_eq!(status, 0, "CVPixelBufferCreate with an IOSurface");
         // SAFETY: on success `raw` is a +1 retained pixel buffer.
