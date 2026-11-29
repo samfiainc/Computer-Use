@@ -698,7 +698,7 @@ impl Computer {
 }
 
 #[cfg(feature = "ocr")]
-fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
+pub(crate) fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
     let lines: Vec<cu_ocr::TextLine> =
         regions.iter().map(|r| cu_ocr::TextLine::new(r.text.as_str(), r.bounds, r.confidence)).collect();
     search_lines(&lines, query)
@@ -722,7 +722,7 @@ fn search_lines(lines: &[cu_ocr::TextLine], query: &str) -> Vec<TextHit> {
 /// Without `cu-ocr`'s matcher: case-insensitive substring search over whole regions, lines
 /// that are exactly the query first.
 #[cfg(not(feature = "ocr"))]
-fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
+pub(crate) fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
@@ -797,7 +797,7 @@ impl Computer {
     }
 }
 
-fn located_element(element: &Element, id: Option<ElementId>) -> Located {
+pub(crate) fn located_element(element: &Element, id: Option<ElementId>) -> Located {
     let frame = element.frame.filter(|f| !f.is_empty());
     Located {
         point: frame.map(|f| f.center()),
