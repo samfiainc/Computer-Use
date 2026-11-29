@@ -13,6 +13,11 @@ serde_json.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+cu-wait = { path = "../cu-wait", features = ["query"] }
+cu-safety = { path = "../cu-safety" }
+cu-record = { path = "../cu-record" }
+cu-observe = { path = "../cu-observe" }
+cu-query = { path = "../cu-query" }
 criterion = { version = "0.5", default-features = false }
 
 [[bench]]

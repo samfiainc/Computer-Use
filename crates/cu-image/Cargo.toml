@@ -19,6 +19,7 @@ simd-adler32 = "0.3"
 crc32fast = "1.4"
 
 [dev-dependencies]
+cu-wait = { path = "../cu-wait" }
 criterion = { version = "0.8", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 qoi = { version = "0.4", features = ["reference"] }
