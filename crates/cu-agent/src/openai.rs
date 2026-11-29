@@ -442,7 +442,10 @@ impl Executor {
             if actions.is_empty() {
                 return Err(Error::InvalidArgument("computer call did not contain an action".into()));
             }
-            for action in &actions {
+            let raw = call.raw_actions();
+            for (i, action) in actions.iter().enumerate() {
+                let kind = raw.get(i).and_then(|a| a.get("type")).and_then(Value::as_str);
+                exec.call_name = kind.unwrap_or("computer_call").to_string();
                 // Re-read the map per action: coordinates refer to the last screenshot sent.
                 let map = exec.coord_map()?;
                 exec.run(&action.translate(&map, &tuning, keys)?)?;

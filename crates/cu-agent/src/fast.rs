@@ -312,6 +312,7 @@ impl FastTools {
         let mode = input.get("observe").and_then(Value::as_str).unwrap_or("delta");
         let mut done = 0;
         let mut failure = None;
+        self.executor.set_call_name(ACT);
         for (i, action) in actions.iter().enumerate() {
             match self.lower(action).and_then(|ops| self.executor.run(&ops)) {
                 Ok(_) => done += 1,
@@ -327,6 +328,10 @@ impl FastTools {
         };
         if mode != "none" || failure.is_some() {
             self.executor.settle();
+            if let Some(effect) = self.executor.last_effect().filter(|_| done > 0) {
+                text.push_str(". ");
+                text.push_str(effect.text());
+            }
             let snapshot = self.snapshot()?;
             let body = match (mode, snapshot.delta) {
                 // After a failure the model needs the whole picture to replan.

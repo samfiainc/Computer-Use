@@ -7,7 +7,13 @@ rust-version.workspace = true
 repository.workspace = true
 
 [features]
-default = []
+default = ["wait"]
+# Settling after input runs on cu-wait (`Settle::Adaptive`, the default): it returns as soon as
+# the screen is quiet, reports whether an action changed anything (`Effect`), honours the
+# interrupt flag at once and becomes event-driven with a host's `ChangeHub`; it also powers the
+# condition waits of the fast `wait_for` tool. cu-wait depends only on cu-core and serde,
+# which this crate already uses. Without it a local fixed-interval poll loop is used.
+wait = ["dep:cu-wait"]
 # Blocking HTTPS transport for the bundled model clients (`cu_agent::http::UreqTransport`).
 http = ["dep:ureq"]
 # Fast tools observe through cu-observe (pruned tree, OCR fusion, stable marks, rich deltas)
@@ -26,6 +32,7 @@ miniz_oxide = "0.8"
 ureq = { version = "2.12", optional = true }
 cu-observe = { path = "../cu-observe", version = "0.1.0", optional = true }
 cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
+cu-wait = { path = "../cu-wait", version = "0.1.0", optional = true }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

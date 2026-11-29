@@ -35,15 +35,75 @@ pub enum Settle {
         /// blinking caret or a clock should not hold the agent up).
         threshold: f32,
     },
+    /// Return the moment the screen has been quiet for `quiet` (with the `wait` feature,
+    /// through cu-wait: adaptive polling, carets and spinners written off as noise,
+    /// event-driven with a [`Executor::with_change_hub`] hub). Input is compared against a
+    /// frame captured just before it, so the settle can say whether the action had any visible
+    /// effect at all ([`Effect`], on [`Observation::effect`]); if nothing changes within
+    /// `reaction` it stops waiting and reports [`Effect::NoChange`].
+    ///
+    /// Without the `wait` feature this runs the [`UntilStable`](Settle::UntilStable) loop with
+    /// polls of `quiet / 2` and reports no effect.
+    Adaptive {
+        /// How long the screen must show no change.
+        quiet: Duration,
+        /// How long to wait for a change to begin before concluding there will be none.
+        reaction: Duration,
+        /// Give up after this long and capture anyway.
+        timeout: Duration,
+    },
+}
+
+impl Settle {
+    /// The default with the `wait` feature: quiet for 100 ms, 250 ms to start reacting, at most
+    /// 2.5 s.
+    pub const ADAPTIVE: Settle = Settle::Adaptive {
+        quiet: Duration::from_millis(100),
+        reaction: Duration::from_millis(250),
+        timeout: Duration::from_millis(2500),
+    };
+
+    /// The fixed-interval poll this crate used before cu-wait (and still uses without the
+    /// `wait` feature): 60 ms polls, two quiet polls in a row, at most 2.5 s.
+    pub const POLL: Settle = Settle::UntilStable {
+        poll: Duration::from_millis(60),
+        quiet_polls: 2,
+        timeout: Duration::from_millis(2500),
+        threshold: 0.002,
+    };
 }
 
 impl Default for Settle {
+    /// [`Settle::ADAPTIVE`] with the `wait` feature, [`Settle::POLL`] without it.
     fn default() -> Self {
-        Settle::UntilStable {
-            poll: Duration::from_millis(60),
-            quiet_polls: 2,
-            timeout: Duration::from_millis(2500),
-            threshold: 0.002,
+        if cfg!(feature = "wait") {
+            Settle::ADAPTIVE
+        } else {
+            Settle::POLL
+        }
+    }
+}
+
+/// What the input since the previous observation did to the screen, as judged by an
+/// [`Settle::Adaptive`] settle (`wait` feature).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Effect {
+    /// Nothing visibly changed within the reaction window: the action probably had no effect,
+    /// and repeating it blindly is unlikely to help.
+    NoChange,
+    /// The screen changed and then went quiet.
+    Settled,
+    /// The screen changed and was still changing at the settle's timeout.
+    Unsettled,
+}
+
+impl Effect {
+    /// The short sentence shown to the model where the provider allows text.
+    pub fn text(self) -> &'static str {
+        match self {
+            Effect::NoChange => "No visible change.",
+            Effect::Settled => "Screen changed.",
+            Effect::Unsettled => "Screen still changing.",
         }
     }
 }
@@ -135,6 +195,10 @@ pub struct Observation {
     pub thumbnail: Option<Arc<RgbImage>>,
     /// How this screenshot compares with the previous one this executor produced.
     pub change: ScreenChange,
+    /// What the input before this screenshot did to the screen, when an
+    /// [`Settle::Adaptive`] settle judged it (`None` when no input preceded it, settling is
+    /// another strategy, or the `wait` feature is off).
+    pub effect: Option<Effect>,
 }
 
 /// How a screenshot compares with the previous one sent to the model.
@@ -208,6 +272,20 @@ pub struct Executor {
     pub(crate) batching: bool,
     /// Call ids of results built without their screenshot during this turn.
     pub(crate) pending_screenshots: Vec<String>,
+    /// `with_sleeper` was used: settles then run on a clock that sleeps through it.
+    custom_sleeper: bool,
+    /// A host-supplied waiter (event sources, clock) for settles and condition waits.
+    #[cfg(feature = "wait")]
+    waiter: Option<cu_wait::Waiter>,
+    /// The screen just before the first input since the last settle.
+    #[cfg(feature = "wait")]
+    baseline: Option<Frame>,
+    /// The effect the last settle found, until an observation takes it.
+    last_effect: Option<Effect>,
+    /// Vetoes, confirms and audits model-chosen actions.
+    pub(crate) gate: Option<Arc<dyn crate::gate::ActionGate>>,
+    /// Name of the tool call being executed, for the gate.
+    pub(crate) call_name: String,
 }
 
 impl std::fmt::Debug for Executor {
@@ -234,7 +312,60 @@ impl Executor {
             last_sent: None,
             batching: false,
             pending_screenshots: Vec::new(),
+            custom_sleeper: false,
+            #[cfg(feature = "wait")]
+            waiter: None,
+            #[cfg(feature = "wait")]
+            baseline: None,
+            last_effect: None,
+            gate: None,
+            call_name: String::new(),
         }
+    }
+
+    /// Run settles and condition waits through `waiter` (its event sources and clock)
+    /// instead of a polling one over this executor's backend. The executor's interrupt flag,
+    /// when set, replaces the waiter's abort signal.
+    #[cfg(feature = "wait")]
+    pub fn with_waiter(mut self, waiter: cu_wait::Waiter) -> Self {
+        self.waiter = Some(waiter);
+        self
+    }
+
+    /// Like [`with_waiter`](Self::with_waiter) with a waiter over this executor's backend
+    /// that watches `hub`, making settles event-driven for the kinds of change its sources
+    /// push.
+    #[cfg(feature = "wait")]
+    pub fn with_change_hub(self, hub: Arc<cu_wait::ChangeHub>) -> Self {
+        let waiter = cu_wait::Waiter::new(self.backend.clone()).with_hub(hub);
+        self.with_waiter(waiter)
+    }
+
+    /// The waiter settles and waits run through: the host's, or a polling one over the
+    /// backend (on a clock driven by the sleeper when [`with_sleeper`](Self::with_sleeper)
+    /// replaced it), aborted by the interrupt flag.
+    #[cfg(feature = "wait")]
+    pub fn waiter(&self) -> cu_wait::Waiter {
+        let mut waiter = match &self.waiter {
+            Some(w) => w.clone(),
+            None => {
+                let w = cu_wait::Waiter::new(self.backend.clone());
+                if self.custom_sleeper {
+                    w.with_clock(Arc::new(crate::wait::SleeperClock::new(self.sleeper.clone())))
+                } else {
+                    w
+                }
+            }
+        };
+        if let Some(flag) = &self.interrupt {
+            waiter = waiter.with_abort(cu_wait::AbortSignal::from_flag(flag.clone()));
+        }
+        waiter
+    }
+
+    /// What the last settle found the input before it did to the screen, if it was judged.
+    pub fn last_effect(&self) -> Option<Effect> {
+        self.last_effect
     }
 
     /// Abort model-requested waits and holds (with [`Error::Cancelled`]) as soon as `flag` is
@@ -346,6 +477,7 @@ impl Executor {
     /// Replace `std::thread::sleep` (tests; cooperative runtimes).
     pub fn with_sleeper(mut self, sleeper: impl Fn(Duration) + Send + Sync + 'static) -> Self {
         self.sleeper = Arc::new(sleeper);
+        self.custom_sleeper = true;
         self
     }
 
@@ -395,16 +527,68 @@ impl Executor {
         Ok(CoordMap::grid(self.coord_map()?.bounds, cells))
     }
 
+    /// Note that input is about to happen. The first input since the last settle captures
+    /// the screen as it is, so an adaptive settle can tell whether the input changed it.
+    fn before_input(&mut self) {
+        #[cfg(feature = "wait")]
+        if !self.dirty && matches!(self.config.settle, Settle::Adaptive { .. }) {
+            self.baseline = self.backend.screen.capture(&self.settle_capture()).ok();
+        }
+        self.dirty = true;
+    }
+
+    /// How settles sample the screen: small, and without the cursor (a pointer that moved is
+    /// not a change the model asked for).
+    #[cfg(feature = "wait")]
+    fn settle_capture(&self) -> CaptureOptions {
+        CaptureOptions {
+            target: self.config.target,
+            max_dimension: Some(512),
+            show_cursor: false,
+            max_age_ms: 0,
+        }
+    }
+
     /// Wait per the settle strategy if input happened since the last wait.
     pub fn settle(&mut self) {
         if !std::mem::take(&mut self.dirty) {
             return;
         }
-        match self.config.settle {
+        self.last_effect = None;
+        let strategy = match self.config.settle {
+            #[cfg(not(feature = "wait"))]
+            Settle::Adaptive { quiet, timeout, .. } => Settle::UntilStable {
+                poll: (quiet / 2).max(Duration::from_millis(10)),
+                quiet_polls: 2,
+                timeout,
+                threshold: 0.002,
+            },
+            other => other,
+        };
+        match strategy {
             Settle::None => {}
             Settle::Fixed(d) => {
                 let _ = self.pause(d);
             }
+            #[cfg(feature = "wait")]
+            Settle::Adaptive { quiet, reaction, timeout } => {
+                let baseline = self.baseline.take();
+                let judged = baseline.is_some();
+                let options = cu_wait::SettleOptions {
+                    quiet,
+                    reaction_window: reaction,
+                    max_wait: timeout,
+                    capture: self.settle_capture(),
+                    crop_capture: false,
+                    baseline,
+                    ..cu_wait::SettleOptions::default()
+                };
+                if let Ok(report) = self.waiter().settle(&options) {
+                    self.last_effect = crate::wait::effect(&report).filter(|_| judged);
+                }
+            }
+            #[cfg(not(feature = "wait"))]
+            Settle::Adaptive { .. } => unreachable!("mapped to UntilStable above"),
             Settle::UntilStable { poll, quiet_polls, timeout, threshold } => {
                 let started = Instant::now();
                 let mut waited = Duration::ZERO;
@@ -433,6 +617,7 @@ impl Executor {
     /// ([`Observation::change`]).
     pub fn observe(&mut self) -> Result<Observation> {
         self.settle();
+        let effect = self.last_effect.take();
         let frame = self.capture(None, self.config.show_cursor)?;
         let size = self.sent_size(&frame);
         let rgb = image::downscale(&frame, size);
@@ -471,7 +656,7 @@ impl Executor {
             }
         });
         self.last_sent = Some((rgb, encoded.clone(), map));
-        Ok(Observation { image: encoded, map, thumbnail, change })
+        Ok(Observation { image: encoded, map, thumbnail, change, effect })
     }
 
     /// Compare a freshly downscaled screenshot with the previous one sent.
@@ -590,6 +775,9 @@ impl Executor {
     fn held(&mut self, keys: &[Key], body: &[Op], out: &mut Vec<Produced>) -> Result<()> {
         let mut pressed: Vec<Key> = Vec::with_capacity(keys.len());
         let mut result = Ok(());
+        if !keys.is_empty() {
+            self.before_input();
+        }
         for &key in keys {
             // Each event carries the modifiers already held, as a real keyboard would report.
             match self.backend.input.key_down(key, modifiers_of(&pressed)) {
@@ -601,7 +789,6 @@ impl Executor {
             }
         }
         if result.is_ok() {
-            self.dirty = true;
             result = self.run_into(body, out);
         }
         // Always release what went down, last pressed first.
@@ -621,7 +808,7 @@ impl Executor {
                     self.pause(Duration::from_millis(u64::from(*ms)).min(self.config.max_wait))?
                 }
                 Op::Act(action) => {
-                    self.dirty = true;
+                    self.before_input();
                     self.backend.perform(action)?;
                     self.track(action);
                 }
@@ -635,11 +822,11 @@ impl Executor {
                     out.push(Produced::Cursor { x, y });
                 }
                 Op::Open(target) => {
-                    self.dirty = true;
+                    self.before_input();
                     self.backend.apps.open(target)?;
                 }
                 Op::Launch(app) => {
-                    self.dirty = true;
+                    self.before_input();
                     self.backend.apps.launch(app)?;
                 }
             }
@@ -649,15 +836,86 @@ impl Executor {
 
     /// Run ops in order, stopping at the first failure. Whatever was produced before a failure
     /// is discarded; held keys are always released.
+    ///
+    /// With an [`ActionGate`](crate::ActionGate) installed ([`with_gate`](Self::with_gate)),
+    /// everything `ops` would do to the machine is put to it first, as one request; a refused
+    /// or unconfirmed call fails with [`Error::Blocked`] before any input is sent, and every
+    /// outcome is audited. Ops that only read (screenshots, zoom, cursor, sleeps) are not
+    /// gated.
     pub fn run(&mut self, ops: &[Op]) -> Result<Vec<Produced>> {
         let mut out = Vec::new();
-        self.run_into(ops, &mut out)?;
-        Ok(out)
+        let Some(gate) = self.gate.clone() else {
+            self.run_into(ops, &mut out)?;
+            return Ok(out);
+        };
+        let mut intents = Vec::new();
+        collect_intents(ops, &mut intents);
+        if intents.is_empty() {
+            self.run_into(ops, &mut out)?;
+            return Ok(out);
+        }
+        let tool = if self.call_name.is_empty() { "ops".to_string() } else { self.call_name.clone() };
+        let request = crate::gate::GateRequest { tool: &tool, intents: &intents };
+        match gate.check(&request) {
+            crate::gate::Verdict::Allow => {}
+            crate::gate::Verdict::Deny(reason) => {
+                gate.audit(&request, &crate::gate::GateOutcome::Denied(&reason));
+                return Err(crate::gate::refusal(&reason));
+            }
+            crate::gate::Verdict::Confirm(reason) => {
+                if !gate.confirm(&request, &reason) {
+                    gate.audit(&request, &crate::gate::GateOutcome::NotConfirmed(&reason));
+                    return Err(crate::gate::unconfirmed(&reason));
+                }
+            }
+        }
+        let result = self.run_into(ops, &mut out);
+        match &result {
+            Ok(()) => gate.audit(&request, &crate::gate::GateOutcome::Performed),
+            Err(e) => gate.audit(&request, &crate::gate::GateOutcome::Failed(e)),
+        }
+        result.map(|()| out)
+    }
+
+    /// Put every call this executor runs to `gate` first (see [`run`](Self::run)).
+    pub fn with_gate(mut self, gate: Arc<dyn crate::gate::ActionGate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// See [`with_gate`](Self::with_gate); `None` removes the gate.
+    pub fn set_gate(&mut self, gate: Option<Arc<dyn crate::gate::ActionGate>>) {
+        self.gate = gate;
+    }
+
+    /// Name the tool call the next [`run`](Self::run)s belong to, for the gate. The
+    /// provider `execute_*` methods and the fast tools set it themselves.
+    pub fn set_call_name(&mut self, name: impl Into<String>) {
+        self.call_name = name.into();
     }
 
     /// Whether input has happened since the last settle (so the screen may still be changing).
     pub fn is_dirty(&self) -> bool {
         self.dirty
+    }
+}
+
+/// Everything `ops` would do to the machine, in order, for the gate.
+fn collect_intents(ops: &[Op], out: &mut Vec<crate::gate::Intent>) {
+    use crate::gate::Intent;
+    for op in ops {
+        match op {
+            Op::Act(Action::Wait { .. }) => {}
+            Op::Act(action) => out.push(Intent::Input(action.clone())),
+            Op::Held { keys, body } => {
+                out.extend(keys.iter().map(|&key| Intent::Input(Action::KeyDown { key })));
+                collect_intents(body, out);
+                out.extend(keys.iter().rev().map(|&key| Intent::Input(Action::KeyUp { key })));
+            }
+            Op::Open(target) => out.push(Intent::Open(target.clone())),
+            Op::Launch(app) => out.push(Intent::Launch(app.clone())),
+            Op::Screenshot | Op::Zoom(_) | Op::CursorPosition | Op::Sleep(_) => {}
+        }
     }
 }
 

@@ -774,6 +774,7 @@ impl Executor {
     /// `X=…, Y=…` in screenshot pixels, everything else with `OK`. Failures — including a
     /// call that is not a computer call at all — become `is_error` results.
     pub fn execute_anthropic(&mut self, call: &ToolUse) -> ToolOutput {
+        self.call_name = call.computer_action_name().unwrap_or(&call.name).to_string();
         let (tuning, keys) = (self.config.tuning, self.config.keys);
         let run = |exec: &mut Executor| -> Result<Vec<Produced>> {
             let action = call.computer_action().unwrap_or_else(|| {
@@ -823,8 +824,21 @@ impl Executor {
 /// The blocks that answer with a screenshot: the image, or under
 /// [`ExecutorConfig::skip_unchanged`](crate::ExecutorConfig::skip_unchanged) a note that nothing
 /// changed, or under [`send_changed_region`](crate::ExecutorConfig::send_changed_region) a
-/// note plus just the changed region.
+/// note plus just the changed region. When the settle before it judged the preceding input
+/// ([`crate::Effect`]), a one-line text block saying so comes first.
 pub fn screenshot_blocks(
+    observation: &crate::Observation,
+    config: &crate::ExecutorConfig,
+) -> Vec<ResultBlock> {
+    let mut blocks = Vec::with_capacity(3);
+    if let Some(effect) = observation.effect {
+        blocks.push(ResultBlock::text(effect.text()));
+    }
+    blocks.extend(screenshot_image_blocks(observation, config));
+    blocks
+}
+
+fn screenshot_image_blocks(
     observation: &crate::Observation,
     config: &crate::ExecutorConfig,
 ) -> Vec<ResultBlock> {

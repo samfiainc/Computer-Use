@@ -563,7 +563,13 @@ impl FunctionResult {
 
     /// Add the screenshot, or — when `skip_unchanged` and the screen did not change — the
     /// field `"screen_unchanged": true` in the JSON text part instead of the image.
+    ///
+    /// When the settle before the screenshot judged the preceding input ([`crate::Effect`]),
+    /// the JSON part also gets an `effect` field (`"No visible change."`, ...).
     pub fn attach_screenshot(&mut self, observation: &crate::Observation, skip_unchanged: bool) {
+        if let Some(effect) = observation.effect {
+            self.set_field("effect", json!(effect.text()));
+        }
         if skip_unchanged && observation.change.is_unchanged() {
             self.set_field("screen_unchanged", json!(true));
         } else {
@@ -672,6 +678,7 @@ impl Executor {
                 body.insert("safety_acknowledgement".into(), json!(true));
             }
         }
+        self.call_name = call.name.clone();
         let (tuning, keys) = (self.config.tuning, self.config.keys);
         let mut run = |exec: &mut Executor| -> Result<()> {
             let function = call.parse()?;

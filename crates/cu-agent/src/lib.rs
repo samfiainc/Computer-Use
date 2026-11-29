@@ -51,10 +51,14 @@
 //! let mut executor = Executor::new(computer.backend(), ExecutorConfig::default());
 //! let outputs = executor.execute_batch(&[ToolCall::Anthropic(call)]);
 //!
-//! // Ready to send back as a `tool_result` block, screenshot included.
+//! // Ready to send back as a `tool_result` block, screenshot included — and, since the mock
+//! // screen did not react to the click, a note saying so (with the default `wait` feature).
 //! let result = outputs[0].to_json();
 //! assert_eq!(result["toolset_name"], "computer");
-//! assert_eq!(result["content"][1]["type"], "image");
+//! let content = result["content"].as_array().unwrap();
+//! assert_eq!(content.last().unwrap()["type"], "image");
+//! # #[cfg(feature = "wait")]
+//! assert_eq!(content[1]["text"], "No visible change.");
 //! ```
 
 pub mod agent;
@@ -62,6 +66,7 @@ pub mod anthropic;
 pub mod call;
 pub mod exec;
 pub mod fast;
+pub mod gate;
 pub mod gemini;
 #[cfg(feature = "http")]
 pub mod http;
@@ -71,13 +76,18 @@ pub mod openai;
 pub mod ops;
 pub mod scale;
 pub mod transport;
+#[cfg(feature = "wait")]
+mod wait;
 
 pub use agent::{
     Agent, Decision, Limits, ModelClient, ModelTurn, RunOutcome, StepEvent, StopReason, StuckAction,
     StuckPolicy, TranscriptEvent, TranscriptRecorder, TurnInput, TurnStop,
 };
 pub use call::{CustomCall, CustomResult, OutputPayload, SafetyPrompt, ToolCall, ToolOutput};
-pub use exec::{Executor, ExecutorConfig, Observation, Produced, ScreenChange, Settle};
+#[cfg(feature = "wait")]
+pub use cu_wait;
+pub use exec::{Effect, Executor, ExecutorConfig, Observation, Produced, ScreenChange, Settle};
+pub use gate::{ActionGate, GateOutcome, GateRequest, Intent, Verdict};
 #[cfg(feature = "image")]
 pub use image::CuImageEncoder;
 pub use image::{EncodedImage, ImageEncoder, PngEncoder, RgbImage};

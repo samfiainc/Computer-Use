@@ -69,7 +69,12 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
         // 1:1 — just drop alpha.
         for y in 0..dh {
             let row = &frame.row((y0 as usize + y) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
-            for (dst, px) in out[y * dw * 3..(y + 1) * dw * 3].chunks_exact_mut(3).zip(row.chunks_exact(4)) {
+            for (dst, px) in out[y * dw * 3..(y + 1) * dw * 3]
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(row.as_chunks::<4>().0.iter())
+            {
                 dst.copy_from_slice(&[px[r], px[g], px[b_off]]);
             }
         }
@@ -83,7 +88,12 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
             let bottom =
                 &frame.row((y0 as usize + y * 2 + 1) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
             let line = &mut out[y * dw * 3..(y + 1) * dw * 3];
-            for ((dst, a), b) in line.chunks_exact_mut(3).zip(top.chunks_exact(8)).zip(bottom.chunks_exact(8))
+            for ((dst, a), b) in line
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(top.as_chunks::<8>().0.iter())
+                .zip(bottom.as_chunks::<8>().0.iter())
             {
                 let avg = |c: usize| {
                     ((u32::from(a[c]) + u32::from(a[c + 4]) + u32::from(b[c]) + u32::from(b[c + 4]) + 2) / 4)
@@ -101,8 +111,8 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
         sums.fill(0);
         for sy in ys..ye {
             let row = &frame.row((y0 as usize + sy) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
-            for (acc, &(xa, xb)) in sums.chunks_exact_mut(3).zip(&xs) {
-                for px in row[xa * 4..xb * 4].chunks_exact(4) {
+            for (acc, &(xa, xb)) in sums.as_chunks_mut::<3>().0.iter_mut().zip(&xs) {
+                for px in row[xa * 4..xb * 4].as_chunks::<4>().0.iter() {
                     acc[0] += u32::from(px[r]);
                     acc[1] += u32::from(px[g]);
                     acc[2] += u32::from(px[b_off]);
@@ -110,8 +120,12 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
             }
         }
         let rows = (ye - ys) as u32;
-        for ((dst, acc), &(xa, xb)) in
-            out[y * dw * 3..(y + 1) * dw * 3].chunks_exact_mut(3).zip(sums.chunks_exact(3)).zip(&xs)
+        for ((dst, acc), &(xa, xb)) in out[y * dw * 3..(y + 1) * dw * 3]
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .zip(sums.as_chunks::<3>().0.iter())
+            .zip(&xs)
         {
             let n = rows * (xb - xa) as u32;
             for c in 0..3 {
@@ -133,7 +147,7 @@ pub fn downscale_rgb(image: &RgbImage, target: ImageSize) -> RgbImage {
             let (xs, xe) = (x * sw / dw, (((x + 1) * sw).div_ceil(dw)).max(x * sw / dw + 1).min(sw));
             let mut acc = [0u32; 3];
             for sy in ys..ye {
-                for px in image.data[(sy * sw + xs) * 3..(sy * sw + xe) * 3].chunks_exact(3) {
+                for px in image.data[(sy * sw + xs) * 3..(sy * sw + xe) * 3].as_chunks::<3>().0.iter() {
                     acc[0] += u32::from(px[0]);
                     acc[1] += u32::from(px[1]);
                     acc[2] += u32::from(px[2]);
@@ -200,13 +214,11 @@ pub fn crop_rgb(image: &RgbImage, rect: &PixelRect) -> RgbImage {
 pub fn fingerprint(image: &RgbImage) -> u64 {
     const PRIME: u64 = 0x0000_0100_0000_01B3;
     let mut h = 0xCBF2_9CE4_8422_2325u64 ^ (u64::from(image.width) << 32 | u64::from(image.height));
-    let mut words = image.data.chunks_exact(8);
-    for word in &mut words {
-        let mut buf = [0u8; 8];
-        buf.copy_from_slice(word);
-        h = (h ^ u64::from_le_bytes(buf)).wrapping_mul(PRIME);
+    let (words, rest) = image.data.as_chunks::<8>();
+    for word in words {
+        h = (h ^ u64::from_le_bytes(*word)).wrapping_mul(PRIME);
     }
-    for &byte in words.remainder() {
+    for &byte in rest {
         h = (h ^ u64::from(byte)).wrapping_mul(PRIME);
     }
     h
@@ -365,7 +377,7 @@ impl ImageEncoder for CuImageEncoder {
         }
         // cu-image works on frames (4 bytes per pixel); widen once.
         let mut rgba = Vec::with_capacity(w * h * 4);
-        for px in image.data.chunks_exact(3) {
+        for px in image.data.as_chunks::<3>().0.iter() {
             rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
         }
         let bounds = cu_core::Rect::new(0.0, 0.0, w as f64, h as f64);
@@ -689,7 +701,7 @@ mod tests {
         assert_eq!(changed_fraction(&a, &same, 32), 0.0);
         let mut pixels = a.data.to_vec();
         // Repaint the bottom half.
-        for px in pixels[200 * 100 * 4..].chunks_exact_mut(4) {
+        for px in pixels[200 * 100 * 4..].as_chunks_mut::<4>().0.iter_mut() {
             px.copy_from_slice(&[1, 2, 3, 255]);
         }
         let b = Frame::new(200, 200, 800, PixelFormat::Bgra8, bounds, pixels);

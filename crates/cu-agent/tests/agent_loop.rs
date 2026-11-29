@@ -210,7 +210,7 @@ fn approvals_can_deny_or_stop() {
     // Nothing failed mechanically, but a denied batch gets no automatic screenshot.
     assert!(json
         .iter()
-        .all(|r| r["content"].as_array().map_or(true, |b| b.iter().all(|b| b["type"] != "image"))));
+        .all(|r| r["content"].as_array().is_none_or(|b| b.iter().all(|b| b["type"] != "image"))));
 
     let (mock, agent) = agent_with(scripted(vec![turn("", vec![click_call("a")])]));
     let mut agent = agent.approve_with(|_| Decision::Stop);
