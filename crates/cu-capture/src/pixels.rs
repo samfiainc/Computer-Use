@@ -134,25 +134,30 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
         (lo.min(src as usize - 1), hi.clamp(lo + 1, src as usize))
     };
     let columns: Vec<(usize, usize)> = (0..width).map(|x| span(x, width, frame.width)).collect();
-    let mut sums = vec![[0u32; BPP]; width as usize];
+    // Two passes per output row: add the covered source rows into `sums` (a plain widening add
+    // the compiler vectorises), then reduce each output pixel's column span.
+    let row_bytes = frame.width as usize * BPP;
+    let mut sums = vec![0u32; row_bytes];
 
     for (y, dst_row) in out.chunks_exact_mut(stride).enumerate() {
         let (y0, y1) = span(y as u32, height, frame.height);
-        sums.iter_mut().for_each(|s| *s = [0; BPP]);
+        sums.fill(0);
         for src_y in y0..y1 {
-            let line = &frame.data[src_y * frame.stride..][..frame.width as usize * BPP];
-            for (sum, &(x0, x1)) in sums.iter_mut().zip(&columns) {
-                for px in line[x0 * BPP..x1 * BPP].chunks_exact(BPP) {
-                    for c in 0..BPP {
-                        sum[c] += u32::from(px[c]);
-                    }
-                }
+            let line = &frame.data[src_y * frame.stride..][..row_bytes];
+            for (sum, &byte) in sums.iter_mut().zip(line) {
+                *sum += u32::from(byte);
             }
         }
-        for ((dst, sum), &(x0, x1)) in dst_row.chunks_exact_mut(BPP).zip(&sums).zip(&columns) {
+        for (dst, &(x0, x1)) in dst_row.chunks_exact_mut(BPP).zip(&columns) {
+            let mut total = [0u32; BPP];
+            for px in sums[x0 * BPP..x1 * BPP].chunks_exact(BPP) {
+                for c in 0..BPP {
+                    total[c] += px[c];
+                }
+            }
             let count = ((x1 - x0) * (y1 - y0)) as u32;
             for c in 0..BPP {
-                dst[c] = ((sum[c] + count / 2) / count) as u8;
+                dst[c] = ((total[c] + count / 2) / count) as u8;
             }
         }
     }
