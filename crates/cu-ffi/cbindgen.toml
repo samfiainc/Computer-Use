@@ -1,0 +1,53 @@
+# cbindgen configuration for include/computer_use.h.
+# Regenerate with scripts/generate-header.sh; tests/header.rs fails when the header drifts.
+language = "C"
+include_guard = "COMPUTER_USE_H"
+cpp_compat = true
+documentation = true
+documentation_style = "doxy"
+style = "type"
+usize_is_size_t = true
+tab_width = 2
+line_length = 100
+sys_includes = ["stdbool.h", "stddef.h", "stdint.h"]
+no_includes = true
+header = """
+/*
+ * computer_use.h — C API of the computer-use toolkit (crate cu-ffi).
+ *
+ * GENERATED FILE, DO NOT EDIT. Regenerate with crates/cu-ffi/scripts/generate-header.sh.
+ *
+ * Conventions
+ *   Status      Every fallible function returns cu_status_t: CU_OK (0) or a CU_ERR_* value.
+ *               Results come back through out-parameters. After a failure,
+ *               cu_last_error_code() / cu_last_error_message() describe it (per thread).
+ *   Handles     cu_computer_t, cu_frame_t, cu_tree_t, cu_matches_t, cu_observation_t and
+ *               cu_text_regions_t are opaque; release each with its *_destroy function.
+ *               Destroy functions accept NULL. Destroying a handle twice, or using it after
+ *               destroying it, is undefined behaviour.
+ *   Strings     NUL-terminated UTF-8. Strings you pass are borrowed for the call. Strings
+ *               returned through a `char **` are yours: release them with cu_string_free().
+ *               `const char *` results and struct fields are borrowed; never free them.
+ *   Buffers     cu_buffer_t is filled by the library and released with cu_buffer_free(),
+ *               which may safely be called twice on the same struct.
+ *   Threads     Every handle may be used from any thread, and from several at once. Only
+ *               destruction must be exclusive.
+ *   Panics      Internal failures never unwind into your code; they return CU_ERR_PANIC
+ *               (or abort the process when the library was built with panic=abort).
+ *   Coordinates Global logical points, origin top-left of the main display, y down.
+ *               Pixels only appear inside frames.
+ */"""
+
+[export]
+# Opaque handles are referenced only through pointers; make sure they are always declared.
+include = [
+  "cu_computer_t",
+  "cu_frame_t",
+  "cu_tree_t",
+  "cu_matches_t",
+  "cu_observation_t",
+  "cu_text_regions_t",
+]
+
+[const]
+allow_static_const = false
