@@ -29,22 +29,26 @@
 
 mod cache;
 mod geometry;
+mod identity;
 mod index;
 mod layout;
 mod recognizer;
 mod scale;
 mod search;
+mod tracker;
 mod types;
 #[cfg(target_os = "macos")]
 mod vision;
 
 pub use cache::content_hash;
 pub use geometry::{Mapper, PixelRect};
+pub use identity::{ChangedRegion, MovedRegion, RegionId, RegionTracker, RemovedRegion, TextDiff};
 pub use index::{Direction, Neighbor, RelativeMatch, TextIndex};
 pub use layout::{column_order, group_blocks, sort_reading_order, sort_reading_order_columns};
 pub use recognizer::VisionOcr;
 pub use scale::{downscale, scaled_size};
 pub use search::{find_best, find_in_lines, span_bounds, FindOptions, MatchFit, MatchMode, TextMatch};
+pub use tracker::{TextTracker, TextUpdate, TrackerOptions, TrackerStats};
 pub use types::{
     Candidate, ComputeDevice, OcrOptions, OcrResult, Quad, ReadingOrder, RecognitionLevel, TextBlock,
     TextLine, TextWord, Tiling,

@@ -26,7 +26,10 @@ mod macos {
     use std::time::{Duration, Instant};
 
     use cu_core::{Frame, Rect};
-    use cu_ocr::{ComputeDevice, OcrOptions, OcrResult, RecognitionLevel, VisionOcr};
+    use cu_ocr::{
+        ComputeDevice, FindOptions, OcrOptions, OcrResult, RecognitionLevel, TextIndex, TextTracker,
+        TrackerOptions, VisionOcr,
+    };
 
     use crate::common::corpus::{self, Scene};
     use crate::common::metrics::{score, Score};
@@ -518,7 +521,131 @@ mod macos {
         println!();
     }
 
-    //TAIL
+    /// Steady-state cost of the change-driven tracker on a mostly static screen.
+    fn tracker(retina: &[Rendered]) {
+        println!("## Change-driven tracking (`TextTracker`), app-light 2560x1600\n");
+        println!("| frame | what changed | ms | Vision calls | regions recognised | lines reused | lines re-read | text equals full pass |");
+        println!("|---|---|---|---|---|---|---|---|");
+        let scene = corpus::app_layout(false);
+        let canvas = Canvas { background: scene.background, ..Canvas::retina(corpus::WIDTH, corpus::HEIGHT) };
+        let base_labels = scene.labels.clone();
+        let variant = |edit: &dyn Fn(&mut Vec<crate::common::Label>)| {
+            let mut l = base_labels.clone();
+            edit(&mut l);
+            canvas.render(&l, &scene.shapes).0
+        };
+        let frames: Vec<(&str, Frame)> = vec![
+            ("first frame (everything new)", variant(&|_| {})),
+            ("nothing", variant(&|_| {})),
+            ("one sidebar label", variant(&|l| l[10].text = "Extensions".into())),
+            ("nothing", variant(&|l| l[10].text = "Extensions".into())),
+            (
+                "one body line",
+                variant(&|l| {
+                    l[10].text = "Extensions".into();
+                    let i = l.iter().position(|x| x.group == "body").unwrap() + 6;
+                    l[i].text = "Transfer complete. 3 files copied in 12 s.".into();
+                }),
+            ),
+            (
+                "a new line appears in empty space",
+                variant(&|l| {
+                    l[10].text = "Extensions".into();
+                    l.push(label("Connection restored", 700.0, 50.0, 13.0));
+                }),
+            ),
+            (
+                "clock tick (5 px wide change in the menu bar)",
+                variant(&|l| {
+                    l[10].text = "Extensions".into();
+                    l.push(label("Connection restored", 700.0, 50.0, 13.0));
+                    l.push(label("15:09", 1200.0, 6.0, 13.0));
+                }),
+            ),
+        ];
+        let _ = retina;
+        for (lname, opts) in [("fast", fast()), ("accurate", accurate())] {
+            let ocr = std::sync::Arc::new(VisionOcr::with_options(opts.clone()).with_cache_capacity(0));
+            let tracker = TextTracker::new(ocr.clone(), TrackerOptions::default());
+            for (what, frame) in &frames {
+                let start = Instant::now();
+                let update = tracker.update(frame).unwrap();
+                let elapsed = ms(start.elapsed());
+                let full = ocr.recognize_uncached(frame, &opts).unwrap();
+                let mut a: Vec<&str> = update.result.lines.iter().map(|l| l.text.as_str()).collect();
+                let mut b: Vec<&str> = full.lines.iter().map(|l| l.text.as_str()).collect();
+                a.sort_unstable();
+                b.sort_unstable();
+                let st = update.stats;
+                println!(
+                    "| {lname} | {what} | {elapsed:.2} | {} | {} | {} | {} | {} |",
+                    st.vision_calls,
+                    st.regions,
+                    st.lines_reused,
+                    st.lines_recognized,
+                    if a == b { "yes" } else { "NO" }
+                );
+            }
+        }
+        println!();
+    }
+
+    fn index(retina: &[Rendered]) {
+        println!("## Many queries on one frame (`TextIndex`), app-light\n");
+        let ocr = VisionOcr::new();
+        let r = retina.iter().find(|r| r.scene.name == "app-light").unwrap();
+        let result = ocr.recognize_full(&r.frame).unwrap();
+        let queries: Vec<&str> = vec![
+            "Network",
+            "Apply",
+            "Cancel",
+            "Bluetooth",
+            "Passwords",
+            "Storage almost full",
+            "Export as PDF",
+            "Battery",
+            "Nonexistent label",
+            "Keyboard Shortcuts",
+            "Sharing",
+            "Updates",
+            "Wallet",
+            "Help",
+            "Move to Trash",
+            "Sign in",
+            "Trackpad",
+            "Privacy",
+            "Zoom to fit",
+            "Print",
+        ];
+        let (build, _) = time(50, || TextIndex::new(&result));
+        let idx = TextIndex::new(&result);
+        println!(
+            "{} lines, {} queries. Index build: {:.1} us.\n",
+            result.lines.len(),
+            queries.len(),
+            build * 1e3
+        );
+        println!("| mode | `OcrResult::find` per query us | `TextIndex::find` per query us | same answers |");
+        println!("|---|---|---|---|");
+        for (name, opts) in [
+            ("exact", FindOptions::exact()),
+            ("case-insensitive", FindOptions::default()),
+            ("fuzzy", FindOptions::fuzzy()),
+        ] {
+            let n = queries.len() as f64;
+            let (scan, _) = time(200, || queries.iter().filter(|q| result.find(q, &opts).is_some()).count());
+            let (indexed, _) = time(200, || queries.iter().filter(|q| idx.find(q, &opts).is_some()).count());
+            let same = queries.iter().all(|q| result.find(q, &opts) == idx.find(q, &opts));
+            println!(
+                "| {name} | {:.2} | {:.2} | {} |",
+                scan * 1e3 / n,
+                indexed * 1e3 / n,
+                if same { "yes" } else { "NO" }
+            );
+        }
+        println!();
+    }
+
     fn nonlatin(ocr: &VisionOcr) {
         println!("## Non-Latin scripts (accurate level, 11/13/16 pt)\n");
         println!("| script | languages | px/pt | ms | char acc % | lines exact % |");
@@ -623,7 +750,12 @@ mod macos {
         if want("detect") {
             detect(&ocr, &retina);
         }
-        //CALLS
+        if want("tracker") {
+            tracker(&retina);
+        }
+        if want("index") {
+            index(&retina);
+        }
         if want("nonlatin") {
             nonlatin(&ocr);
         }

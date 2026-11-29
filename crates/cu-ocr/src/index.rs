@@ -49,6 +49,58 @@ pub struct RelativeMatch {
     pub click_point: Point,
 }
 
+impl RelativeMatch {
+    /// Refine `click_point` with the frame's pixels: walk from the anchor across the gap and,
+    /// at the first visible edge (a field's border, or a differently coloured field
+    /// background), aim just inside it. This is what puts the click inside an empty text
+    /// field whose distance from its label is unknown. Does nothing — and returns `false` —
+    /// when the click already targets a nearby neighbour, or no edge is found.
+    pub fn snap_to_edge(&mut self, frame: &cu_core::Frame) -> bool {
+        if self.neighbor.as_ref().is_some_and(|n| n.bounds.contains(self.click_point)) {
+            return false;
+        }
+        let from = self.anchor.bounds;
+        let (dx, dy, len) = match self.direction {
+            Direction::Right => (1.0, 0.0, self.gap.width),
+            Direction::Left => (-1.0, 0.0, self.gap.width),
+            Direction::Below => (0.0, 1.0, self.gap.height),
+            Direction::Above => (0.0, -1.0, self.gap.height),
+        };
+        // Start on the anchor's edge, on its centre line (left/right) or a line height in
+        // from its left end (above/below: fields are left-aligned with their labels).
+        let start = match self.direction {
+            Direction::Right => Point::new(from.right(), from.center().y),
+            Direction::Left => Point::new(from.x, from.center().y),
+            Direction::Below => Point::new(from.x + from.height.min(from.width / 2.0), from.bottom()),
+            Direction::Above => Point::new(from.x + from.height.min(from.width / 2.0), from.y),
+        };
+        let sample = |d: f64| -> Option<[u8; 4]> {
+            let (px, py) = frame.point_to_pixel(start.offset(dx * d, dy * d));
+            let inside = px >= 0.0 && py >= 0.0 && px < frame.width as f64 && py < frame.height as f64;
+            inside.then(|| frame.rgba(px as u32, py as u32))
+        };
+        let step = 1.0 / frame.scale_x().max(frame.scale_y()).max(1.0);
+        // Skip the anchor's own antialiasing fringe, then take the background colour.
+        let mut d = 0.15 * from.height + step;
+        let Some(background) = sample(d) else { return false };
+        let differs = |c: [u8; 4]| (0..3).map(|i| c[i].abs_diff(background[i]) as u32).sum::<u32>() > 24;
+        while d < len {
+            match sample(d) {
+                Some(c) if differs(c) => break,
+                Some(_) => d += step,
+                None => return false,
+            }
+        }
+        let room = len - d;
+        if room < 0.5 * from.height {
+            return false;
+        }
+        let inset = (0.75 * from.height).max(8.0).min(room / 2.0);
+        self.click_point = start.offset(dx * (d + inset), dy * (d + inset));
+        true
+    }
+}
+
 /// One bit per character, for rejecting lines that cannot contain a query without scanning them.
 #[inline]
 fn char_bit(c: char) -> u64 {
@@ -419,5 +471,49 @@ mod tests {
         assert!(r.neighbor.is_none());
         assert_eq!(r.gap.bottom(), 600.0);
         assert!(idx.relative("Nonexistent", Direction::Right, &opts).is_none());
+    }
+
+    #[test]
+    fn snapping_finds_the_field_edge_in_pixels() {
+        use cu_core::{Frame, PixelFormat};
+        // 2x frame of the form: white, with a grey-bordered field at x 150..400 pt on the
+        // "Password" row (y 105..128 pt) and one below "Remember me" (y 190..214 pt).
+        let (w, h) = (1600usize, 1200usize);
+        let mut data = vec![255u8; w * h * 4];
+        let mut fill = |x0: usize, y0: usize, x1: usize, y1: usize, v: u8| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    data[(y * w + x) * 4..(y * w + x) * 4 + 3].fill(v);
+                }
+            }
+        };
+        fill(300, 210, 800, 256, 160);
+        fill(303, 213, 797, 253, 255);
+        fill(36, 380, 600, 428, 235); // a borderless field with a tinted background
+        let frame = Frame::new(
+            w as u32,
+            h as u32,
+            w * 4,
+            PixelFormat::Bgra8,
+            Rect::new(0.0, 0.0, 800.0, 600.0),
+            data,
+        );
+        let idx = form();
+        let opts = FindOptions::default().whole_word();
+        let mut r = idx.relative("Password", Direction::Right, &opts).unwrap();
+        assert!(r.snap_to_edge(&frame));
+        // Just inside the border at x = 150 pt, on the label's centre line.
+        assert_eq!(r.click_point.y, 116.5);
+        assert!((158.0..165.0).contains(&r.click_point.x), "{:?}", r.click_point);
+        let mut r = idx.relative("Remember me", Direction::Below, &opts).unwrap();
+        assert!(r.snap_to_edge(&frame));
+        assert!((190.0..214.0).contains(&r.click_point.y), "{:?}", r.click_point);
+        // A click already on a close neighbour is left alone; so is a gap with no edge in it.
+        let mut r = idx.relative("Email", Direction::Right, &opts).unwrap();
+        let before = r.click_point;
+        assert!(!r.snap_to_edge(&frame));
+        assert_eq!(r.click_point, before);
+        let mut r = idx.relative("Sign In", Direction::Right, &opts).unwrap();
+        assert!(!r.snap_to_edge(&frame));
     }
 }

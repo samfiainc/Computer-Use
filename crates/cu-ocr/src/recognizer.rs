@@ -231,11 +231,35 @@ impl VisionOcr {
                 Rect::new(d.x - slack, d.y, d.width + 2.0 * slack, d.height).intersection(&scope)
             })
             .collect();
-        let mut regions = plan_dirty(&previous.lines, &clipped, scope, DIRTY_PAD);
-        // If new text runs past a region's edge (the dirty rects were too tight), the crop cut
-        // it: grow that side and retry, a bounded number of times.
-        let mut fresh = Vec::new();
-        for round in 0..3 {
+        let grown = self.recognize_grown(frame, &previous.lines, &clipped, scope, opts)?;
+        let lines = merge_dirty(&previous.lines, &grown.regions, grown.fresh);
+        Ok(self.finish(frame, lines, start, opts))
+    }
+
+    /// The regions to re-read for `dirty` (already clipped to `scope`), before any growth:
+    /// padded, grown to whole previous lines and merged.
+    pub(crate) fn plan_regions(previous: &[TextLine], dirty: &[Rect], scope: Rect) -> Vec<Rect> {
+        plan_dirty(previous, dirty, scope, DIRTY_PAD)
+    }
+
+    /// Recognise the regions planned for `dirty`, growing any region whose new text runs past
+    /// its edge (the dirty rects were too tight and the crop cut a line) and retrying, a
+    /// bounded number of times. Returns the final regions, the lines read in them and the
+    /// number of recognition rounds.
+    pub(crate) fn recognize_grown(
+        &self,
+        frame: &Frame,
+        previous: &[TextLine],
+        dirty: &[Rect],
+        scope: Rect,
+        opts: &OcrOptions,
+    ) -> Result<Grown> {
+        let mut regions = Self::plan_regions(previous, dirty, scope);
+        let mut rounds = 0;
+        loop {
+            if regions.is_empty() {
+                return Ok(Grown { regions, fresh: Vec::new(), rounds });
+            }
             let crops: Vec<PixelRect> = regions
                 .iter()
                 .map(|r| {
@@ -243,20 +267,55 @@ impl VisionOcr {
                         .unwrap_or(PixelRect::new(0, 0, 0, 0))
                 })
                 .collect();
-            let per_region = self.run_each(frame, &crops, opts)?;
+            let per_region = self.recognize_crops(frame, &crops, opts)?;
+            rounds += 1;
             let grown: Vec<Rect> = regions
                 .iter()
                 .zip(&per_region)
                 .map(|(r, lines)| grow_for_cut_lines(*r, lines, scope))
                 .collect();
-            if round == 2 || grown == regions {
-                fresh = per_region.into_iter().flatten().collect();
-                break;
+            if rounds == 3 || grown == regions {
+                return Ok(Grown { regions, fresh: per_region.into_iter().flatten().collect(), rounds });
             }
-            regions = plan_dirty(&previous.lines, &grown, scope, 0.0);
+            regions = plan_dirty(previous, &grown, scope, 0.0);
         }
-        let lines = merge_dirty(&previous.lines, &regions, fresh);
-        Ok(self.finish(frame, lines, start, opts))
+    }
+
+    /// Recognise several crops of one frame, honouring `max_scale` (each crop is downscaled on
+    /// its own). The result is aligned with `crops`.
+    pub(crate) fn recognize_crops(
+        &self,
+        frame: &Frame,
+        crops: &[PixelRect],
+        opts: &OcrOptions,
+    ) -> Result<Vec<Vec<TextLine>>> {
+        let Some(max_scale) = opts.max_scale.filter(|&s| s < 0.98 * frame.scale_x().max(frame.scale_y()))
+        else {
+            return if crops.len() > 1 {
+                self.run_batch(frame, crops, opts)
+            } else {
+                self.run_each(frame, crops, opts)
+            };
+        };
+        let one = |crop: PixelRect| -> Result<Vec<TextLine>> {
+            if crop.width < MIN_CROP_PX || crop.height < MIN_CROP_PX {
+                return Ok(Vec::new());
+            }
+            match scaled_size(frame, crop, max_scale) {
+                Some((w, h)) => {
+                    let small = downscale(frame, crop, w, h);
+                    self.run_one(&small, PixelRect::new(0, 0, small.width, small.height), opts)
+                }
+                None => self.run_one(frame, crop, opts),
+            }
+        };
+        if crops.len() <= 1 {
+            return crops.iter().map(|&c| one(c)).collect();
+        }
+        std::thread::scope(|s| {
+            let handles: Vec<_> = crops.iter().map(|&c| s.spawn(move || one(c))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(worker_panicked()))).collect()
+        })
     }
 
     /// Like [`recognize_with`](Self::recognize_with), but when the cache holds a result for an
@@ -295,6 +354,27 @@ impl VisionOcr {
     /// Every match for `query` in `frame`, best first.
     pub fn find_all(&self, frame: &Frame, query: &str, find: &FindOptions) -> Result<Vec<TextMatch>> {
         Ok(find_in_lines(&self.recognize_full(frame)?.lines, query, find))
+    }
+
+    /// Find `anchor` in `frame` and describe what lies in `direction` from it — "the value
+    /// right of 'Email'", "the field below 'Password'" (see
+    /// [`TextIndex::relative`](crate::TextIndex::relative)). The click point is snapped to the
+    /// first visible edge in the gap ([`RelativeMatch::snap_to_edge`](crate::RelativeMatch::snap_to_edge)),
+    /// so it lands inside an empty field. Uses the cached recognition result; for several
+    /// lookups on one frame build a [`TextIndex`](crate::TextIndex) once instead.
+    pub fn find_relative(
+        &self,
+        frame: &Frame,
+        anchor: &str,
+        direction: crate::Direction,
+        find: &FindOptions,
+    ) -> Result<Option<crate::RelativeMatch>> {
+        let mut found =
+            crate::TextIndex::new(&*self.recognize_full(frame)?).relative(anchor, direction, find);
+        if let Some(m) = &mut found {
+            m.snap_to_edge(frame);
+        }
+        Ok(found)
     }
 
     /// Boxes (global points) where Vision sees text, without reading it
@@ -350,7 +430,7 @@ impl VisionOcr {
         }
     }
 
-    fn finish(
+    pub(crate) fn finish(
         &self,
         frame: &Frame,
         mut lines: Vec<TextLine>,
@@ -492,6 +572,16 @@ impl VisionOcr {
         }
         Ok(out)
     }
+}
+
+/// The outcome of [`VisionOcr::recognize_grown`].
+pub(crate) struct Grown {
+    /// The regions that were finally recognised (global points).
+    pub regions: Vec<Rect>,
+    /// Every line read inside them.
+    pub fresh: Vec<TextLine>,
+    /// Recognition rounds it took (0 when there was nothing to read).
+    pub rounds: usize,
 }
 
 /// Vision rejects images only a few pixels across.
