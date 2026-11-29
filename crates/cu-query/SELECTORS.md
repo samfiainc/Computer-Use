@@ -366,8 +366,8 @@ explanation of the equivalent here.
 
 ```text
 no element matches `buton` (no element has role `buton`; did you mean `button`?)
-no element matches `window button[title="Nope"]` (`window button` matches 5 element(s), but none of them match `[title="Nope"]`)
-no element matches `#toolbar > text` (`#toolbar` matches 1 element(s), but `#toolbar > text` matches none)
+no element matches `window button[title="Nope"]` (`window button` matches 5 element(s), but none of them match `[title="Nope"]`; nearest: `#save` (title is "Save"))
+no element matches `#toolbar > text` (`#toolbar` matches 1 element(s), but `#toolbar > text` matches none; nearest: `statictext[value="General"]` (not where `#toolbar >` puts it))
 ```
 
 **Several elements matched.** The error lists the first five, each with a selector that picks

@@ -379,10 +379,21 @@ fn select_one_reports_ambiguity_with_candidates() {
 #[test]
 fn select_one_explains_why_nothing_matched() {
     let tree = fixture();
-    let hint = |selector: &str| match select_one(&tree, selector).unwrap_err() {
+    let full_hint = |selector: &str| match select_one(&tree, selector).unwrap_err() {
         QueryError::NotFound { hint, .. } => hint.unwrap_or_default(),
         other => panic!("{selector}: {other:?}"),
     };
+    // The reason; the nearest miss that follows it is tested in tests/explain.rs.
+    let hint =
+        |selector: &str| full_hint(selector).split("; nearest: ").next().unwrap_or_default().to_string();
+    assert_eq!(
+        full_hint("window button[title=\"Nope\"]").split("; nearest: ").nth(1),
+        Some("`#save` (title is \"Save\")")
+    );
+    assert_eq!(
+        full_hint("#toolbar > text").split("; nearest: ").nth(1),
+        Some("`statictext[value=\"General\"]` (not where `#toolbar >` puts it)")
+    );
     assert_eq!(hint("buton"), "no element has role `buton`; did you mean `button`?");
     assert_eq!(hint("window buttn[title=\"Save\"]"), "no element has role `buttn`; did you mean `button`?");
     assert_eq!(hint("window slider"), "no element has role `slider`");

@@ -174,10 +174,30 @@ fn one<'t>(
 ) -> Result<Match<'t>, QueryError> {
     match matches.len() {
         1 => Ok(matches.pop().expect("length checked")),
-        0 => Err(QueryError::NotFound {
-            selector: selector.to_string(),
-            hint: not_found_hint(selector, count),
-        }),
+        0 => {
+            let mut hint = not_found_hint(selector, count);
+            // Name the closest element, so a caller can correct the selector without asking.
+            // When a role exists nowhere, elements of other roles are not useful suggestions.
+            let typo = hint.as_deref().is_some_and(|h| h.starts_with("no element has role"));
+            if let (Some(index), [_], false) = (index, selector.ast().selectors.as_slice(), typo) {
+                let explanation = index.explain(selector);
+                if let Some(miss) = explanation.alternatives.first().and_then(|a| a.near_misses.first()) {
+                    let what = match &miss.selector {
+                        Some(s) => format!("`{s}`"),
+                        None => miss.description.clone(),
+                    };
+                    let mut nearest = format!("nearest: {what}");
+                    if !miss.actual.is_empty() {
+                        nearest.push_str(&format!(" ({})", miss.actual.join(", ")));
+                    }
+                    hint = Some(match hint {
+                        Some(h) => format!("{h}; {nearest}"),
+                        None => nearest,
+                    });
+                }
+            }
+            Err(QueryError::NotFound { selector: selector.to_string(), hint })
+        }
         n => {
             // Error path only: an index makes generating a selector per candidate cheap.
             let built;

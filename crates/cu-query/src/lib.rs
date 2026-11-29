@@ -38,6 +38,7 @@
 pub mod ast;
 mod error;
 mod eval;
+mod explain;
 mod fuzzy;
 mod generate;
 mod index;
@@ -54,6 +55,7 @@ mod text;
 pub use error::{CandidateSummary, ParseError, QueryError, Span};
 #[doc(hidden)]
 pub use eval::set_memo_threshold_for_tests;
+pub use explain::{AlternativeReport, Explanation, Failure, NearMiss, StepReport};
 pub use fuzzy::{find_best, find_best_with, Candidate, FuzzyOptions};
 pub use generate::selector_for;
 pub use index::Index;
