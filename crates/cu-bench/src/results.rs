@@ -4,7 +4,10 @@ use std::path::Path;
 
 use crate::env::Env;
 use crate::runner::CaseResult;
-use crate::schema::{write_jsonl, CaseMeta, CaseSummary, Key, Sample, Skipped, Summary, SCHEMA_VERSION};
+use crate::schema::{
+    pack_samples, write_jsonl, write_jsonl_gz, CaseMeta, CaseSummary, Key, Sample, Skipped, Summary,
+    DEFAULT_PACK_LIMIT, PACKED_FILE, SCHEMA_VERSION,
+};
 use crate::stats::{quantile_sorted, Distribution};
 
 /// Summarise one case. Warm-up samples are excluded; latency statistics use successful samples
@@ -76,14 +79,50 @@ pub fn summarize(label: &str, results: &[CaseResult], skipped: Vec<Skipped>, res
     Summary { schema: SCHEMA_VERSION, label: label.to_string(), cases, skipped }
 }
 
-/// Write `env.json`, `samples/*.jsonl` and `summary.json` into `dir` (created if missing).
-/// Existing sample files for the same keys are replaced.
+/// What raw sample data a result directory gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RawOptions {
+    /// Cap on packed samples per case in `samples.jsonl.gz` (0 = no packed file).
+    pub pack_limit: usize,
+    /// Also write every sample to `samples/*.jsonl` (large; git-ignored under
+    /// `docs/benchmarks/`).
+    pub full: bool,
+}
+
+impl Default for RawOptions {
+    /// Packed only: what gets committed.
+    fn default() -> Self {
+        Self { pack_limit: DEFAULT_PACK_LIMIT, full: false }
+    }
+}
+
+/// Write `env.json`, `samples/*.jsonl` (every sample) and `summary.json` into `dir` (created if
+/// missing). Existing sample files for the same keys are replaced. Equivalent to
+/// [`write_dir_with`] with full raw output and no packed file.
 pub fn write_dir(dir: &Path, env: &Env, results: &[CaseResult], summary: &Summary) -> std::io::Result<()> {
-    let samples_dir = dir.join("samples");
-    std::fs::create_dir_all(&samples_dir)?;
-    for r in results {
-        let path = samples_dir.join(format!("{}.jsonl", r.key.file_stem()));
-        write_jsonl(std::io::BufWriter::new(std::fs::File::create(path)?), &r.samples)?;
+    write_dir_with(dir, env, results, summary, RawOptions { pack_limit: 0, full: true })
+}
+
+/// Write `env.json`, `summary.json` and the raw data `raw` asks for into `dir`.
+pub fn write_dir_with(
+    dir: &Path,
+    env: &Env,
+    results: &[CaseResult],
+    summary: &Summary,
+    raw: RawOptions,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    if raw.full {
+        let samples_dir = dir.join("samples");
+        std::fs::create_dir_all(&samples_dir)?;
+        for r in results {
+            let path = samples_dir.join(format!("{}.jsonl", r.key.file_stem()));
+            write_jsonl(std::io::BufWriter::new(std::fs::File::create(path)?), &r.samples)?;
+        }
+    }
+    if raw.pack_limit > 0 {
+        let all: Vec<Sample> = results.iter().flat_map(|r| r.samples.iter().cloned()).collect();
+        write_jsonl_gz(&dir.join(PACKED_FILE), &pack_samples(&all, raw.pack_limit))?;
     }
     write_json(&dir.join("env.json"), env)?;
     write_json(&dir.join("summary.json"), summary)
@@ -156,6 +195,22 @@ mod tests {
         let samples = load_samples(&dir).unwrap();
         assert_eq!(samples.len(), 12);
         assert!(load_env(&dir).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn default_raw_output_is_packed_only() {
+        let dir = std::env::temp_dir().join(format!("cu-bench-packed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let results = vec![result("a", &[1, 2, 3, 4, 5, 6])];
+        let summary = summarize("test", &results, Vec::new(), 50);
+        write_dir_with(&dir, &Env::default(), &results, &summary, RawOptions::default()).unwrap();
+        assert!(!dir.join("samples").exists());
+        assert!(dir.join(PACKED_FILE).exists());
+        // Warm-up dropped; the failed sample is kept.
+        let back = load_samples(&dir).unwrap();
+        assert_eq!(back.len(), 5);
+        assert_eq!(back.iter().filter(|s| !s.ok).count(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

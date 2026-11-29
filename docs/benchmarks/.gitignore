@@ -1,0 +1,3 @@
+# Full per-sample output (`cu-bench run --raw`) stays local: tens of MB per run.
+# Commit summary.json, env.json, the reports and the packed samples.jsonl.gz instead.
+results/*/samples/

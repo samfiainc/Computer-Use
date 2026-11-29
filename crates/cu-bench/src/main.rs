@@ -4,6 +4,7 @@
 //! cu-bench run      [options]          non-live suite (safe: no input, no prompts)
 //! cu-bench live     --live [options]   live scenarios against the fixture app (needs CU_LIVE_TESTS=1)
 //! cu-bench report   DIR                regenerate REPORT.md and report.html
+//! cu-bench pack     DIR                write samples.jsonl.gz from samples/ (optionally delete samples/)
 //! cu-bench compare  BASE NEW [opts]    regression check; exit code 1 on regression
 //! cu-bench settle-sim [opts]           scripted settle-vs-fixed-sleep experiment (no OS)
 //! cu-bench env                         print the environment block
@@ -17,7 +18,7 @@ use std::time::Duration;
 use cu_bench::compare::{compare_paths, CompareOptions};
 use cu_bench::env::{civil_date, Env, EnvOptions, Permissions};
 use cu_bench::report::{self, Pending};
-use cu_bench::results::{load_env, summarize, write_dir};
+use cu_bench::results::{load_env, summarize, write_dir_with, RawOptions};
 use cu_bench::runner::{run, RunOptions};
 use cu_bench::schema::{load_samples, Summary};
 use cu_bench::suite::{plan, SuiteOptions};
@@ -28,11 +29,12 @@ usage:
   cu-bench run [--out DIR] [--label L] [--quick] [--scale F] [--max-case-secs S]
                [--no-pure] [--no-system] [--no-ipc] [--no-spawn] [--no-baselines] [--no-5k]
                [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
-               [--cold-gap-ms MS] [--record-app-names]
+               [--cold-gap-ms MS] [--record-app-names] [--raw] [--pack-limit N]
   cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
-               [--out DIR] [--label L] [--quick] [--resamples N]
+               [--out DIR] [--label L] [--quick] [--resamples N] [--raw] [--pack-limit N]
                (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
   cu-bench report DIR
+  cu-bench pack DIR [--pack-limit N] [--remove-raw]
   cu-bench compare BASE NEW [--max-regression PCT] [--max-p99-regression PCT]
                [--noise-floor-ns NS] [--out FILE]
   cu-bench settle-sim [--trials N] [--seed N] [--capture-ms MS] [--jitter SIGMA]
@@ -97,6 +99,7 @@ fn main() -> ExitCode {
         "run" => cmd_run(Args(argv)),
         "live" => cmd_live(Args(argv)),
         "report" => cmd_report(Args(argv)),
+        "pack" => cmd_pack(Args(argv)),
         "compare" => return cmd_compare(Args(argv)),
         "settle-sim" => cmd_settle_sim(Args(argv)),
         "env" => cmd_env(),
@@ -144,6 +147,16 @@ fn run_options(a: &mut Args) -> Result<(RunOptions, usize), String> {
     }
     let resamples = a.parsed::<usize>("--resamples")?.unwrap_or(10_000);
     Ok((o, resamples))
+}
+
+/// `--raw` (also write every sample to `samples/`) and `--pack-limit N` (cap per case in
+/// `samples.jsonl.gz`; 0 disables it).
+fn raw_options(a: &mut Args) -> Result<RawOptions, String> {
+    let mut r = RawOptions { full: a.flag("--raw"), ..RawOptions::default() };
+    if let Some(n) = a.parsed::<usize>("--pack-limit")? {
+        r.pack_limit = n;
+    }
+    Ok(r)
 }
 
 fn default_out(label: &str) -> PathBuf {
@@ -228,6 +241,7 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
         s.cold_gap = Duration::from_millis(ms);
     }
     let record_app_names = a.flag("--record-app-names");
+    let raw = raw_options(&mut a)?;
     let label = a.value("--label")?;
     let out = a.value("--out")?;
     let rest = a.finish()?;
@@ -262,7 +276,7 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
             .push(format!("reduced sample counts (scale {}): p99 values are indicative", run_opts.scale));
     }
     let summary = summarize(&label, &results, p.skipped, resamples);
-    write_dir(&out, &env, &results, &summary).map_err(|e| e.to_string())?;
+    write_dir_with(&out, &env, &results, &summary, raw).map_err(|e| e.to_string())?;
     write_reports(&out, &env, &summary, &pending(&env, false))?;
     eprintln!("cu-bench: wrote {}/REPORT.md and report.html", out.display());
     Ok(())
@@ -281,6 +295,7 @@ fn cmd_live(mut a: Args) -> Result<(), String> {
     }
     lo.baselines = !a.flag("--no-baselines");
     let delay = a.parsed::<u64>("--start-delay")?.unwrap_or(5);
+    let raw = raw_options(&mut a)?;
     let label = a.value("--label")?;
     let out = a.value("--out")?;
     a.finish()?;
@@ -302,7 +317,7 @@ fn cmd_live(mut a: Args) -> Result<(), String> {
         eprintln!("cu-bench live: aborted by the interlock: {reason}");
     }
     let summary = summarize(&label, &results, skipped, resamples);
-    write_dir(&out, &env, &results, &summary).map_err(|e| e.to_string())?;
+    write_dir_with(&out, &env, &results, &summary, raw).map_err(|e| e.to_string())?;
     write_reports(&out, &env, &summary, &pending(&env, true))?;
     eprintln!("cu-bench live: wrote {}", out.display());
     Ok(())
@@ -315,6 +330,39 @@ fn cmd_report(a: Args) -> Result<(), String> {
     let summary = Summary::load(&dir).map_err(|e| e.to_string())?;
     let live = summary.cases.iter().any(|c| c.meta.source.contains("live input"));
     write_reports(&dir, &env, &summary, &pending(&env, live))
+}
+
+fn cmd_pack(mut a: Args) -> Result<(), String> {
+    let limit = a.parsed::<usize>("--pack-limit")?.unwrap_or(cu_bench::schema::DEFAULT_PACK_LIMIT).max(1);
+    let remove = a.flag("--remove-raw");
+    let rest = a.finish()?;
+    let dir = PathBuf::from(rest.first().ok_or("usage: cu-bench pack DIR [--pack-limit N] [--remove-raw]")?);
+    let raw_dir = dir.join("samples");
+    if !raw_dir.is_dir() {
+        return Err(format!("{} has no samples/ directory to pack", dir.display()));
+    }
+    let all = load_samples(&dir).map_err(|e| e.to_string())?;
+    let packed = cu_bench::schema::pack_samples(&all, limit);
+    let path = dir.join(cu_bench::schema::PACKED_FILE);
+    cu_bench::schema::write_jsonl_gz(&path, &packed).map_err(|e| e.to_string())?;
+    // Verify before deleting anything.
+    let back = cu_bench::schema::read_jsonl_gz(&path).map_err(|e| e.to_string())?;
+    if back != packed {
+        return Err("packed file did not read back identically; samples/ left in place".into());
+    }
+    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    eprintln!(
+        "cu-bench: packed {} of {} samples into {} ({:.0} KiB)",
+        packed.len(),
+        all.len(),
+        path.display(),
+        size as f64 / 1024.0
+    );
+    if remove {
+        std::fs::remove_dir_all(&raw_dir).map_err(|e| e.to_string())?;
+        eprintln!("cu-bench: removed {}", raw_dir.display());
+    }
+    Ok(())
 }
 
 fn cmd_compare(mut a: Args) -> ExitCode {

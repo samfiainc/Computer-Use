@@ -22,6 +22,8 @@ cu-ocr = { path = "../cu-ocr", version = "0.1.0" }
 cu-query = { path = "../cu-query", version = "0.1.0" }
 cu-wait = { path = "../cu-wait", version = "0.1.0" }
 libc = "0.2"
+# Packed raw samples (samples.jsonl.gz); pure-Rust miniz_oxide backend.
+flate2 = "1"
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }
