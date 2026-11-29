@@ -1,1 +1,171 @@
-//! Low-latency macOS screen capture (ScreenCaptureKit / CoreGraphics).
+//! Low-latency macOS screen capture.
+//!
+//! [`ScreenCapturer`] implements [`cu_core::ScreenCapture`]. Instead of asking the window server
+//! for a screenshot on every call, it keeps a ScreenCaptureKit stream running per display and
+//! copies each frame the system delivers into a [`FrameSlot`]. A capture is then a pointer load
+//! and a reference-count bump — no syscall, no copy, no lock:
+//!
+//! ```no_run
+//! use cu_core::{CaptureOptions, ScreenCapture};
+//!
+//! let screen = cu_capture::ScreenCapturer::new();
+//! // First call starts the stream (a few hundred ms); later calls return from memory.
+//! let options = CaptureOptions { max_age_ms: 50, ..CaptureOptions::default() };
+//! let frame = screen.capture(&options)?;
+//! println!("{}x{} frame #{}", frame.width, frame.height, frame.sequence);
+//! # Ok::<(), cu_core::Error>(())
+//! ```
+//!
+//! # Freshness
+//!
+//! ScreenCaptureKit pushes a frame whenever the screen changes and an "idle" notice when it
+//! does not, so a running stream always holds the current screen contents:
+//!
+//! * `max_age_ms > 0` returns whatever the stream holds, immediately. The stream is the
+//!   freshness guarantee; the number only matters for one-shot results (windows, or everything
+//!   when [`CaptureConfig::streaming`] is off), which are reused while younger than it.
+//! * `max_age_ms == 0` waits until the stream delivers or confirms a frame that was on screen
+//!   *after* the call (at most about two frame intervals), and falls back to a one-shot capture
+//!   if the stream stays silent for [`CaptureConfig::fresh_wait`].
+//!
+//! [`Frame::captured_at`](cu_core::Frame) is when the pixels were on screen, so on a static
+//! screen it can be old even though the frame is current. `sequence` is unique per distinct
+//! image across the whole capturer; a region cropped from a display frame shares its sequence.
+//!
+//! # Targets
+//!
+//! * Displays come from the stream, scaled by ScreenCaptureKit when `max_dimension` is set (one
+//!   stream per display / size / cursor combination, see [`CaptureConfig::max_streams`]).
+//! * Regions are cropped from the native-resolution stream of the display they overlap most and
+//!   clipped to it; the returned frame's `bounds` say exactly what was captured.
+//! * Windows are one-shot `SCScreenshotManager` captures of the window alone, without shadow.
+//!
+//! # Permission
+//!
+//! Capturing needs Screen Recording. Nothing here prompts on its own: without the permission
+//! every capture returns [`Error::PermissionDenied`](cu_core::Error) and [`request_permission`]
+//! is the only call that can show the system dialog. [`ScreenCapture::displays`] needs none.
+//!
+//! On other platforms everything compiles and returns [`Error::Unsupported`](cu_core::Error).
+
+mod config;
+pub mod layout;
+pub mod pixels;
+mod slot;
+mod stats;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as imp;
+
+#[cfg(not(target_os = "macos"))]
+mod unsupported;
+#[cfg(not(target_os = "macos"))]
+use unsupported as imp;
+
+use cu_core::{CaptureOptions, DisplayInfo, Frame, Result, ScreenCapture};
+
+pub use config::{CaptureConfig, ColorSpace, ScreenCapturerBuilder};
+pub use slot::{FrameMeta, FrameSlot};
+pub use stats::CaptureStats;
+
+/// Whether this process currently has the Screen Recording permission. Never prompts.
+///
+/// A grant is cached for the life of the process; a denial is re-checked at most twice a
+/// second. macOS usually only reports a new grant after the process restarts.
+pub fn has_permission() -> bool {
+    imp::has_permission()
+}
+
+/// Ask the user for the Screen Recording permission and report whether it is granted.
+///
+/// This is the only function in the crate that can show the system prompt, and it does so at
+/// most once per process; later calls just report the current state.
+pub fn request_permission() -> bool {
+    imp::request_permission()
+}
+
+/// Screen capture backed by persistent ScreenCaptureKit streams. See the [crate docs](crate).
+///
+/// Cheap to create: nothing starts until the first capture. Share one instance (it is
+/// `Send + Sync`); each instance runs its own streams, which stop when it is dropped.
+pub struct ScreenCapturer {
+    config: CaptureConfig,
+    inner: imp::Inner,
+}
+
+impl ScreenCapturer {
+    /// A capturer with the default configuration.
+    pub fn new() -> Self {
+        Self::with_config(CaptureConfig::default())
+    }
+
+    /// Start building a capturer with a custom configuration.
+    pub fn builder() -> ScreenCapturerBuilder {
+        ScreenCapturerBuilder::default()
+    }
+
+    /// A capturer with `config`, with out-of-range values clamped
+    /// (see [`CaptureConfig::normalized`]).
+    pub fn with_config(config: CaptureConfig) -> Self {
+        let config = config.normalized();
+        Self { inner: imp::Inner::new(config.clone()), config }
+    }
+
+    /// The configuration in effect.
+    pub fn config(&self) -> &CaptureConfig {
+        &self.config
+    }
+
+    /// Counters and latencies accumulated since this capturer was created.
+    pub fn stats(&self) -> CaptureStats {
+        self.inner.stats()
+    }
+
+    /// Stop every running stream and drop cached frames. The next capture restarts what it
+    /// needs, paying the stream start-up cost again.
+    pub fn stop_streams(&self) {
+        self.inner.stop();
+    }
+
+    /// See [`has_permission`].
+    pub fn has_permission(&self) -> bool {
+        has_permission()
+    }
+}
+
+impl Default for ScreenCapturer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for ScreenCapturer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScreenCapturer").field("config", &self.config).finish_non_exhaustive()
+    }
+}
+
+impl ScreenCapture for ScreenCapturer {
+    /// Active displays, bounds in global points. Needs no permission.
+    fn displays(&self) -> Result<Vec<DisplayInfo>> {
+        self.inner.displays()
+    }
+
+    /// Capture `options.target`. See the [crate docs](crate) for how `max_age_ms`,
+    /// `max_dimension` and each target are handled.
+    ///
+    /// Errors: `PermissionDenied(ScreenRecording)` without the permission, `NotFound` for an
+    /// unknown display or window or a region off every display, `InvalidArgument` for an empty
+    /// region or a zero `max_dimension`.
+    fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
+        self.inner.capture(options)
+    }
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ScreenCapturer>();
+    assert_send_sync::<FrameSlot>();
+};

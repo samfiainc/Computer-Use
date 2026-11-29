@@ -1,0 +1,227 @@
+//! CoreGraphics one-shot capture (legacy fallback) and `CGImage` → `Frame` conversion.
+
+use std::ffi::c_void;
+use std::sync::Arc;
+use std::time::SystemTime;
+
+use cu_core::{Error, Frame, PixelFormat, Rect, Result};
+use objc2_core_foundation::{CFDictionary, CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    kCGColorSpaceSRGB, kCGWindowBounds, CGBitmapContextCreate, CGBitmapInfo, CGColorSpace, CGContext,
+    CGDataProvider, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality, CGRectMakeWithDictionaryRepresentation,
+    CGRectNull, CGWindowID, CGWindowImageOption, CGWindowListCopyWindowInfo, CGWindowListOption,
+};
+
+use crate::pixels;
+
+/// Current bounds of a window in global points, or `None` if no such window exists. Needs no
+/// permission.
+pub(crate) fn window_bounds(window: CGWindowID) -> Option<Rect> {
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, window)?;
+    if list.count() < 1 {
+        return None;
+    }
+    // SAFETY: index 0 is in range; the array holds CFDictionary window descriptions that stay
+    // alive as long as `list`.
+    let info = unsafe { list.value_at_index(0).cast::<CFDictionary>().as_ref() }?;
+    // SAFETY: `kCGWindowBounds` is a valid CFString key constant.
+    let key: *const c_void = unsafe { kCGWindowBounds } as *const _ as *const c_void;
+    // SAFETY: the value for kCGWindowBounds is documented to be a CFDictionary rectangle.
+    let bounds = unsafe { info.value(key).cast::<CFDictionary>().as_ref() }?;
+    let mut rect = CGRect::default();
+    // SAFETY: `rect` is a valid out-pointer.
+    unsafe { CGRectMakeWithDictionaryRepresentation(Some(bounds), &mut rect) }
+        .then(|| Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height))
+}
+
+/// Capture a display with `CGDisplayCreateImage`. The cursor is never included.
+#[allow(deprecated)]
+pub(crate) fn display_image(display: u32) -> Result<CFRetained<CGImage>> {
+    objc2_core_graphics::CGDisplayCreateImage(display)
+        .ok_or_else(|| Error::other(format!("CGDisplayCreateImage failed for display {display}")))
+}
+
+/// Capture one window, without its shadow, with `CGWindowListCreateImage`.
+#[allow(deprecated)]
+pub(crate) fn window_image(window: CGWindowID) -> Result<CFRetained<CGImage>> {
+    // SAFETY: reading an immutable extern constant.
+    let null_rect = unsafe { CGRectNull };
+    objc2_core_graphics::CGWindowListCreateImage(
+        null_rect,
+        CGWindowListOption::OptionIncludingWindow,
+        window,
+        CGWindowImageOption::BoundsIgnoreFraming | CGWindowImageOption::BestResolution,
+    )
+    .ok_or_else(|| Error::other(format!("CGWindowListCreateImage failed for window {window}")))
+}
+
+/// True when the image's backing store is already 8-bit BGRA (alpha first, little endian).
+fn is_native_bgra(image: &CGImage) -> bool {
+    let info = CGImage::bitmap_info(Some(image));
+    let alpha = info.0 & CGBitmapInfo::AlphaInfoMask.0;
+    CGImage::bits_per_pixel(Some(image)) == 32
+        && CGImage::bits_per_component(Some(image)) == 8
+        && info.0 & CGBitmapInfo::ByteOrderInfoMask.0 == CGImageByteOrderInfo::Order32Little.0
+        && (alpha == CGImageAlphaInfo::PremultipliedFirst.0 || alpha == CGImageAlphaInfo::NoneSkipFirst.0)
+}
+
+/// Convert a `CGImage` into a frame of `width` × `height` pixels covering `bounds`.
+///
+/// Images that are already 8-bit BGRA at the requested size are copied row by row; anything
+/// else (other layouts, wide colour, or a different size) is redrawn by CoreGraphics into an
+/// sRGB BGRA bitmap, which also performs the scaling.
+pub(crate) fn image_to_frame(
+    image: &CGImage,
+    width: u32,
+    height: u32,
+    bounds: Rect,
+    format: PixelFormat,
+    sequence: u64,
+) -> Result<Frame> {
+    let (src_w, src_h) = (CGImage::width(Some(image)), CGImage::height(Some(image)));
+    if src_w == 0 || src_h == 0 || width == 0 || height == 0 {
+        return Err(Error::other("captured image is empty"));
+    }
+    let stride = width as usize * 4;
+    let mut data = pixels::zeroed(stride * height as usize);
+    let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
+
+    let direct = (src_w, src_h) == (width as usize, height as usize) && is_native_bgra(image);
+    let copied = direct && copy_backing_store(image, out, stride, width, height);
+    if !copied {
+        draw(image, out, stride, width, height)?;
+    }
+    if format == PixelFormat::Rgba8 {
+        pixels::swap_red_blue_in_place(out, stride, width, height);
+    }
+    Ok(Frame { width, height, stride, format, bounds, data, captured_at: SystemTime::now(), sequence })
+}
+
+fn copy_backing_store(image: &CGImage, out: &mut [u8], stride: usize, width: u32, height: u32) -> bool {
+    let Some(bytes) = CGImage::data_provider(Some(image)).and_then(|p| CGDataProvider::data(Some(&p))) else {
+        return false;
+    };
+    let src_stride = CGImage::bytes_per_row(Some(image));
+    if src_stride < stride || bytes.len() < pixels::required_len(src_stride, width, height) {
+        return false;
+    }
+    // SAFETY: `bytes` is an immutable CFData we own for the duration of the borrow.
+    let src = unsafe { bytes.as_bytes_unchecked() };
+    pixels::copy_rows(src, src_stride, out, stride, width, height, false);
+    true
+}
+
+fn draw(image: &CGImage, out: &mut [u8], stride: usize, width: u32, height: u32) -> Result<()> {
+    // SAFETY: reading an immutable extern constant.
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))
+        .or_else(CGColorSpace::new_device_rgb)
+        .ok_or_else(|| Error::other("could not create an RGB colour space"))?;
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    // SAFETY: `out` holds `stride * height` writable bytes and outlives `context`, which is
+    // dropped before this function returns.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            out.as_mut_ptr().cast(),
+            width as usize,
+            height as usize,
+            8,
+            stride,
+            Some(&space),
+            info,
+        )
+    }
+    .ok_or_else(|| Error::other("could not create a bitmap context"))?;
+    CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
+    let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(f64::from(width), f64::from(height)));
+    CGContext::draw_image(Some(&context), rect, Some(image));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_core_foundation::CFData;
+    use objc2_core_graphics::CGColorRenderingIntent;
+
+    /// An opaque image whose pixel (x, y) is r = 8x, g = 8y, b = 100, in the given layout.
+    fn make_image(width: usize, height: usize, padding: usize, bgra: bool) -> CFRetained<CGImage> {
+        let stride = width * 4 + padding;
+        let mut bytes = vec![0xEEu8; stride * height];
+        for y in 0..height {
+            for x in 0..width {
+                let (r, g, b) = ((x * 8) as u8, (y * 8) as u8, 100u8);
+                let px = if bgra { [b, g, r, 255] } else { [r, g, b, 255] };
+                bytes[y * stride + x * 4..][..4].copy_from_slice(&px);
+            }
+        }
+        let data = CFData::from_bytes(&bytes);
+        let provider = CGDataProvider::with_cf_data(Some(&data)).unwrap();
+        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).unwrap();
+        let info = if bgra {
+            CGBitmapInfo(CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::NoneSkipFirst.0)
+        } else {
+            CGBitmapInfo(CGImageAlphaInfo::NoneSkipLast.0)
+        };
+        unsafe {
+            CGImage::new(
+                width,
+                height,
+                8,
+                32,
+                stride,
+                Some(&space),
+                info,
+                Some(&provider),
+                std::ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        }
+        .unwrap()
+    }
+
+    #[test]
+    fn native_bgra_images_are_copied_exactly() {
+        let image = make_image(9, 5, 12, true);
+        assert!(is_native_bgra(&image));
+        let bounds = Rect::new(1.0, 2.0, 9.0, 5.0);
+        let frame = image_to_frame(&image, 9, 5, bounds, PixelFormat::Bgra8, 7).unwrap();
+        assert_eq!((frame.width, frame.height, frame.stride, frame.sequence), (9, 5, 36, 7));
+        for y in 0..5u32 {
+            for x in 0..9u32 {
+                assert_eq!(frame.rgba(x, y), [(x * 8) as u8, (y * 8) as u8, 100, 255]);
+            }
+        }
+        let rgba = image_to_frame(&image, 9, 5, bounds, PixelFormat::Rgba8, 7).unwrap();
+        assert_eq!(&rgba.row(4)[8 * 4..], &[64, 32, 100, 255]);
+    }
+
+    #[test]
+    fn other_layouts_are_redrawn_top_row_first() {
+        let image = make_image(9, 5, 0, false);
+        assert!(!is_native_bgra(&image));
+        let frame = image_to_frame(&image, 9, 5, Rect::new(0.0, 0.0, 9.0, 5.0), PixelFormat::Bgra8, 1).unwrap();
+        for (x, y) in [(0u32, 0u32), (8, 0), (0, 4), (8, 4), (3, 2)] {
+            let [r, g, b, a] = frame.rgba(x, y);
+            let close = |got: u8, want: u32| (i32::from(got) - want as i32).abs() <= 2;
+            assert!(close(r, x * 8) && close(g, y * 8) && close(b, 100) && a == 255, "({x},{y}) = {:?}", [r, g, b, a]);
+        }
+    }
+
+    #[test]
+    fn a_different_size_is_scaled_by_coregraphics() {
+        let image = make_image(16, 8, 0, true);
+        let frame = image_to_frame(&image, 8, 4, Rect::new(0.0, 0.0, 16.0, 8.0), PixelFormat::Bgra8, 1).unwrap();
+        assert_eq!((frame.width, frame.height, frame.stride), (8, 4, 32));
+        assert_eq!(frame.scale_x(), 0.5);
+        // Gradient direction survives: red grows with x, green with y.
+        assert!(frame.rgba(7, 0)[0] > frame.rgba(0, 0)[0] + 60);
+        assert!(frame.rgba(0, 3)[1] > frame.rgba(0, 0)[1] + 20);
+        assert!(frame.data.chunks_exact(4).all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn unknown_window_has_no_bounds() {
+        assert!(window_bounds(u32::MAX - 7).is_none());
+    }
+}
