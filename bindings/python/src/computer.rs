@@ -508,7 +508,15 @@ impl Computer {
     fn key(&self, py: Python<'_>, chord: &str, repeat: u32) -> PyResult<()> {
         let chord: KeyChord = chord_from(chord)?;
         let input = &self.backend.input;
-        detach(py, || (0..repeat).try_for_each(|_| input.key_chord(chord))).or_raise()
+        // In batches, so a huge `repeat` can be interrupted with Ctrl-C.
+        let mut left = repeat;
+        while left > 0 {
+            let batch = left.min(64);
+            detach(py, || (0..batch).try_for_each(|_| input.key_chord(chord))).or_raise()?;
+            left -= batch;
+            py.check_signals()?;
+        }
+        Ok(())
     }
 
     /// Press keys together, e.g. `hotkey("cmd", "shift", "4")`: leading modifiers are held

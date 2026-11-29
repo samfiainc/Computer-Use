@@ -173,7 +173,8 @@ Python object, so they cannot form reference cycles.
 A native call is not interruptible while it runs: `KeyboardInterrupt` is raised when the call
 returns. Individual calls are short, with these exceptions: `perform()` checks for signals
 between actions and during `{"type": "wait"}` actions, so a long script stops within about
-50 ms (the remaining actions are skipped; `with computer:` releases anything left held).
+50 ms (the remaining actions are skipped; `with computer:` releases anything left held), and
+`key(chord, repeat=n)` checks every 64 presses.
 `drag(duration=...)`, a `ToolExecutor` call that waits or settles, and a request to a stalled
 daemon (60 s timeout) run to completion first.
 

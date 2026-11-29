@@ -342,6 +342,29 @@ def test_ctrl_c_interrupts_a_long_perform(script, max_events):
     assert int(n_events) == max_events  # actions after the interrupt were not performed
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_ctrl_c_interrupts_a_huge_key_repeat(computer):
+    def on_alarm(signum, frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGALRM, on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, 0.05)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            computer.key("a", repeat=2**32 - 1)  # hours of key presses if not interrupted
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    pressed = len(computer.mock_controls.take_events()) // 2
+    assert 0 < pressed < 2**32 - 1 and pressed % 64 == 0  # stopped at a batch boundary
+
+
+def test_key_repeat_counts_are_exact(computer, events):
+    for repeat in (1, 63, 64, 65, 200):
+        computer.key("cmd+a", repeat=repeat)
+        assert len(events()) == 2 * repeat
+
+
 def test_wait_still_waits(computer):
     start = time.monotonic()
     computer.perform([{"type": "wait", "ms": 120}, {"type": "wait", "ms": 0}])
