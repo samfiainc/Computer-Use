@@ -70,6 +70,35 @@ async function main() {
   assert.equal(result.content, 'OK');
   assert.equal(computer.mock.takeEvents().length, 3);
 
+  // Waiting, the stateful observer, the one-call step, annotation and daemon events.
+  const quick = { quietMs: 5, maxWaitMs: 500, reactionWindowMs: 0, pollMs: 1 };
+  assert.equal((await computer.settle(quick)).outcome, 'stable');
+  assert.equal((await computer.waitForElement('button[title="OK"]', { timeoutMs: 500 })).id, 'mock:ok');
+  const observer = computer.observer({ ocr: 'off' });
+  assert.ok(observer instanceof cu.Observer);
+  const step = await computer.step([{ type: 'type_text', text: 'hi' }], { settle: quick, observe: true, observer });
+  assert.deepEqual([step.performed, step.effect, step.observation.turn, step.observation.marks], [1, 'no_change', 1, [1, 2]]);
+  assert.ok(step.screenshot instanceof cu.Screenshot);
+  assert.equal((await shot.annotate(step.observation)).contentHashSync(), 'a99eddb4602d9c57');
+  assert.equal((await shot.diff(step.screenshot)).identical, true);
+  const waiting = new AbortController();
+  const minute = computer.waitFor({ type: 'delay', ms: 60_000 }, { signal: waiting.signal });
+  setTimeout(() => waiting.abort(), 20);
+  await assert.rejects(minute, { name: 'AbortError' });
+  computer.mock.clearEvents();
+  const daemon = computer.serve(path.join(require('node:os').tmpdir(), `cu-verify-pack-cjs-${process.pid}.sock`));
+  try {
+    const subscription = cu.Computer.connect(daemon.socketPath).subscribe(['focus']);
+    assert.ok(subscription instanceof cu.Subscription);
+    for await (const event of subscription) {
+      assert.deepEqual([event.seq, event.event, event.data.app.name], [1, 'focus_changed', 'MockApp']);
+      break;
+    }
+    assert.equal(subscription.closed, true);
+  } finally {
+    await daemon.stop();
+  }
+
   // Same instance through both module systems.
   const esm = await import('computer-use-native');
   assert.equal(esm.Computer, cu.Computer);

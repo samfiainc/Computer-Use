@@ -9,6 +9,7 @@
 // (which is how `scripts/verify-pack.sh` runs this very file against the installed tarballs).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -23,6 +24,17 @@ const fromEnv = process.env.CU_CONFORMANCE_VECTORS;
 const vectorsPath = fromEnv || path.join(here, '..', '..', '..', 'crates', 'cu-ffi', 'conformance', 'vectors.json');
 const available = fs.existsSync(vectorsPath);
 if (fromEnv && !available) throw new Error(`CU_CONFORMANCE_VECTORS points at ${fromEnv}, which does not exist`);
+
+// When the caller says which copy of the package must be under test (verify-pack.sh: the
+// installed tarball), make sure that is the one this file resolved.
+const expectedPackage = process.env.CU_CONFORMANCE_EXPECT_PACKAGE;
+if (expectedPackage) {
+  const resolved = fs.realpathSync(createRequire(import.meta.url).resolve('computer-use-native'));
+  assert.ok(
+    resolved.startsWith(fs.realpathSync(expectedPackage) + path.sep),
+    `conformance would run against ${resolved}, not ${expectedPackage}`,
+  );
+}
 
 /** camelCase keys (this package's results) to the snake_case keys the vectors are written in. */
 function snake(value) {

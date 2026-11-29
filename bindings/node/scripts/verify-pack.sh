@@ -7,8 +7,10 @@
 #      package at the same version);
 #   3. checks the contents of both tarballs;
 #   4. installs the two tarballs, offline, into a throwaway project and runs a smoke test
-#      through require() and through import, plus a tsc check of the installed typings under
-#      `node16` and `bundler` resolution, with every Node.js >= 18.17 it can find.
+#      through require() and through import, the cross-language conformance vectors
+#      (crates/cu-ffi/conformance/vectors.json) against the installed package, plus a tsc
+#      check of the installed typings under `node16` and `bundler` resolution, with every
+#      Node.js >= 18.17 it can find.
 #
 # Usage: scripts/verify-pack.sh [--no-build] [--no-test]
 #   NODE_BINARIES=/path/to/node:/other/node   extra Node.js binaries to verify with
@@ -30,6 +32,7 @@ REPO="$(cd "$LANE/../.." && pwd)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target/bindings-node}"
 WORK="$REPO/target/bindings-node/verify-pack"
 FIXTURES="$LANE/scripts/verify-pack"
+VECTORS="${CU_CONFORMANCE_VECTORS:-$REPO/crates/cu-ffi/conformance/vectors.json}"
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) PLATFORM=darwin-arm64 ;;
@@ -162,6 +165,15 @@ JSON
   cp "$FIXTURES/smoke.cjs" "$FIXTURES/smoke.mjs" "$PROJECT/"
   (cd "$PROJECT" && "$NODE" smoke.cjs) || fail "smoke.cjs (Node.js $NODE_VERSION)"
   (cd "$PROJECT" && "$NODE" smoke.mjs) || fail "smoke.mjs (Node.js $NODE_VERSION)"
+
+  # The conformance vectors, replayed by the suite's own runner against the installed package
+  # (the runner imports "computer-use-native", which from here is node_modules).
+  [ -f "$VECTORS" ] || fail "conformance vectors not found at $VECTORS"
+  cp "$LANE/test/conformance.test.mjs" "$PROJECT/conformance.test.mjs"
+  (cd "$PROJECT" && CU_CONFORMANCE_VECTORS="$VECTORS" CU_CONFORMANCE_EXPECT_PACKAGE="$PROJECT/node_modules/$NAME" \
+    "$NODE" --test conformance.test.mjs >"$PROJECT/conformance.log" 2>&1) \
+    || { tail -40 "$PROJECT/conformance.log"; fail "conformance vectors (Node.js $NODE_VERSION)"; }
+  grep -E 'steps replayed' "$PROJECT/conformance.log" | sed 's/^ℹ /conformance ok: /'
 
   # Typings as a consumer sees them: ESM and CommonJS importers, node16 and bundler resolution.
   cp "$FIXTURES/consumer.ts" "$PROJECT/consumer.mts"

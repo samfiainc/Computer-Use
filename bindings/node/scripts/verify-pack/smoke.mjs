@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import cu, { Computer, ComputerUseError, InvalidArgumentError, StaleElementError } from 'computer-use-native';
+import cu, { Computer, ComputerUseError, InvalidArgumentError, Observer, StaleElementError, Subscription } from 'computer-use-native';
 import * as adapters from 'computer-use-native/adapters';
 
 const project = process.cwd();
@@ -58,6 +59,34 @@ const tool = adapters.aiSdkComputerTool(computer);
 assert.deepEqual(await tool.execute({ action: 'type', text: 'x' }), { ok: true });
 const openai = await adapters.executeOpenAIComputerCall(computer, { type: 'computer_call', call_id: 'c', actions: [] });
 assert.match(openai.output.image_url, /^data:image\/png;base64,/);
+
+// Waiting, the stateful observer, the one-call step, annotation and daemon events.
+const quick = { quietMs: 5, maxWaitMs: 500, reactionWindowMs: 0, pollMs: 1 };
+assert.equal((await computer.actAndSettle([{ type: 'type_text', text: 'x' }], quick)).effect, 'no_change');
+assert.equal((await computer.waitFor({ type: 'window', title: 'mock' }, { timeoutMs: 500 })).value.appName, 'MockApp');
+const observer = computer.observer({ ocr: 'off' });
+assert.ok(observer instanceof Observer);
+assert.equal((await observer.observe()).turn, 1);
+const step = await computer.step([{ type: 'key', chord: 'tab' }], { settle: false, observe: { format: 'compact' }, observer });
+assert.deepEqual([step.performed, step.effect, step.observation.turn, step.observation.text], [1, 'performed', 2, 'no changes\n']);
+assert.equal((await shot.annotate(step.observation)).contentHashSync(), 'a99eddb4602d9c57');
+assert.equal(await shot.contentHash(), '048a732aa68aac92');
+const waiting = new AbortController();
+const minute = computer.step([{ type: 'wait', ms: 60_000 }], { settle: false, signal: waiting.signal });
+setTimeout(() => waiting.abort(), 20);
+await assert.rejects(minute, { name: 'AbortError' });
+const daemon = computer.serve(path.join(os.tmpdir(), `cu-verify-pack-esm-${process.pid}.sock`));
+try {
+  const subscription = Computer.connect(daemon.socketPath).subscribe(['focus', 'kill_switch']);
+  assert.ok(subscription instanceof Subscription);
+  assert.equal((await subscription.next()).value.event, 'focus_changed');
+  daemon.setKillSwitch(true, 'smoke');
+  assert.deepEqual((await subscription.next()).value, { seq: 2, event: 'kill_switch', data: { engaged: true, reason: 'smoke' } });
+  subscription.close();
+  assert.deepEqual(await subscription.next(), { value: undefined, done: true });
+} finally {
+  await daemon.stop();
+}
 
 // Same instance through both module systems.
 const required = createRequire(import.meta.url)('computer-use-native');

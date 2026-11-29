@@ -8,8 +8,15 @@ import cu, {
   type Action,
   type CallOptions,
   type CanonicalMockEvent,
+  type DaemonEvent,
   type MockEvent,
+  type Observer,
+  type ObserverTurn,
   type Screenshot,
+  type Settled,
+  type StepResult,
+  type Subscription,
+  type WaitCondition,
 } from 'computer-use-native';
 import { AnthropicComputerAdapter, executeOpenAIComputerCall, type AnthropicToolResult } from 'computer-use-native/adapters';
 
@@ -41,6 +48,22 @@ export async function main(signal: AbortSignal): Promise<void> {
     if (error instanceof StaleElementError) void error.code;
     else if (error instanceof InternalError) void error.message;
     else if (error instanceof ComputerUseError) void error.code;
+  }
+
+  const settled: Settled = await computer.settle({ quietMs: 50, signal });
+  const condition: WaitCondition = { type: 'element', selector: 'button', state: 'enabled' };
+  const waited = await computer.waitFor(condition, { timeoutMs: 100, signal });
+  const observer: Observer = computer.observer({ ocr: 'off' });
+  const turn: ObserverTurn = await observer.observe({ format: 'compact', signal });
+  const step: StepResult = await computer.step([action], { observe: true, observer, settle: { quietMs: 20 }, signal });
+  const marked: Screenshot = await shot.annotate(turn, { thickness: 2 }, options);
+  const hash: string = await marked.contentHash(options);
+  void [settled.outcome, waited.value, step.observation?.observation.text, (await shot.diff(marked)).changedFraction, hash];
+  const subscription: Subscription = computer.subscribe(['focus'], options);
+  for await (const event of subscription) {
+    const each: DaemonEvent = event;
+    void each.seq;
+    break;
   }
 
   const adapter = new AnthropicComputerAdapter(computer);
