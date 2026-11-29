@@ -649,6 +649,7 @@ dependencies = [
  "cu-image",
  "cu-query",
  "cu-record",
+ "cu-safety",
  "serde",
  "serde_json",
 ]
