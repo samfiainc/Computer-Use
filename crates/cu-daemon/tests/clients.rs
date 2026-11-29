@@ -1,4 +1,5 @@
 //! The event-loop client and the connection pool.
+#![cfg(unix)]
 
 mod common;
 

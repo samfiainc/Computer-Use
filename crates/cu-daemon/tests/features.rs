@@ -1,6 +1,7 @@
 //! Protocol additions after the first release (release_all, element_pid, hide / unhide,
 //! act_and_observe), their capability gating against older daemons, push notifications,
 //! shared captures, and isolation from slow or greedy clients.
+#![cfg(unix)]
 
 mod common;
 

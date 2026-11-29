@@ -1,5 +1,6 @@
 //! The protocol as seen from another language: the stdlib-only Python client in `examples/`
 //! talks to an in-process daemon, including a zero-copy read of the shared-memory ring.
+#![cfg(unix)]
 
 mod common;
 

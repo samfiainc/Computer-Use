@@ -6,6 +6,7 @@
 //! error or a value, never a panic, and the client-message decoder must stay within its
 //! allocation budget. A sample of mutants is then thrown at a running daemon, which must stay
 //! up and keep answering.
+#![cfg(unix)]
 
 mod common;
 

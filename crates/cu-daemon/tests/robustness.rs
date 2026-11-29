@@ -1,4 +1,5 @@
 //! Concurrency, disconnects, hostile input, access control and daemon lifecycle.
+#![cfg(unix)]
 
 mod common;
 
