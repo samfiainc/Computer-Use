@@ -1511,20 +1511,30 @@ impl GuardedScreen {
             return Ok((frame, 0));
         }
         // List windows after the capture, so a window that just appeared is still covered.
-        let (snapshot, _) = s.snapshot(s.clock.now(), true);
-        if let (true, Some(error)) = (s.policy.has_target_rules(), &snapshot.error) {
-            return Err(refuse(Outcome::Denied, format!("cannot redact the screenshot: {error}")));
+        let rects = s
+            .current_redactions()
+            .map_err(|error| refuse(Outcome::Denied, format!("cannot redact the screenshot: {error}")))?;
+        Ok((redact_frame(frame, &rects), rects.len()))
+    }
+}
+
+impl Shared {
+    /// The rectangles screenshots must black out right now. `Err` when the window list cannot
+    /// be read and target rules depend on it.
+    fn current_redactions(&self) -> std::result::Result<Vec<Rect>, String> {
+        let (snapshot, _) = self.snapshot(self.clock.now(), true);
+        if let (true, Some(error)) = (self.policy.has_target_rules(), &snapshot.error) {
+            return Err(error.to_string());
         }
-        let tree = s
+        let tree = self
             .policy
             .policy()
             .screenshots
             .redact_secure_fields
-            .then(|| s.inner.accessibility.tree(&TreeOptions::default()).ok())
+            .then(|| self.inner.accessibility.tree(&TreeOptions::default()).ok())
             .flatten();
         let trees: Vec<&Element> = tree.iter().map(|t| &t.root).collect();
-        let rects = redaction_rects(&s.policy, &snapshot.windows, &snapshot.apps, &trees);
-        Ok((redact_frame(frame, &rects), rects.len()))
+        Ok(redaction_rects(&self.policy, &snapshot.windows, &snapshot.apps, &trees))
     }
 }
 
@@ -1562,13 +1572,33 @@ impl ScreenCapture for GuardedScreen {
 }
 
 /// OCR through the guard: the kill switch, and the read rate limit and audit when
-/// configured. Frames from the guarded capture are already redacted.
+/// configured. Frames from the guarded capture are already redacted; text found where a
+/// screenshot would be blacked out is dropped as well, because the frame being read may not
+/// have come through the guard (an older capture, an upload, another backend) and a
+/// recognizer is free to read through or around the black boxes.
 struct GuardedOcr(Arc<Shared>, Arc<dyn TextRecognizer>);
 
 impl TextRecognizer for GuardedOcr {
     fn recognize(&self, frame: &Frame) -> Result<Vec<TextRegion>> {
-        self.0.read("ocr", ReadTarget::None, |_| self.1.recognize(frame))
+        let s = &self.0;
+        s.read("ocr", ReadTarget::None, |_| {
+            let mut regions = self.1.recognize(frame)?;
+            if s.redacts_frames && !regions.is_empty() {
+                let rects = s
+                    .current_redactions()
+                    .map_err(|e| Error::Blocked(format!("cannot redact OCR text: {e}")))?;
+                regions.retain(|r| !rects.iter().any(|rect| covers(rect, &r.bounds)));
+            }
+            Ok(regions)
+        })
     }
+}
+
+/// Whether text at `bounds` falls under the redaction `rect`. Non-finite bounds count as
+/// covered (fail closed), like the pixels of such a rectangle.
+fn covers(rect: &Rect, bounds: &Rect) -> bool {
+    let finite = [bounds.x, bounds.y, bounds.width, bounds.height].iter().all(|v| v.is_finite());
+    !finite || rect.intersects(bounds) || rect.contains(bounds.center())
 }
 
 /// Configures a [`GuardedBackend`].
