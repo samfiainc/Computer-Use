@@ -6,5 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+default = ["ocr"]
+# On-device text recognition (Vision).
+ocr = ["dep:cu-ocr"]
+
 [dependencies]
 cu-core.workspace = true
+cu-capture = { path = "../cu-capture", version = "0.1.0" }
+cu-input = { path = "../cu-input", version = "0.1.0" }
+cu-ax = { path = "../cu-ax", version = "0.1.0" }
+cu-apps = { path = "../cu-apps", version = "0.1.0" }
+cu-ocr = { path = "../cu-ocr", version = "0.1.0", optional = true }
