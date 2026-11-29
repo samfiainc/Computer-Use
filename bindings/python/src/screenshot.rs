@@ -486,3 +486,50 @@ impl Screenshot {
     /// Nothing to free: the format string is static and the shape lives in the object.
     unsafe fn __releasebuffer__(&self, _view: *mut ffi::Py_buffer) {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_len_is_checked() {
+        assert_eq!(required_len(3, 2, 12), Some(24));
+        assert_eq!(required_len(3, 2, 16), Some(16 + 12)); // the last row may omit its padding
+        assert_eq!(required_len(3, 0, 16), Some(0));
+        assert_eq!(required_len(0, 2, 0), Some(0));
+        // A stride shorter than a row.
+        assert_eq!(required_len(3, 2, 11), None);
+        // stride * (height - 1) wraps to 0 in 64-bit arithmetic: must not pass as "fits".
+        assert_eq!(required_len(2, 3, 1 << 63), None);
+        assert_eq!(required_len(2, 3, usize::MAX), None);
+        assert_eq!(required_len(2, 3, (isize::MAX as usize) / 2 + 1), None);
+        assert_eq!(required_len(u32::MAX, u32::MAX, usize::MAX / 2), None);
+    }
+
+    #[test]
+    fn pixel_count_cap() {
+        assert!(check_pixel_count(16384, 16384).is_ok());
+        assert!(check_pixel_count(0, u32::MAX).is_ok());
+        assert!(check_pixel_count(16384, 16385).is_err());
+        assert!(check_pixel_count(u32::MAX, u32::MAX).is_err());
+    }
+
+    #[test]
+    fn malformed_frames_are_refused() {
+        let frame = |stride: usize, len: usize| Frame {
+            width: 3,
+            height: 2,
+            stride,
+            format: PixelFormat::Bgra8,
+            bounds: Rect::new(0.0, 0.0, 3.0, 2.0),
+            data: vec![0u8; len].into(),
+            captured_at: std::time::SystemTime::now(),
+            sequence: 0,
+        };
+        assert!(Screenshot::new(frame(12, 24)).is_ok());
+        assert!(Screenshot::new(frame(16, 28)).is_ok());
+        assert!(Screenshot::new(frame(16, 27)).is_err()); // one byte short
+        assert!(Screenshot::new(frame(8, 24)).is_err()); // stride below a row
+        assert!(Screenshot::new(frame(1 << 63, 24)).is_err());
+    }
+}
