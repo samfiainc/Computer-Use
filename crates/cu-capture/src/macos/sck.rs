@@ -251,9 +251,10 @@ fn presentation_instant(sample: &CMSampleBuffer) -> Option<Instant> {
 // ---------------------------------------------------------------------------------------------
 
 /// Handle one sample from a stream's queue: publish new pixels, or confirm the held frame.
-fn on_sample(shared: &StreamShared, stream: &SCStream, sample: &CMSampleBuffer) {
+/// Returns true when the stream has idled out and the caller must stop it.
+fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
     if !shared.is_running() {
-        return;
+        return false;
     }
     let arrival = Instant::now();
     let (status, display_time) = frame_info(sample);
@@ -285,10 +286,7 @@ fn on_sample(shared: &StreamShared, stream: &SCStream, sample: &CMSampleBuffer) 
         }
         _ => {}
     }
-    if shared.should_idle_stop(arrival) {
-        // SAFETY: stopping is asynchronous and allowed from the sample queue.
-        unsafe { stream.stopCaptureWithCompletionHandler(None) };
-    }
+    shared.should_idle_stop(arrival)
 }
 
 struct OutputIvars {
@@ -308,8 +306,9 @@ define_class!(
     unsafe impl SCStreamOutput for StreamOutput {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn stream_did_output(&self, stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
-            if kind == SCStreamOutputType::Screen {
-                on_sample(&self.ivars().shared, stream, sample);
+            if kind == SCStreamOutputType::Screen && on_sample(&self.ivars().shared, sample) {
+                // SAFETY: stopping is asynchronous and allowed from the sample queue.
+                unsafe { stream.stopCaptureWithCompletionHandler(None) };
             }
         }
     }
@@ -485,6 +484,10 @@ mod tests {
     use crate::engine::StreamKey;
 
     fn test_shared() -> Arc<StreamShared> {
+        shared_with(CaptureConfig::default())
+    }
+
+    fn shared_with(config: CaptureConfig) -> Arc<StreamShared> {
         let display = cu_core::DisplayInfo {
             id: cu_core::DisplayId(1),
             bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
@@ -493,7 +496,139 @@ mod tests {
             name: None,
         };
         let key = StreamKey { display: 1, width: 4, height: 4, show_cursor: false };
-        Arc::new(StreamShared::new(key, &display, &CaptureConfig::default(), Arc::default(), Arc::default()))
+        Arc::new(StreamShared::new(key, &display, &config, Arc::default(), Arc::default()))
+    }
+
+    /// A sample buffer like ScreenCaptureKit's: a BGRA image plus an attachment dictionary with
+    /// the frame status and display time (omitted when `None`).
+    fn sample(status: Option<SCFrameStatus>, display_time: Option<u64>) -> CFRetained<CMSampleBuffer> {
+        use objc2_core_foundation::CFMutableDictionary;
+        use objc2_core_media::{kCMTimeInvalid, CMSampleTimingInfo, CMVideoFormatDescriptionCreateForImageBuffer};
+
+        let image = pixel_buffer::tests::make_buffer(4, 4, pixel_buffer::PIXEL_FORMAT_BGRA);
+        unsafe {
+            let mut format = std::ptr::null();
+            assert_eq!(CMVideoFormatDescriptionCreateForImageBuffer(None, &image, NonNull::from(&mut format)), 0);
+            let format = CFRetained::from_raw(NonNull::new(format.cast_mut()).unwrap());
+            let timing = CMSampleTimingInfo {
+                duration: kCMTimeInvalid,
+                presentationTimeStamp: kCMTimeInvalid,
+                decodeTimeStamp: kCMTimeInvalid,
+            };
+            let mut raw = std::ptr::null_mut();
+            let status_code = CMSampleBuffer::create_ready_with_image_buffer(
+                None,
+                &image,
+                &format,
+                NonNull::from(&timing),
+                NonNull::from(&mut raw),
+            );
+            assert_eq!(status_code, 0);
+            let sample = CFRetained::from_raw(NonNull::new(raw).unwrap());
+
+            let attachments = sample.sample_attachments_array(true).expect("attachments array");
+            let info = attachments.value_at_index(0).cast::<CFMutableDictionary>().as_ref().unwrap();
+            let set = |key: &'static NSString, value: Retained<NSNumber>| {
+                CFMutableDictionary::set_value(
+                    Some(info),
+                    key as *const NSString as *const c_void,
+                    Retained::as_ptr(&value).cast(),
+                );
+            };
+            if let Some(status) = status {
+                set(SCStreamFrameInfoStatus, NSNumber::new_isize(status.0));
+            }
+            if let Some(ticks) = display_time {
+                set(SCStreamFrameInfoDisplayTime, NSNumber::new_u64(ticks));
+            }
+            sample
+        }
+    }
+
+    #[test]
+    fn sample_attachments_are_decoded() {
+        let ticks = clock::mach_now();
+        assert_eq!(frame_info(&sample(Some(SCFrameStatus::Idle), Some(ticks))), (Some(SCFrameStatus::Idle), Some(ticks)));
+        assert_eq!(frame_info(&sample(Some(SCFrameStatus::Complete), None)), (Some(SCFrameStatus::Complete), None));
+        assert_eq!(frame_info(&sample(None, None)), (None, None));
+        assert!(presentation_instant(&sample(None, None)).is_none(), "invalid timestamps are ignored");
+    }
+
+    #[test]
+    fn complete_samples_are_published_with_their_display_time() {
+        let shared = test_shared();
+        let before = Instant::now();
+        assert!(!on_sample(&shared, &sample(Some(SCFrameStatus::Complete), Some(clock::mach_now()))));
+        let frame = shared.slot.latest().expect("frame published");
+        assert_eq!((frame.width, frame.height, frame.sequence), (4, 4, 1));
+        assert_eq!(frame.bounds, shared.bounds);
+        assert_eq!(frame.rgba(3, 2), [3 ^ 2, 2, 3, 255]);
+        let confirmed = shared.slot.confirmed_at().unwrap();
+        assert!(confirmed >= before - Duration::from_millis(1) && confirmed <= Instant::now());
+        let stats = shared.counters.snapshot(1);
+        assert_eq!((stats.frames_received, stats.idle_frames, stats.frames_rejected), (1, 0, 0));
+        assert!(stats.last_frame_latency.unwrap() < Duration::from_millis(100), "{stats:?}");
+        assert!(stats.last_copy_time.is_some());
+
+        // No status attachment at all (as from the screenshot manager) still counts as a frame.
+        on_sample(&shared, &sample(None, None));
+        assert_eq!(shared.slot.latest().unwrap().sequence, 2);
+    }
+
+    #[test]
+    fn idle_samples_confirm_the_current_frame_without_replacing_it() {
+        let shared = test_shared();
+        on_sample(&shared, &sample(Some(SCFrameStatus::Complete), Some(clock::mach_now())));
+        let first = shared.slot.latest().unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        let asked = Instant::now();
+        assert!(!shared.slot.is_confirmed(asked));
+        std::thread::sleep(Duration::from_millis(1));
+
+        on_sample(&shared, &sample(Some(SCFrameStatus::Idle), Some(clock::mach_now())));
+        assert!(shared.slot.is_confirmed(asked), "an idle sample vouches for the held frame");
+        let still = shared.slot.latest().unwrap();
+        assert_eq!(still.sequence, first.sequence);
+        assert!(Arc::ptr_eq(&still.data, &first.data));
+        assert_eq!(shared.counters.snapshot(1).idle_frames, 1);
+    }
+
+    #[test]
+    fn other_statuses_and_stopped_streams_are_ignored() {
+        let shared = test_shared();
+        for status in [SCFrameStatus::Blank, SCFrameStatus::Suspended, SCFrameStatus::Stopped] {
+            on_sample(&shared, &sample(Some(status), Some(clock::mach_now())));
+        }
+        assert!(shared.slot.latest().is_none() && shared.slot.confirmed_at().is_none());
+        assert_eq!(shared.counters.snapshot(1), crate::CaptureStats { active_streams: 1, ..Default::default() });
+
+        shared.stop();
+        on_sample(&shared, &sample(Some(SCFrameStatus::Complete), None));
+        assert!(shared.slot.latest().is_none(), "a stopped stream must not publish");
+    }
+
+    #[test]
+    fn a_frame_without_a_timestamp_is_dated_one_interval_back() {
+        let shared = test_shared();
+        let undated = sample(Some(SCFrameStatus::Complete), None);
+        let before = Instant::now();
+        on_sample(&shared, &undated);
+        // Conservative: never claims the frame is newer than it can be shown to be.
+        assert!(shared.slot.confirmed_at().unwrap() <= before);
+        assert!(!shared.slot.is_confirmed(before));
+    }
+
+    #[test]
+    fn an_unread_stream_asks_to_be_stopped() {
+        let complete = sample(Some(SCFrameStatus::Complete), Some(clock::mach_now()));
+        let config = CaptureConfig { idle_stop: Some(Duration::from_millis(150)), ..CaptureConfig::default() };
+        let shared = shared_with(config);
+        shared.touch(Instant::now());
+        assert!(!on_sample(&shared, &complete));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(on_sample(&shared, &complete), "idle limit passed: caller must stop the stream");
+        assert!(!shared.is_running());
+        assert!(!on_sample(&shared, &complete));
     }
 
     #[test]

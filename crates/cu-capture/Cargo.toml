@@ -20,6 +20,7 @@ objc2-core-graphics = "0.3"
 objc2-core-media = { version = "0.3", default-features = false, features = [
     "std",
     "CMBase",
+    "CMFormatDescription",
     "CMSampleBuffer",
     "CMTime",
     "objc2",

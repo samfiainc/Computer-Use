@@ -66,6 +66,13 @@ pub(crate) fn instant_from_host_seconds(seconds: f64) -> Option<Instant> {
     Some(offset(a.instant, (seconds * 1e9) as u128, a.host_nanos))
 }
 
+/// The current `mach_absolute_time`.
+#[cfg(test)]
+pub(crate) fn mach_now() -> u64 {
+    // SAFETY: always available, no preconditions.
+    unsafe { mach_absolute_time() }
+}
+
 /// Make sure the clock anchor exists before timestamps start arriving.
 pub(crate) fn init() {
     anchor();

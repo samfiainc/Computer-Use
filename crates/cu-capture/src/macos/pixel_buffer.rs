@@ -120,7 +120,7 @@ pub(crate) fn to_frame(buffer: &CVPixelBuffer, bounds: Rect, format: PixelFormat
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::ptr::NonNull;
     use std::time::Instant;
@@ -129,7 +129,7 @@ mod tests {
     use objc2_core_video::CVPixelBufferCreate;
 
     /// A real CVPixelBuffer whose pixel (x, y) is BGRA `[x, y, x ^ y, 255]`.
-    fn make_buffer(width: usize, height: usize, format: u32) -> CFRetained<CVPixelBuffer> {
+    pub(crate) fn make_buffer(width: usize, height: usize, format: u32) -> CFRetained<CVPixelBuffer> {
         let mut raw: *mut CVPixelBuffer = std::ptr::null_mut();
         // SAFETY: valid out-pointer; no attributes.
         let status = unsafe { CVPixelBufferCreate(None, width, height, format, None, NonNull::from(&mut raw)) };

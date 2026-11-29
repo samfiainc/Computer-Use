@@ -150,8 +150,9 @@ fn engine_with(config: CaptureConfig) -> (Engine<Fake>, Arc<FakeState>) {
     (Engine::new(fake, config.normalized()), state)
 }
 
+/// Generous `fresh_wait` so a slow test machine never turns a fresh capture into a fallback.
 fn engine() -> (Engine<Fake>, Arc<FakeState>) {
-    engine_with(CaptureConfig { fresh_wait: Duration::from_millis(60), ..CaptureConfig::default() })
+    engine_with(CaptureConfig { fresh_wait: Duration::from_secs(10), ..CaptureConfig::default() })
 }
 
 fn cached(target: CaptureTarget) -> CaptureOptions {
@@ -355,7 +356,8 @@ fn fresh_capture_accepts_an_idle_confirmation_of_the_current_frame() {
 
 #[test]
 fn fresh_capture_falls_back_to_a_one_shot_when_the_stream_is_silent() {
-    let (engine, state) = engine();
+    let config = CaptureConfig { fresh_wait: Duration::from_millis(60), ..CaptureConfig::default() };
+    let (engine, state) = engine_with(config);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
     let started = Instant::now();
     let frame = engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap();
