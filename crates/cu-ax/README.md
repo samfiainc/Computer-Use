@@ -40,25 +40,43 @@ Reads are read-only. The calls that write to an application are `perform_action`
 ## Measured so far
 
 All in-process (this process asking AppKit about its own UI: no IPC, so this is AppKit's cost
-plus this crate's), release build, Apple Silicon. Cross-process numbers need the Accessibility
-permission and have not been taken yet — see the next section.
+plus this crate's), release build, Apple Silicon, macOS 26.6. Cross-process numbers need the
+Accessibility permission and have not been taken yet — see the next section.
 
 | | before | after |
 |---|---|---|
 | Walker overhead, 9 331 elements, free source, 1 thread | 5.1 ms | 3.2 ms |
-| Same, 4 threads forced | 7.9 ms | 3.6 ms |
-| Walker, 259 elements at 20 µs each: 1 / 2 (adaptive) / 4 threads | – | 5.4 / 2.9 / 1.6 ms |
-| AppKit menu tree, 37 elements, everything | 4.7 ms (position + size) | 2.7 ms (`AXFrame`) |
+| Same, 4 threads forced | 7.9 ms | 3.4 ms |
+| Walker, 259 elements at 20 µs each: 1 / 2 (adaptive) / 4 threads | – | 5.4 / 2.8 / 1.7 ms |
+| AppKit menu tree, 37 elements, everything | 4.4 ms (position + size) | 2.2 ms (`AXFrame`) |
+| AppKit menu tree, 108 elements, everything | 6.7 ms (position + size) | 4.5 ms (`AXFrame`) |
 | One `AXMenuItem`: position + size vs `AXFrame` | 26 µs | 12 µs |
 | One `AXMenuItem`: all attributes / structure only / details only | 49 µs | 32 µs / 20 µs |
+| Snapshot of 108 elements, nothing changed (cache on) | 4.8 ms (walk) | 0.5 µs |
+| Same, after one menu of 28 items changed | 4.8 ms (walk) | 1.4 ms (28 reads) |
+| Same, after one element's title changed | 4.8 ms (walk) | 0.1–0.2 ms (1 read) |
+| Diff for one renamed item | 108 elements | 1 element |
 
 The first pass measured its 1 507-element fixture window at 113 ms (65 µs per element). That
 window could not be measured again for this pass: the screen locked during development, and
 AppKit exposes no windows of a process while it is (it then reports the application element
-as its own child — which is how the cycle guard got a real test). Run
-`cargo test --release -p cu-ax --test inprocess -- --nocapture` and
-`cargo bench -p cu-ax --bench snapshot -- inprocess` with the screen unlocked to get them;
-both print a `SKIPPED` line instead of numbers when they cannot.
+as its own child — which is how the cycle guard got a real test). Menus stay readable, so
+everything above that says "menu" is the real `AXUIElement` path against real AppKit elements.
+Run `cargo test --release -p cu-ax --test inprocess -- --nocapture` and
+`cargo bench -p cu-ax --bench snapshot -- inprocess` with the screen unlocked to get the
+window numbers (two-phase reads on the 460 scrolled labels, the 100 000-row table, sheet and
+popover); both print a `SKIPPED` line instead of numbers when they cannot.
+
+### A HIServices hazard worth knowing
+
+`AXObserverAddNotification` takes a `refcon` pointer for the callback. On macOS 26.6, when the
+observed application has accessibility content served by helper processes (system menu items
+are enough), HIServices re-registers the notifications for them on a private queue and passes
+the **refcon where the notification name belongs**. With a refcon pointing at ordinary memory
+the observing process segfaults a moment after registering (about one run in ten here); with a
+`CFNumber` it dies with `-[__NSCFNumber length]: unrecognized selector`. This crate therefore
+always passes a null refcon and finds its state by the observer's address; 300 consecutive
+runs since have been clean.
 
 ## Measuring real applications
 

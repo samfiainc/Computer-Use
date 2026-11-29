@@ -154,6 +154,60 @@ mod mac {
         group.bench_function("tree_delta_unchanged", |b| {
             b.iter(|| backend.tree_delta(&app(false)).unwrap().diff.map(|d| d.unchanged));
         });
+
+        // The observer-driven cache. Unchanged: a reference-count bump. After the application
+        // announces that one menu changed: that menu's subtree is re-read, not the tree.
+        let cached = AxBackend::with_config(AxConfig {
+            cache_max_age: Some(Duration::from_secs(3600)),
+            ..Default::default()
+        });
+        // AppKit goes on adding system items to the Edit menu for a moment after launch,
+        // without posting anything; start from the settled tree.
+        let fresh = AxBackend::new();
+        let mut size = 0;
+        for _ in 0..20 {
+            super::support::pump(0.15);
+            let now = fresh.tree(&app(false)).unwrap().root.count();
+            if now == size {
+                break;
+            }
+            size = now;
+        }
+        cached.tree_shared(&app(false)).unwrap();
+        super::support::pump(0.2);
+        cached.tree_shared(&app(false)).unwrap();
+        group.bench_function(format!("settled_{size}_elements_cached_unchanged"), |b| {
+            b.iter(|| cached.tree_shared(&app(false)).unwrap().pid);
+        });
+        group.bench_function(format!("settled_{size}_elements_walked"), |b| {
+            b.iter(|| fresh.tree(&app(false)).unwrap().pid);
+        });
+        let (mut patched, mut other) = (0u64, 0u64);
+        group.bench_function(format!("settled_{size}_elements_cached_after_one_menu_changed"), |b| {
+            b.iter_custom(|iterations| {
+                let mut total = Duration::ZERO;
+                for _ in 0..iterations {
+                    let before = cached.change_count(me()).unwrap_or(0);
+                    fixture.post_notification(Some("Edit"), "AXLayoutChanged");
+                    for _ in 0..500 {
+                        if cached.change_count(me()).unwrap_or(0) != before {
+                            break;
+                        }
+                        super::support::pump(0.0005);
+                    }
+                    // Only the snapshot is timed, not the notification's delivery.
+                    let started = Instant::now();
+                    let (_, stats) = cached.tree_with_stats(&app(false)).unwrap();
+                    total += started.elapsed();
+                    match stats.source {
+                        SnapshotSource::Patched => patched += 1,
+                        _ => other += 1,
+                    }
+                }
+                total
+            });
+        });
+        eprintln!("inprocess_menu/…cached_after_one_menu_changed: {patched} snapshots patched, {other} not");
         group.finish();
         drop(fixture);
     }
