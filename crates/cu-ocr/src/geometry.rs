@@ -42,6 +42,39 @@ impl PixelRect {
     }
 }
 
+/// Where `crop`'s pixels live in a frame buffer of `data_len` bytes holding `frame_w` x
+/// `frame_h` pixels of `bpp` bytes each, `stride` bytes per row: the byte offset of the crop's
+/// first pixel and the length of the range its rows span (`height - 1` full strides plus one
+/// `width * bpp` row). `None` if the crop is empty or outside the frame, the stride is shorter
+/// than a frame row, the buffer is too short, or any of this arithmetic overflows.
+///
+/// This is the bounds check every raw pointer handed to CoreGraphics or vImage relies on, so
+/// it is fully checked: `Frame`'s fields are public and need not be consistent.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn crop_span(
+    frame_w: u32,
+    frame_h: u32,
+    stride: usize,
+    bpp: usize,
+    data_len: usize,
+    crop: PixelRect,
+) -> Option<(usize, usize)> {
+    if crop.is_empty()
+        || crop.x.checked_add(crop.width)? > frame_w
+        || crop.y.checked_add(crop.height)? > frame_h
+    {
+        return None;
+    }
+    if stride < (frame_w as usize).checked_mul(bpp)? {
+        return None;
+    }
+    let offset = (crop.y as usize).checked_mul(stride)?.checked_add((crop.x as usize).checked_mul(bpp)?)?;
+    let len = ((crop.height - 1) as usize)
+        .checked_mul(stride)?
+        .checked_add((crop.width as usize).checked_mul(bpp)?)?;
+    (offset.checked_add(len)? <= data_len).then_some((offset, len))
+}
+
 /// Maps rectangles reported by Vision for one crop of a frame into global points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mapper {
@@ -242,6 +275,27 @@ mod tests {
             Some(PixelRect::new(0, 0, 200, 100))
         );
         assert_eq!(region_to_pixels(b, 2560, 1600, Rect::new(0.0, 0.0, 50.0, 50.0)), None);
+    }
+
+    #[test]
+    fn crop_span_checks_bounds_and_overflow() {
+        // 4x3 frame, 8 bytes of row padding, last row unpadded (64 bytes).
+        let (w, h, stride, len) = (4, 3, 24, 2 * 24 + 16);
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(0, 0, 4, 3)), Some((0, len)));
+        // Bottom-right crop: ends exactly at the end of the buffer.
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(2, 1, 2, 2)), Some((32, 32)));
+        assert_eq!(crop_span(w, h, stride, 4, len - 1, PixelRect::new(2, 1, 2, 2)), None);
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(3, 0, 2, 1)), None);
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(0, 0, 0, 1)), None);
+        // Stride shorter than a row.
+        assert_eq!(crop_span(w, h, 15, 4, len, PixelRect::new(0, 0, 1, 1)), None);
+        // Wrapping `x + width` must not pass the bounds check.
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(u32::MAX, 0, 2, 1)), None);
+        assert_eq!(crop_span(w, h, stride, 4, len, PixelRect::new(0, u32::MAX, 1, 2)), None);
+        // A huge stride whose row offsets wrap to small values must not look in bounds.
+        let huge = 1usize << (usize::BITS - 1);
+        assert_eq!(crop_span(1, 3, huge, 4, 4, PixelRect::new(0, 2, 1, 1)), None);
+        assert_eq!(crop_span(1, 3, huge, 4, 4, PixelRect::new(0, 0, 1, 3)), None);
     }
 
     #[test]

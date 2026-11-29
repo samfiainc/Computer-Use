@@ -22,7 +22,7 @@ use objc2_vision::{
     VNRecognizedText, VNRectangleObservation, VNRequest, VNRequestTextRecognitionLevel,
 };
 
-use crate::geometry::{Mapper, PixelRect};
+use crate::geometry::{crop_span, Mapper, PixelRect};
 use crate::layout::word_ranges;
 use crate::types::{Candidate, ComputeDevice, OcrOptions, Quad, RecognitionLevel, TextLine, TextWord};
 
@@ -44,29 +44,31 @@ unsafe extern "C-unwind" fn release_frame_data(info: *mut c_void, _data: NonNull
 /// buffer (no copy): the crop is expressed as a pointer offset plus the frame's stride. The
 /// image keeps the buffer alive through its own `Arc` clone.
 pub(crate) fn cg_image(frame: &Frame, crop: PixelRect) -> Result<CFRetained<CGImage>> {
-    if crop.is_empty() || crop.x + crop.width > frame.width || crop.y + crop.height > frame.height {
-        return Err(Error::InvalidArgument(format!(
-            "crop {crop:?} outside {}x{} frame",
-            frame.width, frame.height
-        )));
-    }
     let bpp = frame.format.bytes_per_pixel();
-    let offset = crop.y as usize * frame.stride + crop.x as usize * bpp;
-    let len = (crop.height as usize - 1) * frame.stride + crop.width as usize * bpp;
-    if frame.stride < frame.width as usize * bpp || offset + len > frame.data.len() {
-        return Err(Error::InvalidArgument("frame pixel buffer is shorter than its geometry".into()));
-    }
+    let Some((offset, len)) = crop_span(frame.width, frame.height, frame.stride, bpp, frame.data.len(), crop)
+    else {
+        return Err(Error::InvalidArgument(format!(
+            "crop {crop:?} outside {}x{} frame, or its pixel buffer ({} bytes, stride {}) is shorter \
+             than its geometry",
+            frame.width,
+            frame.height,
+            frame.data.len(),
+            frame.stride
+        )));
+    };
     let keep: *mut Arc<[u8]> = Box::into_raw(Box::new(frame.data.clone()));
-    // SAFETY: `offset + len <= data.len()` was checked, so the pointer range is in bounds. The
-    // buffer is immutable (`Arc<[u8]>`) and kept alive by `keep` until the release callback
-    // runs; on failure CoreGraphics does not call the callback, so we free `keep` ourselves.
+    // SAFETY: `crop_span` checked (without overflow) that `offset + len <= data.len()`, so the
+    // pointer range is in bounds. The buffer is immutable (`Arc<[u8]>`) and kept alive by
+    // `keep` until the release callback runs — which may be well after this call returns and
+    // on another thread, since Vision releases its image asynchronously.
     let provider = unsafe {
         let ptr = frame.data.as_ptr().add(offset).cast::<c_void>();
         CGDataProvider::with_data(keep.cast(), ptr, len, Some(release_frame_data))
     };
     let Some(provider) = provider else {
-        // SAFETY: the provider was not created, so `keep` is still exclusively ours.
-        drop(unsafe { Box::from_raw(keep) });
+        // Apple does not document whether the release callback runs when creation fails, so
+        // freeing `keep` here could double-free. Leak the one `Arc` clone instead: this path
+        // is only reachable when CoreGraphics cannot allocate.
         return Err(Error::other("CGDataProviderCreateWithData failed"));
     };
     // Screen pixels are opaque; telling CoreGraphics to ignore alpha avoids premultiply work.
@@ -121,23 +123,16 @@ extern "C" {
 /// vectorised and multi-threaded). `None` if the geometry is invalid or vImage reports an error.
 pub(crate) fn vimage_scale(frame: &Frame, crop: PixelRect, out_w: u32, out_h: u32) -> Option<Vec<u8>> {
     let bpp = frame.format.bytes_per_pixel();
-    if crop.is_empty()
-        || out_w == 0
-        || out_h == 0
-        || crop.right() > frame.width
-        || crop.bottom() > frame.height
-    {
+    if out_w == 0 || out_h == 0 {
         return None;
     }
-    let offset = crop.y as usize * frame.stride + crop.x as usize * bpp;
-    let len = (crop.height as usize - 1) * frame.stride + crop.width as usize * bpp;
-    if offset + len > frame.data.len() {
-        return None;
-    }
-    let mut out = vec![0u8; out_w as usize * out_h as usize * bpp];
-    // SAFETY: `offset + len <= data.len()` was checked, so every source row vImage reads
-    // (`height` rows of `width * 4` bytes, `row_bytes` apart) is inside the buffer; vImage
-    // never writes through `src`.
+    let (offset, _) = crop_span(frame.width, frame.height, frame.stride, bpp, frame.data.len(), crop)?;
+    // Checked: a wrapped size would give vImage a buffer smaller than `dest` describes.
+    let out_len = (out_w as usize).checked_mul(out_h as usize)?.checked_mul(bpp)?;
+    let mut out = vec![0u8; out_len];
+    // SAFETY: `crop_span` checked (without overflow) that the crop's rows — `height` rows of
+    // `width * 4` bytes, `row_bytes` apart, with `row_bytes` at least a row — lie inside the
+    // buffer; vImage never writes through `src`.
     let src = VImageBuffer {
         data: unsafe { frame.data.as_ptr().add(offset) } as *mut c_void,
         height: crop.height as usize,
@@ -670,5 +665,37 @@ mod tests {
         drop(img);
         assert_eq!(Arc::strong_count(&f.data), before, "released with the image");
         assert!(cg_image(&f, PixelRect::new(3, 0, 2, 1)).is_err());
+    }
+
+    /// A frame whose public fields disagree with its buffer: a stride so large that row
+    /// offsets wrap around `usize`. The bounds checks must reject it instead of handing
+    /// CoreGraphics or vImage a pointer outside the buffer.
+    fn inconsistent_frame() -> Frame {
+        let mut f = Frame::new(1, 1, 4, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 1.0, 3.0), vec![0u8; 4]);
+        f.height = 3;
+        f.stride = 1usize << (usize::BITS - 1);
+        f
+    }
+
+    #[test]
+    fn cg_image_rejects_wrapping_geometry() {
+        let f = inconsistent_frame();
+        assert!(cg_image(&f, PixelRect::new(0, 2, 1, 1)).is_err());
+        assert!(cg_image(&f, PixelRect::new(0, 0, 1, 3)).is_err());
+        let ok = Frame::new(4, 4, 16, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 4.0, 4.0), vec![0u8; 64]);
+        assert!(cg_image(&ok, PixelRect::new(u32::MAX, 0, 2, 1)).is_err());
+    }
+
+    #[test]
+    fn vimage_scale_rejects_bad_geometry() {
+        let f = inconsistent_frame();
+        assert!(vimage_scale(&f, PixelRect::new(0, 0, 1, 3), 1, 1).is_none());
+        // A stride shorter than a row (rows would overlap) is not a valid source either.
+        let mut short =
+            Frame::new(4, 4, 16, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 4.0, 4.0), vec![0u8; 64]);
+        short.stride = 0;
+        assert!(vimage_scale(&short, PixelRect::new(0, 0, 4, 4), 2, 2).is_none());
+        let ok = Frame::new(4, 4, 16, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 4.0, 4.0), vec![9u8; 64]);
+        assert_eq!(vimage_scale(&ok, PixelRect::new(0, 0, 4, 4), 3, 3).map(|v| v.len()), Some(36));
     }
 }
