@@ -37,11 +37,21 @@ env:
   # Tests the blocking macOS steps do not run; see the comment on the Test steps.
   HOSTED_SKIP: >-
     --skip captures_keep_a_stream_from_idling_out
+    --skip slow_sources_are_pipelined
     --skip speed_step_pause_and_cancel
     --skip the_kill_switch_stops_a_step
     --skip live_fresh_capture_reflects_the_time_of_the_call
     --skip observe_never_fails
     --skip doctor_guides_and_bench_passes_through
+  # Clippy lints that only fire because rust-version went from 1.80 to 1.88 (they suggest APIs
+  # that 1.80 did not have: as_chunks, is_none_or, is_multiple_of, repeat_n). They are style
+  # suggestions with about sixty sites across seven crates; docs/ci-status.md lists the crates.
+  # Delete a line here once no crate trips that lint.
+  MSRV_LINTS: >-
+    -A clippy::chunks_exact_to_as_chunks
+    -A clippy::unnecessary_map_or
+    -A clippy::manual_is_multiple_of
+    -A clippy::manual_repeat_n
 
 jobs:
   fmt:
@@ -76,6 +86,14 @@ jobs:
       matrix:
         # macos-26 is the current arm64 image; macos-15 keeps the previous OS release honest.
         os: [macos-26, macos-15]
+        include:
+          # Vision aborts the process on the macos-15 image ("Swift/SwiftNativeNSArray.swift:
+          # Fatal error: Array index out of range"), so the facade tests that reach OCR
+          # through the real screen are kept out there as well. They pass on macos-26.
+          - os: macos-15
+            vision_skip: >-
+              --skip event_sources_come_up_on_the_first_settle
+              --skip repeated_text_searches_reuse_the_tracker
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,7 +107,7 @@ jobs:
           # Only main writes the cache; branches and pull requests restore from it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings $MSRV_LINTS
       - name: Live tests must stay off
         if: always()
         run: |
@@ -101,8 +119,9 @@ jobs:
       # the same reason: one crate's failure should not hide another's.
       #
       # Hosted runners are not the permission-less machines the tests were written on: the
-      # runner's shell is granted Accessibility on both images and Screen Recording on
-      # macos-15, there is a virtual display, and the VM is slow and noisy. The tests that
+      # runner's shell holds Screen Recording, Accessibility, event posting and Input Monitoring
+      # on both images (the "permitted to do" step prints it), there is a virtual display, and
+      # the VM is slow and noisy. The tests that
       # assume otherwise are kept out of the blocking steps:
       #   * HOSTED_SKIP (above) names the libtest ones;
       #   * cu-ax's `inprocess` target has no libtest harness to pass --skip to, so cu-ax is
@@ -113,11 +132,13 @@ jobs:
       # docs/ci-status.md has each failure and what would fix it.
       - name: Test (workspace except cu-ax and cu-ocr)
         if: always()
-        run: cargo test --workspace --exclude cu-ax --exclude cu-ocr --locked --no-fail-fast -- $HOSTED_SKIP
+        env:
+          VISION_SKIP: ${{ matrix.vision_skip }}
+        run: cargo test --workspace --exclude cu-ax --exclude cu-ocr --locked --no-fail-fast -- $HOSTED_SKIP $VISION_SKIP
       - name: Test (cu-ax except the in-process AppKit fixture)
         if: always()
         run: |
-          cargo test -p cu-ax --locked --no-fail-fast --lib --test live
+          cargo test -p cu-ax --locked --no-fail-fast --lib --test live -- $HOSTED_SKIP
           cargo test -p cu-ax --locked --doc
       - name: Test (cu-ocr unit and doc tests)
         if: always()
@@ -144,6 +165,7 @@ jobs:
         run: |
           status=0
           cargo test -p cu-capture --locked --lib -- captures_keep_a_stream_from_idling_out || status=1
+          cargo test -p cu-ax --locked --lib -- slow_sources_are_pipelined || status=1
           cargo test -p cu-record --locked --test replayer -- speed_step_pause_and_cancel || status=1
           cargo test -p computer-use --locked --test step -- the_kill_switch_stops_a_step || status=1
           exit "$status"
@@ -153,7 +175,7 @@ jobs:
         run: |
           status=0
           cargo test -p cu-capture --locked --test capture -- live_fresh_capture_reflects_the_time_of_the_call || status=1
-          cargo test -p computer-use --locked --test live -- observe_never_fails || status=1
+          cargo test -p computer-use --locked --test live -- observe_never_fails event_sources_come_up_on_the_first_settle repeated_text_searches_reuse_the_tracker || status=1
           cargo test -p cu-cli --locked --test cli -- doctor_guides_and_bench_passes_through || status=1
           exit "$status"
 
@@ -305,9 +327,14 @@ jobs:
         run: cargo test -p cu-ffi --locked --test examples
 
   python:
-    name: python binding
+    name: python binding (${{ matrix.python }})
     runs-on: macos-26
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the floor the abi3 wheel declares; 3.13 is a current release.
+        python: ["3.11", "3.13"]
     defaults:
       run:
         working-directory: bindings/python
@@ -319,13 +346,13 @@ jobs:
         run: |
           rustup toolchain install "$RUST_PINNED" --profile minimal --no-self-update
           rustup default "$RUST_PINNED"
-      # 3.11 is the floor the abi3 wheel declares, so that is the version worth testing.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: bindings/python -> target
+          key: py${{ matrix.python }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Live tests must stay off
         run: |
