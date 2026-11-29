@@ -430,6 +430,36 @@ fn json_shape_is_the_documented_one() {
 }
 
 #[test]
+fn server_accepts_omitted_and_empty_params() {
+    use cu_daemon::codec::decode_client;
+    let from = |text: &str| decode_client(Encoding::Json, text.as_bytes());
+    let request = |id, call| Ok(ClientMessage::Request { id, call });
+    // No params at all for a method whose parameters all have defaults.
+    assert_eq!(
+        from(r#"{"type":"request","id":1,"method":"capture"}"#),
+        request(1, Call::Capture { options: CaptureOptions::default(), transport: Transport::Auto })
+    );
+    assert_eq!(
+        from(r#"{"type":"request","id":2,"method":"tree","params":null}"#),
+        request(2, Call::Tree { options: TreeOptions::default() })
+    );
+    // Empty params for a method that takes none.
+    assert_eq!(from(r#"{"type":"request","id":3,"method":"ping","params":{}}"#), request(3, Call::Ping));
+    // Required parameters stay required, and the original error is the one reported.
+    let err = from(r#"{"type":"request","id":4,"method":"click"}"#).unwrap_err();
+    assert!(err.to_string().contains("params"), "{err}");
+    let err = from(r#"{"type":"request","id":5,"method":"click","params":{}}"#).unwrap_err();
+    assert!(err.to_string().contains("at"), "{err}");
+    assert!(from(r#"{"type":"request","id":6,"method":"ping","params":{"x":1}}"#).is_err());
+    assert!(from("[1,2,3]").is_err());
+    // Strict messages and the binary encoding are untouched.
+    assert_eq!(from(r#"{"type":"cancel","id":7}"#), Ok(ClientMessage::Cancel { id: 7 }));
+    let mut bytes = Vec::new();
+    encode(Encoding::Binary, &ClientMessage::Request { id: 8, call: Call::Ping }, &mut bytes);
+    assert_eq!(decode_client(Encoding::Binary, &bytes), request(8, Call::Ping));
+}
+
+#[test]
 fn binary_is_compact() {
     let size = |m: &ClientMessage| {
         let mut out = Vec::new();

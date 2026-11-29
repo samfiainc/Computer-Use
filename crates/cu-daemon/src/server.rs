@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cu_core::{Action, AppInfo, Backend, CaptureOptions, Error, Frame, Pid, Result};
 
-use crate::codec::{cancel_id_hint, decode, encode, request_id_hint, Encoding};
+use crate::codec::{cancel_id_hint, decode_client, encode, request_id_hint, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
 use crate::net::{constant_time_eq, prepare_socket_dir, sibling, InstanceLock, Stream};
 use crate::proto::{
@@ -992,7 +992,7 @@ impl Session {
         let conn = self.conn.clone();
         let _ = conn.stream.set_read_timeout(Some(shared.config.handshake_timeout));
         let (encoding, message) = match self.reader.read_frame(&mut &conn.stream, &Limits::HANDSHAKE) {
-            Ok(Some(frame)) => (frame.encoding, decode::<ClientMessage>(frame.encoding, frame.payload)),
+            Ok(Some(frame)) => (frame.encoding, decode_client(frame.encoding, frame.payload)),
             Ok(None) | Err(FrameError::Io(_)) => return false,
             Err(FrameError::Protocol(m)) => {
                 self.fatal(Encoding::Json, code::PROTOCOL, m);
@@ -1075,7 +1075,7 @@ impl Session {
             let (encoding, message, blob, hint) =
                 match self.reader.read_frame(&mut &conn.stream, &self.limits) {
                     Ok(Some(frame)) => {
-                        let message = decode::<ClientMessage>(frame.encoding, frame.payload);
+                        let message = decode_client(frame.encoding, frame.payload);
                         let hint = match &message {
                             Err(_) => request_id_hint(frame.encoding, frame.payload),
                             Ok(_) => None,

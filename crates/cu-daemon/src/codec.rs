@@ -93,6 +93,31 @@ pub fn decode<M: Message>(encoding: Encoding, bytes: &[u8]) -> Result<M, DecodeE
     }
 }
 
+/// Decode a client message the way the server does: like [`decode`], but forgiving about the
+/// two things hand-written JSON gets "wrong" — leaving `params` out of a request whose
+/// parameters all have defaults, and sending `"params": {}` to a method that takes none.
+pub fn decode_client(encoding: Encoding, bytes: &[u8]) -> Result<ClientMessage, DecodeError> {
+    let strict = decode::<ClientMessage>(encoding, bytes);
+    if encoding != Encoding::Json || strict.is_ok() {
+        return strict;
+    }
+    // Slow path, only after a failure: adjust `params` and try once more.
+    let Ok(serde_json::Value::Object(mut object)) = serde_json::from_slice(bytes) else { return strict };
+    if object.get("type").and_then(|t| t.as_str()) != Some("request") {
+        return strict;
+    }
+    match object.get("params") {
+        None | Some(serde_json::Value::Null) => {
+            object.insert("params".into(), serde_json::Value::Object(Default::default()));
+        }
+        Some(serde_json::Value::Object(params)) if params.is_empty() => {
+            object.remove("params");
+        }
+        Some(_) => return strict,
+    }
+    serde_json::from_value(serde_json::Value::Object(object)).or(strict)
+}
+
 /// Best-effort extraction of the request id from a payload that failed to decode, so the
 /// server can answer `invalid_request` instead of dropping the connection.
 pub fn request_id_hint(encoding: Encoding, bytes: &[u8]) -> Option<u64> {

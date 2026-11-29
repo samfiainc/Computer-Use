@@ -12,6 +12,7 @@
 pub mod client;
 pub mod codec;
 pub mod framing;
+pub mod launchd;
 #[cfg(unix)]
 mod net;
 pub mod proto;
