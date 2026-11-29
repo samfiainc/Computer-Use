@@ -339,6 +339,8 @@ impl AppControl for Apps {
     /// Accessibility). Windows on other Spaces cannot be reached.
     fn focus_window(&self, id: WindowId) -> Result<()> {
         let win = self.window(id)?;
+        // Check first so a missing permission has no side effects.
+        permissions::require(cu_core::Permission::Accessibility)?;
         let _ = mac::workspace::activate(win.pid);
         mac::ax::focus(&win)
     }
@@ -454,5 +456,32 @@ impl AppControl for Apps {
     }
     fn open(&self, target: &str) -> Result<()> {
         unsupported()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_have_sensible_defaults() {
+        let l = LaunchOptions::default();
+        assert!(l.activate && !l.hide && !l.new_instance);
+        assert_eq!(l.wait, WaitFor::FinishedLaunching);
+        let q = QuitOptions::default();
+        assert!(!q.force && q.timeout >= Duration::from_secs(1));
+        let json = serde_json::to_string(&WaitFor::FinishedLaunching).unwrap();
+        assert_eq!(json, "\"finished_launching\"");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn everything_is_unsupported_off_macos() {
+        let a = Apps::new();
+        assert!(matches!(a.running_apps(), Err(Error::Unsupported(_))));
+        assert!(matches!(a.windows(), Err(Error::Unsupported(_))));
+        assert!(matches!(a.launch("Safari"), Err(Error::Unsupported(_))));
+        assert!(matches!(system::os_version(), Err(Error::Unsupported(_))));
+        assert_eq!(permissions::check(cu_core::Permission::Accessibility), PermissionState::Unknown);
     }
 }

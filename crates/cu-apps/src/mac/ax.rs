@@ -254,11 +254,11 @@ pub fn focus(win: &WindowInfo) -> Result<()> {
             el.set_bool("AXMinimized", false)?;
         }
         app.set_bool("AXFrontmost", true)?;
-        // Some windows refuse AXMain (panels, sheets); raising is what matters most.
-        let main = el.set_bool("AXMain", true);
+        // Some windows refuse AXMain/AXFocused (panels, sheets); raising is what matters most.
+        let _ = el.set_bool("AXMain", true);
         el.perform("AXRaise")?;
         let _ = el.set_bool("AXFocused", true);
-        main.or(Ok(()))
+        Ok(())
     })
 }
 

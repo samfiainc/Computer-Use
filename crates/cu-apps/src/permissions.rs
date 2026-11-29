@@ -29,6 +29,7 @@ impl PermissionState {
         self == PermissionState::Granted
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn from_bool(granted: bool) -> Self {
         if granted {
             PermissionState::Granted
