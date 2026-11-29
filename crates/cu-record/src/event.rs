@@ -123,6 +123,8 @@ impl Event {
 }
 
 /// What happened.
+// Calls are by far the most common event, so boxing them would not save memory.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EventKind {
@@ -331,6 +333,8 @@ impl ErrorInfo {
 }
 
 /// Result of a call.
+// Successful results dominate; boxing them would add an allocation per call.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {

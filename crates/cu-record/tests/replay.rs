@@ -28,7 +28,7 @@ fn rerecord(b: Backend) -> Trajectory {
 #[test]
 fn strict_replay_reproduces_the_recording_exactly() {
     let original = recorded();
-    let (b, handle) = ReplayBackend::new(original.clone(), ReplayOptions::strict());
+    let (b, handle) = ReplayBackend::serve(original.clone(), ReplayOptions::strict());
     let again = rerecord(b);
     let report = handle.report();
     assert!(report.is_exact(), "{:#?}", report);
@@ -39,7 +39,7 @@ fn strict_replay_reproduces_the_recording_exactly() {
 
     // Determinism: a second replay is identical too.
     handle.reset();
-    let (b2, h2) = ReplayBackend::new(original.clone(), ReplayOptions::strict());
+    let (b2, h2) = ReplayBackend::serve(original.clone(), ReplayOptions::strict());
     let third = rerecord(b2);
     assert_eq!(calls(&third), calls(&again));
     assert!(h2.report().is_exact());
@@ -49,7 +49,7 @@ fn strict_replay_reproduces_the_recording_exactly() {
 fn replay_needs_no_machine() {
     // Everything comes from the recording: frames decode to the recorded pixels.
     let original = recorded();
-    let (b, _) = ReplayBackend::new(original.clone(), ReplayOptions::strict());
+    let (b, _) = ReplayBackend::serve(original.clone(), ReplayOptions::strict());
     let f = b.screenshot().unwrap();
     assert_eq!((f.width, f.height), (320, 200));
     assert_eq!(f.to_rgba(), small_frames_mock().backend().screenshot().unwrap().to_rgba());
@@ -60,7 +60,7 @@ fn replay_needs_no_machine() {
 #[test]
 fn strict_mismatch_errors_without_advancing() {
     let original = recorded();
-    let (b, handle) = ReplayBackend::new(original, ReplayOptions::strict());
+    let (b, handle) = ReplayBackend::serve(original, ReplayOptions::strict());
     b.screenshot().unwrap();
     let err = b.perform(&Action::click(Point::new(401.0, 352.0))).unwrap_err();
     assert!(err.to_string().contains("replay divergence"), "{err}");
@@ -87,7 +87,7 @@ fn strict_mismatch_errors_without_advancing() {
 #[test]
 fn lenient_tolerates_jitter_skips_and_extras() {
     let original = recorded();
-    let (b, handle) = ReplayBackend::new(original, ReplayOptions::lenient());
+    let (b, handle) = ReplayBackend::serve(original, ReplayOptions::lenient());
     // Within tolerance, and expressed as a different call form (click vs perform(click)).
     b.input.click(Point::new(402.0, 353.0), cu_core::MouseButton::Left, 1, cu_core::Modifiers::NONE).unwrap();
     // Skip type_text + set_value; press matches via lookahead.
@@ -112,11 +112,11 @@ fn lenient_synthesizes_unrecorded_queries() {
     let t = Arc::new(rec.finish().unwrap().trajectory.unwrap());
     assert!(t.calls().all(|(_, c)| c.call.is_action()));
 
-    let (strict, _) = ReplayBackend::new(t.clone(), ReplayOptions::strict());
+    let (strict, _) = ReplayBackend::serve(t.clone(), ReplayOptions::strict());
     assert!(matches!(strict.apps.windows(), Err(Error::NotFound(_))));
     assert!(strict.screenshot().is_err());
 
-    let (lenient, handle) = ReplayBackend::new(t.clone(), ReplayOptions::lenient());
+    let (lenient, handle) = ReplayBackend::serve(t.clone(), ReplayOptions::lenient());
     // From the start-of-recording context snapshot.
     assert_eq!(lenient.apps.windows().unwrap()[0].title, "Mock Window");
     assert_eq!(lenient.apps.frontmost_app().unwrap().name, "MockApp");
@@ -140,7 +140,7 @@ fn queries_follow_the_timeline() {
     let after = b.screenshot().unwrap();
     let t = Arc::new(rec.finish().unwrap().trajectory.unwrap());
 
-    let (r, _) = ReplayBackend::new(t, ReplayOptions::strict());
+    let (r, _) = ReplayBackend::serve(t, ReplayOptions::strict());
     assert_eq!(r.screenshot().unwrap().width, before.width);
     // Asking again in the same segment repeats the latest answer.
     assert_eq!(r.screenshot().unwrap().width, before.width);

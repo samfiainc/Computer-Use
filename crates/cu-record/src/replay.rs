@@ -176,7 +176,7 @@ pub struct ReplayBackend {
 
 impl ReplayBackend {
     /// Build a replay backend and its control handle.
-    pub fn new(traj: Arc<Trajectory>, opts: ReplayOptions) -> (Backend, ReplayHandle) {
+    pub fn serve(traj: Arc<Trajectory>, opts: ReplayOptions) -> (Backend, ReplayHandle) {
         let calls: Vec<(usize, CallRecord)> = traj
             .events
             .iter()

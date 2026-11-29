@@ -39,23 +39,28 @@ pub struct WriteStats {
 /// `Arc<[u8]>` (common with cached captures) is hashed once. Holding the `Arc` keeps its address
 /// from being reused by a different buffer.
 struct HashCache {
-    entries: VecDeque<(Arc<[u8]>, u32, u32, usize, cu_core::PixelFormat, ContentHash)>,
+    entries: VecDeque<CacheEntry>,
+}
+
+struct CacheEntry {
+    data: Arc<[u8]>,
+    shape: (u32, u32, usize, cu_core::PixelFormat),
+    hash: ContentHash,
 }
 
 impl HashCache {
     const CAP: usize = 4;
 
     fn hash(&mut self, f: &Frame) -> ContentHash {
-        if let Some(e) = self.entries.iter().find(|e| {
-            Arc::ptr_eq(&e.0, &f.data) && e.1 == f.width && e.2 == f.height && e.3 == f.stride && e.4 == f.format
-        }) {
-            return e.5;
+        let shape = (f.width, f.height, f.stride, f.format);
+        if let Some(e) = self.entries.iter().find(|e| Arc::ptr_eq(&e.data, &f.data) && e.shape == shape) {
+            return e.hash;
         }
         let h = ContentHash::of_frame(f);
         if self.entries.len() == Self::CAP {
             self.entries.pop_front();
         }
-        self.entries.push_back((f.data.clone(), f.width, f.height, f.stride, f.format, h));
+        self.entries.push_back(CacheEntry { data: f.data.clone(), shape, hash: h });
         h
     }
 }

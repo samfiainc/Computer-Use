@@ -251,7 +251,7 @@ impl Conv<'_> {
     }
 
     /// The inverse of [`actions`](Self::actions) for one `computer_13` dict.
-    fn from_action(&self, a: &Map<String, Value>) -> std::result::Result<Vec<Action>, String> {
+    fn parse_action(&self, a: &Map<String, Value>) -> std::result::Result<Vec<Action>, String> {
         let t = a.get("action_type").and_then(Value::as_str).ok_or("missing action_type")?;
         let empty = Map::new();
         // OSWorld also accepts parameters inline next to action_type.
@@ -507,7 +507,7 @@ pub fn import_osworld(path: impl AsRef<Path>, opts: &OsWorldOptions) -> Result<T
                 w.push(t, EventKind::Note { text: code.clone(), tag: Some("pyautogui".into()) })?;
                 Ok(vec![])
             }
-            Value::Object(m) => conv.from_action(m),
+            Value::Object(m) => conv.parse_action(m),
             other => Err(format!("unsupported action {other}")),
         };
         match actions {

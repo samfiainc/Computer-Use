@@ -179,6 +179,8 @@ impl Msg {
     }
 }
 
+type WorkerResult = Result<(WriteStats, Option<Trajectory>)>;
+
 struct Shared {
     tx: SyncSender<Msg>,
     start: Instant,
@@ -190,7 +192,7 @@ struct Shared {
     last_frame_us: AtomicU64,
     frames_taken: AtomicU64,
     closed: AtomicBool,
-    worker: Mutex<Option<JoinHandle<Result<(WriteStats, Option<Trajectory>)>>>>,
+    worker: Mutex<Option<JoinHandle<WorkerResult>>>,
     error: Arc<Mutex<Option<String>>>,
     inner: Backend,
 }
@@ -372,7 +374,7 @@ fn writer_loop(
     trees: TreeCapture,
     dropped: Arc<AtomicU64>,
     error: Arc<Mutex<Option<String>>>,
-) -> Result<(WriteStats, Option<Trajectory>)> {
+) -> WorkerResult {
     let mut failed = false;
     let mut last_t = 0u64;
     let fail = |e: RecordError, failed: &mut bool| {
