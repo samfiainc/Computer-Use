@@ -1,0 +1,2440 @@
+{
+  "options": {
+    "trials": 1000,
+    "seed": 6190878,
+    "capture_ms": 5.0,
+    "jitter_sigma": 0.3,
+    "refresh_hz": 60.0,
+    "max_observations": 20,
+    "screen_pt": [
+      320.0,
+      200.0
+    ]
+  },
+  "profiles": [
+    {
+      "name": "instant",
+      "describe": "change committed at once; visible on the next vsync",
+      "response": {
+        "kind": "step",
+        "delay_ms": 0.0
+      },
+      "spinner": false
+    },
+    {
+      "name": "30ms",
+      "describe": "one change ~30 ms after the action (a button highlight, a checkbox)",
+      "response": {
+        "kind": "step",
+        "delay_ms": 30.0
+      },
+      "spinner": false
+    },
+    {
+      "name": "120ms",
+      "describe": "one change ~120 ms after the action (a menu, a popover, a list refresh)",
+      "response": {
+        "kind": "step",
+        "delay_ms": 120.0
+      },
+      "spinner": false
+    },
+    {
+      "name": "400ms",
+      "describe": "one change ~400 ms after the action (a sheet after work, a network-backed view)",
+      "response": {
+        "kind": "step",
+        "delay_ms": 400.0
+      },
+      "spinner": false
+    },
+    {
+      "name": "animated",
+      "describe": "starts ~40 ms after the action, then ~250 ms of per-frame animation (a sheet sliding in)",
+      "response": {
+        "kind": "animated",
+        "start_ms": 40.0,
+        "duration_ms": 250.0
+      },
+      "spinner": false
+    },
+    {
+      "name": "never",
+      "describe": "the action has no visible effect",
+      "response": {
+        "kind": "never"
+      },
+      "spinner": false
+    },
+    {
+      "name": "120ms+spinner",
+      "describe": "as 120ms, with a perpetual one-cell spinner elsewhere on screen (extra robustness profile)",
+      "response": {
+        "kind": "step",
+        "delay_ms": 120.0
+      },
+      "spinner": true
+    }
+  ],
+  "strategies": [
+    {
+      "kind": "sleep",
+      "ms": 150,
+      "source": "Ghost OS sleeps 150–300 ms around most actions (landscape.md, verified in source)"
+    },
+    {
+      "kind": "sleep",
+      "ms": 300,
+      "source": "Synara's fixed 300 ms settle (landscape.md, vendor doc)"
+    },
+    {
+      "kind": "sleep",
+      "ms": 1000,
+      "source": "cua-driver's window-change poll, up to 1,000 ms (landscape.md; used here as a fixed wait)"
+    },
+    {
+      "kind": "sleep",
+      "ms": 2000,
+      "source": "Anthropic reference demo: 2.0 s before each screenshot (landscape.md, verified in source)"
+    },
+    {
+      "kind": "settle",
+      "quiet_ms": 100,
+      "reaction_ms": 250,
+      "max_wait_ms": 3000
+    },
+    {
+      "kind": "settle",
+      "quiet_ms": 50,
+      "reaction_ms": 250,
+      "max_wait_ms": 3000
+    },
+    {
+      "kind": "settle",
+      "quiet_ms": 100,
+      "reaction_ms": 1000,
+      "max_wait_ms": 3000
+    }
+  ],
+  "cells": [
+    {
+      "profile": "instant",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4221825,
+        "p90": 15.0124811,
+        "p99": 16.35167988,
+        "mean": 8.240580350999997,
+        "p50_ci": {
+          "lo": 7.706187,
+          "hi": 8.871336
+        }
+      },
+      "overhead_p50_ms": 146.57781749999998,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "instant",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4221825,
+        "p90": 15.0124811,
+        "p99": 16.35167988,
+        "mean": 8.240580350999997,
+        "p50_ci": {
+          "lo": 7.7041031875,
+          "hi": 8.8625845
+        }
+      },
+      "overhead_p50_ms": 296.57781750000004,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "instant",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4221825,
+        "p90": 15.0124811,
+        "p99": 16.35167988,
+        "mean": 8.240580350999997,
+        "p50_ci": {
+          "lo": 7.693968275,
+          "hi": 8.866282
+        }
+      },
+      "overhead_p50_ms": 996.5778175,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "instant",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4221825,
+        "p90": 15.0124811,
+        "p99": 16.35167988,
+        "mean": 8.240580350999997,
+        "p50_ci": {
+          "lo": 7.6958425875,
+          "hi": 8.866282
+        }
+      },
+      "overhead_p50_ms": 1996.5778175,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "instant",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 122.0,
+        "p90": 122.0,
+        "p99": 122.0,
+        "mean": 122.0,
+        "p50_ci": {
+          "lo": 122.0,
+          "hi": 122.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 122.0,
+        "p90": 122.0,
+        "p99": 122.0,
+        "mean": 122.0,
+        "p50_ci": {
+          "lo": 122.0,
+          "hi": 122.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4028175,
+        "p90": 15.015807400000002,
+        "p99": 16.41612346,
+        "mean": 8.407247121000008,
+        "p50_ci": {
+          "lo": 7.95485165,
+          "hi": 8.9655878875
+        }
+      },
+      "overhead_p50_ms": 113.5971825,
+      "observations_mean": 1.0,
+      "captures_mean": 8.0,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "instant",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 72.0,
+        "p90": 72.0,
+        "p99": 72.0,
+        "mean": 72.0,
+        "p50_ci": {
+          "lo": 72.0,
+          "hi": 72.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 72.0,
+        "p90": 72.0,
+        "p99": 72.0,
+        "mean": 72.0,
+        "p50_ci": {
+          "lo": 72.0,
+          "hi": 72.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4028175,
+        "p90": 15.015807400000002,
+        "p99": 16.41612346,
+        "mean": 8.407247121000008,
+        "p50_ci": {
+          "lo": 7.9560643,
+          "hi": 8.9325285
+        }
+      },
+      "overhead_p50_ms": 63.5971825,
+      "observations_mean": 1.0,
+      "captures_mean": 6.0,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "instant",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 122.0,
+        "p90": 122.0,
+        "p99": 122.0,
+        "mean": 122.0,
+        "p50_ci": {
+          "lo": 122.0,
+          "hi": 122.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 122.0,
+        "p90": 122.0,
+        "p99": 122.0,
+        "mean": 122.0,
+        "p50_ci": {
+          "lo": 122.0,
+          "hi": 122.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 8.4028175,
+        "p90": 15.015807400000002,
+        "p99": 16.41612346,
+        "mean": 8.407247121000008,
+        "p50_ci": {
+          "lo": 7.9515129374999995,
+          "hi": 8.9512463875
+        }
+      },
+      "overhead_p50_ms": 113.5971825,
+      "observations_mean": 1.0,
+      "captures_mean": 8.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "30ms",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.517695,
+        "p90": 52.2970554,
+        "p99": 67.29893662,
+        "mean": 39.254969722000006,
+        "p50_ci": {
+          "lo": 37.731318,
+          "hi": 39.166483
+        }
+      },
+      "overhead_p50_ms": 116.482305,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.429
+    },
+    {
+      "profile": "30ms",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.517695,
+        "p90": 52.2970554,
+        "p99": 67.29893662,
+        "mean": 39.254969722000006,
+        "p50_ci": {
+          "lo": 37.7084851125,
+          "hi": 39.0472985
+        }
+      },
+      "overhead_p50_ms": 266.482305,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "30ms",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.517695,
+        "p90": 52.2970554,
+        "p99": 67.29893662,
+        "mean": 39.254969722000006,
+        "p50_ci": {
+          "lo": 37.6708745,
+          "hi": 39.10327650000001
+        }
+      },
+      "overhead_p50_ms": 966.482305,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "30ms",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.517695,
+        "p90": 52.2970554,
+        "p99": 67.29893662,
+        "mean": 39.254969722000006,
+        "p50_ci": {
+          "lo": 37.692768612500004,
+          "hi": 39.10327650000001
+        }
+      },
+      "overhead_p50_ms": 1966.482305,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "30ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 145.0,
+        "p90": 177.0,
+        "p99": 177.0,
+        "mean": 159.023,
+        "p50_ci": {
+          "lo": 145.0,
+          "hi": 145.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 145.0,
+        "p90": 177.0,
+        "p99": 177.0,
+        "mean": 159.023,
+        "p50_ci": {
+          "lo": 145.0,
+          "hi": 145.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.183156999999994,
+        "p90": 53.752868400000004,
+        "p99": 70.4333903,
+        "mean": 39.32163649000002,
+        "p50_ci": {
+          "lo": 37.18539930000001,
+          "hi": 39.0641985
+        }
+      },
+      "overhead_p50_ms": 117.7081295,
+      "observations_mean": 1.0,
+      "captures_mean": 9.434,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "30ms",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 95.0,
+        "p90": 127.0,
+        "p99": 127.0,
+        "mean": 109.023,
+        "p50_ci": {
+          "lo": 95.0,
+          "hi": 95.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 95.0,
+        "p90": 127.0,
+        "p99": 127.0,
+        "mean": 109.023,
+        "p50_ci": {
+          "lo": 95.0,
+          "hi": 95.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.183156999999994,
+        "p90": 53.752868400000004,
+        "p99": 70.4333903,
+        "mean": 39.32163649000002,
+        "p50_ci": {
+          "lo": 37.192832,
+          "hi": 39.044627237499995
+        }
+      },
+      "overhead_p50_ms": 67.7081295,
+      "observations_mean": 1.0,
+      "captures_mean": 7.434,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "30ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 145.0,
+        "p90": 177.0,
+        "p99": 177.0,
+        "mean": 159.023,
+        "p50_ci": {
+          "lo": 145.0,
+          "hi": 145.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 145.0,
+        "p90": 177.0,
+        "p99": 177.0,
+        "mean": 159.023,
+        "p50_ci": {
+          "lo": 145.0,
+          "hi": 145.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 38.183156999999994,
+        "p90": 53.752868400000004,
+        "p99": 70.4333903,
+        "mean": 39.32163649000002,
+        "p50_ci": {
+          "lo": 37.179951,
+          "hi": 39.0554549
+        }
+      },
+      "overhead_p50_ms": 117.7081295,
+      "observations_mean": 1.0,
+      "captures_mean": 9.434,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 0.293,
+      "stale_ci": {
+        "lo": 0.26562576999978205,
+        "hi": 0.3219585080381352
+      },
+      "ttco_ms": {
+        "p50": 155.0,
+        "p90": 310.0,
+        "p99": 310.0,
+        "mean": 200.57,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.7792945,
+        "p90": 184.21731010000002,
+        "p99": 234.01612551999995,
+        "mean": 132.91536306299994,
+        "p50_ci": {
+          "lo": 125.475934,
+          "hi": 131.94327800000002
+        }
+      },
+      "overhead_p50_ms": 40.70102,
+      "observations_mean": 1.294,
+      "captures_mean": 1.294,
+      "faster_than_reference": 0.8
+    },
+    {
+      "profile": "120ms",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.001,
+      "stale_ci": {
+        "lo": 0.00017654636867653686,
+        "hi": 0.005642558659926143
+      },
+      "ttco_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.305,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.7792945,
+        "p90": 184.21731010000002,
+        "p99": 234.01612551999995,
+        "mean": 132.91536306299994,
+        "p50_ci": {
+          "lo": 125.4142605,
+          "hi": 131.7796515
+        }
+      },
+      "overhead_p50_ms": 176.254728,
+      "observations_mean": 1.001,
+      "captures_mean": 1.001,
+      "faster_than_reference": 0.093
+    },
+    {
+      "profile": "120ms",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.7792945,
+        "p90": 184.21731010000002,
+        "p99": 234.01612551999995,
+        "mean": 132.91536306299994,
+        "p50_ci": {
+          "lo": 125.2609635,
+          "hi": 131.856292
+        }
+      },
+      "overhead_p50_ms": 876.2207055,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.7792945,
+        "p90": 184.21731010000002,
+        "p99": 234.01612551999995,
+        "mean": 132.91536306299994,
+        "p50_ci": {
+          "lo": 125.357003925,
+          "hi": 131.856292
+        }
+      },
+      "overhead_p50_ms": 1876.2207055,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 288.25,
+        "p90": 288.25,
+        "p99": 355.0,
+        "mean": 267.72225,
+        "p50_ci": {
+          "lo": 288.25,
+          "hi": 288.25
+        }
+      },
+      "stale_rate": 0.007,
+      "stale_ci": {
+        "lo": 0.0033948683823943875,
+        "hi": 0.014378315543659962
+      },
+      "ttco_ms": {
+        "p50": 288.25,
+        "p90": 288.25,
+        "p99": 355.0,
+        "mean": 269.00125,
+        "p50_ci": {
+          "lo": 288.25,
+          "hi": 288.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.113022,
+        "p90": 181.5092974,
+        "p99": 240.12358422999998,
+        "mean": 132.78202982700003,
+        "p50_ci": {
+          "lo": 124.594202225,
+          "hi": 131.20001196249999
+        }
+      },
+      "overhead_p50_ms": 134.798288,
+      "observations_mean": 1.007,
+      "captures_mean": 11.713,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "120ms",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 238.25,
+        "p90": 238.25,
+        "p99": 305.0,
+        "mean": 218.07225,
+        "p50_ci": {
+          "lo": 238.25,
+          "hi": 238.25
+        }
+      },
+      "stale_rate": 0.007,
+      "stale_ci": {
+        "lo": 0.0033948683823943875,
+        "hi": 0.014378315543659962
+      },
+      "ttco_ms": {
+        "p50": 238.25,
+        "p90": 238.25,
+        "p99": 305.0,
+        "mean": 219.10125,
+        "p50_ci": {
+          "lo": 238.25,
+          "hi": 238.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.113022,
+        "p90": 181.5092974,
+        "p99": 240.12358422999998,
+        "mean": 132.78202982700003,
+        "p50_ci": {
+          "lo": 124.71728200000001,
+          "hi": 130.8670821625
+        }
+      },
+      "overhead_p50_ms": 84.798288,
+      "observations_mean": 1.007,
+      "captures_mean": 9.717,
+      "faster_than_reference": 0.998
+    },
+    {
+      "profile": "120ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 288.25,
+        "p90": 288.25,
+        "p99": 357.25,
+        "mean": 269.11675,
+        "p50_ci": {
+          "lo": 288.25,
+          "hi": 288.25
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 288.25,
+        "p90": 288.25,
+        "p99": 357.25,
+        "mean": 269.11675,
+        "p50_ci": {
+          "lo": 288.25,
+          "hi": 288.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 128.113022,
+        "p90": 181.5092974,
+        "p99": 240.12358422999998,
+        "mean": 132.78202982700003,
+        "p50_ci": {
+          "lo": 124.594821,
+          "hi": 131.03500976249998
+        }
+      },
+      "overhead_p50_ms": 135.07124449999998,
+      "observations_mean": 1.0,
+      "captures_mean": 11.696,
+      "faster_than_reference": 0.003
+    },
+    {
+      "profile": "400ms",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 1.0,
+      "stale_ci": {
+        "lo": 0.9961732414543059,
+        "hi": 1.0
+      },
+      "ttco_ms": {
+        "p50": 465.0,
+        "p90": 620.0,
+        "p99": 930.0,
+        "mean": 512.585,
+        "p50_ci": {
+          "lo": 465.0,
+          "hi": 465.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.82595000000003,
+        "p90": 601.3768579,
+        "p99": 808.7850457399999,
+        "mean": 428.18977271900025,
+        "p50_ci": {
+          "lo": 397.919392,
+          "hi": 419.4065465
+        }
+      },
+      "overhead_p50_ms": null,
+      "observations_mean": 3.307,
+      "captures_mean": 3.307,
+      "faster_than_reference": 0.728
+    },
+    {
+      "profile": "400ms",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.857,
+      "stale_ci": {
+        "lo": 0.8339350117463681,
+        "hi": 0.8773326826520064
+      },
+      "ttco_ms": {
+        "p50": 610.0,
+        "p90": 610.0,
+        "p99": 915.0,
+        "mean": 595.665,
+        "p50_ci": {
+          "lo": 610.0,
+          "hi": 610.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.82595000000003,
+        "p90": 601.3768579,
+        "p99": 808.7850457399999,
+        "mean": 428.18977271900025,
+        "p50_ci": {
+          "lo": 397.5525675,
+          "hi": 418.63032050000004
+        }
+      },
+      "overhead_p50_ms": 33.790646,
+      "observations_mean": 1.953,
+      "captures_mean": 1.953,
+      "faster_than_reference": 0.43
+    },
+    {
+      "profile": "400ms",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.002,
+      "stale_ci": {
+        "lo": 0.0005486435831903412,
+        "hi": 0.007262807928320951
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1007.01,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.82595000000003,
+        "p90": 601.3768579,
+        "p99": 808.7850457399999,
+        "mean": 428.18977271900025,
+        "p50_ci": {
+          "lo": 397.1124385,
+          "hi": 419.0102435
+        }
+      },
+      "overhead_p50_ms": 597.70767,
+      "observations_mean": 1.002,
+      "captures_mean": 1.002,
+      "faster_than_reference": 0.002
+    },
+    {
+      "profile": "400ms",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.82595000000003,
+        "p90": 601.3768579,
+        "p99": 808.7850457399999,
+        "mean": 428.18977271900025,
+        "p50_ci": {
+          "lo": 397.520059675,
+          "hi": 419.0102435
+        }
+      },
+      "overhead_p50_ms": 1597.17405,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "400ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 355.0,
+        "mean": 259.3665,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "stale_rate": 0.955,
+      "stale_ci": {
+        "lo": 0.940317161932881,
+        "hi": 0.9662004877905372
+      },
+      "ttco_ms": {
+        "p50": 556.25,
+        "p90": 750.5,
+        "p99": 910.2299999999998,
+        "mean": 558.30375,
+        "p50_ci": {
+          "lo": 556.25,
+          "hi": 556.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.5054665,
+        "p90": 598.2334095,
+        "p99": 803.8386627199999,
+        "mean": 428.2564394870002,
+        "p50_ci": {
+          "lo": 396.541635375,
+          "hi": 419.78579967499996
+        }
+      },
+      "overhead_p50_ms": 130.143548,
+      "observations_mean": 2.206,
+      "captures_mean": 20.502,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "400ms",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 305.0,
+        "mean": 257.1165,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "stale_rate": 0.955,
+      "stale_ci": {
+        "lo": 0.940317161932881,
+        "hi": 0.9662004877905372
+      },
+      "ttco_ms": {
+        "p50": 506.25,
+        "p90": 700.5,
+        "p99": 860.2299999999998,
+        "mean": 509.10375,
+        "p50_ci": {
+          "lo": 506.25,
+          "hi": 506.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.5054665,
+        "p90": 598.2334095,
+        "p99": 803.8386627199999,
+        "mean": 428.2564394870002,
+        "p50_ci": {
+          "lo": 396.684199,
+          "hi": 419.14559254999995
+        }
+      },
+      "overhead_p50_ms": 80.143548,
+      "observations_mean": 2.206,
+      "captures_mean": 18.534,
+      "faster_than_reference": 0.984
+    },
+    {
+      "profile": "400ms",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 564.25,
+        "p90": 771.25,
+        "p99": 909.9399999999994,
+        "mean": 567.8915,
+        "p50_ci": {
+          "lo": 564.25,
+          "hi": 564.25
+        }
+      },
+      "stale_rate": 0.002,
+      "stale_ci": {
+        "lo": 0.0005486435831903412,
+        "hi": 0.007262807928320951
+      },
+      "ttco_ms": {
+        "p50": 564.25,
+        "p90": 771.25,
+        "p99": 909.9399999999994,
+        "mean": 568.45175,
+        "p50_ci": {
+          "lo": 564.25,
+          "hi": 564.25
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 407.5054665,
+        "p90": 598.2334095,
+        "p99": 803.8386627199999,
+        "mean": 428.2564394870002,
+        "p50_ci": {
+          "lo": 396.49456139999995,
+          "hi": 419.51561059999995
+        }
+      },
+      "overhead_p50_ms": 139.740311,
+      "observations_mean": 1.002,
+      "captures_mean": 16.069,
+      "faster_than_reference": 0.136
+    },
+    {
+      "profile": "animated",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 1.0,
+      "stale_ci": {
+        "lo": 0.9961732414543059,
+        "hi": 1.0
+      },
+      "ttco_ms": {
+        "p50": 310.0,
+        "p90": 465.0,
+        "p99": 465.0,
+        "mean": 384.245,
+        "p50_ci": {
+          "lo": 310.0,
+          "hi": 465.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.128513,
+        "p90": 356.0175955,
+        "p99": 417.04663252999995,
+        "mean": 304.9362762199998,
+        "p50_ci": {
+          "lo": 299.423884,
+          "hi": 306.129747
+        }
+      },
+      "overhead_p50_ms": null,
+      "observations_mean": 2.479,
+      "captures_mean": 2.479,
+      "faster_than_reference": 0.65
+    },
+    {
+      "profile": "animated",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.524,
+      "stale_ci": {
+        "lo": 0.4930132737768037,
+        "hi": 0.5548030418130031
+      },
+      "ttco_ms": {
+        "p50": 610.0,
+        "p90": 610.0,
+        "p99": 610.0,
+        "mean": 464.82,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 610.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.128513,
+        "p90": 356.0175955,
+        "p99": 417.04663252999995,
+        "mean": 304.9362762199998,
+        "p50_ci": {
+          "lo": 299.3599645,
+          "hi": 305.93667949999997
+        }
+      },
+      "overhead_p50_ms": 30.6554355,
+      "observations_mean": 1.524,
+      "captures_mean": 1.524,
+      "faster_than_reference": 0.476
+    },
+    {
+      "profile": "animated",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.128513,
+        "p90": 356.0175955,
+        "p99": 417.04663252999995,
+        "mean": 304.9362762199998,
+        "p50_ci": {
+          "lo": 299.236361,
+          "hi": 306.021553475
+        }
+      },
+      "overhead_p50_ms": 702.871487,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "animated",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.128513,
+        "p90": 356.0175955,
+        "p99": 417.04663252999995,
+        "mean": 304.9362762199998,
+        "p50_ci": {
+          "lo": 299.34005371250004,
+          "hi": 306.065876
+        }
+      },
+      "overhead_p50_ms": 1702.871487,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "animated",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 414.0,
+        "p90": 472.05,
+        "p99": 536.51,
+        "mean": 418.546,
+        "p50_ci": {
+          "lo": 410.0,
+          "hi": 420.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 414.0,
+        "p90": 472.05,
+        "p99": 536.51,
+        "mean": 418.546,
+        "p50_ci": {
+          "lo": 410.0,
+          "hi": 420.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.40101200000004,
+        "p90": 356.4833778,
+        "p99": 412.08027121999993,
+        "mean": 304.83627631800005,
+        "p50_ci": {
+          "lo": 298.2233167625,
+          "hi": 306.5122456875
+        }
+      },
+      "overhead_p50_ms": 113.5732705,
+      "observations_mean": 1.0,
+      "captures_mean": 27.311,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "animated",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 364.0,
+        "p90": 421.15000000000003,
+        "p99": 476.05999999999995,
+        "mean": 368.534,
+        "p50_ci": {
+          "lo": 360.0,
+          "hi": 367.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 364.0,
+        "p90": 421.15000000000003,
+        "p99": 476.05999999999995,
+        "mean": 368.534,
+        "p50_ci": {
+          "lo": 360.0,
+          "hi": 367.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.40101200000004,
+        "p90": 356.4833778,
+        "p99": 412.08027121999993,
+        "mean": 304.83627631800005,
+        "p50_ci": {
+          "lo": 298.26637800000003,
+          "hi": 306.3698692625
+        }
+      },
+      "overhead_p50_ms": 63.73177,
+      "observations_mean": 1.0,
+      "captures_mean": 25.353,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "animated",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 414.0,
+        "p90": 472.05,
+        "p99": 536.51,
+        "mean": 418.546,
+        "p50_ci": {
+          "lo": 410.0,
+          "hi": 420.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 414.0,
+        "p90": 472.05,
+        "p99": 536.51,
+        "mean": 418.546,
+        "p50_ci": {
+          "lo": 410.0,
+          "hi": 419.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 302.40101200000004,
+        "p90": 356.4833778,
+        "p99": 412.08027121999993,
+        "mean": 304.83627631800005,
+        "p50_ci": {
+          "lo": 298.1970605,
+          "hi": 306.429877875
+        }
+      },
+      "overhead_p50_ms": 113.5732705,
+      "observations_mean": 1.0,
+      "captures_mean": 27.311,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "never",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 155.0,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "never",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 305.0,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "never",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 1005.0,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "never",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 2005.0,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "never",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 255.0,
+        "mean": 255.0,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 255.0,
+        "mean": 255.0,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 255.0,
+      "observations_mean": 1.0,
+      "captures_mean": 8.0,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "never",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 255.0,
+        "mean": 255.0,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 255.0,
+        "p90": 255.0,
+        "p99": 255.0,
+        "mean": 255.0,
+        "p50_ci": {
+          "lo": 255.0,
+          "hi": 255.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 255.0,
+      "observations_mean": 1.0,
+      "captures_mean": 8.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "never",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 0.0,
+        "p90": 0.0,
+        "p99": 0.0,
+        "mean": 0.0,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        }
+      },
+      "overhead_p50_ms": 1005.0,
+      "observations_mean": 1.0,
+      "captures_mean": 19.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "sleep 150 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 155.0,
+        "p90": 155.0,
+        "p99": 155.0,
+        "mean": 155.0,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "stale_rate": 0.283,
+      "stale_ci": {
+        "lo": 0.255952440782032,
+        "hi": 0.3117083724267991
+      },
+      "ttco_ms": {
+        "p50": 155.0,
+        "p90": 310.0,
+        "p99": 310.0,
+        "mean": 198.865,
+        "p50_ci": {
+          "lo": 155.0,
+          "hi": 155.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.6419585,
+        "p90": 187.7164168,
+        "p99": 239.8660914,
+        "mean": 133.53283290600004,
+        "p50_ci": {
+          "lo": 124.827844,
+          "hi": 130.829346
+        }
+      },
+      "overhead_p50_ms": 39.418788,
+      "observations_mean": 1.283,
+      "captures_mean": 1.283,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "sleep 300 ms",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 305.0,
+        "p90": 305.0,
+        "p99": 305.0,
+        "mean": 305.0,
+        "p50_ci": {
+          "lo": 305.0,
+          "hi": 305.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.6419585,
+        "p90": 187.7164168,
+        "p99": 239.8660914,
+        "mean": 133.53283290600004,
+        "p50_ci": {
+          "lo": 124.689085,
+          "hi": 130.56088699999998
+        }
+      },
+      "overhead_p50_ms": 177.3580415,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 1.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "sleep 1 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 1005.0,
+        "p90": 1005.0,
+        "p99": 1005.0,
+        "mean": 1005.0,
+        "p50_ci": {
+          "lo": 1005.0,
+          "hi": 1005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.6419585,
+        "p90": 187.7164168,
+        "p99": 239.8660914,
+        "mean": 133.53283290600004,
+        "p50_ci": {
+          "lo": 124.395212,
+          "hi": 130.6938155
+        }
+      },
+      "overhead_p50_ms": 877.3580415,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "sleep 2 s",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 2005.0,
+        "p90": 2005.0,
+        "p99": 2005.0,
+        "mean": 2005.0,
+        "p50_ci": {
+          "lo": 2005.0,
+          "hi": 2005.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.6419585,
+        "p90": 187.7164168,
+        "p99": 239.8660914,
+        "mean": 133.53283290600004,
+        "p50_ci": {
+          "lo": 124.58184065,
+          "hi": 130.6938155
+        }
+      },
+      "overhead_p50_ms": 1877.3580415000001,
+      "observations_mean": 1.0,
+      "captures_mean": 1.0,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.33040700000001,
+        "p90": 186.1479186,
+        "p99": 237.42951614999996,
+        "mean": 133.61616634099983,
+        "p50_ci": {
+          "lo": 124.97059201249999,
+          "hi": 130.5036452625
+        }
+      },
+      "overhead_p50_ms": 399.0798105,
+      "observations_mean": 1.0,
+      "captures_mean": 39.56,
+      "faster_than_reference": null
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "cu-wait settle (quiet 50 ms, reaction 250 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.33040700000001,
+        "p90": 186.1479186,
+        "p99": 237.42951614999996,
+        "mean": 133.61616634099983,
+        "p50_ci": {
+          "lo": 125.051231,
+          "hi": 130.23481550000002
+        }
+      },
+      "overhead_p50_ms": 399.0798105,
+      "observations_mean": 1.0,
+      "captures_mean": 39.56,
+      "faster_than_reference": 0.0
+    },
+    {
+      "profile": "120ms+spinner",
+      "strategy": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "trials": 1000,
+      "return_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "stale_rate": 0.0,
+      "stale_ci": {
+        "lo": 0.0,
+        "hi": 0.0038267585456940676
+      },
+      "ttco_ms": {
+        "p50": 527.0,
+        "p90": 544.0,
+        "p99": 548.0,
+        "mean": 525.392,
+        "p50_ci": {
+          "lo": 522.0,
+          "hi": 527.0
+        }
+      },
+      "ttco_missing": 0,
+      "completion_ms": {
+        "p50": 127.33040700000001,
+        "p90": 186.1479186,
+        "p99": 237.42951614999996,
+        "mean": 133.61616634099983,
+        "p50_ci": {
+          "lo": 124.95085313749999,
+          "hi": 130.37805194999999
+        }
+      },
+      "overhead_p50_ms": 399.0798105,
+      "observations_mean": 1.0,
+      "captures_mean": 39.56,
+      "faster_than_reference": 0.0
+    }
+  ],
+  "sensitivity": [
+    {
+      "capture_ms": 0.5,
+      "profile": "instant",
+      "ttco_p50_ms": 113.0,
+      "return_p50_ms": 113.0,
+      "stale_rate": 0.0,
+      "captures_mean": 8.236
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "instant",
+      "ttco_p50_ms": 160.0,
+      "return_p50_ms": 160.0,
+      "stale_rate": 0.0,
+      "captures_mean": 6.0
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "30ms",
+      "ttco_p50_ms": 159.0,
+      "return_p50_ms": 159.0,
+      "stale_rate": 0.0,
+      "captures_mean": 9.826
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "30ms",
+      "ttco_p50_ms": 160.0,
+      "return_p50_ms": 160.0,
+      "stale_rate": 0.0,
+      "captures_mean": 6.416
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "120ms",
+      "ttco_p50_ms": 261.25,
+      "return_p50_ms": 261.25,
+      "stale_rate": 0.006,
+      "captures_mean": 12.06
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "120ms",
+      "ttco_p50_ms": 307.5,
+      "return_p50_ms": 307.5,
+      "stale_rate": 0.008,
+      "captures_mean": 8.578
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "400ms",
+      "ttco_p50_ms": 520.25,
+      "return_p50_ms": 250.5,
+      "stale_rate": 0.962,
+      "captures_mean": 22.328
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "400ms",
+      "ttco_p50_ms": 545.0,
+      "return_p50_ms": 270.0,
+      "stale_rate": 0.958,
+      "captures_mean": 15.59
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "animated",
+      "ttco_p50_ms": 409.75,
+      "return_p50_ms": 409.75,
+      "stale_rate": 0.0,
+      "captures_mean": 33.514
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "animated",
+      "ttco_p50_ms": 440.0,
+      "return_p50_ms": 440.0,
+      "stale_rate": 0.0,
+      "captures_mean": 13.092
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "never",
+      "ttco_p50_ms": 250.5,
+      "return_p50_ms": 250.5,
+      "stale_rate": 0.0,
+      "captures_mean": 9.0
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "never",
+      "ttco_p50_ms": 270.0,
+      "return_p50_ms": 270.0,
+      "stale_rate": 0.0,
+      "captures_mean": 7.0
+    },
+    {
+      "capture_ms": 0.5,
+      "profile": "120ms+spinner",
+      "ttco_p50_ms": 526.5,
+      "return_p50_ms": 526.5,
+      "stale_rate": 0.0,
+      "captures_mean": 53.546
+    },
+    {
+      "capture_ms": 20.0,
+      "profile": "120ms+spinner",
+      "ttco_p50_ms": 540.0,
+      "return_p50_ms": 540.0,
+      "stale_rate": 0.0,
+      "captures_mean": 15.0
+    }
+  ]
+}

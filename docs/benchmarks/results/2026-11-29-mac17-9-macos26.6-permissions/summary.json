@@ -1,0 +1,4404 @@
+{
+  "schema": 1,
+  "label": "2026-11-29-mac17-9-macos26.6",
+  "cases": [
+    {
+      "key": {
+        "bench": "A1",
+        "variant": "is-trusted",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Accessibility is_trusted()",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 267.0,
+        "p50": 321.0,
+        "p90": 375.0,
+        "p99": 642.0,
+        "p999": 3958.250000000051,
+        "max": 24291.0,
+        "mean": 361.7142,
+        "sd": 431.9461582960622,
+        "p50_ci": {
+          "lo": 315.0,
+          "hi": 321.0
+        },
+        "p99_ci": {
+          "lo": 637.0,
+          "hi": 654.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "A1",
+        "variant": "permissions",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "uncached Screen Recording preflight",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 6000917.0,
+        "p50": 7813313.0,
+        "p90": 10409991.3,
+        "p99": 17847208.159999996,
+        "p999": 27832829.499999955,
+        "max": 33355042.0,
+        "mean": 8338354.5495,
+        "sd": 2215011.517849809,
+        "p50_ci": {
+          "lo": 7743542.0,
+          "hi": 7878958.0
+        },
+        "p99_ci": {
+          "lo": 15507460.5,
+          "hi": 19403928.57999999
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "A2",
+        "variant": "element-at-centre",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "AX element_at(centre of main display)",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 104708.0,
+        "p50": 188958.5,
+        "p90": 410953.90000000014,
+        "p99": 4418697.59,
+        "p999": 8048160.250999988,
+        "max": 20582125.0,
+        "mean": 356500.705,
+        "sd": 873561.4565590579,
+        "p50_ci": {
+          "lo": 184645.475,
+          "hi": 193604.5
+        },
+        "p99_ci": {
+          "lo": 3604188.34,
+          "hi": 6346023.669999998
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "A3",
+        "variant": "focused-element",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "AX focused_element()",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 1800,
+        "min": 52792.0,
+        "p50": 96000.0,
+        "p90": 334858.30000000016,
+        "p99": 3331262.59,
+        "p999": 8917467.99100003,
+        "max": 49016583.0,
+        "mean": 311311.43111111113,
+        "sd": 1351270.9788455141,
+        "p50_ci": {
+          "lo": 94416.5,
+          "hi": 97750.0
+        },
+        "p99_ci": {
+          "lo": 2974860.749999999,
+          "hi": 4491046.67
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 0.9,
+      "stale_rate": 0.0,
+      "first_error": "not found: no focused element"
+    },
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "Finder-full",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "AX tree snapshot of Finder (full); bytes column = node count",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 108,
+        "min": 95148667.0,
+        "p50": 176754187.5,
+        "p90": 244523449.89999998,
+        "p99": 340712350.80999964,
+        "p999": 402425299.25000006,
+        "max": 409423875.0,
+        "mean": 176407721.08333334,
+        "sd": 54269865.09867183,
+        "p50_ci": {
+          "lo": 170592479.5,
+          "hi": 183119500.0
+        },
+        "p99_ci": {
+          "lo": 261125543.68999997,
+          "hi": 409423875.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 108,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 822.0
+    },
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "Finder-limited-200",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "AX tree snapshot of Finder (limited-200); bytes column = node count",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 14006708.0,
+        "p50": 17121770.5,
+        "p90": 29363462.79999999,
+        "p99": 38077214.99999997,
+        "p999": 46235546.46599993,
+        "max": 47402416.0,
+        "mean": 19265151.05,
+        "sd": 6146461.244630745,
+        "p50_ci": {
+          "lo": 16689875.0,
+          "hi": 17563542.0
+        },
+        "p99_ci": {
+          "lo": 35429583.74999994,
+          "hi": 47402416.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 200.0
+    },
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "Finder-visible",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "AX tree snapshot of Finder (visible); bytes column = node count",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 25613792.0,
+        "p50": 29320667.0,
+        "p90": 42771262.5,
+        "p99": 53499601.24999997,
+        "p999": 62254180.03399991,
+        "max": 63679584.0,
+        "mean": 32106962.32,
+        "sd": 6783685.131848667,
+        "p50_ci": {
+          "lo": 28968208.0,
+          "hi": 30313687.5
+        },
+        "p99_ci": {
+          "lo": 50016844.01374995,
+          "hi": 63679584.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 382.0
+    },
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "ax-tree-frontmost",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "AX tree of the frontmost app (visible only) — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS (read-only)",
+        "command": "cu-bench __once ax-tree-frontmost"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 44659125.0,
+        "p50": 72264041.5,
+        "p90": 128651554.20000002,
+        "p99": 224564419.68,
+        "p999": 230150004.468,
+        "max": 230770625.0,
+        "mean": 90584223.63333334,
+        "sd": 43737768.98189526,
+        "p50_ci": {
+          "lo": 65268729.0,
+          "hi": 105467500.0
+        },
+        "p99_ci": {
+          "lo": 126624321.86,
+          "hi": 230770625.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 450.0
+    },
+    {
+      "key": {
+        "bench": "C1",
+        "variant": "daemon-displays",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list displays (bytes column = items returned) through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "live OS (read-only) in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 51542.0,
+        "p50": 98771.0,
+        "p90": 255129.2,
+        "p99": 2949488.249999996,
+        "p999": 6333318.166999973,
+        "max": 18770459.0,
+        "mean": 221859.888,
+        "sd": 667919.7116781,
+        "p50_ci": {
+          "lo": 94104.0,
+          "hi": 106668.58749999997
+        },
+        "p99_ci": {
+          "lo": 2114500.0,
+          "hi": 4333667.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2.0
+    },
+    {
+      "key": {
+        "bench": "C1",
+        "variant": "displays",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list displays (bytes column = items returned)",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 36542.0,
+        "p50": 69042.0,
+        "p90": 206000.0,
+        "p99": 3583022.75000001,
+        "p999": 7563354.958000047,
+        "max": 39197750.0,
+        "mean": 175557.9063,
+        "sd": 743962.9618590741,
+        "p50_ci": {
+          "lo": 68791.0,
+          "hi": 69334.5
+        },
+        "p99_ci": {
+          "lo": 3048623.750000003,
+          "hi": 3919922.9200000037
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2.0
+    },
+    {
+      "key": {
+        "bench": "C1",
+        "variant": "displays",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "list displays (bytes column = items returned) — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS (read-only)",
+        "command": "cu-bench __once displays"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 9634125.0,
+        "p50": 15958937.5,
+        "p90": 30927916.60000001,
+        "p99": 43283793.75,
+        "p999": 44421916.875,
+        "max": 44548375.0,
+        "mean": 18359465.3,
+        "sd": 8985404.870763713,
+        "p50_ci": {
+          "lo": 12634062.5,
+          "hi": 19108812.5
+        },
+        "p99_ci": {
+          "lo": 28211791.570000008,
+          "hi": 44548375.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2.0
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "capture-cached",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "capture main display, cached (max_age 50 ms) to an in-memory BGRA frame",
+        "via": "Rust API, in-process",
+        "source": "live screen (pixels stay in memory)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 41.0,
+        "p50": 42.0,
+        "p90": 84.0,
+        "p99": 5383.749999999992,
+        "p999": 366667.2919999921,
+        "max": 1820334.0,
+        "mean": 2897.498,
+        "sd": 47735.45693116607,
+        "p50_ci": {
+          "lo": 42.0,
+          "hi": 42.0
+        },
+        "p99_ci": {
+          "lo": 167.82999999999925,
+          "hi": 137831.57999999996
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 23882240.0
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "capture-fresh",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "capture main display, fresh (max_age 0) to an in-memory BGRA frame",
+        "via": "Rust API, in-process",
+        "source": "live screen (pixels stay in memory)"
+      },
+      "e2e": {
+        "n": 131,
+        "min": 137104208.0,
+        "p50": 148548875.0,
+        "p90": 161748375.0,
+        "p99": 178036416.69999996,
+        "p999": 183101051.71,
+        "max": 183672250.0,
+        "mean": 150983814.67175573,
+        "sd": 8401427.467831101,
+        "p50_ci": {
+          "lo": 147928416.0,
+          "hi": 150194417.0
+        },
+        "p99_ci": {
+          "lo": 170155262.4,
+          "hi": 183672250.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 131,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 23882240.0
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "capture-fresh",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "main display capture, fresh (max_age 0) — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live screen (in memory only)",
+        "command": "cu-bench __once capture-fresh"
+      },
+      "e2e": {
+        "n": 6,
+        "min": 156065000.0,
+        "p50": 3206590854.0,
+        "p90": 3229391020.5,
+        "p99": 3229432627.05,
+        "p999": 3229436787.705,
+        "max": 3229437250.0,
+        "mean": 2705478298.5,
+        "sd": 1249005169.4197118,
+        "p50_ci": {
+          "lo": 1680453021.0,
+          "hi": 3229391020.5
+        },
+        "p99_ci": {
+          "lo": 3207390447.3,
+          "hi": 3229437250.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 7,
+      "warmup_discarded": 0,
+      "ok_rate": 0.8571428571428571,
+      "stale_rate": 0.0,
+      "bytes_p50": 23882240.0,
+      "first_error": "timed out after 3s: taking screenshot"
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "daemon-capture-shm-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "capture of the mock 2560x1600 frame through the daemon (pixels via shared memory)",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "mock backend in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 482875.0,
+        "p50": 559208.0,
+        "p90": 762708.0,
+        "p99": 5548789.909999999,
+        "p999": 10805143.290999992,
+        "max": 12548958.0,
+        "mean": 729349.417,
+        "sd": 912532.7094384249,
+        "p50_ci": {
+          "lo": 553250.0,
+          "hi": 565250.0125
+        },
+        "p99_ci": {
+          "lo": 4609500.0,
+          "hi": 7442254.259999997
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 16384000.0
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "jpg-file",
+        "tool": "screencapture",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "screencapture jpg-file (JPEG output, read back into memory)",
+        "via": "spawn per call (screencapture)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "screencapture -x -t jpg {out}"
+      },
+      "e2e": {
+        "n": 100,
+        "min": 76441084.0,
+        "p50": 106093208.0,
+        "p90": 126585808.30000001,
+        "p99": 172609408.33000073,
+        "p999": 301952165.53299946,
+        "max": 316323583.0,
+        "mean": 109125594.57,
+        "sd": 27688435.72204116,
+        "p50_ci": {
+          "lo": 99946833.0,
+          "hi": 111567750.0
+        },
+        "p99_ci": {
+          "lo": 137397964.9100001,
+          "hi": 316323583.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 100,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 724486.0
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "png-file",
+        "tool": "screencapture",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "screencapture png-file (spawn per call is its only mode; timed until the PNG is read into memory)",
+        "via": "spawn per call (screencapture)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "screencapture -x -t png {out}"
+      },
+      "e2e": {
+        "n": 100,
+        "min": 136213917.0,
+        "p50": 164632604.5,
+        "p90": 194544395.8,
+        "p99": 235195978.7500001,
+        "p999": 253125460.37499994,
+        "max": 255117625.0,
+        "mean": 167730614.2,
+        "sd": 21949916.839621004,
+        "p50_ci": {
+          "lo": 159636604.5,
+          "hi": 168604708.0
+        },
+        "p99_ci": {
+          "lo": 206933136.58000007,
+          "hi": 255117625.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 100,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2973807.0
+    },
+    {
+      "key": {
+        "bench": "C3",
+        "variant": "capture-window-frontmost",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "capture frontmost normal-layer window to an in-memory BGRA frame",
+        "via": "Rust API, in-process",
+        "source": "live screen (pixels stay in memory)"
+      },
+      "e2e": {
+        "n": 440,
+        "min": 34294125.0,
+        "p50": 41625208.5,
+        "p90": 51041620.300000004,
+        "p99": 60714964.510000005,
+        "p999": 64935771.875999995,
+        "max": 65104750.0,
+        "mean": 42869236.82272727,
+        "sd": 5619165.007931304,
+        "p50_ci": {
+          "lo": 41141375.0,
+          "hi": 42055146.0
+        },
+        "p99_ci": {
+          "lo": 57615486.61000002,
+          "hi": 64370426.37000001
+        },
+        "p99_indicative": true
+      },
+      "samples": 440,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 16174080.0
+    },
+    {
+      "key": {
+        "bench": "C4",
+        "variant": "capture-region-400x300",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "capture 400x300 pt region at the centre of the main display to an in-memory BGRA frame",
+        "via": "Rust API, in-process",
+        "source": "live screen (pixels stay in memory)"
+      },
+      "e2e": {
+        "n": 129,
+        "min": 141000042.0,
+        "p50": 149307625.0,
+        "p90": 159046008.8,
+        "p99": 185068497.0,
+        "p999": 203273209.624,
+        "max": 205424959.0,
+        "mean": 151350179.9379845,
+        "sd": 8656852.012315348,
+        "p50_ci": {
+          "lo": 148048625.0,
+          "hi": 151796291.0
+        },
+        "p99_ci": {
+          "lo": 166276106.51999998,
+          "hi": 205424959.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 129,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1920000.0
+    },
+    {
+      "key": {
+        "bench": "C4",
+        "variant": "region-400x300-png",
+        "tool": "screencapture",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "screencapture region-400x300-png (region capture)",
+        "via": "spawn per call (screencapture)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "screencapture -x -t png -R 100,100,400,300 {out}"
+      },
+      "e2e": {
+        "n": 100,
+        "min": 69752791.0,
+        "p50": 85269937.5,
+        "p90": 119725179.5,
+        "p99": 358234024.50000036,
+        "p999": 415924715.24999976,
+        "max": 422334792.0,
+        "mean": 95903699.94,
+        "sd": 46151014.22907414,
+        "p50_ci": {
+          "lo": 82048625.0,
+          "hi": 88996583.0
+        },
+        "p99_ci": {
+          "lo": 139925706.99000013,
+          "hi": 422334792.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 100,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 471142.5
+    },
+    {
+      "key": {
+        "bench": "C5",
+        "variant": "box-2x-points",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "downscale 2560x1600 BGRA to box-2x-points",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 67125.0,
+        "p50": 173646.0,
+        "p90": 252175.3,
+        "p99": 474062.42,
+        "p999": 3446750.2089999844,
+        "max": 4113292.0,
+        "mean": 192044.172,
+        "sd": 182007.0042609581,
+        "p50_ci": {
+          "lo": 170687.0,
+          "hi": 176645.5
+        },
+        "p99_ci": {
+          "lo": 400267.2599999998,
+          "hi": 782500.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4096000.0
+    },
+    {
+      "key": {
+        "bench": "C5",
+        "variant": "fit-claude",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "downscale 2560x1600 BGRA to fit-claude",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 1000959.0,
+        "p50": 1305000.0,
+        "p90": 1628625.0,
+        "p99": 2395720.92,
+        "p999": 3964727.5419999533,
+        "max": 5940292.0,
+        "mean": 1359292.209,
+        "sd": 316539.48321697087,
+        "p50_ci": {
+          "lo": 1293833.5,
+          "hi": 1323187.5
+        },
+        "p99_ci": {
+          "lo": 2019674.5899999996,
+          "hi": 3106541.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4599552.0
+    },
+    {
+      "key": {
+        "bench": "C5",
+        "variant": "max-1280",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "downscale 2560x1600 BGRA to max-1280",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 69500.0,
+        "p50": 173562.5,
+        "p90": 245925.3,
+        "p99": 410482.58999999997,
+        "p999": 651562.9579999975,
+        "max": 756416.0,
+        "mean": 181109.913,
+        "sd": 64364.4504081235,
+        "p50_ci": {
+          "lo": 169854.0,
+          "hi": 177708.0
+        },
+        "p99_ci": {
+          "lo": 342012.5,
+          "hi": 490875.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4096000.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "5k-jpeg80-claude+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → 5k-jpeg80-claude+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 5120x2880 desktop"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 2112875.0,
+        "p50": 2645791.5,
+        "p90": 3641370.800000002,
+        "p99": 24665220.32999995,
+        "p999": 32955043.375000082,
+        "max": 34093000.0,
+        "mean": 3427239.8533333335,
+        "sd": 3722298.793810201,
+        "p50_ci": {
+          "lo": 2569500.0,
+          "hi": 2684646.0
+        },
+        "p99_ci": {
+          "lo": 12056067.499999983,
+          "hi": 30325183.749999966
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 306852.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "5k-png-native+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → 5k-png-native+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 5120x2880 desktop"
+      },
+      "e2e": {
+        "n": 100,
+        "min": 3191333.0,
+        "p50": 3997479.5,
+        "p90": 15153462.500000007,
+        "p99": 37815599.50000002,
+        "p999": 41306760.249999985,
+        "max": 41694667.0,
+        "mean": 6787124.99,
+        "sd": 7715760.447375003,
+        "p50_ci": {
+          "lo": 3824958.5,
+          "hi": 4202833.0
+        },
+        "p99_ci": {
+          "lo": 22645305.660000075,
+          "hi": 41694667.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 100,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 10497024.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "base64-1MiB",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "base64 of 1 MiB (cu_image::base64::encode_into, reused buffer)",
+        "via": "Rust API, in-process",
+        "source": "deterministic bytes"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 22167.0,
+        "p50": 62187.5,
+        "p90": 133641.60000000003,
+        "p99": 327138.4199999999,
+        "p999": 614175.4159999999,
+        "max": 642167.0,
+        "mean": 77681.928,
+        "sd": 61041.9599992668,
+        "p50_ci": {
+          "lo": 59145.5,
+          "hi": 65270.5
+        },
+        "p99_ci": {
+          "lo": 225366.83999999994,
+          "hi": 497792.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1398104.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "capture+jpeg80-claude+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "fresh capture → JPEG q80 at Fit::CLAUDE → base64 (the full MCP screenshot payload)",
+        "via": "Rust API, in-process",
+        "source": "live screen (pixels stay in memory)"
+      },
+      "e2e": {
+        "n": 131,
+        "min": 142559167.0,
+        "p50": 149515583.0,
+        "p90": 161032708.0,
+        "p99": 182191432.8999999,
+        "p999": 213003907.33000016,
+        "max": 217187042.0,
+        "mean": 152125590.05343512,
+        "sd": 9229084.574179139,
+        "p50_ci": {
+          "lo": 148711542.0,
+          "hi": 150712250.0
+        },
+        "p99_ci": {
+          "lo": 166763928.8,
+          "hi": 217187042.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 131,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 199184.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "encode-jpeg-claude",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "JPEG q80 at Fit::CLAUDE + base64 of a synthetic frame — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "synthetic 2560x1600 desktop",
+        "command": "cu-bench __once encode-jpeg-claude"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 2137834.0,
+        "p50": 2753166.5,
+        "p90": 4407987.2,
+        "p99": 4879737.5,
+        "p999": 4944661.25,
+        "max": 4951875.0,
+        "mean": 2981538.8333333335,
+        "sd": 755439.7733933702,
+        "p50_ci": {
+          "lo": 2645958.5,
+          "hi": 2943896.0
+        },
+        "p99_ci": {
+          "lo": 4171513.3200000008,
+          "hi": 4951875.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 292280.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "jpeg80-claude+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → jpeg80-claude+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 1680666.0,
+        "p50": 2114500.0,
+        "p90": 2805029.1,
+        "p99": 4834016.249999998,
+        "p999": 11766942.166999927,
+        "max": 14873000.0,
+        "mean": 2279926.997,
+        "sd": 740537.8584002395,
+        "p50_ci": {
+          "lo": 2093791.0,
+          "hi": 2139189.5875
+        },
+        "p99_ci": {
+          "lo": 4171617.9199999985,
+          "hi": 6062011.669999996
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 292280.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "jpeg80-max1280+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → jpeg80-max1280+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 599541.0,
+        "p50": 832354.5,
+        "p90": 1179762.2,
+        "p99": 3296151.249999994,
+        "p999": 14978254.249999719,
+        "max": 26887583.0,
+        "mean": 997965.267,
+        "sd": 1115173.2994754037,
+        "p50_ci": {
+          "lo": 826167.0,
+          "hi": 842791.0
+        },
+        "p99_ci": {
+          "lo": 2539144.1699999995,
+          "hi": 5445566.15999999
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 275872.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "jpeg80-native+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → jpeg80-native+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 1475666.0,
+        "p50": 1970896.0,
+        "p90": 2452320.6,
+        "p99": 3002729.999999999,
+        "p999": 3518879.9330000016,
+        "max": 3537667.0,
+        "mean": 2032529.0166666666,
+        "sd": 314028.3420407772,
+        "p50_ci": {
+          "lo": 1935166.5,
+          "hi": 1997209.0
+        },
+        "p99_ci": {
+          "lo": 2746703.3299999996,
+          "hi": 3475462.3299999996
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 781552.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "jpeg80-openai-high+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → jpeg80-openai-high+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 1181708.0,
+        "p50": 1594354.0,
+        "p90": 2114304.1,
+        "p99": 3192070.7499999995,
+        "p999": 5772079.332999999,
+        "max": 5809375.0,
+        "mean": 1703054.374,
+        "sd": 392173.20405032166,
+        "p50_ci": {
+          "lo": 1581083.5,
+          "hi": 1616104.0
+        },
+        "p99_ci": {
+          "lo": 2901348.1599999997,
+          "hi": 3521804.9999999995
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 244668.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "mcp-screenshot-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP tools/call screenshot round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "mock backend in the MCP server process"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 4088792.0,
+        "p50": 4790875.5,
+        "p90": 6664721.200000001,
+        "p99": 9963629.26,
+        "p999": 12594877.11600003,
+        "max": 13001791.0,
+        "mean": 5191618.716666667,
+        "sd": 1229168.001151883,
+        "p50_ci": {
+          "lo": 4698104.0,
+          "hi": 4930645.5
+        },
+        "p99_ci": {
+          "lo": 8289393.929999995,
+          "hi": 11654484.159999987
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 156119.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "png-claude+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → png-claude+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 1876000.0,
+        "p50": 2233437.0,
+        "p90": 2652383.3000000003,
+        "p99": 3517116.01,
+        "p999": 6049111.417999936,
+        "max": 8741834.0,
+        "mean": 2318378.656,
+        "sd": 404875.6783225499,
+        "p50_ci": {
+          "lo": 2217250.0,
+          "hi": 2250377.1125
+        },
+        "p99_ci": {
+          "lo": 3307504.34,
+          "hi": 4271296.249999994
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1253412.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "png-native+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → png-native+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 1027917.0,
+        "p50": 1364541.5,
+        "p90": 2131328.900000001,
+        "p99": 5750727.999999995,
+        "p999": 10976160.875000086,
+        "max": 12154333.0,
+        "mean": 1630791.2,
+        "sd": 953903.590117385,
+        "p50_ci": {
+          "lo": 1335454.3125,
+          "hi": 1416437.5
+        },
+        "p99_ci": {
+          "lo": 3379405.4099999997,
+          "hi": 8253361.749999965
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2744136.0
+    },
+    {
+      "key": {
+        "bench": "C6",
+        "variant": "png-points+b64",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "BGRA frame → png-points+b64 (cu_image::Encoder, reused)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 2560x1600 Retina desktop (cu_image::synth::desktop)"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 740709.0,
+        "p50": 942271.0,
+        "p90": 1108266.9,
+        "p99": 1593510.92,
+        "p999": 1958715.7919999328,
+        "max": 4796667.0,
+        "mean": 978220.672,
+        "sd": 179517.89036829898,
+        "p50_ci": {
+          "lo": 937833.0,
+          "hi": 951750.0
+        },
+        "p99_ci": {
+          "lo": 1453624.1599999997,
+          "hi": 1719778.8399999999
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 872024.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe+outline-electron",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "observe() + outline render, electron fixture (prune, marks, fuse, render; tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 97292.0,
+        "p50": 108771.0,
+        "p90": 209037.5,
+        "p99": 357864.82999999996,
+        "p999": 509294.9159999901,
+        "max": 928791.0,
+        "mean": 131728.315,
+        "sd": 60984.56328500545,
+        "p50_ci": {
+          "lo": 107833.0,
+          "hi": 109459.5
+        },
+        "p99_ci": {
+          "lo": 323975.5,
+          "hi": 383292.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2036.0,
+      "tokens_p50": 598.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe+outline-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "observe() + outline render, finder fixture (prune, marks, fuse, render; tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 88625.0,
+        "p50": 102729.0,
+        "p90": 186091.1,
+        "p99": 396149.17,
+        "p999": 2646000.042,
+        "max": 2646042.0,
+        "mean": 130625.178,
+        "sd": 146168.93098245907,
+        "p50_ci": {
+          "lo": 101562.0,
+          "hi": 104687.0
+        },
+        "p99_ci": {
+          "lo": 340324.99999999994,
+          "hi": 536666.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3530.0,
+      "tokens_p50": 1302.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe+outline-safari",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "observe() + outline render, safari fixture (prune, marks, fuse, render; tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 43959.0,
+        "p50": 48167.0,
+        "p90": 73212.80000000002,
+        "p99": 204778.2499999999,
+        "p999": 562340.3739999782,
+        "max": 1484791.0,
+        "mean": 60421.212,
+        "sd": 56514.95772681709,
+        "p50_ci": {
+          "lo": 47750.0,
+          "hi": 48916.0
+        },
+        "p99_ci": {
+          "lo": 185445.74999999997,
+          "hi": 246376.6599999999
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1394.0,
+      "tokens_p50": 392.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe+outline-settings",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "observe() + outline render, settings fixture (prune, marks, fuse, render; tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 39208.0,
+        "p50": 43937.5,
+        "p90": 66133.40000000001,
+        "p99": 186173.74999999994,
+        "p999": 396778.6249999974,
+        "max": 508292.0,
+        "mean": 52928.23,
+        "sd": 31803.827419315712,
+        "p50_ci": {
+          "lo": 43687.5,
+          "hi": 44417.0
+        },
+        "p99_ci": {
+          "lo": 155912.4099999999,
+          "hi": 223193.50999999986
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1901.0,
+      "tokens_p50": 592.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe+outline-synthetic-2k",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "observe() + outline render, synthetic-2k fixture (prune, marks, fuse, render; tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 146167.0,
+        "p50": 178687.5,
+        "p90": 304046.4,
+        "p99": 554586.08,
+        "p999": 870193.7499999441,
+        "max": 3228583.0,
+        "mean": 213273.955,
+        "sd": 127148.95177343804,
+        "p50_ci": {
+          "lo": 175167.0,
+          "hi": 184020.5
+        },
+        "p99_ci": {
+          "lo": 527118.06925,
+          "hi": 589334.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1372.0,
+      "tokens_p50": 447.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe-live",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_observe::observe() of the frontmost app + outline render (tokens = estimate)",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 3566333.0,
+        "p50": 30245333.5,
+        "p90": 127996987.79999998,
+        "p99": 177098062.73999992,
+        "p999": 185533839.375,
+        "max": 185763958.0,
+        "mean": 50022691.69,
+        "sd": 45135179.90033172,
+        "p50_ci": {
+          "lo": 28388437.5,
+          "hi": 32355395.5
+        },
+        "p99_ci": {
+          "lo": 164404495.5099999,
+          "hi": 185763958.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 8957.0,
+      "tokens_p50": 2203.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "observe-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "observe() + outline render of the Finder fixture — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "cu-observe Finder fixture on MockComputer",
+        "command": "cu-bench __once observe-mock"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 3374416.0,
+        "p50": 4916500.0,
+        "p90": 7167079.500000001,
+        "p99": 8498615.0,
+        "p999": 8647124.0,
+        "max": 8663625.0,
+        "mean": 5326050.1,
+        "sd": 1390150.89865764,
+        "p50_ci": {
+          "lo": 4655542.0,
+          "hi": 5739479.5
+        },
+        "p99_ci": {
+          "lo": 6967466.390000001,
+          "hi": 8663625.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3530.0,
+      "tokens_p50": 1302.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "raw-tree-json-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "serialize the raw Finder AX tree as JSON (the unpruned baseline payload)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 78459.0,
+        "p50": 87666.5,
+        "p90": 107670.2,
+        "p99": 215694.99999999994,
+        "p999": 462631.41699998017,
+        "max": 1301209.0,
+        "mean": 95259.265,
+        "sd": 45868.45730765926,
+        "p50_ci": {
+          "lo": 86937.5,
+          "hi": 88125.0
+        },
+        "p99_ci": {
+          "lo": 178706.98999999985,
+          "hi": 243125.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 92478.0,
+      "tokens_p50": 31353.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "render-compact-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "render a built Finder observation as compact",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 28375.0,
+        "p50": 31292.0,
+        "p90": 42583.1,
+        "p99": 144616.15999999995,
+        "p999": 1358004.7079999999,
+        "max": 39133083.0,
+        "mean": 57356.047,
+        "sd": 875450.2178376158,
+        "p50_ci": {
+          "lo": 31042.0,
+          "hi": 31666.5
+        },
+        "p99_ci": {
+          "lo": 105084.0,
+          "hi": 180252.58999999997
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3031.0,
+      "tokens_p50": 1071.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "render-html-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "render a built Finder observation as html",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 29458.0,
+        "p50": 31792.0,
+        "p90": 44587.200000000004,
+        "p99": 102838.65999999996,
+        "p999": 191091.5419999998,
+        "max": 199792.0,
+        "mean": 36437.82,
+        "sd": 14954.348671964997,
+        "p50_ci": {
+          "lo": 31708.0,
+          "hi": 31958.0
+        },
+        "p99_ci": {
+          "lo": 92807.29549999995,
+          "hi": 125917.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4164.0,
+      "tokens_p50": 1522.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "render-json-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "render a built Finder observation as json",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 31041.0,
+        "p50": 33459.0,
+        "p90": 48837.200000000004,
+        "p99": 120061.98999999998,
+        "p999": 194554.08399999773,
+        "max": 2028292.0,
+        "mean": 39697.5425,
+        "sd": 47430.13338134819,
+        "p50_ci": {
+          "lo": 33333.0,
+          "hi": 33625.0
+        },
+        "p99_ci": {
+          "lo": 97625.0,
+          "hi": 140627.31999999995
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4832.0,
+      "tokens_p50": 1654.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "render-markdown-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "render a built Finder observation as markdown",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 35208.0,
+        "p50": 39583.0,
+        "p90": 50353.90000000003,
+        "p99": 134564.49,
+        "p999": 359961.9169999979,
+        "max": 633375.0,
+        "mean": 44492.162,
+        "sd": 24134.27230211285,
+        "p50_ci": {
+          "lo": 39437.5,
+          "hi": 39770.5
+        },
+        "p99_ci": {
+          "lo": 116083.0,
+          "hi": 160509.58999999988
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4179.0,
+      "tokens_p50": 1652.0
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "render-outline-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "render a built Finder observation as outline",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 22875.0,
+        "p50": 25458.0,
+        "p90": 32799.40000000001,
+        "p99": 84877.5,
+        "p999": 146501.41699999996,
+        "max": 157750.0,
+        "mean": 28744.027,
+        "sd": 11523.52597305602,
+        "p50_ci": {
+          "lo": 25375.0,
+          "hi": 25500.0
+        },
+        "p99_ci": {
+          "lo": 73375.0,
+          "hi": 96256.74999999996
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3530.0,
+      "tokens_p50": 1302.0
+    },
+    {
+      "key": {
+        "bench": "F2",
+        "variant": "observer-delta-finder",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Observer::render turn on the Finder fixture where one button title changed since the last turn: observe + match + delta render (tokens = estimate; compare F1/observe+outline-finder)",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture on MockComputer"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 100208.0,
+        "p50": 115167.0,
+        "p90": 226662.5,
+        "p99": 442879.82999999996,
+        "p999": 768552.6239999889,
+        "max": 1236708.0,
+        "mean": 147488.538,
+        "sd": 82698.15323866453,
+        "p50_ci": {
+          "lo": 114000.5,
+          "hi": 115833.5
+        },
+        "p99_ci": {
+          "lo": 389716.7499999999,
+          "hi": 506417.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 61.0,
+      "tokens_p50": 20.0
+    },
+    {
+      "key": {
+        "bench": "I0",
+        "variant": "click",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "plan synthetic events for click: move + down + up (cu_input::Driver + NullSink: nothing is posted)",
+        "via": "Rust API, in-process",
+        "source": "none (no OS calls)"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 10.0,
+        "p50": 13.0,
+        "p90": 16.0,
+        "p99": 21.0,
+        "p999": 184.0260000000053,
+        "max": 428.0,
+        "mean": 13.7484,
+        "sd": 10.974187167931818,
+        "p50_ci": {
+          "lo": 13.0,
+          "hi": 13.0
+        },
+        "p99_ci": {
+          "lo": 20.0,
+          "hi": 21.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I0",
+        "variant": "key-chord",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "plan synthetic events for key chord cmd+shift+a (modifier presses included) (cu_input::Driver + NullSink: nothing is posted)",
+        "via": "Rust API, in-process",
+        "source": "none (no OS calls)"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 31.0,
+        "p50": 36.0,
+        "p90": 41.0,
+        "p99": 95.02000000000044,
+        "p999": 389.01500000000306,
+        "max": 1077.0,
+        "mean": 39.4572,
+        "sd": 29.372148589821567,
+        "p50_ci": {
+          "lo": 36.0,
+          "hi": 36.0
+        },
+        "p99_ci": {
+          "lo": 80.0,
+          "hi": 161.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I0",
+        "variant": "type-100-ascii",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "plan synthetic events for type 100 ASCII characters (cu_input::Driver + NullSink: nothing is posted)",
+        "via": "Rust API, in-process",
+        "source": "none (no OS calls)"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 125.0,
+        "p50": 149.0,
+        "p90": 173.0,
+        "p99": 555.0,
+        "p999": 1562.0170000000035,
+        "max": 2461.0,
+        "mean": 161.4408,
+        "sd": 97.03010184212268,
+        "p50_ci": {
+          "lo": 145.0,
+          "hi": 149.0
+        },
+        "p99_ci": {
+          "lo": 545.0700000000015,
+          "hi": 559.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I0",
+        "variant": "type-100-unicode",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "plan synthetic events for type 100 characters with accents, CJK and emoji (cu_input::Driver + NullSink: nothing is posted)",
+        "via": "Rust API, in-process",
+        "source": "none (no OS calls)"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 1000.0,
+        "p50": 1083.0,
+        "p90": 1458.0,
+        "p99": 5003.120000000068,
+        "p999": 37318.5000000056,
+        "max": 1870062.0,
+        "mean": 1714.872,
+        "sd": 26589.557417594388,
+        "p50_ci": {
+          "lo": 1083.0,
+          "hi": 1083.0
+        },
+        "p99_ci": {
+          "lo": 3543.710000000059,
+          "hi": 7750.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "cursor",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "read cursor position",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 63.0,
+        "p50": 71.0,
+        "p90": 91.0,
+        "p99": 290.0,
+        "p999": 1093.1050000000214,
+        "max": 3140.0,
+        "mean": 82.9253,
+        "sd": 70.97084194195958,
+        "p50_ci": {
+          "lo": 71.0,
+          "hi": 71.0
+        },
+        "p99_ci": {
+          "lo": 285.0,
+          "hi": 296.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "cursor",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "read cursor position — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS (read-only)",
+        "command": "cu-bench __once cursor"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 6333.0,
+        "p50": 7729.0,
+        "p90": 12020.800000000003,
+        "p99": 24810.93000000001,
+        "p999": 28356.093,
+        "max": 28750.0,
+        "mean": 8926.3,
+        "sd": 4237.928585995758,
+        "p50_ci": {
+          "lo": 7271.0,
+          "hi": 8167.0
+        },
+        "p99_ci": {
+          "lo": 11246.570000000002,
+          "hi": 28750.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "daemon-cursor",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cursor position through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "live OS (read-only) in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 3041.0,
+        "p50": 7083.0,
+        "p90": 12338.100000000006,
+        "p99": 41670.329999999994,
+        "p999": 133985.2079999974,
+        "max": 1064917.0,
+        "mean": 8960.495,
+        "sd": 25126.41400053414,
+        "p50_ci": {
+          "lo": 6958.5,
+          "hi": 7208.0
+        },
+        "p99_ci": {
+          "lo": 35125.0,
+          "hi": 46096.724749999354
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "ffi-cursor-system",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_cursor_position on the system computer (compare I1/cursor)",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 61.0,
+        "p50": 71.0,
+        "p90": 83.0,
+        "p99": 271.0,
+        "p999": 1073.0070000000014,
+        "max": 6831.0,
+        "mean": 79.4841,
+        "sd": 96.02954500850996,
+        "p50_ci": {
+          "lo": 71.0,
+          "hi": 71.0
+        },
+        "p99_ci": {
+          "lo": 255.0,
+          "hi": 283.02000000000044
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "O1",
+        "variant": "ocr-accurate",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Vision OCR, accurate level, full synthetic 2560x1600 frame",
+        "via": "Rust API, in-process",
+        "source": "synthetic desktop frame (no capture)"
+      },
+      "e2e": {
+        "n": 46,
+        "min": 353526084.0,
+        "p50": 370980104.5,
+        "p90": 480186625.0,
+        "p99": 524804590.09999996,
+        "p999": 526974597.11,
+        "max": 527215709.0,
+        "mean": 397881789.8913044,
+        "sd": 51399027.18669301,
+        "p50_ci": {
+          "lo": 367034666.5,
+          "hi": 382680854.5
+        },
+        "p99_ci": {
+          "lo": 483625573.25,
+          "hi": 527215709.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 46,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3968.0
+    },
+    {
+      "key": {
+        "bench": "O1",
+        "variant": "ocr-accurate",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "Vision OCR, accurate level, full synthetic 2560x1600 frame — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "synthetic desktop frame (no capture)",
+        "command": "cu-bench __once ocr-accurate"
+      },
+      "e2e": {
+        "n": 24,
+        "min": 483906708.0,
+        "p50": 526260625.0,
+        "p90": 626249929.5,
+        "p99": 1003979980.9299998,
+        "p999": 1087437973.693,
+        "max": 1096711084.0,
+        "mean": 560449333.4166666,
+        "sd": 124957887.94201738,
+        "p50_ci": {
+          "lo": 505516000.0,
+          "hi": 549612875.0
+        },
+        "p99_ci": {
+          "lo": 608635856.43,
+          "hi": 1096711084.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 24,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 3968.0
+    },
+    {
+      "key": {
+        "bench": "O1",
+        "variant": "ocr-fast",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Vision OCR, fast level, full synthetic 2560x1600 frame",
+        "via": "Rust API, in-process",
+        "source": "synthetic desktop frame (no capture)"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 74066250.0,
+        "p50": 83677479.0,
+        "p90": 101476487.79999998,
+        "p99": 129547262.07999992,
+        "p999": 138665444.608,
+        "max": 138729166.0,
+        "mean": 86748097.515,
+        "sd": 11147187.092725666,
+        "p50_ci": {
+          "lo": 82495038.2125,
+          "hi": 84763708.0
+        },
+        "p99_ci": {
+          "lo": 112311444.99999984,
+          "hi": 138729166.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4183.0
+    },
+    {
+      "key": {
+        "bench": "O1",
+        "variant": "ocr-fast",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "Vision OCR, fast level, full synthetic 2560x1600 frame — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "synthetic desktop frame (no capture)",
+        "command": "cu-bench __once ocr-fast"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 102597667.0,
+        "p50": 117142542.0,
+        "p90": 144529308.0,
+        "p99": 235420570.4300001,
+        "p999": 263970794.843,
+        "max": 267143042.0,
+        "mean": 123421759.76666667,
+        "sd": 30232530.839656834,
+        "p50_ci": {
+          "lo": 110737209.0,
+          "hi": 122143728.5
+        },
+        "p99_ci": {
+          "lo": 139930715.18,
+          "hi": 267143042.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 4183.0
+    },
+    {
+      "key": {
+        "bench": "O2",
+        "variant": "ocr-accurate-region",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Vision OCR, accurate level, 800x600 px region",
+        "via": "Rust API, in-process",
+        "source": "synthetic desktop frame (no capture)"
+      },
+      "e2e": {
+        "n": 98,
+        "min": 168196708.0,
+        "p50": 180011354.0,
+        "p90": 222691771.3,
+        "p99": 305468054.48,
+        "p999": 308120155.148,
+        "max": 308414833.0,
+        "mean": 192452783.60204083,
+        "sd": 31867745.228366498,
+        "p50_ci": {
+          "lo": 178488334.0,
+          "hi": 185366343.58749995
+        },
+        "p99_ci": {
+          "lo": 280962119.26,
+          "hi": 308414833.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 98,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1385.0
+    },
+    {
+      "key": {
+        "bench": "O2",
+        "variant": "ocr-fast-region",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Vision OCR, fast level, 800x600 px region",
+        "via": "Rust API, in-process",
+        "source": "synthetic desktop frame (no capture)"
+      },
+      "e2e": {
+        "n": 721,
+        "min": 22645167.0,
+        "p50": 26498458.0,
+        "p90": 30913291.0,
+        "p99": 41117400.19999999,
+        "p999": 56371431.71999994,
+        "max": 58032291.0,
+        "mean": 27350851.585298195,
+        "sd": 3369231.9888830176,
+        "p50_ci": {
+          "lo": 26361875.0,
+          "hi": 26692000.0
+        },
+        "p99_ci": {
+          "lo": 36418709.0,
+          "hi": 46484250.199999996
+        },
+        "p99_indicative": true
+      },
+      "samples": 721,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 1310.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "daemon-running-apps",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list running apps (bytes column = items returned) through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "live OS (read-only) in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 39333.0,
+        "p50": 47209.0,
+        "p90": 115774.40000000015,
+        "p99": 736931.25,
+        "p999": 4270013.540999903,
+        "max": 24147083.0,
+        "mean": 97244.0265,
+        "sd": 598257.7300846005,
+        "p50_ci": {
+          "lo": 46917.0,
+          "hi": 47583.0
+        },
+        "p99_ci": {
+          "lo": 506917.0,
+          "hi": 1021541.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 10.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "daemon-windows",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list windows (bytes column = items returned) through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "live OS (read-only) in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 8041.0,
+        "p50": 10875.0,
+        "p90": 28395.80000000003,
+        "p99": 282863.56999999745,
+        "p999": 5369442.58299999,
+        "max": 13166250.0,
+        "mean": 36142.0325,
+        "sd": 355211.92535359244,
+        "p50_ci": {
+          "lo": 10666.5,
+          "hi": 11042.0
+        },
+        "p99_ci": {
+          "lo": 112625.0,
+          "hi": 790729.2499999991
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 46.5
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "ffi-windows-json-system",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_windows_json + cu_string_free on the system computer (compare P1/windows); bytes = JSON",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 9250.0,
+        "p50": 11042.0,
+        "p90": 13046.100000000006,
+        "p99": 102007.91999999568,
+        "p999": 2424658.7089999826,
+        "max": 5357459.0,
+        "mean": 24084.835,
+        "sd": 165180.9441787904,
+        "p50_ci": {
+          "lo": 11000.0,
+          "hi": 11125.0
+        },
+        "p99_ci": {
+          "lo": 54049.909999999996,
+          "hi": 689561.1599999999
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 7529.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "frontmost",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "frontmost app",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 875.0,
+        "p50": 1041.0,
+        "p90": 1667.0,
+        "p99": 6626.250000000027,
+        "p999": 290219.45900000236,
+        "max": 1069875.0,
+        "mean": 2094.8486,
+        "sd": 22505.232699020144,
+        "p50_ci": {
+          "lo": 1000.0,
+          "hi": 1041.0
+        },
+        "p99_ci": {
+          "lo": 5209.410000000009,
+          "hi": 13000.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "mcp-list-apps",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP tools/call list_apps round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "live OS (read-only) in the MCP server process"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 57500.0,
+        "p50": 72916.5,
+        "p90": 151186.9,
+        "p99": 444745.5899999998,
+        "p999": 1278401.7909999827,
+        "max": 2012458.0,
+        "mean": 98047.363,
+        "sd": 101714.243713304,
+        "p50_ci": {
+          "lo": 71500.0,
+          "hi": 74375.0
+        },
+        "p99_ci": {
+          "lo": 347784.99999999994,
+          "hi": 546667.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2055.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "mcp-list-windows",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP tools/call list_windows round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "live OS (read-only) in the MCP server process"
+      },
+      "e2e": {
+        "n": 1000,
+        "min": 129542.0,
+        "p50": 160666.5,
+        "p90": 252683.30000000008,
+        "p99": 1170941.6699999995,
+        "p999": 2531840.999999984,
+        "max": 3206166.0,
+        "mean": 202609.025,
+        "sd": 193305.25244780158,
+        "p50_ci": {
+          "lo": 159125.0,
+          "hi": 162667.0
+        },
+        "p99_ci": {
+          "lo": 867058.4999999993,
+          "hi": 1368538.4199999995
+        },
+        "p99_indicative": false
+      },
+      "samples": 1000,
+      "warmup_discarded": 10,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 13690.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "running-apps",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list running apps (bytes column = items returned)",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 33167.0,
+        "p50": 37208.5,
+        "p90": 68508.40000000001,
+        "p99": 220037.07999999996,
+        "p999": 490987.33299999736,
+        "max": 2370084.0,
+        "mean": 48965.4355,
+        "sd": 64111.37598633541,
+        "p50_ci": {
+          "lo": 37042.0,
+          "hi": 37416.0
+        },
+        "p99_ci": {
+          "lo": 193075.16999999995,
+          "hi": 248216.99999999994
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 10.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "running-apps",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "list running apps (bytes column = items returned) — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS (read-only)",
+        "command": "cu-bench __once running-apps"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 11580417.0,
+        "p50": 14508145.5,
+        "p90": 18897732.80000001,
+        "p99": 25666552.78,
+        "p999": 26192968.378,
+        "max": 26251459.0,
+        "mean": 15540858.466666667,
+        "sd": 3622625.061384447,
+        "p50_ci": {
+          "lo": 13567458.5,
+          "hi": 15828291.5
+        },
+        "p99_ci": {
+          "lo": 18262062.86,
+          "hi": 26251459.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 10.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "windows",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "list windows, front to back (bytes column = items returned)",
+        "via": "Rust API, in-process",
+        "source": "live OS (read-only)"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 1458.0,
+        "p50": 1792.0,
+        "p90": 2166.1000000000004,
+        "p99": 31558.56999999559,
+        "p999": 2994662.499999993,
+        "max": 4694958.0,
+        "mean": 16462.9815,
+        "sd": 182411.70690152407,
+        "p50_ci": {
+          "lo": 1792.0,
+          "hi": 1792.0
+        },
+        "p99_ci": {
+          "lo": 5792.0,
+          "hi": 674982.0799999991
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 43.0
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "windows",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "list windows, front to back (bytes column = items returned) — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS (read-only)",
+        "command": "cu-bench __once windows"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 10955625.0,
+        "p50": 12737687.5,
+        "p90": 17125503.900000002,
+        "p99": 23146802.000000007,
+        "p999": 25112393.0,
+        "max": 25330792.0,
+        "mean": 13927843.066666666,
+        "sd": 2856118.42307018,
+        "p50_ci": {
+          "lo": 12362187.5,
+          "hi": 14345063.0
+        },
+        "p99_ci": {
+          "lo": 16840301.11,
+          "hi": 25330792.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 46.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "fuzzy-find-best",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::find_best(\"search\") ranking on the Finder tree; bytes column = matches",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 25917.0,
+        "p50": 29334.0,
+        "p90": 36795.3,
+        "p99": 114959.0,
+        "p999": 241835.37499999502,
+        "max": 1046375.0,
+        "mean": 33739.094,
+        "sd": 29060.090698462478,
+        "p50_ci": {
+          "lo": 29250.0,
+          "hi": 29417.0
+        },
+        "p99_ci": {
+          "lo": 91875.0,
+          "hi": 132625.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 2.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "index-build",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::Index::new on the Finder tree",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 3417.0,
+        "p50": 3833.0,
+        "p90": 4875.0,
+        "p99": 29085.92,
+        "p999": 103390.99999999962,
+        "max": 181500.0,
+        "mean": 4888.0155,
+        "sd": 6730.593650466769,
+        "p50_ci": {
+          "lo": 3833.0,
+          "hi": 3834.0
+        },
+        "p99_ci": {
+          "lo": 22545.589999999997,
+          "hi": 35834.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "select-all-buttons",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::select_all(\"button\") on the Finder tree, parse included; bytes column = matches",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 2500.0,
+        "p50": 2833.0,
+        "p90": 3625.0,
+        "p99": 24544.909999999996,
+        "p999": 435052.45799999876,
+        "max": 2295000.0,
+        "mean": 5214.056,
+        "sd": 53480.219623598765,
+        "p50_ci": {
+          "lo": 2833.0,
+          "hi": 2833.0
+        },
+        "p99_ci": {
+          "lo": 17208.0,
+          "hi": 33791.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 12.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "select-button-10k",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::select_all(\"button:enabled\") on a 10003-node tree; bytes column = matches",
+        "via": "Rust API, in-process",
+        "source": "synthetic 10k-node tree"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 51916.0,
+        "p50": 61271.0,
+        "p90": 236762.50000000006,
+        "p99": 889029.9199999995,
+        "p999": 1186082.0580000067,
+        "max": 1279208.0,
+        "mean": 118273.55666666667,
+        "sd": 160188.05363318897,
+        "p50_ci": {
+          "lo": 59292.0,
+          "hi": 62854.0
+        },
+        "p99_ci": {
+          "lo": 626513.7499999995,
+          "hi": 970864.5799999972
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 589.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "select-row-has-text",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::select_all(\"row:has(text)\") on the Finder tree, parse included; bytes column = matches",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 10666.0,
+        "p50": 12250.0,
+        "p90": 16296.200000000006,
+        "p99": 70216.5,
+        "p999": 133131.45799999984,
+        "max": 151000.0,
+        "mean": 14873.249,
+        "sd": 11105.305117459633,
+        "p50_ci": {
+          "lo": 12083.5,
+          "hi": 12334.0
+        },
+        "p99_ci": {
+          "lo": 56840.49999999999,
+          "hi": 79054.99999999996
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 65.0
+    },
+    {
+      "key": {
+        "bench": "Q1",
+        "variant": "select-search-field",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_query::select_all(\"searchfield, textfield\") on the Finder tree, parse included; bytes column = matches",
+        "via": "Rust API, in-process",
+        "source": "cu-observe Finder fixture"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 5000.0,
+        "p50": 5667.0,
+        "p90": 8583.0,
+        "p99": 32041.84,
+        "p999": 70417.49899999998,
+        "max": 219125.0,
+        "mean": 7219.102,
+        "sd": 6967.185369184627,
+        "p50_ci": {
+          "lo": 5625.0,
+          "hi": 5750.0
+        },
+        "p99_ci": {
+          "lo": 26375.42,
+          "hi": 39730.49999999998
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 41.0
+    },
+    {
+      "key": {
+        "bench": "Q2",
+        "variant": "find-by-id-10k",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Element::find_by_id, worst case (last of 10003 nodes)",
+        "via": "Rust API, in-process",
+        "source": "synthetic 10k-node tree"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 16375.0,
+        "p50": 18541.0,
+        "p90": 26279.20000000004,
+        "p99": 123882.32999999996,
+        "p999": 1987039.7499999686,
+        "max": 67696291.0,
+        "mean": 60998.121,
+        "sd": 1516565.6183390608,
+        "p50_ci": {
+          "lo": 18437.5,
+          "hi": 18604.5
+        },
+        "p99_ci": {
+          "lo": 99042.0,
+          "hi": 180906.24999999985
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "Q3",
+        "variant": "hit-test-10k",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Element::hit_test on a 10003-node tree",
+        "via": "Rust API, in-process",
+        "source": "synthetic 10k-node tree"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 15916.0,
+        "p50": 18667.0,
+        "p90": 23713.100000000013,
+        "p99": 90544.75000000009,
+        "p999": 643072.0420000318,
+        "max": 1095792.0,
+        "mean": 22789.719,
+        "sd": 33885.94621946801,
+        "p50_ci": {
+          "lo": 18625.0,
+          "hi": 18750.0
+        },
+        "p99_ci": {
+          "lo": 81093.00000000022,
+          "hi": 97153.75000000063
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "W1",
+        "variant": "settle-cpu-120ms-2560x1600",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu-wait act_and_settle CPU time, `120ms` profile, 2560x1600 BGRA frames (scripted screen on a virtual clock: diffing and bookkeeping only, no waiting, capture cost excluded); bytes column = frames compared",
+        "via": "Rust API, in-process",
+        "source": "scripted screen (cu_wait::testing::ScriptedScreen)"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 200541.0,
+        "p50": 301958.0,
+        "p90": 657287.5000000001,
+        "p99": 3443604.1699999995,
+        "p999": 9059838.000000149,
+        "max": 11084666.0,
+        "mean": 481412.64,
+        "sd": 781723.8640307422,
+        "p50_ci": {
+          "lo": 285500.5,
+          "hi": 316437.5
+        },
+        "p99_ci": {
+          "lo": 1987290.8399999964,
+          "hi": 4380385.9999999385
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 12.0
+    },
+    {
+      "key": {
+        "bench": "W1",
+        "variant": "settle-cpu-never-2560x1600",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu-wait act_and_settle CPU time, `never` profile, 2560x1600 BGRA frames (scripted screen on a virtual clock: diffing and bookkeeping only, no waiting, capture cost excluded); bytes column = frames compared",
+        "via": "Rust API, in-process",
+        "source": "scripted screen (cu_wait::testing::ScriptedScreen)"
+      },
+      "e2e": {
+        "n": 300,
+        "min": 3208.0,
+        "p50": 3812.5,
+        "p90": 5267.300000000013,
+        "p99": 34408.15999999993,
+        "p999": 116527.25000000169,
+        "max": 139625.0,
+        "mean": 5995.026666666667,
+        "sd": 10030.197367119292,
+        "p50_ci": {
+          "lo": 3770.5,
+          "hi": 3875.0
+        },
+        "p99_ci": {
+          "lo": 25044.079999999998,
+          "hi": 63147.499999999294
+        },
+        "p99_indicative": true
+      },
+      "samples": 300,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 8.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "action-json-dispatch-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "parse an Action from JSON and Backend::perform it on MockComputer",
+        "via": "Rust API, in-process",
+        "source": "mock backend"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 138.0,
+        "p50": 159.0,
+        "p90": 180.0,
+        "p99": 361.0700000000015,
+        "p999": 1757.152000000031,
+        "max": 2930.0,
+        "mean": 171.535,
+        "sd": 105.61835741235753,
+        "p50_ci": {
+          "lo": 156.0,
+          "hi": 159.0
+        },
+        "p99_ci": {
+          "lo": 343.0,
+          "hi": 569.0300000000007
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "backend",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "cold"
+      },
+      "meta": {
+        "title": "construct computer_use::system_backend() — first call in a fresh process (measured inside the child)",
+        "via": "Rust API, fresh process (cu-bench __once)",
+        "source": "live OS",
+        "command": "cu-bench __once backend"
+      },
+      "e2e": {
+        "n": 30,
+        "min": 19120667.0,
+        "p50": 22000208.0,
+        "p90": 31905428.500000007,
+        "p99": 57822304.82000002,
+        "p999": 64674218.282000005,
+        "max": 65435542.0,
+        "mean": 25074805.466666665,
+        "sd": 8980493.520245474,
+        "p50_ci": {
+          "lo": 21459000.0,
+          "hi": 23146625.0
+        },
+        "p99_ci": {
+          "lo": 30553396.610000003,
+          "hi": 65435542.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 30,
+      "warmup_discarded": 0,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "daemon-batch10-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "one batch call with 10 clicks through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "mock backend in the daemon process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 5708.0,
+        "p50": 8584.0,
+        "p90": 24345.50000000002,
+        "p99": 99988.41999999997,
+        "p999": 302529.4999999983,
+        "max": 587042.0,
+        "mean": 14340.9945,
+        "sd": 25035.977687996652,
+        "p50_ci": {
+          "lo": 8270.5,
+          "hi": 8833.5
+        },
+        "p99_ci": {
+          "lo": 88841.90999999999,
+          "hi": 122295.82999999984
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "daemon-click-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "Backend::perform(click) through the daemon (mock records it)",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "mock backend in the daemon process"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 2875.0,
+        "p50": 6959.0,
+        "p90": 13000.0,
+        "p99": 91763.7500000003,
+        "p999": 527061.6670000211,
+        "max": 11853292.0,
+        "mean": 14350.5844,
+        "sd": 189581.88427032466,
+        "p50_ci": {
+          "lo": 6875.0,
+          "hi": 7042.0
+        },
+        "p99_ci": {
+          "lo": 72542.0,
+          "hi": 112875.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "daemon-cursor-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cursor_position() through the daemon",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "mock backend in the daemon process"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 2708.0,
+        "p50": 6833.0,
+        "p90": 9458.0,
+        "p99": 31833.42000000001,
+        "p999": 65751.58400000032,
+        "max": 167750.0,
+        "mean": 7614.5981,
+        "sd": 5444.186466351468,
+        "p50_ci": {
+          "lo": 6792.0,
+          "hi": 6834.0
+        },
+        "p99_ci": {
+          "lo": 29586.490000000056,
+          "hi": 33755.420000000115
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "daemon-ping",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "daemon ping round trip",
+        "via": "cu-daemon child process over a Unix socket",
+        "source": "mock backend in the daemon process"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 2833.0,
+        "p50": 6750.0,
+        "p90": 10959.0,
+        "p99": 49460.920000000064,
+        "p999": 107088.12400000084,
+        "max": 1331333.0,
+        "mean": 8567.1231,
+        "sd": 16506.031112167875,
+        "p50_ci": {
+          "lo": 6709.0,
+          "hi": 6750.0
+        },
+        "p99_ci": {
+          "lo": 44333.42000000001,
+          "hi": 54380.420000000115
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "ffi-abi-version",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_abi_version(): one call across the C boundary (the floor)",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "none"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 0.0,
+        "p50": 0.0,
+        "p90": 42.0,
+        "p99": 42.0,
+        "p999": 250.0,
+        "max": 375.0,
+        "mean": 17.5351,
+        "sd": 23.579923012319497,
+        "p50_ci": {
+          "lo": 0.0,
+          "hi": 0.0
+        },
+        "p99_ci": {
+          "lo": 42.0,
+          "hi": 42.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "ffi-click-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_click on the mock (3 recorded events; compare I0/click)",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "mock backend"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 16.0,
+        "p50": 19.0,
+        "p90": 39.0,
+        "p99": 296.0,
+        "p999": 1178.0020000000004,
+        "max": 3190.0,
+        "mean": 32.6344,
+        "sd": 86.36093085832118,
+        "p50_ci": {
+          "lo": 19.0,
+          "hi": 19.0
+        },
+        "p99_ci": {
+          "lo": 243.0,
+          "hi": 315.0400000000009
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "ffi-cursor-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_cursor_position on the mock: handle check + backend call + struct out-parameter (compare X1/trait-call-mock)",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "mock backend"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 4.0,
+        "p50": 5.0,
+        "p90": 10.0,
+        "p99": 11.0,
+        "p999": 202.01500000000306,
+        "max": 955.0,
+        "mean": 6.98,
+        "sd": 16.464091430463547,
+        "p50_ci": {
+          "lo": 5.0,
+          "hi": 5.0
+        },
+        "p99_ci": {
+          "lo": 11.0,
+          "hi": 12.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "ffi-error-path",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_cursor_position(NULL): argument check, error formatting, thread-local error store",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "none"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 130.0,
+        "p50": 151.0,
+        "p90": 177.0,
+        "p99": 325.03000000000065,
+        "p999": 2033.0190000000039,
+        "max": 5195.0,
+        "mean": 163.4051,
+        "sd": 131.28324235393572,
+        "p50_ci": {
+          "lo": 151.0,
+          "hi": 153.0
+        },
+        "p99_ci": {
+          "lo": 304.03000000000065,
+          "hi": 421.03000000000065
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "ffi-perform-json-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cu_perform with a JSON click on the mock (compare X1/action-json-dispatch-mock)",
+        "via": "C ABI, in-process (cu-ffi extern \"C\" functions)",
+        "source": "mock backend"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 128.0,
+        "p50": 141.0,
+        "p90": 201.0,
+        "p99": 1230.230000000005,
+        "p999": 7087.311000000267,
+        "max": 14384.0,
+        "mean": 200.2532,
+        "sd": 445.36202819390786,
+        "p50_ci": {
+          "lo": 141.0,
+          "hi": 144.0
+        },
+        "p99_ci": {
+          "lo": 1064.0,
+          "hi": 1644.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "mcp-click-mock",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP tools/call click round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "mock backend in the MCP server process"
+      },
+      "e2e": {
+        "n": 5000,
+        "min": 7208.0,
+        "p50": 13167.0,
+        "p90": 19917.0,
+        "p99": 67669.08000000005,
+        "p999": 162171.8750000012,
+        "max": 290833.0,
+        "mean": 15388.6668,
+        "sd": 12543.629696087504,
+        "p50_ci": {
+          "lo": 13042.0,
+          "hi": 13292.0
+        },
+        "p99_ci": {
+          "lo": 60845.50000000028,
+          "hi": 72417.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 5000,
+      "warmup_discarded": 50,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 127.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "mcp-ping",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP ping round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "mock backend in the MCP server process"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 3542.0,
+        "p50": 7583.0,
+        "p90": 12713.100000000015,
+        "p99": 48083.42000000001,
+        "p999": 139294.29200000066,
+        "max": 2898542.0,
+        "mean": 9596.34,
+        "sd": 30935.54824696879,
+        "p50_ci": {
+          "lo": 7542.0,
+          "hi": 7625.0
+        },
+        "p99_ci": {
+          "lo": 42751.670000000035,
+          "hi": 52666.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 40.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "mcp-tools-list",
+        "tool": "cu",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "MCP tools/list round trip; bytes = response line",
+        "via": "cu-mcp stdio child process (JSON-RPC over pipes)",
+        "source": "mock backend in the MCP server process"
+      },
+      "e2e": {
+        "n": 2000,
+        "min": 137417.0,
+        "p50": 170062.0,
+        "p90": 309591.4,
+        "p99": 556203.6599999999,
+        "p999": 1194977.7909999937,
+        "max": 2020083.0,
+        "mean": 204431.384,
+        "sd": 98038.1724328617,
+        "p50_ci": {
+          "lo": 168958.0,
+          "hi": 171604.0
+        },
+        "p99_ci": {
+          "lo": 509370.5899999999,
+          "hi": 595138.6599999998
+        },
+        "p99_indicative": false
+      },
+      "samples": 2000,
+      "warmup_discarded": 20,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0,
+      "bytes_p50": 15689.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "noop",
+        "tool": "osascript",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "osascript noop (AppleScript runtime start with no Apple Events: the floor for any osascript-based tool)",
+        "via": "spawn per call (osascript)",
+        "source": "live OS",
+        "command": "osascript -e 'return 0'"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 38355083.0,
+        "p50": 44142729.5,
+        "p90": 53328075.3,
+        "p99": 65802228.15999981,
+        "p999": 224822545.37499788,
+        "max": 259099375.0,
+        "mean": 46721057.25,
+        "sd": 16366506.139322156,
+        "p50_ci": {
+          "lo": 43050750.0,
+          "hi": 45061291.5
+        },
+        "p99_ci": {
+          "lo": 61297444.759999976,
+          "hi": 259099375.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "spawn-floor",
+        "tool": "true",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "true spawn-floor (process spawn floor: fork/exec/exit of a trivial binary)",
+        "via": "spawn per call (true)",
+        "source": "live OS",
+        "command": "/usr/bin/true"
+      },
+      "e2e": {
+        "n": 200,
+        "min": 804375.0,
+        "p50": 1198729.0,
+        "p90": 1996316.2999999998,
+        "p99": 3908438.659999998,
+        "p999": 4216477.249999998,
+        "max": 4240208.0,
+        "mean": 1380275.845,
+        "sd": 532869.3482627246,
+        "p50_ci": {
+          "lo": 1134020.5,
+          "hi": 1290854.0
+        },
+        "p99_ci": {
+          "lo": 2379589.579999984,
+          "hi": 4240208.0
+        },
+        "p99_indicative": true
+      },
+      "samples": 200,
+      "warmup_discarded": 5,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "trait-call-mock",
+        "tool": "cu",
+        "tier": "T0",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cursor_position() through the Backend trait object (dispatch floor)",
+        "via": "Rust API, in-process",
+        "source": "mock backend"
+      },
+      "e2e": {
+        "n": 10000,
+        "min": 0.0,
+        "p50": 41.0,
+        "p90": 42.0,
+        "p99": 83.0,
+        "p999": 1458.084000000017,
+        "max": 12834.0,
+        "mean": 29.7069,
+        "sd": 220.1114806155734,
+        "p50_ci": {
+          "lo": 41.0,
+          "hi": 41.0
+        },
+        "p99_ci": {
+          "lo": 83.0,
+          "hi": 84.0
+        },
+        "p99_indicative": false
+      },
+      "samples": 10000,
+      "warmup_discarded": 101,
+      "ok_rate": 1.0,
+      "stale_rate": 0.0
+    }
+  ],
+  "skipped": [
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "see-finder",
+        "tool": "peekaboo",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "peekaboo see-finder (cached (default, ~1.5 s AX cache))",
+        "via": "spawn per call (peekaboo)",
+        "source": "live OS",
+        "command": "peekaboo see --app Finder --json"
+      },
+      "reason": "peekaboo not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "A4",
+        "variant": "see-finder-fresh",
+        "tool": "peekaboo",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "peekaboo see-finder-fresh (--fresh bypasses the AX cache)",
+        "via": "spawn per call (peekaboo)",
+        "source": "live OS",
+        "command": "peekaboo see --app Finder --json --fresh"
+      },
+      "reason": "peekaboo not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "C1",
+        "variant": "cli-displays",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --no-daemon displays`: build the in-process system backend, list displays",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "live OS (read-only commands), in-process backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "grab",
+        "tool": "mss",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "mss grab (Python CoreGraphics capture floor (process per call; the in-process T0 number needs a resident Python host))",
+        "via": "spawn per call (mss)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "python3 -c 'import mss; s = mss.mss(); s.grab(s.monitors[1])'"
+      },
+      "reason": "python module mss not installed"
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "image-screen",
+        "tool": "peekaboo",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "peekaboo image-screen (CLI per call)",
+        "via": "spawn per call (peekaboo)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "peekaboo image --mode screen --path {out}"
+      },
+      "reason": "peekaboo not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "screenshot",
+        "tool": "pyautogui",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "pyautogui screenshot (pyscreeze shells out to screencapture on macOS)",
+        "via": "spawn per call (pyautogui)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "python3 -c 'import pyautogui; pyautogui.screenshot()'"
+      },
+      "reason": "python module pyautogui not installed"
+    },
+    {
+      "key": {
+        "bench": "C2",
+        "variant": "snapshot",
+        "tool": "hammerspoon",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "hammerspoon snapshot (IPC overhead is part of its real usage)",
+        "via": "resident server (hammerspoon)",
+        "source": "live screen (written to a temp file, then read back)",
+        "command": "hs -c 'hs.screen.mainScreen():snapshot()'"
+      },
+      "reason": "hammerspoon not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "cli-thin-tree-mock",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --mock tree`: observe + outline render of the mock computer's tree",
+        "via": "process spawn: `cu` CLI, thin build",
+        "source": "mock backend"
+      },
+      "reason": "cu (thin) binary not found; build it with: cargo build -p cu-cli --release --no-default-features --target-dir target/cu-bench/thin"
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "cli-tree-mock",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --mock tree`: observe + outline render of the mock computer's tree",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "mock backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    },
+    {
+      "key": {
+        "bench": "F1",
+        "variant": "get-desktop-state",
+        "tool": "cua-driver",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cua-driver get-desktop-state (CLI per call; tool name from the research doc, verify against the installed version)",
+        "via": "spawn per call (cua-driver)",
+        "source": "live OS",
+        "command": "cua-driver call get_desktop_state"
+      },
+      "reason": "cua-driver not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "mouse-position",
+        "tool": "hammerspoon",
+        "tier": "T1",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "hammerspoon mouse-position (hs IPC round trip to a running Hammerspoon (needs hs.ipc loaded))",
+        "via": "resident server (hammerspoon)",
+        "source": "live OS",
+        "command": "hs -c 'return hs.mouse.absolutePosition()'"
+      },
+      "reason": "hammerspoon not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "position",
+        "tool": "cliclick",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cliclick position (prints the cursor position; read-only)",
+        "via": "spawn per call (cliclick)",
+        "source": "live OS",
+        "command": "cliclick p"
+      },
+      "reason": "cliclick not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I1",
+        "variant": "position",
+        "tool": "pyautogui",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "pyautogui position (python -c per call (T2); PAUSE=0)",
+        "via": "spawn per call (pyautogui)",
+        "source": "live OS",
+        "command": "python3 -c 'import pyautogui; pyautogui.PAUSE = 0; print(pyautogui.position())'"
+      },
+      "reason": "python module pyautogui not installed"
+    },
+    {
+      "key": {
+        "bench": "I3",
+        "variant": "click",
+        "tool": "peekaboo",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "peekaboo click (CLI per call)",
+        "via": "spawn per call (peekaboo)",
+        "source": "live OS",
+        "command": "peekaboo click --coords {x},{y}"
+      },
+      "reason": "peekaboo not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I3",
+        "variant": "click-default",
+        "tool": "pyautogui",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "pyautogui click-default (default configuration (PAUSE=0.1 s after the call))",
+        "via": "spawn per call (pyautogui)",
+        "source": "live OS",
+        "command": "python3 -c 'import pyautogui; pyautogui.click({x}, {y})'"
+      },
+      "reason": "python module pyautogui not installed"
+    },
+    {
+      "key": {
+        "bench": "I3",
+        "variant": "click-pause0",
+        "tool": "pyautogui",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "pyautogui click-pause0 (zero-delay configuration)",
+        "via": "spawn per call (pyautogui)",
+        "source": "live OS",
+        "command": "python3 -c 'import pyautogui; pyautogui.PAUSE = 0; pyautogui.MINIMUM_DURATION = 0; pyautogui.click({x}, {y})'"
+      },
+      "reason": "python module pyautogui not installed"
+    },
+    {
+      "key": {
+        "bench": "I3",
+        "variant": "click-w20",
+        "tool": "cliclick",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cliclick click-w20 (-w 20 ms is the built-in minimum per event; reported as is)",
+        "via": "spawn per call (cliclick)",
+        "source": "live OS",
+        "command": "cliclick -e 0 -w 20 c:{x},{y}"
+      },
+      "reason": "cliclick not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I3",
+        "variant": "system-events-click",
+        "tool": "osascript",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "osascript system-events-click (System Events click)",
+        "via": "spawn per call (osascript)",
+        "source": "live OS",
+        "command": "osascript -e 'tell application \"System Events\" to click at {{x}, {y}}'"
+      },
+      "reason": "sends input: only run by `cu-bench live` against the fixture app"
+    },
+    {
+      "key": {
+        "bench": "I7",
+        "variant": "cmd-a",
+        "tool": "cliclick",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cliclick cmd-a (key chord via key down/up)",
+        "via": "spawn per call (cliclick)",
+        "source": "live OS",
+        "command": "cliclick -w 20 kd:cmd t:a ku:cmd"
+      },
+      "reason": "cliclick not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "I8",
+        "variant": "system-events-keystroke",
+        "tool": "osascript",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "osascript system-events-keystroke (System Events keystroke)",
+        "via": "spawn per call (osascript)",
+        "source": "live OS",
+        "command": "osascript -e 'tell application \"System Events\" to keystroke \"{text}\"'"
+      },
+      "reason": "sends input: only run by `cu-bench live` against the fixture app"
+    },
+    {
+      "key": {
+        "bench": "I8",
+        "variant": "type",
+        "tool": "cliclick",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "cliclick type (typing)",
+        "via": "spawn per call (cliclick)",
+        "source": "live OS",
+        "command": "cliclick -w 20 t:{text}"
+      },
+      "reason": "cliclick not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "cli-apps",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --no-daemon apps`: build the in-process system backend, list running apps",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "live OS (read-only commands), in-process backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "cli-windows",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --no-daemon windows`: build the in-process system backend, list windows",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "live OS (read-only commands), in-process backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "list-apps",
+        "tool": "peekaboo",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "peekaboo list-apps (conservatively treated as needing Screen Recording)",
+        "via": "spawn per call (peekaboo)",
+        "source": "live OS",
+        "command": "peekaboo list apps --json"
+      },
+      "reason": "peekaboo not installed (cu-bench never installs tools)"
+    },
+    {
+      "key": {
+        "bench": "P1",
+        "variant": "system-events-processes",
+        "tool": "osascript",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "osascript system-events-processes (needs Automation consent for System Events)",
+        "via": "spawn per call (osascript)",
+        "source": "live OS",
+        "command": "osascript -e 'tell application \"System Events\" to get name of every process'"
+      },
+      "reason": "needs Automation consent; not run unattended because asking could show a prompt"
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "cli-click-mock",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --mock click 100 100`: a click recorded by the mock computer (nothing is posted)",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "mock backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "cli-thin-click-mock",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu --mock click 100 100`: a click recorded by the mock computer (nothing is posted)",
+        "via": "process spawn: `cu` CLI, thin build",
+        "source": "mock backend"
+      },
+      "reason": "cu (thin) binary not found; build it with: cargo build -p cu-cli --release --no-default-features --target-dir target/cu-bench/thin"
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "cli-thin-version",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu version`: process start, argument parsing, output, exit (no backend)",
+        "via": "process spawn: `cu` CLI, thin build",
+        "source": "no backend"
+      },
+      "reason": "cu (thin) binary not found; build it with: cargo build -p cu-cli --release --no-default-features --target-dir target/cu-bench/thin"
+    },
+    {
+      "key": {
+        "bench": "X1",
+        "variant": "cli-version",
+        "tool": "cu",
+        "tier": "T2",
+        "mode": "warm"
+      },
+      "meta": {
+        "title": "`cu version`: process start, argument parsing, output, exit (no backend)",
+        "via": "process spawn: `cu` CLI, default build",
+        "source": "no backend"
+      },
+      "reason": "cu (default) binary not found; build it with: CARGO_TARGET_DIR=target/cu-bench cargo build -p cu-cli --release"
+    }
+  ]
+}

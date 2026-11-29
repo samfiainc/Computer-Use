@@ -1,0 +1,598 @@
+{
+  "source": "docs/benchmarks/results/2026-11-29-mac17-9-macos26.6-permissions",
+  "assumptions": {
+    "base_ms": 1500.0,
+    "prefill_tps": 5000.0,
+    "output_tokens": 150.0,
+    "decode_tps": 80.0,
+    "batch": 3,
+    "profile": "120ms"
+  },
+  "inputs": {
+    "action_call": {
+      "name": "action tool call (MCP stdio round trip, mock click)",
+      "value": 0.013167,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "X1/mcp-click-mock cu T1 warm",
+        "n": 5000
+      }
+    },
+    "inject": {
+      "name": "post the real input events",
+      "value": 0.1,
+      "unit": "ms",
+      "provenance": {
+        "kind": "assumed",
+        "basis": "not measurable without sending input; CGEventPost is not timed here (I0 times event construction only); the live harness's I3 l1 leg will replace this"
+      }
+    },
+    "transport": {
+      "name": "observation request transport (MCP stdio ping)",
+      "value": 0.007583,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "X1/mcp-ping cu T1 warm",
+        "n": 10000
+      }
+    },
+    "capture": {
+      "name": "fresh display capture",
+      "value": 148.548875,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "C2/capture-fresh cu T0 warm",
+        "n": 131
+      }
+    },
+    "screenshot_call": {
+      "name": "screenshot tool call without capture (MCP + downscale + JPEG + base64)",
+      "value": 4.7908755,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "C6/mcp-screenshot-mock cu T1 warm",
+        "n": 300
+      }
+    },
+    "screenshot_tokens": {
+      "name": "screenshot tokens (1356×848 after Fit::CLAUDE)",
+      "value": 1533.0,
+      "unit": "tokens",
+      "provenance": {
+        "kind": "published",
+        "source": "Anthropic vision docs: tokens ≈ width × height / 750",
+        "conditions": "a provider formula applied to our output size, not a tokenizer count"
+      }
+    },
+    "ax_read": {
+      "name": "AX tree read of the frontmost app",
+      "value": 30.2453335,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "F1/observe-live cu T0 warm",
+        "n": 200
+      }
+    },
+    "observe_render": {
+      "name": "prune + mark + render the outline (Finder fixture)",
+      "value": 0.0,
+      "unit": "ms",
+      "provenance": {
+        "kind": "assumed",
+        "basis": "included in the live AX observation above"
+      }
+    },
+    "outline_tokens": {
+      "name": "outline tokens (Finder fixture, heuristic estimate)",
+      "value": 1302.0,
+      "unit": "tokens",
+      "provenance": {
+        "kind": "measured",
+        "key": "F1/observe+outline-finder cu T0 warm",
+        "n": 1000
+      }
+    },
+    "delta_render": {
+      "name": "Observer delta turn (Finder fixture, one title changed)",
+      "value": 0.115167,
+      "unit": "ms",
+      "provenance": {
+        "kind": "measured",
+        "key": "F2/observer-delta-finder cu T0 warm",
+        "n": 1000
+      }
+    },
+    "delta_tokens": {
+      "name": "delta tokens (heuristic estimate)",
+      "value": 20.0,
+      "unit": "tokens",
+      "provenance": {
+        "kind": "measured",
+        "key": "F2/observer-delta-finder cu T0 warm",
+        "n": 1000
+      }
+    }
+  },
+  "waits": [
+    {
+      "name": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "ms": 267.72225,
+      "stale": 0.007,
+      "provenance": {
+        "kind": "simulated",
+        "cell": "`120ms` × cu-wait settle (quiet 100 ms, reaction 250 ms), mean return over 1000 trials"
+      }
+    },
+    {
+      "name": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "ms": 269.11675,
+      "stale": 0.0,
+      "provenance": {
+        "kind": "simulated",
+        "cell": "`120ms` × cu-wait settle (quiet 100 ms, reaction 1000 ms), mean return over 1000 trials"
+      }
+    },
+    {
+      "name": "sleep 300 ms",
+      "ms": 305.0,
+      "stale": 0.001,
+      "provenance": {
+        "kind": "simulated",
+        "cell": "`120ms` × sleep 300 ms, mean return over 1000 trials"
+      }
+    },
+    {
+      "name": "sleep 2 s",
+      "ms": 2005.0,
+      "stale": 0.0,
+      "provenance": {
+        "kind": "simulated",
+        "cell": "`120ms` × sleep 2 s, mean return over 1000 trials"
+      }
+    }
+  ],
+  "rows": [
+    {
+      "shape": "screenshot_only",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "actions": 1,
+      "tool_ms": 421.17516749999993,
+      "model_ms": 3681.6,
+      "tokens": 1533.0,
+      "step_ms": 4102.7751675,
+      "stale": 0.007000000000000006,
+      "per_action_ms": 4131.494593672501,
+      "tool_share": 0.10265616571834726
+    },
+    {
+      "shape": "screenshot_only",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "actions": 1,
+      "tool_ms": 422.56966750000004,
+      "model_ms": 3681.6,
+      "tokens": 1533.0,
+      "step_ms": 4104.1696675,
+      "stale": 0.0,
+      "per_action_ms": 4104.1696675,
+      "tool_share": 0.10296106197709966
+    },
+    {
+      "shape": "screenshot_only",
+      "wait": "sleep 300 ms",
+      "actions": 1,
+      "tool_ms": 458.4529175,
+      "model_ms": 3681.6,
+      "tokens": 1533.0,
+      "step_ms": 4140.0529175,
+      "stale": 0.0010000000000000009,
+      "per_action_ms": 4144.1929704175,
+      "tool_share": 0.11073600425784896
+    },
+    {
+      "shape": "screenshot_only",
+      "wait": "sleep 2 s",
+      "actions": 1,
+      "tool_ms": 2158.4529175,
+      "model_ms": 3681.6,
+      "tokens": 1533.0,
+      "step_ms": 5840.052917499999,
+      "stale": 0.0,
+      "per_action_ms": 5840.052917499999,
+      "tool_share": 0.36959475333384256
+    },
+    {
+      "shape": "ax_text",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "actions": 1,
+      "tool_ms": 298.0883335,
+      "model_ms": 3635.4,
+      "tokens": 1302.0,
+      "step_ms": 3933.4883335,
+      "stale": 0.007000000000000006,
+      "per_action_ms": 3961.0227518345005,
+      "tool_share": 0.07578218319889164
+    },
+    {
+      "shape": "ax_text",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "actions": 1,
+      "tool_ms": 299.4828335,
+      "model_ms": 3635.4,
+      "tokens": 1302.0,
+      "step_ms": 3934.8828335000003,
+      "stale": 0.0,
+      "per_action_ms": 3934.8828335000003,
+      "tool_share": 0.07610972071400052
+    },
+    {
+      "shape": "ax_text",
+      "wait": "sleep 300 ms",
+      "actions": 1,
+      "tool_ms": 335.3660835,
+      "model_ms": 3635.4,
+      "tokens": 1302.0,
+      "step_ms": 3970.7660835,
+      "stale": 0.0010000000000000009,
+      "per_action_ms": 3974.7368495835,
+      "tool_share": 0.0844587861505038
+    },
+    {
+      "shape": "ax_text",
+      "wait": "sleep 2 s",
+      "actions": 1,
+      "tool_ms": 2035.3660835,
+      "model_ms": 3635.4,
+      "tokens": 1302.0,
+      "step_ms": 5670.766083500001,
+      "stale": 0.0,
+      "per_action_ms": 5670.766083500001,
+      "tool_share": 0.35892259591208014
+    },
+    {
+      "shape": "ax_diff",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "actions": 1,
+      "tool_ms": 298.20350049999996,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 3677.2035005,
+      "stale": 0.007000000000000006,
+      "per_action_ms": 3702.9439250035,
+      "tool_share": 0.08109518563752384
+    },
+    {
+      "shape": "ax_diff",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "actions": 1,
+      "tool_ms": 299.5980005,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 3678.5980005,
+      "stale": 0.0,
+      "per_action_ms": 3678.5980005,
+      "tool_share": 0.08144352833858938
+    },
+    {
+      "shape": "ax_diff",
+      "wait": "sleep 300 ms",
+      "actions": 1,
+      "tool_ms": 335.4812505,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 3714.4812505,
+      "stale": 0.0010000000000000009,
+      "per_action_ms": 3718.1957317504994,
+      "tool_share": 0.09031712044712607
+    },
+    {
+      "shape": "ax_diff",
+      "wait": "sleep 2 s",
+      "actions": 1,
+      "tool_ms": 2035.4812505,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505,
+      "tool_share": 0.3759328283410407
+    },
+    {
+      "shape": "batched",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "actions": 3,
+      "tool_ms": 833.8743344999998,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 4212.8743345,
+      "stale": 0.02085334300000008,
+      "per_action_ms": 1433.5756160044086,
+      "tool_share": 0.1979347752367665
+    },
+    {
+      "shape": "batched",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "actions": 3,
+      "tool_ms": 838.0578345,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 4217.0578345,
+      "stale": 0.0,
+      "per_action_ms": 1405.6859448333335,
+      "tool_share": 0.19873045791399852
+    },
+    {
+      "shape": "batched",
+      "wait": "sleep 300 ms",
+      "actions": 3,
+      "tool_ms": 945.7075844999999,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 4324.7075845,
+      "stale": 0.002997000999999999,
+      "per_action_ms": 1445.889579151818,
+      "tool_share": 0.21867549794336852
+    },
+    {
+      "shape": "batched",
+      "wait": "sleep 2 s",
+      "actions": 3,
+      "tool_ms": 6045.7075845,
+      "model_ms": 3379.0,
+      "tokens": 20.0,
+      "step_ms": 9424.7075845,
+      "stale": 0.0,
+      "per_action_ms": 3141.5691948333333,
+      "tool_share": 0.641474287694915
+    }
+  ],
+  "sweep": [
+    {
+      "profile": "instant",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3531.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3531.4812505
+    },
+    {
+      "profile": "instant",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3531.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3531.4812505
+    },
+    {
+      "profile": "instant",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3714.4812505
+    },
+    {
+      "profile": "instant",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "30ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3568.5042505,
+      "stale": 0.0,
+      "per_action_ms": 3568.5042505
+    },
+    {
+      "profile": "30ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3568.5042505,
+      "stale": 0.0,
+      "per_action_ms": 3568.5042505
+    },
+    {
+      "profile": "30ms",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3714.4812505
+    },
+    {
+      "profile": "30ms",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "120ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3677.2035005,
+      "stale": 0.007000000000000006,
+      "per_action_ms": 3702.9439250035
+    },
+    {
+      "profile": "120ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3678.5980005,
+      "stale": 0.0,
+      "per_action_ms": 3678.5980005
+    },
+    {
+      "profile": "120ms",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.0010000000000000009,
+      "per_action_ms": 3718.1957317504994
+    },
+    {
+      "profile": "120ms",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "400ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3668.8477505,
+      "stale": 0.955,
+      "per_action_ms": 7172.597352227501
+    },
+    {
+      "profile": "400ms",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3977.3727504999997,
+      "stale": 0.0020000000000000018,
+      "per_action_ms": 3985.327496001
+    },
+    {
+      "profile": "400ms",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.857,
+      "per_action_ms": 6897.7916821785
+    },
+    {
+      "profile": "400ms",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "animated",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3828.0272505,
+      "stale": 0.0,
+      "per_action_ms": 3828.0272505
+    },
+    {
+      "profile": "animated",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3828.0272505,
+      "stale": 0.0,
+      "per_action_ms": 3828.0272505
+    },
+    {
+      "profile": "animated",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.524,
+      "per_action_ms": 5660.869425762
+    },
+    {
+      "profile": "animated",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "never",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3664.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3664.4812505
+    },
+    {
+      "profile": "never",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 4414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 4414.4812505
+    },
+    {
+      "profile": "never",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3714.4812505
+    },
+    {
+      "profile": "never",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    },
+    {
+      "profile": "120ms+spinner",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 250 ms)",
+      "step_ms": 3934.8732505,
+      "stale": 0.0,
+      "per_action_ms": 3934.8732505
+    },
+    {
+      "profile": "120ms+spinner",
+      "wait": "cu-wait settle (quiet 100 ms, reaction 1000 ms)",
+      "step_ms": 3934.8732505,
+      "stale": 0.0,
+      "per_action_ms": 3934.8732505
+    },
+    {
+      "profile": "120ms+spinner",
+      "wait": "sleep 300 ms",
+      "step_ms": 3714.4812505,
+      "stale": 0.0,
+      "per_action_ms": 3714.4812505
+    },
+    {
+      "profile": "120ms+spinner",
+      "wait": "sleep 2 s",
+      "step_ms": 5414.4812505,
+      "stale": 0.0,
+      "per_action_ms": 5414.4812505
+    }
+  ],
+  "references": [
+    {
+      "what": "Synara (patched cua-driver): click, input plus observation",
+      "tool_ms": 659.0,
+      "provenance": {
+        "kind": "published",
+        "source": "Synara docs/computer-use-cua/workstream-c-speed-spec.md via docs/research/landscape.md §Synara",
+        "conditions": "vendor-measured p50, n=30, M4 Pro VM, macOS 26.5.2, contention noted by the authors"
+      }
+    },
+    {
+      "what": "Synara (patched cua-driver): get_state, AX only",
+      "tool_ms": 219.0,
+      "provenance": {
+        "kind": "published",
+        "source": "Synara docs/computer-use-cua/workstream-c-speed-spec.md via docs/research/landscape.md §Synara",
+        "conditions": "vendor-measured p50, n=30, M4 Pro VM, macOS 26.5.2, contention noted by the authors"
+      }
+    },
+    {
+      "what": "Peekaboo: `see` (screenshot plus AX), warm, CLI",
+      "tool_ms": 759.0,
+      "provenance": {
+        "kind": "published",
+        "source": "Peekaboo changelog (3.0.0 betas) via docs/research/landscape.md §Peekaboo",
+        "conditions": "vendor changelog, \"Playground\" test app, CLI invocations, machine not stated"
+      }
+    },
+    {
+      "what": "Anthropic reference demo: fixed delay before each screenshot",
+      "tool_ms": 2000.0,
+      "provenance": {
+        "kind": "published",
+        "source": "anthropics/claude-quickstarts computer.py `_screenshot_delay = 2.0` via landscape.md",
+        "conditions": "a constant in source (verified), excluding capture and encode"
+      }
+    },
+    {
+      "what": "OSWorld infrastructure: one click (median of 20)",
+      "tool_ms": 2515.0,
+      "provenance": {
+        "kind": "published",
+        "source": "cua-speedrun (arXiv 2609.40284) Table 1 via docs/research/benchmarks.md §3.1",
+        "conditions": "Linux VMs; about 2 s of it is a fixed post-action sleep"
+      }
+    }
+  ]
+}
