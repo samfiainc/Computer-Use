@@ -6,7 +6,7 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -23,9 +23,12 @@ use crate::id;
 use crate::registry::Registry;
 
 struct SendPtr<T>(T);
-// SAFETY: used only for CFRunLoop / CFRunLoopSource / AXObserver references, which CoreFoundation
-// documents as safe to retain, release and (for run loops) operate on from other threads.
+// SAFETY: used only for CFRunLoop / CFRunLoopSource / AXObserver references and immutable
+// CFStrings, which CoreFoundation documents as safe to retain, release and (for run loops)
+// operate on from other threads.
 unsafe impl<T> Send for SendPtr<T> {}
+// SAFETY: as above; shared references are only used for the immutable strings.
+unsafe impl<T> Sync for SendPtr<T> {}
 
 /// Notifications kept per application for subtree invalidation. A cache that falls further
 /// behind than this walks the whole tree again.
@@ -101,8 +104,34 @@ impl Watched {
 struct Watch {
     /// `None` when no notification could be registered: the application cannot be tracked.
     shared: Option<Arc<Watched>>,
+    /// The observer and the application element it was registered on. Both are kept for as
+    /// long as the tracker lives, registered or not: HIServices goes on using what it was
+    /// handed in `AXObserverAddNotification` from a queue of its own after the call returns.
     _observer: Option<SendPtr<CFRetained<AXObserver>>>,
+    _element: Option<AxElement>,
+    /// The observer's key in the [`directory`].
+    key: Option<usize>,
     source: Option<SendPtr<CFRetained<CFRunLoopSource>>>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(key) = self.key {
+            directory().lock().unwrap_or_else(PoisonError::into_inner).remove(&key);
+        }
+    }
+}
+
+/// The notification names as CFStrings that are never released.
+///
+/// `AXObserverAddNotification` is documented with the `kAX…Notification` constants in mind and
+/// does not reliably retain the name: with a temporary string, HIServices was seen to crash in
+/// `_AXObserverAddNotification` on one of its own dispatch queues a moment after registration.
+fn notification_names() -> &'static [SendPtr<CFRetained<CFString>>] {
+    static NAMES: OnceLock<Vec<SendPtr<CFRetained<CFString>>>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        NOTIFICATIONS.iter().map(|(name, _)| SendPtr(CFString::from_static_str(name))).collect()
+    })
 }
 
 struct State {
@@ -110,9 +139,10 @@ struct State {
     thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     watches: HashMap<Pid, Watch>,
-    /// Shared state stays allocated until the run-loop thread has stopped, because a callback
-    /// that is already executing may still use it after its watch was removed.
-    retired: Vec<Arc<Watched>>,
+    /// Watches of applications that have exited. They are only released together with the
+    /// tracker, once its run loop has stopped: nothing may free an observer that a callback
+    /// could still be running for.
+    retired: Vec<Watch>,
 }
 
 /// Tracks, per application, the accessibility notifications it posts.
@@ -128,15 +158,33 @@ fn known_notification(name: &CFString) -> &'static str {
     NOTIFICATIONS.iter().map(|(n, _)| *n).find(|n| *n == name).unwrap_or("AXUnknown")
 }
 
+/// Every live watch, by the address of its observer.
+///
+/// The callback finds its state here instead of through the `refcon` argument, which is always
+/// null. That is deliberate: on macOS 26, when the observed application has accessibility
+/// content served by helper processes (system menu items, remote views), HIServices
+/// re-registers the observer's notifications for them from a queue of its own
+/// (`processObserverForRemoteProcessNotifications`) and, in doing so, passes the *refcon* where
+/// `_AXObserverAddNotification` expects the notification name. A refcon that is a pointer to
+/// anything but a string then crashes the observing process a moment after registration
+/// (seen as a segfault with a Rust pointer and as `-[__NSCFNumber length]: unrecognized
+/// selector` with a `CFNumber`); a null one is rejected as an illegal argument and nothing
+/// happens.
+fn directory() -> &'static Mutex<HashMap<usize, Weak<Watched>>> {
+    static DIRECTORY: OnceLock<Mutex<HashMap<usize, Weak<Watched>>>> = OnceLock::new();
+    DIRECTORY.get_or_init(Default::default)
+}
+
 unsafe extern "C-unwind" fn on_notification(
-    _observer: NonNull<AXObserver>,
+    observer: NonNull<AXObserver>,
     element: NonNull<AXUIElement>,
     notification: NonNull<CFString>,
-    refcon: *mut c_void,
+    _refcon: *mut c_void,
 ) {
-    // SAFETY: `refcon` is the address of a `Watched` kept alive (see `State::retired`) until
-    // the run loop delivering this callback has been stopped and joined.
-    let Some(watched) = (unsafe { refcon.cast::<Watched>().as_ref() }) else { return };
+    let key = observer.as_ptr() as usize;
+    let watched =
+        directory().lock().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(Weak::upgrade);
+    let Some(watched) = watched else { return };
     // SAFETY: the observer passes live objects that stay valid for the duration of the call;
     // `from_cf` retains the element for as long as the log keeps it.
     let (element, notification) = unsafe { (element.as_ref(), notification.as_ref()) };
@@ -239,37 +287,45 @@ impl ChangeTracker {
 
 impl State {
     fn watch(&mut self, pid: Pid, app: &AxElement, shared: Arc<Watched>) -> Watch {
-        let untracked = Watch { shared: None, _observer: None, source: None };
-        let Some(run_loop) = &self.run_loop else { return untracked };
+        let untracked = || Watch { shared: None, _observer: None, _element: None, key: None, source: None };
+        let Some(run_loop) = &self.run_loop else { return untracked() };
         let mut raw: *mut AXObserver = std::ptr::null_mut();
         // SAFETY: valid callback and out pointer; on success `raw` holds a +1 observer.
         let error = unsafe { AXObserver::create(pid, Some(on_notification), NonNull::from(&mut raw)) };
-        let Some(raw) = NonNull::new(raw).filter(|_| error == AXError::Success) else { return untracked };
+        let Some(raw) = NonNull::new(raw).filter(|_| error == AXError::Success) else { return untracked() };
         // SAFETY: AXObserverCreate returned a +1 reference that we now own.
         let observer = unsafe { CFRetained::from_raw(raw) };
 
-        let refcon = Arc::as_ptr(&shared).cast_mut().cast::<c_void>();
-        let Some(element) = app.as_cf().downcast_ref::<AXUIElement>() else { return untracked };
+        let key = CFRetained::as_ptr(&observer).as_ptr() as usize;
+        directory().lock().unwrap_or_else(PoisonError::into_inner).insert(key, Arc::downgrade(&shared));
+        let mut watch = untracked();
+        watch.key = Some(key);
+        // From here on the watch owns the observer, whichever way this function returns.
+        watch._observer = Some(SendPtr(observer.clone()));
+        let Some(element) = app.as_cf().downcast_ref::<AXUIElement>() else { return watch };
         let mut registered = 0;
-        for (name, _) in NOTIFICATIONS {
-            let name = CFString::from_static_str(name);
-            // SAFETY: `refcon` points at `shared`, which outlives the observer's run loop.
-            if unsafe { observer.add_notification(element, &name, refcon) } == AXError::Success {
+        for name in notification_names() {
+            // SAFETY: valid observer and element; the name is a string that is never released;
+            // the refcon is null on purpose (see `directory`).
+            if unsafe { observer.add_notification(element, &name.0, std::ptr::null_mut()) }
+                == AXError::Success
+            {
                 registered += 1;
             }
         }
-        // The shared state may already be referenced by the application's registration; never
-        // free it before the run loop is gone.
-        self.retired.push(shared.clone());
+        // Registered or not, the observer and element stay alive (see `Watch`).
+        watch._element = Some(app.clone());
         if registered == 0 {
-            return untracked;
+            return watch;
         }
         // SAFETY: valid observer; the source is retained by the returned wrapper.
         let source = unsafe { observer.run_loop_source() };
         // SAFETY: the mode constant is an immutable framework global.
         run_loop.0.add_source(Some(&source), unsafe { kCFRunLoopDefaultMode });
         run_loop.0.wake_up();
-        Watch { shared: Some(shared), _observer: Some(SendPtr(observer)), source: Some(SendPtr(source)) }
+        watch.shared = Some(shared);
+        watch.source = Some(SendPtr(source));
+        watch
     }
 
     fn unwatch(&mut self, pid: Pid) {
@@ -278,6 +334,7 @@ impl State {
                 // SAFETY: the mode constant is an immutable framework global.
                 run_loop.0.remove_source(Some(&source.0), unsafe { kCFRunLoopDefaultMode });
             }
+            self.retired.push(watch);
         }
     }
 }

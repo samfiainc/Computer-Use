@@ -203,11 +203,7 @@ pub fn apply<S: Source>(
             }
             out.subtrees += 1;
             out.truncated |= walked.truncated;
-            out.stats.fetches += walked.stats.fetches;
-            out.stats.structure_fetches += walked.stats.structure_fetches;
-            out.stats.detail_fetches += walked.stats.detail_fetches;
-            out.stats.culled += walked.stats.culled;
-            out.stats.fetch_time += walked.stats.fetch_time;
+            out.stats.absorb(&walked.stats);
             hidden = walked.root_hidden;
             replacement = Some(walked.root);
         }

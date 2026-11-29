@@ -185,7 +185,9 @@ impl Source for AxSource<'_> {
         let timeout = context.remaining.map_or(config.messaging_timeout, |r| r.min(config.messaging_timeout));
         handle.set_messaging_timeout(timeout.max(Duration::from_millis(5)).as_secs_f32());
 
-        let careful = context.hint & HINT_CAREFUL != 0;
+        // "Careful" elements have their children listed separately, a bounded number at a
+        // time; when the children are not wanted at all they are simply not asked for.
+        let careful = context.hint & HINT_CAREFUL != 0 || context.skip_children;
         let reqs = requests(self.geometry);
         // With tailored attributes, an element seen before is asked only for what its kind has.
         let assumed = (!context.structure_only && config.attributes == AttributeProfile::Tailored)
@@ -210,14 +212,20 @@ impl Source for AxSource<'_> {
 
         let mut hidden = false;
         let mut partial = false;
-        let children: Vec<Child<AxElement>> = if self.visible_only
+        let children: Vec<Child<AxElement>> = if context.skip_children {
+            if self.visible_only && element.role == "AXWindow" {
+                hidden = self.flag(handle, &names().minimized) == Some(true);
+            }
+            Vec::new()
+        } else if self.visible_only
             && element.role == "AXMenuBarItem"
             && !config.closed_menus
             && !(if request.attrs().contains(&attrs::Attr::Selected) {
                 element.selected
             } else {
                 self.flag(handle, &names().selected) == Some(true)
-            }) {
+            })
+        {
             // A menu that is not open: its items exist but nobody can see them.
             Vec::new()
         } else {

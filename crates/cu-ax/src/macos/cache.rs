@@ -8,10 +8,11 @@ use cu_core::{Element, Error, Pid, Result, Tree, TreeOptions};
 
 use super::attrs::names;
 use super::observer::Logged;
-use super::sys::AxElement;
+use super::sys::{self, AxElement};
 use super::{lock, AxBackend};
 use crate::id;
 use crate::patch::{self, Dirty, Patched, Refresh, Scope};
+use crate::value::AxValue;
 use crate::walk::WalkParams;
 
 /// What a cached snapshot is a snapshot of.
@@ -146,6 +147,26 @@ impl AxBackend {
                         return None;
                     }
                     refocus |= notification.starts_with("AXFocused");
+                    // A notification about the application as a whole may name an element
+                    // that is the application without being equal to the one the walk started
+                    // from (AppKit's own element for `NSApp` is such a one).
+                    element.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
+                    let role = element.copy_attribute(&names().role).ok().and_then(|v| sys::decode(&v));
+                    if role.map(AxValue::into_string).as_deref() == Some("AXApplication") {
+                        let scope = match patch::refresh_for(notification, "AXApplication") {
+                            Refresh::Node => Scope::Node,
+                            _ => return None,
+                        };
+                        // In a window's snapshot nothing depends on the application's attributes.
+                        if cached.role == "AXApplication" {
+                            dirty.push(Dirty {
+                                position: Vec::new(),
+                                handle: self.element_of(cached)?,
+                                scope,
+                            });
+                        }
+                        continue;
+                    }
                     let mut current = element.clone();
                     let mut found = None;
                     for _ in 0..MAX_ANCESTORS {

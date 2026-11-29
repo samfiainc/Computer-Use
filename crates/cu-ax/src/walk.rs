@@ -81,6 +81,9 @@ pub struct FetchContext {
     /// The walker would like only what it needs to decide whether to keep the element — role,
     /// frame, children. A source that honours this sets [`Fetched::needs_details`].
     pub structure_only: bool,
+    /// The children will not be used ([`read_one`]): a source can save itself listing them,
+    /// which for a table with a hundred thousand rows is most of the cost.
+    pub skip_children: bool,
 }
 
 /// Where elements come from. Implementations must be callable from several threads at once.
@@ -216,6 +219,9 @@ pub struct WalkStats {
     pub cycles: u32,
     /// Time spent inside the source's fetch calls, summed over all threads.
     pub fetch_time: Duration,
+    /// The quickest single fetch (zero if none was made): what the source costs when nothing
+    /// else gets in the way.
+    pub fastest_fetch: Duration,
     /// Threads that took part, including the caller.
     pub threads: u32,
 }
@@ -227,13 +233,19 @@ impl WalkStats {
         (reads > 0).then(|| self.fetch_time / reads)
     }
 
-    fn merge(&mut self, other: &WalkStats) {
+    /// Add another walk's (or worker's) counters to these. `threads` is left alone.
+    pub fn absorb(&mut self, other: &WalkStats) {
         self.fetches += other.fetches;
         self.structure_fetches += other.structure_fetches;
         self.detail_fetches += other.detail_fetches;
         self.culled += other.culled;
         self.cycles += other.cycles;
         self.fetch_time += other.fetch_time;
+        self.fastest_fetch = match (self.fastest_fetch, other.fastest_fetch) {
+            (a, Duration::ZERO) => a,
+            (Duration::ZERO, b) => b,
+            (a, b) => a.min(b),
+        };
     }
 }
 
@@ -261,7 +273,7 @@ const NO_PARENT: u32 = u32::MAX;
 /// pay for thread creation.
 const SPAWN_THRESHOLD: usize = 6;
 /// Fetches an adaptive walk measures before it decides how many helpers to start.
-const PROBE_FETCHES: u32 = 4;
+const PROBE_FETCHES: u32 = 6;
 /// A worker hands half of its queue to the shared one when it holds more than this.
 const MAX_LOCAL: usize = 256;
 /// Most tasks a worker takes from the shared queue at once.
@@ -521,11 +533,14 @@ impl<S: Source> Shared<'_, S> {
         }
 
         let structure_only = self.wants_structure_only(&task);
-        let context = FetchContext { remaining, hint: task.hint, structure_only };
+        let context = FetchContext { remaining, hint: task.hint, structure_only, skip_children: false };
         let fetched = self.source.fetch_with(&task.handle, &context);
         let took = started.elapsed();
         worker.stats.fetches += 1;
         worker.stats.fetch_time += took;
+        if worker.stats.fastest_fetch.is_zero() || took < worker.stats.fastest_fetch {
+            worker.stats.fastest_fetch = took;
+        }
         let fetched = match fetched {
             Ok(f) => f,
             Err(e) => {
@@ -810,8 +825,9 @@ pub fn walk<S: Source>(source: &S, root: S::Handle, params: &WalkParams) -> Resu
         }
         if main.queue.len() >= SPAWN_THRESHOLD {
             let wanted = if params.adaptive {
-                let latency =
-                    params.expected_latency.or_else(|| main.stats.mean_fetch()).unwrap_or(Duration::ZERO);
+                // The quickest of the probes, not their mean: one fetch that hit a cold cache or
+                // a context switch must not pass a free source off as a slow one.
+                let latency = params.expected_latency.unwrap_or(main.stats.fastest_fetch);
                 threads_for_latency(latency, max_threads)
             } else {
                 max_threads
@@ -846,7 +862,7 @@ pub fn walk<S: Source>(source: &S, root: S::Handle, params: &WalkParams) -> Resu
         stats = main.stats;
         for mut worker in workers {
             done.append(&mut worker.done);
-            stats.merge(&worker.stats);
+            stats.absorb(&worker.stats);
         }
     }
     stats.threads = helpers as u32 + 1;
@@ -871,7 +887,8 @@ pub fn walk<S: Source>(source: &S, root: S::Handle, params: &WalkParams) -> Resu
 /// Read a single element completely (details, id, actions), without its children. Returns the
 /// element and whether the source reports it as hidden.
 pub fn read_one<S: Source>(source: &S, handle: &S::Handle, path: Option<&str>) -> Result<(Element, bool)> {
-    let fetched = source.fetch_with(handle, &FetchContext::default())?;
+    let fetched =
+        source.fetch_with(handle, &FetchContext { skip_children: true, ..FetchContext::default() })?;
     let mut element = fetched.element;
     if fetched.needs_details {
         source.complete(handle, &mut element, None)?;

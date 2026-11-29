@@ -77,6 +77,9 @@ impl Rows {
 }
 
 extern "C" {
+    /// Public AppKit API: tell assistive clients that something about `element` changed.
+    fn NSAccessibilityPostNotification(element: &AnyObject, notification: &NSString);
+
     /// AppKit's own constructor for the `AXUIElementRef` of an object in this process (+1).
     /// Private, but all it is used for here is reaching the fixture window when the
     /// application element does not list it (AppKit lists no windows while the screen is
@@ -248,17 +251,52 @@ impl Fixture {
         unsafe { NSAccessibilityCreateAXUIElementRef(&self.window) }
     }
 
-    /// Like [`window_element`](Self::window_element), for the window's content view.
-    pub fn content_element(&self) -> *const c_void {
-        let content = self.window.contentView().expect("content view");
-        // SAFETY: the view is a live AppKit object on the main thread.
-        unsafe { NSAccessibilityCreateAXUIElementRef(&content) }
+    /// Rename an item of the "Edit" menu installed by [`Layout::menu`]. Returns whether the
+    /// item was found. AppKit posts no accessibility notification for this; see
+    /// [`post_notification`](Self::post_notification).
+    pub fn rename_edit_item(&self, from: &str, to: &str) -> bool {
+        let app = NSApplication::sharedApplication(self.mtm);
+        let item = app
+            .mainMenu()
+            .and_then(|bar| bar.itemWithTitle(&NSString::from_str("Edit")))
+            .and_then(|edit| edit.submenu())
+            .and_then(|menu| menu.itemWithTitle(&NSString::from_str(from)));
+        match item {
+            Some(item) => {
+                item.setTitle(&NSString::from_str(to));
+                true
+            }
+            None => false,
+        }
     }
 
-    /// Like [`window_element`](Self::window_element), for any AppKit object of the fixture.
-    pub fn element_for(&self, object: &AnyObject) -> *const c_void {
-        // SAFETY: the object is a live AppKit object on the main thread.
-        unsafe { NSAccessibilityCreateAXUIElementRef(object) }
+    /// Post an accessibility notification the way an application does (the public
+    /// `NSAccessibilityPostNotification`): about the application itself (`None`), the menu bar
+    /// (`Some("")`) or the menu with that title, as installed by [`Layout::menu`]. Returns
+    /// whether the target exists.
+    pub fn post_notification(&self, menu: Option<&str>, notification: &str) -> bool {
+        let app = NSApplication::sharedApplication(self.mtm);
+        let name = NSString::from_str(notification);
+        let target = match menu {
+            None => {
+                // SAFETY: the application object is a live accessibility element.
+                unsafe { NSAccessibilityPostNotification(&app, &name) };
+                return true;
+            }
+            Some("") => app.mainMenu(),
+            Some(title) => app
+                .mainMenu()
+                .and_then(|bar| bar.itemWithTitle(&NSString::from_str(title)))
+                .and_then(|item| item.submenu()),
+        };
+        match target {
+            Some(menu) => {
+                // SAFETY: a live NSMenu, which AppKit maps to its AXMenuBar / AXMenu element.
+                unsafe { NSAccessibilityPostNotification(&menu, &name) };
+                true
+            }
+            None => false,
+        }
     }
 
     /// Change the number of rows the table's data source reports and reload the table.

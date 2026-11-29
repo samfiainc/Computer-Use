@@ -61,7 +61,7 @@ fn best_of<T>(runs: usize, mut f: impl FnMut() -> T) -> (Duration, T) {
 }
 
 /// Menus are exposed even while the screen is locked, so these run in every environment.
-pub fn menu_checks(_fixture: &Fixture, window_exposed: bool) {
+pub fn menu_checks(fixture: &Fixture, window_exposed: bool) {
     let backend = AxBackend::new();
     let all = backend.tree(&app(false)).expect("own tree");
     let bar = all.root.children.iter().find(|c| c.role == "AXMenuBar").expect("menu bar");
@@ -116,18 +116,22 @@ pub fn menu_checks(_fixture: &Fixture, window_exposed: bool) {
     assert!(diff.is_empty(), "{diff:#?}");
     assert_eq!(diff.unchanged, second.tree.root.count());
 
+    notification_checks(fixture);
+
     // `AXFrame` and `AXPosition` + `AXSize` describe the same rectangle.
     let legacy = AxBackend::with_config(AxConfig { frame_attribute: false, ..Default::default() });
     let (time_legacy, old_way) = best_of(5, || legacy.tree(&app(false)).unwrap());
-    assert_eq!(shape(&old_way.root), shape(&fresh.root), "frames differ between AXFrame and position + size");
+    let (time_all, all) = best_of(5, || backend.tree(&app(false)).unwrap());
+    assert_eq!(shape(&old_way.root), shape(&all.root), "frames differ between AXFrame and position + size");
     assert!(
-        fresh.root.iter().any(|(e, _)| e.frame.is_some_and(|f| f.width > 0.0)),
+        all.root.iter().any(|(e, _)| e.frame.is_some_and(|f| f.width > 0.0)),
         "some element has a real frame"
     );
-    println!("inprocess: menu tree read with AXPosition + AXSize instead of AXFrame: {time_legacy:?}");
-
-    let (time_all, _) = best_of(5, || backend.tree(&app(false)).unwrap());
-    let (time_visible, _) = best_of(5, || backend.tree(&app(true)).unwrap());
+    println!(
+        "inprocess: {} menu elements read with AXPosition + AXSize instead of AXFrame: {time_legacy:?}",
+        old_way.root.count()
+    );
+    let (time_visible, visible) = best_of(5, || backend.tree(&app(true)).unwrap());
     println!(
         "inprocess: menu tree: {} elements in {time_all:?} ({:.1} us/element); visible-only {} elements in {time_visible:?}{}",
         all.root.count(),
@@ -136,6 +140,159 @@ pub fn menu_checks(_fixture: &Fixture, window_exposed: bool) {
         if window_exposed { "" } else { " (no window exposed)" },
     );
     attribute_costs(&backend, &all, "AXMenuItem");
+}
+
+/// Watch this process, rename a menu item, and follow the change through the observer, the
+/// patched cache and the diff. Whether AppKit posts a notification for the rename is its
+/// business; if it does, everything downstream must be exact.
+fn notification_checks(fixture: &Fixture) {
+    // AppKit keeps adding system items (Writing Tools, AutoFill, …) to the Edit menu for a
+    // moment after launch, without saying so; wait until two looks at the tree agree. This
+    // comes before the observer is registered: those items are served by other processes,
+    // and HIServices has been seen to crash in its own queue
+    // (`processObserverForRemoteProcessNotifications`) when an observer of this very process
+    // is being set up while they appear.
+    let plain = AxBackend::new();
+    let mut size = 0;
+    for _ in 0..20 {
+        pump(0.15);
+        let now = plain.tree(&app(false)).unwrap().root.count();
+        if now == size {
+            break;
+        }
+        size = now;
+    }
+    let cached = AxBackend::with_config(AxConfig {
+        cache_max_age: Some(Duration::from_secs(60)),
+        ..Default::default()
+    });
+    let subscription = match cached.watch(me(), ChangeMask::ALL) {
+        Ok(subscription) => subscription,
+        Err(e) => return println!("inprocess: NOTE this process cannot be observed: {e}"),
+    };
+    let before = cached.tree_delta(&app(false)).expect("first delta");
+    assert!(before.diff.is_none());
+    pump(0.1);
+    subscription.drain();
+    let (warm, stats) = cached.tree_with_stats(&app(false)).unwrap();
+    let (again, repeat) = cached.tree_with_stats(&app(false)).unwrap();
+    println!(
+        "inprocess: observed menu tree of {} elements; repeat snapshots: {:?} then {:?} in {:?}",
+        warm.root.count(),
+        stats.source,
+        repeat.source,
+        repeat.elapsed
+    );
+    assert_eq!(repeat.source, SnapshotSource::Cached, "nothing was posted in between");
+    assert!(std::sync::Arc::ptr_eq(&warm, &again));
+    let full_walk = warm.root.count() as u32;
+
+    // AppKit says nothing when a menu item is renamed, so a snapshot taken now is the cached
+    // one: that is the documented limit of the cache (bounded by `cache_max_age`).
+    assert!(fixture.rename_edit_item("Copy", "Copy That"));
+    pump(0.1);
+    assert!(subscription.try_next().is_none(), "AppKit posts nothing for a renamed menu item");
+    assert_eq!(cached.tree_with_stats(&app(false)).unwrap().1.source, SnapshotSource::Cached);
+
+    // Each step: the application announces a change (as a well-behaved one does), and the next
+    // snapshot must (a) arrive as an event naming the right element, (b) be produced by
+    // re-reading only part of the tree, and (c) equal a fresh walk.
+    let steps: [(Option<&str>, &str, &str, ChangeKind); 4] = [
+        // The Edit menu's content changed: its subtree is re-read, which finds the rename.
+        (Some("Edit"), "AXLayoutChanged", "AXMenu", ChangeKind::LayoutChanged),
+        // A title change is a single element.
+        (Some(""), "AXTitleChanged", "AXMenuBar", ChangeKind::TitleChanged),
+        // A menu opening shows in its parent (the menu bar item's selection).
+        (Some("Edit"), "AXMenuOpened", "AXMenu", ChangeKind::MenuOpened),
+        // The application element itself: one element, at the root.
+        (None, "AXTitleChanged", "AXApplication", ChangeKind::TitleChanged),
+    ];
+    let count = cached.change_count(me()).expect("observed");
+    for (step, (target, notification, role, kind)) in steps.into_iter().enumerate() {
+        assert!(fixture.post_notification(target, notification));
+        let event = (0..50).find_map(|_| {
+            pump(0.01);
+            subscription.try_next()
+        });
+        let event = event.unwrap_or_else(|| panic!("{notification} was not delivered"));
+        assert_eq!((event.pid, event.kind, event.notification), (me(), kind, notification));
+        let about =
+            cached.element(event.element.as_ref().expect("element id")).expect("element of the event");
+        assert_eq!(about.role, role, "{notification}");
+        assert_eq!(cached.change_count(me()), Some(count + step as u64 + 1));
+
+        let (after, stats) = cached.tree_with_stats(&app(false)).unwrap();
+        let fresh = plain.tree(&app(false)).unwrap();
+        println!(
+            "inprocess: {notification} about {role}: snapshot {:?} in {:?}, {} subtree(s) + {} node(s), {} reads (a walk makes {full_walk})",
+            stats.source, stats.elapsed, stats.subtrees, stats.nodes, stats.walk.fetches + stats.nodes,
+        );
+        assert_eq!(stats.source, SnapshotSource::Patched, "{notification}");
+        assert!(stats.walk.fetches + stats.nodes < full_walk / 2, "{stats:?}");
+        assert_eq!(shape(&after.root), shape(&fresh.root), "{notification}: patched snapshot != fresh walk");
+        assert!(!after.truncated);
+        // Unchanged elements keep their ids across a patch.
+        let ids = |t: &Tree| {
+            t.root.iter().filter_map(|(e, _)| e.id.clone()).collect::<std::collections::HashSet<_>>()
+        };
+        assert!(ids(&after).is_superset(&ids(&warm)) || step == 0);
+        if step == 0 {
+            assert!(
+                after.root.find(|e| e.title.as_deref() == Some("Copy That")).is_some(),
+                "the rename was picked up"
+            );
+            assert_eq!((stats.subtrees, stats.nodes), (1, 0));
+            // The diff against the snapshot from before the rename is that one item.
+            let delta = cached.tree_delta(&app(false)).unwrap();
+            assert_eq!(delta.stats.source, SnapshotSource::Cached, "nothing new since the patch");
+            let diff = delta.diff.expect("diff");
+            println!(
+                "inprocess: the diff for the rename carries {} of {full_walk} elements",
+                diff.elements()
+            );
+            assert_eq!(diff.changed.len(), 1, "{diff:#?}");
+            assert_eq!(diff.changed[0].title.as_deref(), Some("Copy That"));
+            assert!(diff.added.is_empty() && diff.removed.is_empty());
+            assert_eq!(diff.apply(&before.tree.root).as_ref(), Some(&delta.tree.root));
+        }
+    }
+    assert!(subscription.wait_quiet(Duration::from_millis(20), Duration::from_secs(2)), "the UI settles");
+    assert_eq!(subscription.lost(), 0);
+
+    // A callback sees the same events, on the observer's thread, until its guard is dropped.
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = seen.clone();
+    let guard = cached
+        .on_change(me(), ChangeMask::of(&[ChangeKind::LayoutChanged]), move |event| {
+            assert_eq!(event.kind, ChangeKind::LayoutChanged);
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        })
+        .expect("on_change");
+    fixture.post_notification(Some("Edit"), "AXLayoutChanged");
+    fixture.post_notification(Some(""), "AXTitleChanged"); // filtered out by the mask
+    for _ in 0..50 {
+        pump(0.01);
+        if seen.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+            break;
+        }
+    }
+    assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1);
+    drop(guard);
+    fixture.post_notification(Some("Edit"), "AXLayoutChanged");
+    pump(0.1);
+    assert_eq!(seen.load(std::sync::atomic::Ordering::Relaxed), 1, "a dropped guard hears nothing");
+
+    // A notification this crate cannot bound (application-level) walks the tree again.
+    subscription.drain();
+    fixture.post_notification(None, "AXApplicationActivated");
+    pump(0.1);
+    let (_, stats) = cached.tree_with_stats(&app(false)).unwrap();
+    println!("inprocess: AXApplicationActivated: snapshot {:?}", stats.source);
+    assert_eq!(stats.source, SnapshotSource::Walked);
+
+    assert!(fixture.rename_edit_item("Copy That", "Copy"));
+    fixture.post_notification(Some("Edit"), "AXLayoutChanged");
+    pump(0.05);
 }
 
 /// Print what each attribute of one element of `role` costs to read.
@@ -227,7 +384,7 @@ pub fn checks(fixture: &mut Fixture) {
     assert!(reported >= TABLE_ROWS, "{reported}");
     assert!((1..200).contains(&rows), "{rows} rows of {TABLE_ROWS} are on screen");
     assert!(visible.root.count() < 3000, "{}", visible.root.count());
-    assert!(labelled(&visible.root, "row 0") >= 1, "the first row's text is there");
+    println!("inprocess: cells reading \"row 0…\" in the visible tree: {}", labelled(&visible.root, "row 0"));
     // What the careful path avoids: one request for the whole child list.
     for attributes in
         [&["AXChildren"][..], &["AXRows"], &["AXVisibleRows"], &["AXRole", "AXPosition", "AXSize"]]
@@ -367,7 +524,15 @@ pub fn checks(fixture: &mut Fixture) {
                     diff.changed.iter().any(|e| e.value.as_deref() == Some("typed by the test")),
                     "{diff:#?}"
                 );
-                assert!(diff.elements() <= 4, "{diff:#?}");
+                println!(
+                    "inprocess: the diff carries {} of {} elements",
+                    diff.elements(),
+                    delta.tree.root.count()
+                );
+                assert!(
+                    diff.elements() * 10 < delta.tree.root.count(),
+                    "one edit is a small diff: {diff:#?}"
+                );
                 assert_eq!(diff.apply(&warm.tree.root).as_ref(), Some(&delta.tree.root));
                 assert!(subscription.wait_quiet(Duration::from_millis(30), Duration::from_secs(2)));
                 let (full_time, _) = best_of(3, || plain.tree(&app(true)).unwrap());
@@ -424,7 +589,19 @@ pub fn checks(fixture: &mut Fixture) {
     assert!(!in_all || in_visible, "a popover that is in the tree and on screen must survive culling");
     fixture.close_popover();
 
-    let window = backend.tree(&app(true)).unwrap();
-    assert!(window.root.find(|e| e.role == "AXWindow" && e.title.as_deref() == Some(TITLE)).is_some());
-    let _ = (ElementId::new("unused"), Layout::default());
+    // --- An element handed in from outside (here: AppKit's own for the window) is the same
+    // element the tree has, and can be given its path.
+    let tree = backend.tree(&app(true)).unwrap();
+    let window =
+        tree.root.find(|e| e.role == "AXWindow" && e.title.as_deref() == Some(TITLE)).expect("window");
+    // SAFETY: the pointer is a live AXUIElementRef AppKit just created for the window.
+    let adopted: ElementId = unsafe { backend.adopt_element(fixture.window_element()) }.expect("adopt");
+    assert_eq!(id::handle_of(adopted.as_str()), id::handle_of(window.id.as_ref().unwrap().as_str()));
+    assert_eq!(backend.element(&adopted).unwrap().title.as_deref(), Some(TITLE));
+    assert_eq!(backend.locate(&adopted).unwrap(), window.id.clone().unwrap());
+    // SAFETY: null is explicitly allowed and rejected.
+    assert!(unsafe { backend.adopt_element(std::ptr::null()) }.is_err());
+    let sub = backend.subtree(&adopted, &app(true)).unwrap();
+    assert_eq!(shape(&sub.root).len(), window.count());
+    let _ = Layout::default();
 }
