@@ -529,7 +529,7 @@ pub fn call_is_redacted(call: &Call) -> bool {
         || key_slot(&mut c).is_some_and(|(k, _)| *k == Key::Char(REDACTED_KEY))
 }
 
-/// Settings for [`Trajectory::scrub`].
+/// Settings for [`Trajectory::scrub`](crate::Trajectory::scrub).
 #[derive(Debug, Clone, Default)]
 pub struct ScrubOptions {
     /// Policies to apply. Text that is already a redaction marker stays as it is; scrubbing can

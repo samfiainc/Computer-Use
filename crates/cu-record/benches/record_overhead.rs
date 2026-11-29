@@ -121,5 +121,54 @@ fn codecs(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(benches, overhead, codecs);
+/// Storing one more frame that differs slightly from the previous one: whole versus delta
+/// (hashing, diffing, encoding, and the in-memory write).
+fn delta(c: &mut Criterion) {
+    use cu_record::{DeltaOptions, Header, TrajectoryWriter, WriterOptions};
+    let base = MockComputer::test_pattern(2560, 1600, MockComputer::DISPLAY);
+    // Alternate between two screens that differ in one 200x40 patch, so every add stores a
+    // frame (the content hash changes each time through `variant`).
+    let patched = |n: u8| {
+        let mut data = base.data.to_vec();
+        for y in 700..740usize {
+            data[(y * 2560 + 1000) * 4..(y * 2560 + 1200) * 4].fill(n);
+        }
+        cu_core::Frame::new(2560, 1600, 2560 * 4, base.format, base.bounds, data)
+    };
+    let frames: Vec<_> = (0..64u8).map(patched).collect();
+    let mut g = c.benchmark_group("store_frame_2560x1600");
+    g.sample_size(20);
+    for (name, delta) in
+        [("whole", None), ("delta", Some(DeltaOptions { keyframe_interval: u32::MAX, ..Default::default() }))]
+    {
+        g.bench_function(name, |b| {
+            b.iter_custom(|iters| {
+                let opts = WriterOptions { delta, ..WriterOptions::default() };
+                let mut w = TrajectoryWriter::with_options(&Sink::Memory, Header::new("qoi"), opts).unwrap();
+                w.add_frame(&base, true).unwrap();
+                let mut total = Duration::ZERO;
+                for i in 0..iters {
+                    // A fresh writer every 63 frames keeps every add a distinct, stored frame.
+                    if i % 63 == 62 {
+                        w = TrajectoryWriter::with_options(
+                            &Sink::Memory,
+                            Header::new("qoi"),
+                            WriterOptions { delta, ..WriterOptions::default() },
+                        )
+                        .unwrap();
+                        w.add_frame(&base, true).unwrap();
+                    }
+                    let f = &frames[(i % 63) as usize + 1];
+                    let start = Instant::now();
+                    w.add_frame(f, true).unwrap();
+                    total += start.elapsed();
+                }
+                total
+            })
+        });
+    }
+    g.finish();
+}
+
+criterion_group!(benches, overhead, codecs, delta);
 criterion_main!(benches);
