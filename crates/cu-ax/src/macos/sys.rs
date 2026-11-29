@@ -145,6 +145,46 @@ impl AxElement {
             .ok_or(crate::error::code::FAILURE)
     }
 
+    /// How many values an array attribute holds, without transferring them.
+    pub fn value_count(&self, attribute: &CFString) -> Result<usize, AxCode> {
+        let mut count: isize = 0;
+        // SAFETY: `count` is a valid out pointer for the duration of the call.
+        check(unsafe { self.0.attribute_value_count(attribute, NonNull::from(&mut count)) })?;
+        Ok(count.max(0) as usize)
+    }
+
+    /// Up to `max` values of an array attribute starting at `index`
+    /// (`AXUIElementCopyAttributeValues`), so an enormous child list can be read in part.
+    pub fn copy_values(
+        &self,
+        attribute: &CFString,
+        index: usize,
+        max: usize,
+    ) -> Result<CFRetained<CFArray>, AxCode> {
+        let mut out: *const CFArray = std::ptr::null();
+        // SAFETY: `out` is a valid out pointer; on success it holds a +1 array.
+        check(unsafe {
+            self.0.copy_attribute_values(attribute, index as isize, max as isize, NonNull::from(&mut out))
+        })?;
+        // SAFETY: success transfers ownership of one retain.
+        NonNull::new(out.cast_mut())
+            .map(|p| unsafe { CFRetained::from_raw(p) })
+            .ok_or(crate::error::code::NO_VALUE)
+    }
+
+    /// The names of the attributes this element supports.
+    pub fn attribute_names(&self) -> Result<Vec<String>, AxCode> {
+        let mut out: *const CFArray = std::ptr::null();
+        // SAFETY: `out` is a valid out pointer; on success it holds a +1 array of CFStrings.
+        check(unsafe { self.0.copy_attribute_names(NonNull::from(&mut out)) })?;
+        // SAFETY: success transfers ownership of one retain.
+        let Some(array) = NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::<CFArray>::from_raw(p) })
+        else {
+            return Ok(Vec::new());
+        };
+        Ok(items(&array).filter_map(|v| v.downcast_ref::<CFString>().map(string)).collect())
+    }
+
     pub fn action_names(&self) -> Result<Vec<String>, AxCode> {
         let mut out: *const CFArray = std::ptr::null();
         // SAFETY: `out` is a valid out pointer; on success it holds a +1 array of CFStrings.

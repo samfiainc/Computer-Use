@@ -100,6 +100,47 @@ pub fn parse(id: &ElementId) -> Result<ParsedId> {
     Ok(ParsedId { pid, handle, path })
 }
 
+/// The owning process of an id, without decoding the rest of it.
+pub fn pid_of(id: &ElementId) -> Result<Pid> {
+    let s = id.as_str();
+    let end = s.find(['.', '@']).unwrap_or(s.len());
+    let rest = &s[end..];
+    match s[..end].parse::<Pid>() {
+        Ok(pid) if pid >= 0 && !rest.is_empty() && s.as_bytes()[0].is_ascii_digit() => Ok(pid),
+        _ => Err(Error::InvalidArgument(format!("not an accessibility element id: {s:?}"))),
+    }
+}
+
+/// The registry handle `(slot, generation)` of an id, if it carries one. This is the part that
+/// identifies the *element* (the path part says where it currently sits), so it is what
+/// snapshots are compared by.
+pub fn handle_of(id: &str) -> Option<(u32, u32)> {
+    let head = id.split_once('@').map_or(id, |(h, _)| h);
+    let mut parts = head.split('.');
+    let (_pid, slot, generation) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((u32::from_str_radix(slot, 16).ok()?, u32::from_str_radix(generation, 16).ok()?))
+}
+
+/// The path suffix of an id (`""` for the application element, `"/0/3"` below it), if it
+/// carries one.
+pub fn path_of(id: &str) -> Option<&str> {
+    let (_, tail) = id.split_once('@')?;
+    Some(tail.find('/').map_or("", |i| &tail[i..]))
+}
+
+/// The text that identifies the element regardless of where it sits: the `pid.slot.generation`
+/// head when the id has a registry handle, the whole id otherwise (path-only ids, and ids
+/// minted by other backends).
+pub fn identity(id: &str) -> &str {
+    match id.split_once('@') {
+        Some((head, _)) if head.contains('.') => head,
+        _ => id,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +188,33 @@ mod tests {
                 matches!(parse(&ElementId::new(bad)), Err(Error::InvalidArgument(_))),
                 "{bad:?} should not parse"
             );
+        }
+    }
+
+    #[test]
+    fn cheap_accessors_agree_with_parse() {
+        let h = role_hash("AXButton");
+        let full = encode(412, Some((0x1f, 0x9a3c_01d2)), Some((h, "/0/3/12")));
+        assert_eq!(pid_of(&full).unwrap(), 412);
+        assert_eq!(handle_of(full.as_str()), Some((0x1f, 0x9a3c_01d2)));
+        assert_eq!(path_of(full.as_str()), Some("/0/3/12"));
+        assert_eq!(identity(full.as_str()), "412.1f.9a3c01d2");
+
+        let root = encode(7, None, Some((h, "")));
+        assert_eq!(pid_of(&root).unwrap(), 7);
+        assert_eq!(handle_of(root.as_str()), None);
+        assert_eq!(path_of(root.as_str()), Some(""));
+        assert_eq!(identity(root.as_str()), root.as_str());
+
+        let handle_only = encode(7, Some((3, 4)), None);
+        assert_eq!(handle_of(handle_only.as_str()), Some((3, 4)));
+        assert_eq!(path_of(handle_only.as_str()), None);
+        assert_eq!(identity(handle_only.as_str()), "7.3.4");
+
+        assert_eq!(identity("mock-3"), "mock-3");
+        assert_eq!(handle_of("mock-3"), None);
+        for bad in ["", "abc", "12", "-4.1.1", "mock-1", ".1.2", "@1f"] {
+            assert!(pid_of(&ElementId::new(bad)).is_err(), "{bad:?}");
         }
     }
 

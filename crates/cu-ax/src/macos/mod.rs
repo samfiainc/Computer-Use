@@ -742,6 +742,11 @@ impl Accessibility for AxBackend {
         })
     }
 
+    /// Decoded from the id itself: no lookup and no IPC.
+    fn element_pid(&self, id: &ElementId) -> Result<Option<Pid>> {
+        id::pid_of(id).map(Some)
+    }
+
     fn focus(&self, id: &ElementId) -> Result<()> {
         let name = &names().focused;
         let on: &CFType = CFBoolean::new(true).as_ref();

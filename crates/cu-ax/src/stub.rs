@@ -94,4 +94,9 @@ impl Accessibility for AxBackend {
     fn focus(&self, _id: &ElementId) -> Result<()> {
         unsupported()
     }
+
+    /// Ids are plain text, so this works on every platform.
+    fn element_pid(&self, id: &ElementId) -> Result<Option<Pid>> {
+        crate::id::pid_of(id).map(Some)
+    }
 }
