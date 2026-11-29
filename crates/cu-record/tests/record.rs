@@ -221,7 +221,7 @@ fn version_handling() {
     ));
 
     // A newer minor with an unknown event kind and extra fields still opens.
-    let newer_minor = header.replace("\"minor\":0", "\"minor\":7,\"future_field\":true");
+    let newer_minor = header.replace("\"minor\":1", "\"minor\":7,\"future_field\":true");
     let extra = r#"{"seq":999,"t_us":5,"kind":"gpu_sample","load":0.3}"#;
     std::fs::write(&events, format!("{newer_minor}\n{extra}\n{rest}")).unwrap();
     let t = Trajectory::open(&run).unwrap();

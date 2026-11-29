@@ -738,6 +738,11 @@ impl InputDriver for RecordingBackend {
     fn perform(&self, action: &Action) -> cu_core::Result<()> {
         self.act(Call::Perform { action: action.clone() }, || self.inner.input.perform(action), unit)
     }
+
+    /// Always forwarded, even after the recorder has finished: this is the kill-switch path.
+    fn release_all(&self) -> cu_core::Result<()> {
+        self.act(Call::ReleaseAll, || self.inner.input.release_all(), unit)
+    }
 }
 
 impl Accessibility for RecordingBackend {
@@ -804,6 +809,14 @@ impl Accessibility for RecordingBackend {
     fn focus(&self, id: &ElementId) -> cu_core::Result<()> {
         self.act(Call::Focus { id: id.clone() }, || self.inner.accessibility.focus(id), unit)
     }
+
+    fn element_pid(&self, id: &ElementId) -> cu_core::Result<Option<Pid>> {
+        self.observe(
+            || PCall::Ready(Call::ElementPid { id: id.clone() }),
+            || self.inner.accessibility.element_pid(id),
+            |p| PRet::Plain(Ret::MaybePid(*p)),
+        )
+    }
 }
 
 impl AppControl for RecordingBackend {
@@ -849,6 +862,14 @@ impl AppControl for RecordingBackend {
 
     fn open(&self, target: &str) -> cu_core::Result<()> {
         self.act(Call::Open { target: target.to_string() }, || self.inner.apps.open(target), unit)
+    }
+
+    fn hide(&self, pid: Pid) -> cu_core::Result<()> {
+        self.act(Call::Hide { pid }, || self.inner.apps.hide(pid), unit)
+    }
+
+    fn unhide(&self, pid: Pid) -> cu_core::Result<()> {
+        self.act(Call::Unhide { pid }, || self.inner.apps.unhide(pid), unit)
     }
 }
 

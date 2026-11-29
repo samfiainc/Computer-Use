@@ -6,7 +6,7 @@ use std::time::Duration;
 use cu_core::{Action, Backend, Key, Modifiers, MouseButton, Point};
 use serde::{Deserialize, Serialize};
 
-use crate::event::{AppOp, EventKind};
+use crate::event::{AppOp, EventKind, InputOp, Op};
 use crate::trajectory::Trajectory;
 
 /// Current script format version.
@@ -18,6 +18,18 @@ pub const SCRIPT_VERSION: u32 = 1;
 pub enum ScriptOp {
     Action(Action),
     App(AppOp),
+    /// A low-level input call kept exactly as recorded (click count, modifiers, held button).
+    Input(InputOp),
+}
+
+impl From<Op> for ScriptOp {
+    fn from(op: Op) -> Self {
+        match op {
+            Op::Action(a) => ScriptOp::Action(a),
+            Op::App(a) => ScriptOp::App(a),
+            Op::Input(i) => ScriptOp::Input(i),
+        }
+    }
 }
 
 /// One step of a [`Script`].
@@ -71,8 +83,10 @@ impl Default for ScriptOptions {
 }
 
 impl Trajectory {
-    /// Extract the actions as a [`Script`]. Calls are converted to canonical [`Action`]s (see
-    /// [`Call::to_action`](crate::Call::to_action) for what low-level calls lose) or [`AppOp`]s.
+    /// Extract the actions as a [`Script`]. The conversion is lossless (see
+    /// [`Call::to_op`](crate::Call::to_op)): high-level calls become [`Action`]s, app control
+    /// becomes [`AppOp`]s, and low-level input calls keep their click counts and modifiers as
+    /// [`InputOp`]s. Text redacted at record time stays redacted and cannot be typed back.
     /// Element ids are copied verbatim; they are usually only valid in the recorded session, so
     /// prefer [`Replayer`](crate::Replayer) (which re-resolves them) for element actions.
     pub fn to_script(&self, opts: &ScriptOptions) -> Script {
@@ -87,11 +101,7 @@ impl Trajectory {
                     if !c.result.is_ok() && !opts.include_failed {
                         continue;
                     }
-                    let op = match (c.call.to_action(), c.call.to_app_op()) {
-                        (Some(a), _) => ScriptOp::Action(a),
-                        (None, Some(app)) => ScriptOp::App(app),
-                        (None, None) => continue,
-                    };
+                    let Some(op) = c.call.to_op().map(ScriptOp::from) else { continue };
                     let gap =
                         prev_end.map_or(Duration::ZERO, |p| Duration::from_micros(e.t_us.saturating_sub(p)));
                     let delay_ms = if opts.keep_timing && gap >= opts.min_delay {
@@ -100,7 +110,7 @@ impl Trajectory {
                         0
                     };
                     steps.push(ScriptStep { delay_ms, op, comment: comment.take() });
-                    prev_end = Some(e.t_us + c.dur_us);
+                    prev_end = Some(e.end_us());
                 }
                 _ => {}
             }
@@ -130,6 +140,7 @@ impl Script {
             let r = match &step.op {
                 ScriptOp::Action(a) => backend.perform(a),
                 ScriptOp::App(app) => app.to_call().execute(backend),
+                ScriptOp::Input(input) => input.to_call().execute(backend),
             };
             r.map_err(|e| (i, e))?;
         }
@@ -175,6 +186,39 @@ impl Script {
                             format!("backend.apps.focus_window(cu_core::WindowId({}))?;", id.0)
                         }
                         AppOp::Open { target } => format!("backend.apps.open({target:?})?;"),
+                        AppOp::Hide { pid } => format!("backend.apps.hide({pid})?;"),
+                        AppOp::Unhide { pid } => format!("backend.apps.unhide({pid})?;"),
+                    };
+                    let _ = writeln!(s, "    {line}");
+                }
+                ScriptOp::Input(input) => {
+                    let line = match *input {
+                        InputOp::MouseDown { at, button, click_count, modifiers } => format!(
+                            "backend.input.mouse_down({}, {}, {click_count}, {})?;",
+                            rust_point(at),
+                            rust_button(button),
+                            rust_mods(modifiers)
+                        ),
+                        InputOp::MouseUp { at, button, click_count, modifiers } => format!(
+                            "backend.input.mouse_up({}, {}, {click_count}, {})?;",
+                            rust_point(at),
+                            rust_button(button),
+                            rust_mods(modifiers)
+                        ),
+                        InputOp::MouseDragTo { to, button } => {
+                            format!(
+                                "backend.input.mouse_drag_to({}, {})?;",
+                                rust_point(to),
+                                rust_button(button)
+                            )
+                        }
+                        InputOp::KeyDown { key, modifiers } => {
+                            format!("backend.input.key_down({}, {})?;", rust_key(key), rust_mods(modifiers))
+                        }
+                        InputOp::KeyUp { key, modifiers } => {
+                            format!("backend.input.key_up({}, {})?;", rust_key(key), rust_mods(modifiers))
+                        }
+                        InputOp::ReleaseAll => "backend.input.release_all()?;".to_string(),
                     };
                     let _ = writeln!(s, "    {line}");
                 }

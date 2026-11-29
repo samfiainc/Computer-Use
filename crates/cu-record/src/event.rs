@@ -23,7 +23,12 @@ pub const FORMAT_NAME: &str = "cu-trajectory";
 pub const FORMAT_VERSION: u32 = 1;
 /// Minor format version. Newer minors only add event kinds or optional fields; readers keep
 /// unknown event kinds as [`EventKind::Unknown`] and ignore unknown fields.
-pub const FORMAT_MINOR: u32 = 0;
+///
+/// * 1.0 — first release.
+/// * 1.1 — `release_all`, `element_pid`, `hide`, `unhide` calls; the `maybe_pid` result;
+///   `cancelled` errors keep their message; delta-encoded frame blobs (codec `delta`); redacted
+///   text markers and the `redaction` header metadata.
+pub const FORMAT_MINOR: u32 = 1;
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -101,6 +106,8 @@ impl Event {
                 let Value::Object(mut m) = serde_json::from_str::<Value>(line)? else { return Err(err) };
                 let kind = match m.get("kind") {
                     Some(Value::String(k)) if !EventKind::KNOWN.contains(&k.as_str()) => k.clone(),
+                    // A call whose `op` this build does not know (newer minor version).
+                    Some(Value::String(k)) if k == "call" && unknown_call_op(&m) => k.clone(),
                     _ => return Err(err),
                 };
                 let (Some(seq), Some(t_us)) =
@@ -113,6 +120,11 @@ impl Event {
         }
     }
 
+    /// The time this event ended: its start plus, for calls, the call's duration (saturating).
+    pub fn end_us(&self) -> u64 {
+        self.t_us.saturating_add(self.as_call().map_or(0, |c| c.dur_us))
+    }
+
     /// The call record, if this is a call event.
     pub fn as_call(&self) -> Option<&CallRecord> {
         match &self.kind {
@@ -120,6 +132,22 @@ impl Event {
             _ => None,
         }
     }
+}
+
+/// True when a `call` event's `op` or result tag is not one this build knows.
+fn unknown_call_op(m: &Map<String, Value>) -> bool {
+    let op = m.get("call").and_then(|c| c.get("op")).and_then(Value::as_str);
+    let unknown_op = op.is_some_and(|op| !Call::KNOWN_OPS.contains(&op));
+    let unknown_ret = m
+        .get("result")
+        .and_then(|r| r.get("ok"))
+        .and_then(|ok| match ok {
+            Value::String(tag) => Some(tag.as_str()),
+            Value::Object(o) => o.keys().next().map(String::as_str),
+            _ => None,
+        })
+        .is_some_and(|tag| !Ret::KNOWN.contains(&tag));
+    unknown_op || unknown_ret
 }
 
 /// What happened.
@@ -306,6 +334,7 @@ impl From<&Error> for ErrorInfo {
             | Error::InvalidArgument(m)
             | Error::StaleElement(m)
             | Error::Blocked(m)
+            | Error::Cancelled(m)
             | Error::Other(m) => m.clone(),
             Error::PermissionDenied(p) => {
                 serde_json::to_value(p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
@@ -328,6 +357,7 @@ impl ErrorInfo {
             "invalid_argument" => Error::InvalidArgument(m),
             "stale_element" => Error::StaleElement(m),
             "blocked" => Error::Blocked(m),
+            "cancelled" => Error::Cancelled(m),
             "permission_denied" => serde_json::from_value::<Permission>(Value::String(m.clone()))
                 .map(Error::PermissionDenied)
                 .unwrap_or(Error::Other(m)),
@@ -375,6 +405,26 @@ pub enum Ret {
     App(AppInfo),
     Windows(Vec<WindowInfo>),
     Text(Vec<TextRegion>),
+    /// `Accessibility::element_pid` (format 1.1).
+    MaybePid(Option<Pid>),
+}
+
+impl Ret {
+    const KNOWN: &'static [&'static str] = &[
+        "unit",
+        "bool",
+        "point",
+        "pid",
+        "displays",
+        "frame",
+        "tree",
+        "element",
+        "apps",
+        "app",
+        "windows",
+        "text",
+        "maybe_pid",
+    ];
 }
 
 /// Every method of the backend traits, with its arguments.
@@ -445,6 +495,8 @@ pub enum Call {
     Perform {
         action: Action,
     },
+    /// `InputDriver::release_all` (format 1.1).
+    ReleaseAll,
     // Accessibility
     IsTrusted,
     Tree {
@@ -468,6 +520,10 @@ pub enum Call {
     Focus {
         id: ElementId,
     },
+    /// `Accessibility::element_pid` (format 1.1).
+    ElementPid {
+        id: ElementId,
+    },
     // AppControl
     RunningApps,
     FrontmostApp,
@@ -487,6 +543,14 @@ pub enum Call {
     Open {
         target: String,
     },
+    /// `AppControl::hide` (format 1.1).
+    Hide {
+        pid: Pid,
+    },
+    /// `AppControl::unhide` (format 1.1).
+    Unhide {
+        pid: Pid,
+    },
     // TextRecognizer
     Recognize {
         frame: FrameRef,
@@ -494,6 +558,45 @@ pub enum Call {
 }
 
 impl Call {
+    const KNOWN_OPS: &'static [&'static str] = &[
+        "displays",
+        "capture",
+        "cursor_position",
+        "mouse_move",
+        "mouse_down",
+        "mouse_up",
+        "mouse_drag_to",
+        "scroll",
+        "key_down",
+        "key_up",
+        "type_text",
+        "click",
+        "key_chord",
+        "drag",
+        "perform",
+        "release_all",
+        "is_trusted",
+        "tree",
+        "element_at",
+        "focused_element",
+        "element",
+        "perform_action",
+        "set_value",
+        "focus",
+        "element_pid",
+        "running_apps",
+        "frontmost_app",
+        "windows",
+        "launch",
+        "activate",
+        "quit",
+        "focus_window",
+        "open",
+        "hide",
+        "unhide",
+        "recognize",
+    ];
+
     /// The wire tag, e.g. `"mouse_move"`.
     pub fn op(&self) -> &'static str {
         match self {
@@ -512,6 +615,10 @@ impl Call {
             Call::KeyChord { .. } => "key_chord",
             Call::Drag { .. } => "drag",
             Call::Perform { .. } => "perform",
+            Call::ReleaseAll => "release_all",
+            Call::ElementPid { .. } => "element_pid",
+            Call::Hide { .. } => "hide",
+            Call::Unhide { .. } => "unhide",
             Call::IsTrusted => "is_trusted",
             Call::Tree { .. } => "tree",
             Call::ElementAt { .. } => "element_at",
@@ -545,6 +652,7 @@ impl Call {
                 | Call::ElementAt { .. }
                 | Call::FocusedElement
                 | Call::Element { .. }
+                | Call::ElementPid { .. }
                 | Call::RunningApps
                 | Call::FrontmostApp
                 | Call::Windows
@@ -578,7 +686,9 @@ impl Call {
     /// script export. `None` for observations and app-control calls (see [`AppOp`]).
     ///
     /// Low-level calls lose detail in translation: `mouse_down`/`mouse_up` drop the click count
-    /// and modifiers, `key_down`/`key_up` drop modifiers.
+    /// and modifiers, `key_down`/`key_up` drop modifiers, `mouse_drag_to` becomes a plain move,
+    /// and `release_all` has no equivalent. Use [`to_op`](Self::to_op) for a lossless
+    /// conversion; this method is kept for display and for callers that only need the gist.
     pub fn to_action(&self) -> Option<Action> {
         Some(match self.clone() {
             Call::MouseMove { to } => Action::MouseMove { to },
@@ -614,8 +724,44 @@ impl Call {
             Call::Quit { pid } => AppOp::Quit { pid },
             Call::FocusWindow { id } => AppOp::FocusWindow { id },
             Call::Open { target } => AppOp::Open { target },
+            Call::Hide { pid } => AppOp::Hide { pid },
+            Call::Unhide { pid } => AppOp::Unhide { pid },
             _ => return None,
         })
+    }
+
+    /// The low-level input equivalent of a low-level input call (see [`InputOp`]).
+    pub fn to_input_op(&self) -> Option<InputOp> {
+        Some(match *self {
+            Call::MouseDown { at, button, click_count, modifiers } => {
+                InputOp::MouseDown { at, button, click_count, modifiers }
+            }
+            Call::MouseUp { at, button, click_count, modifiers } => {
+                InputOp::MouseUp { at, button, click_count, modifiers }
+            }
+            Call::MouseDragTo { to, button } => InputOp::MouseDragTo { to, button },
+            Call::KeyDown { key, modifiers } => InputOp::KeyDown { key, modifiers },
+            Call::KeyUp { key, modifiers } => InputOp::KeyUp { key, modifiers },
+            Call::ReleaseAll => InputOp::ReleaseAll,
+            _ => return None,
+        })
+    }
+
+    /// The canonical, **lossless** form of an action call: executing
+    /// [`Op::to_call`] of the result does exactly what executing `self` does. `None` for
+    /// observations.
+    ///
+    /// High-level calls become [`Op::Action`] (`click(..)` and `perform(Click)` are the same
+    /// thing); low-level input calls, whose click counts and modifiers [`Action`] cannot
+    /// express, become [`Op::Input`]; app control becomes [`Op::App`].
+    pub fn to_op(&self) -> Option<Op> {
+        if let Some(input) = self.to_input_op() {
+            return Some(Op::Input(input));
+        }
+        if let Some(app) = self.to_app_op() {
+            return Some(Op::App(app));
+        }
+        self.to_action().map(Op::Action)
     }
 
     /// Apply `f` to every point argument (used to retarget recorded coordinates).
@@ -685,6 +831,9 @@ impl Call {
             Call::Quit { pid } => b.apps.quit(*pid),
             Call::FocusWindow { id } => b.apps.focus_window(*id),
             Call::Open { target } => b.apps.open(target),
+            Call::Hide { pid } => b.apps.hide(*pid),
+            Call::Unhide { pid } => b.apps.unhide(*pid),
+            Call::ReleaseAll => input.release_all(),
             other => Err(Error::InvalidArgument(format!("{} is an observation, not an action", other.op()))),
         }
     }
@@ -694,11 +843,79 @@ impl Call {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum AppOp {
-    Launch { app: String },
-    Activate { pid: Pid },
-    Quit { pid: Pid },
-    FocusWindow { id: WindowId },
-    Open { target: String },
+    Launch {
+        app: String,
+    },
+    Activate {
+        pid: Pid,
+    },
+    Quit {
+        pid: Pid,
+    },
+    FocusWindow {
+        id: WindowId,
+    },
+    Open {
+        target: String,
+    },
+    /// Format 1.1.
+    Hide {
+        pid: Pid,
+    },
+    /// Format 1.1.
+    Unhide {
+        pid: Pid,
+    },
+}
+
+/// Low-level input operations that [`Action`] cannot express without losing the click count,
+/// the modifier flags, or the held button.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum InputOp {
+    MouseDown { at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers },
+    MouseUp { at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers },
+    MouseDragTo { to: Point, button: MouseButton },
+    KeyDown { key: Key, modifiers: Modifiers },
+    KeyUp { key: Key, modifiers: Modifiers },
+    ReleaseAll,
+}
+
+impl InputOp {
+    /// The equivalent [`Call`].
+    pub fn to_call(&self) -> Call {
+        match *self {
+            InputOp::MouseDown { at, button, click_count, modifiers } => {
+                Call::MouseDown { at, button, click_count, modifiers }
+            }
+            InputOp::MouseUp { at, button, click_count, modifiers } => {
+                Call::MouseUp { at, button, click_count, modifiers }
+            }
+            InputOp::MouseDragTo { to, button } => Call::MouseDragTo { to, button },
+            InputOp::KeyDown { key, modifiers } => Call::KeyDown { key, modifiers },
+            InputOp::KeyUp { key, modifiers } => Call::KeyUp { key, modifiers },
+            InputOp::ReleaseAll => Call::ReleaseAll,
+        }
+    }
+}
+
+/// An action call in canonical form; see [`Call::to_op`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Action(Action),
+    Input(InputOp),
+    App(AppOp),
+}
+
+impl Op {
+    /// A call that does exactly what the original call did.
+    pub fn to_call(&self) -> Call {
+        match self {
+            Op::Action(a) => Call::Perform { action: a.clone() },
+            Op::Input(i) => i.to_call(),
+            Op::App(a) => a.to_call(),
+        }
+    }
 }
 
 impl AppOp {
@@ -710,6 +927,8 @@ impl AppOp {
             AppOp::Quit { pid } => Call::Quit { pid },
             AppOp::FocusWindow { id } => Call::FocusWindow { id },
             AppOp::Open { target } => Call::Open { target },
+            AppOp::Hide { pid } => Call::Hide { pid },
+            AppOp::Unhide { pid } => Call::Unhide { pid },
         }
     }
 }
@@ -789,6 +1008,7 @@ mod tests {
             Error::PermissionDenied(Permission::Accessibility),
             Error::platform(-25204, "AX failure"),
             Error::Blocked("policy".into()),
+            Error::Cancelled("kill switch".into()),
         ];
         for e in errors {
             let info = ErrorInfo::from(&e);
@@ -807,5 +1027,52 @@ mod tests {
         let mut d = Call::Perform { action: Action::click(Point::new(1.0, 1.0)) };
         d.map_points(|p| p.offset(10.0, 0.0));
         assert_eq!(d.primary_point(), Some(Point::new(11.0, 1.0)));
+    }
+
+    #[test]
+    fn to_op_is_lossless() {
+        let p = Point::new(3.0, 4.0);
+        let calls = [
+            Call::MouseDown { at: p, button: MouseButton::Right, click_count: 2, modifiers: Modifiers::CMD },
+            Call::MouseUp { at: p, button: MouseButton::Left, click_count: 3, modifiers: Modifiers::SHIFT },
+            Call::MouseDragTo { to: p, button: MouseButton::Middle },
+            Call::KeyDown { key: Key::Char('a'), modifiers: Modifiers::ALT },
+            Call::KeyUp { key: Key::Tab, modifiers: Modifiers::CTRL },
+            Call::ReleaseAll,
+            Call::Hide { pid: 7 },
+            Call::Unhide { pid: 7 },
+            Call::Launch { app: "X".into() },
+        ];
+        for c in calls {
+            // Low-level and app calls survive the round trip unchanged.
+            assert_eq!(c.to_op().unwrap().to_call(), c);
+            assert!(c.is_action());
+            let json = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<Call>(&json).unwrap(), c);
+        }
+        // High-level calls normalise to `perform`, which executes identically.
+        let click = Call::Click { at: p, button: MouseButton::Right, count: 2, modifiers: Modifiers::CMD };
+        let Some(Op::Action(a)) = click.to_op() else { panic!() };
+        assert_eq!(
+            a,
+            Action::Click { at: Some(p), button: MouseButton::Right, count: 2, modifiers: Modifiers::CMD }
+        );
+        assert!(Call::ElementPid { id: ElementId::new("a") }.to_op().is_none());
+        assert!(!Call::ElementPid { id: ElementId::new("a") }.is_action());
+    }
+
+    #[test]
+    fn unknown_call_ops_from_newer_minors_survive() {
+        let line = r#"{"seq":1,"t_us":2,"kind":"call","id":0,"call":{"op":"teleport","to":3},"dur_us":1,"result":{"ok":"unit"}}"#;
+        let e = Event::from_json(line).unwrap();
+        assert!(matches!(e.kind, EventKind::Unknown { .. }));
+        assert_eq!(e.kind.name(), "call");
+        let back: Value = serde_json::from_str(&e.to_json().unwrap()).unwrap();
+        assert_eq!(back, serde_json::from_str::<Value>(line).unwrap());
+        let line = r#"{"seq":1,"t_us":2,"kind":"call","id":0,"call":{"op":"displays"},"dur_us":1,"result":{"ok":{"hologram":1}}}"#;
+        assert!(matches!(Event::from_json(line).unwrap().kind, EventKind::Unknown { .. }));
+        // Known op, malformed arguments: still an error.
+        let line = r#"{"seq":1,"t_us":2,"kind":"call","id":0,"call":{"op":"mouse_move"},"dur_us":1,"result":{"ok":"unit"}}"#;
+        assert!(Event::from_json(line).is_err());
     }
 }

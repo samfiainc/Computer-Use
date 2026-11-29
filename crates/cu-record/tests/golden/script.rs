@@ -22,9 +22,9 @@ pub fn replay(backend: &Backend) -> Result<()> {
     std::thread::sleep(std::time::Duration::from_millis(149));
     backend.perform(&Action::Scroll { at: None, dx: 0.0, dy: -3.5 })?;
     std::thread::sleep(std::time::Duration::from_millis(149));
-    backend.perform(&Action::KeyDown { key: "shift".parse::<Key>()? })?;
+    backend.input.key_down("shift".parse::<Key>()?, Modifiers::NONE)?;
     std::thread::sleep(std::time::Duration::from_millis(149));
-    backend.perform(&Action::KeyUp { key: "shift".parse::<Key>()? })?;
+    backend.input.key_up("shift".parse::<Key>()?, Modifiers::NONE)?;
     std::thread::sleep(std::time::Duration::from_millis(149));
     backend.perform(&Action::SetValue { element: ElementId::new("mock:field"), value: "Sam".into() })?;
     std::thread::sleep(std::time::Duration::from_millis(149));

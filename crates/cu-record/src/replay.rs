@@ -229,6 +229,17 @@ impl Inner {
         self.opts.mode == MatchMode::Lenient
     }
 
+    /// Whether the recording contains any call with this op.
+    fn has_op(&self, op: &str) -> bool {
+        self.calls.iter().any(|(_, c)| c.call.op() == op)
+    }
+
+    /// Whether the next recorded action equals `call`.
+    fn next_action_is(&self, call: &Call) -> bool {
+        let pos = self.lock().pos;
+        self.calls[pos..].iter().find(|(_, c)| c.call.is_action()).is_some_and(|(_, c)| &c.call == call)
+    }
+
     /// Index of the next action call at or after `pos` (or `calls.len()`).
     fn segment_end(&self, pos: usize) -> usize {
         self.calls[pos..].iter().position(|(_, c)| c.call.is_action()).map_or(self.calls.len(), |i| pos + i)
@@ -545,6 +556,17 @@ impl InputDriver for ReplayBackend {
     fn perform(&self, action: &Action) -> cu_core::Result<()> {
         self.act(Call::Perform { action: action.clone() })
     }
+
+    /// Matched against a recorded `release_all`. Recordings made before format 1.1 (or through
+    /// a frontend that never called it) have none, and releasing nothing is always safe, so an
+    /// unrecorded `release_all` succeeds without counting as a divergence.
+    fn release_all(&self) -> cu_core::Result<()> {
+        if self.inner.next_action_is(&Call::ReleaseAll) {
+            self.act(Call::ReleaseAll)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl Accessibility for ReplayBackend {
@@ -609,6 +631,17 @@ impl Accessibility for ReplayBackend {
     fn focus(&self, id: &ElementId) -> cu_core::Result<()> {
         self.act(Call::Focus { id: id.clone() })
     }
+
+    /// The recorded answer; `Ok(None)` (the trait's default) when the recording has none.
+    fn element_pid(&self, id: &ElementId) -> cu_core::Result<Option<Pid>> {
+        if !self.inner.has_op("element_pid") {
+            return Ok(None);
+        }
+        match self.inner.answer(Call::ElementPid { id: id.clone() }, |_| Some(Ret::MaybePid(None)))? {
+            Ret::MaybePid(p) => Ok(p),
+            r => Err(wrong("element_pid", r)),
+        }
+    }
 }
 
 impl AppControl for ReplayBackend {
@@ -658,6 +691,14 @@ impl AppControl for ReplayBackend {
 
     fn open(&self, target: &str) -> cu_core::Result<()> {
         self.act(Call::Open { target: target.to_string() })
+    }
+
+    fn hide(&self, pid: Pid) -> cu_core::Result<()> {
+        self.act(Call::Hide { pid })
+    }
+
+    fn unhide(&self, pid: Pid) -> cu_core::Result<()> {
+        self.act(Call::Unhide { pid })
     }
 }
 

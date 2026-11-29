@@ -130,6 +130,9 @@ pub fn describe_call(call: &Call) -> String {
         Call::Quit { pid } => format!("quit pid {pid}"),
         Call::FocusWindow { id } => format!("focus window {}", id.0),
         Call::Open { target } => format!("open {target}"),
+        Call::Hide { pid } => format!("hide pid {pid}"),
+        Call::Unhide { pid } => format!("unhide pid {pid}"),
+        Call::ElementPid { id } => format!("pid of {id}"),
         Call::Capture { options } => format!("capture {:?}", options.target),
         Call::Tree { options } => format!("tree {:?}", options.target),
         Call::ElementAt { point } => format!("element at {}", pt(*point)),
@@ -156,6 +159,7 @@ fn describe_result(o: &Outcome) -> String {
         Outcome::Ok(Ret::Point(p)) => pt(*p),
         Outcome::Ok(Ret::Bool(b)) => b.to_string(),
         Outcome::Ok(Ret::Displays(d)) => format!("{} displays", d.len()),
+        Outcome::Ok(Ret::MaybePid(p)) => p.map_or("no pid".into(), |p| format!("pid {p}")),
         Outcome::Err(e) => format!("error {}: {}", e.code, e.message),
     }
 }
