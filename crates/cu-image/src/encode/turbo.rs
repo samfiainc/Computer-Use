@@ -234,8 +234,13 @@ fn canonical_codes(lengths: &[u8; NUM_SYMBOLS]) -> [u16; NUM_SYMBOLS] {
     codes
 }
 
-struct Writer<'a> {
-    out: &'a mut [u8],
+/// LSB-first bit writer over the spare capacity of a `Vec<u8>`.
+struct Writer {
+    /// Start of the output allocation.
+    base: *mut u8,
+    /// Bytes available at `base`.
+    capacity: usize,
+    /// Complete bytes written so far.
     pos: usize,
     bits: u64,
     count: u32,
@@ -243,15 +248,18 @@ struct Writer<'a> {
     lengths: [u8; NUM_SYMBOLS],
 }
 
-impl Writer<'_> {
+impl Writer {
     /// Append `n` (≤ 56) bits.
     #[inline(always)]
     fn put(&mut self, value: u64, n: u32) {
         debug_assert!(n <= 56 && self.count < 8);
+        debug_assert!(self.pos + 8 <= self.capacity, "bit writer overran its buffer");
         self.bits |= value << self.count;
         self.count += n;
         // Store the whole word; only the complete bytes are committed.
-        self.out[self.pos..self.pos + 8].copy_from_slice(&self.bits.to_le_bytes());
+        // SAFETY: `compress` reserves `max_compressed_len(input.len())` bytes, which bounds
+        // every position this writer can reach plus the 8-byte store (see that function).
+        unsafe { (self.base.add(self.pos) as *mut u64).write_unaligned(self.bits.to_le()) };
         let bytes = self.count >> 3;
         self.pos += bytes as usize;
         self.bits >>= bytes * 8;
@@ -266,7 +274,7 @@ impl Writer<'_> {
     }
 }
 
-impl Sink for Writer<'_> {
+impl Sink for Writer {
     #[inline]
     fn literals(&mut self, bytes: &[u8]) {
         for &b in bytes {
@@ -299,11 +307,15 @@ impl Sink for Writer<'_> {
 /// Order in which deflate transmits the code-length-code lengths.
 const CODE_LENGTH_ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
-/// Upper bound on the compressed size of `len` input bytes.
+/// Upper bound on the compressed size of `len` input bytes, including the 8 bytes of slack
+/// the bit writer stores ahead of its position.
+///
+/// Why it holds: a literal costs at most `MAX_BITS` bits; a match costs at most
+/// `MAX_BITS + 5 + 1` bits and replaces at least three literals; the block header is
+/// 14 + 19 * 3 + 287 * 4 bits (153 bytes), and the end-of-block code plus the trailing empty
+/// stored block add at most 7 more bytes. 153 + 7 + 8 < 256.
 pub(crate) fn max_compressed_len(len: usize) -> usize {
-    // Every byte costs at most MAX_BITS bits; plus the block header, trailer and the eight
-    // bytes of slack the bit writer stores ahead of its position.
-    len * MAX_BITS / 8 + 256
+    (len * MAX_BITS).div_ceil(8) + 256
 }
 
 /// Compress `input` into `out` (replacing its contents) as a raw deflate segment.
@@ -320,8 +332,11 @@ pub(crate) fn compress(input: &[u8], out: &mut Vec<u8>, last: bool) {
     let lengths = code_lengths(&histogram.counts);
     let codes = canonical_codes(&lengths);
 
-    crate::util::set_len(out, max_compressed_len(input.len()));
-    let mut w = Writer { out, pos: 0, bits: 0, count: 0, codes, lengths };
+    // Write into spare capacity rather than a zero-filled slice: re-zeroing up to 1.75x the
+    // input on every call would cost more than the header and trailer put together.
+    out.clear();
+    out.reserve(max_compressed_len(input.len()));
+    let mut w = Writer { base: out.as_mut_ptr(), capacity: out.capacity(), pos: 0, bits: 0, count: 0, codes, lengths };
     // Block header: BFINAL, BTYPE = dynamic, HLIT = 286 codes, HDIST = 1 code, HCLEN = 19.
     w.put(last as u64 | 0b10 << 1, 3);
     w.put((NUM_SYMBOLS - 257) as u64, 5);
@@ -333,7 +348,7 @@ pub(crate) fn compress(input: &[u8], out: &mut Vec<u8>, last: bool) {
         w.put(if symbol < 16 { 4 } else { 0 }, 3);
     }
     let flat = |v: u8| ((v.reverse_bits() >> 4) as u64, 4);
-    for &l in &w.lengths.clone() {
+    for l in lengths {
         let (bits, n) = flat(l);
         w.put(bits, n);
     }
@@ -351,7 +366,10 @@ pub(crate) fn compress(input: &[u8], out: &mut Vec<u8>, last: bool) {
         w.put(0xFFFF_0000, 32);
     }
     let len = w.pos;
-    out.truncate(len);
+    assert!(len <= out.capacity());
+    // SAFETY: the writer initialised bytes `0..len` of the allocation (it only ever advances
+    // past bytes it has stored), and `len` is within capacity.
+    unsafe { out.set_len(len) };
 }
 
 #[cfg(test)]
