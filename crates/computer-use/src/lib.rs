@@ -1,40 +1,133 @@
-//! High-level facade: one call to get a fully wired macOS computer-use backend.
+//! See and control a Mac from Rust in a few lines.
+//!
+//! This crate is the front door of the toolkit: [`Computer`] wires screen capture, synthetic
+//! input, accessibility, app control and OCR together, and layers observations, selectors,
+//! waiting, a safety policy and recording on top.
+//!
+//! ```no_run
+//! use computer_use::Computer;
+//!
+//! fn main() -> computer_use::Result<()> {
+//!     let computer = Computer::new()?;                    // cheap; nothing prompts
+//!     if let Some(help) = computer.permissions().help() { // what is missing and how to grant it
+//!         eprintln!("{help}");
+//!     }
+//!     computer.screenshot()?.save("target/screen.png")?;  // frame + encoded bytes
+//!     println!("{}", computer.describe());                // numbered, token-cheap UI outline
+//!     computer.click_mark(3)?;                            // act on a mark by number...
+//!     computer.click(r#"button[title="Save"]"#)?;         // ...or on a selector
+//!     computer.type_text("hello")?;
+//!     computer.key("cmd+s")?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! Swap `Computer::new()` for [`Computer::mock()`] and the same code runs anywhere, touching
+//! nothing — which is how to test code built on this crate.
+//!
+//! # What is here
+//!
+//! * [`Computer`] and [`ComputerBuilder`] — the facade. Sources: the real machine, a mock, a
+//!   running daemon, or any [`core::Backend`]. Layers: a safety policy and a recording.
+//! * [`Target`] — what an action is aimed at: a point, a selector, a mark from the last
+//!   observation, an element, or text on screen.
+//! * [`permissions()`], [`Permissions`], [`explain`] — what is allowed, and what to tell the
+//!   user when something is not.
+//! * [`system_backend()`] and [`System`] — just the wired [`core::Backend`], for code written
+//!   against the `cu-core` traits.
+//!
+//! # Features
+//!
+//! Everything is on by default; turn off `default-features` and pick what you need.
+//!
+//! | feature | adds | module |
+//! |---|---|---|
+//! | `ocr` | on-device text recognition for the real backend, fuzzy text search | [`ocr`] |
+//! | `safety` | policy guard, kill switch, audit log, screenshot redaction | [`safety`] |
+//! | `record` | trajectory recording and replay | [`record`] |
+//! | `daemon` | client for, and server of, the out-of-process daemon | [`daemon`] |
+//! | `mcp` | Model Context Protocol server | [`mcp`] |
+//! | `agent` | provider tool-schema adapters and an agent loop | [`agent`] |
+//! | `agent-http` (off) | blocking HTTPS transport for the bundled model clients | |
+//! | `kill-switch` (off) | watcher that trips the kill switch when the user takes over | |
+//!
+//! The sibling crates are re-exported under stable names — [`core`], [`capture`], [`input`],
+//! [`ax`], [`apps`], [`image`], [`observe`], [`query`] and the feature-gated ones above — so
+//! one dependency is enough.
+//!
+//! # Permissions
+//!
+//! macOS grants Screen Recording and Accessibility to the *responsible* app, usually the
+//! terminal or IDE that launched your binary. Nothing in this crate prompts on its own:
+//! missing permissions come back as [`core::Error::PermissionDenied`], [`Computer::observe`]
+//! degrades to a partial observation with notes, and [`Computer::request_permission`] is the
+//! one call that may show the system dialog.
 
-use std::sync::Arc;
+mod builder;
+mod computer;
+mod permissions;
+mod screenshot;
+mod settle;
+mod system;
+mod target;
 
+/// Platform-free types and backend traits (`cu-core`).
 pub use cu_core as core;
 
-/// A [`cu_core::Backend`] wired to the real operating system: screen capture, synthetic input,
-/// accessibility, app control and OCR. Returns [`cu_core::Error::Unsupported`] off macOS.
-///
-/// Construction is cheap: no capture stream is started, nothing is read from other
-/// applications and no permission dialog is ever shown. Missing permissions surface later as
-/// [`cu_core::Error::PermissionDenied`] from the individual calls that need them.
-///
-/// This signature is a stable contract that the CLI, FFI and benchmark crates build against.
-pub fn system_backend() -> cu_core::Result<cu_core::Backend> {
-    if !cfg!(target_os = "macos") {
-        return Err(cu_core::Error::Unsupported("the system backend is only available on macOS".into()));
-    }
-    Ok(cu_core::Backend {
-        screen: Arc::new(cu_capture::ScreenCapturer::new()),
-        input: Arc::new(cu_input::SystemInput::new()?),
-        accessibility: Arc::new(cu_ax::AxBackend::new()),
-        apps: Arc::new(cu_apps::Apps::new()),
-        #[cfg(feature = "ocr")]
-        ocr: Some(Arc::new(cu_ocr::VisionOcr::new())),
-        #[cfg(not(feature = "ocr"))]
-        ocr: None,
-    })
-}
+/// Screen capture (`cu-capture`).
+pub use cu_capture as capture;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn system_backend_constructs_without_touching_the_machine() {
-        match super::system_backend() {
-            Ok(backend) => assert_eq!(backend.ocr.is_some(), cfg!(feature = "ocr")),
-            Err(e) => assert!(matches!(e, cu_core::Error::Unsupported(_)), "{e}"),
-        }
-    }
-}
+/// Synthetic mouse and keyboard input (`cu-input`).
+pub use cu_input as input;
+
+/// Accessibility trees and element actions (`cu-ax`).
+pub use cu_ax as ax;
+
+/// Apps, windows, displays and permissions (`cu-apps`).
+pub use cu_apps as apps;
+
+/// Frame encoding, scaling, diffing and annotation (`cu-image`).
+pub use cu_image as image;
+
+/// Compact, LLM-ready observations with marks (`cu-observe`).
+pub use cu_observe as observe;
+
+/// The selector language for accessibility elements (`cu-query`).
+pub use cu_query as query;
+
+/// On-device text recognition (`cu-ocr`).
+#[cfg(feature = "ocr")]
+pub use cu_ocr as ocr;
+
+/// Policy guard, kill switch and audit log (`cu-safety`).
+#[cfg(feature = "safety")]
+pub use cu_safety as safety;
+
+/// Trajectory recording and replay (`cu-record`).
+#[cfg(feature = "record")]
+pub use cu_record as record;
+
+/// Wire protocol, daemon and client (`cu-daemon`).
+#[cfg(feature = "daemon")]
+pub use cu_daemon as daemon;
+
+/// Model Context Protocol server (`cu-mcp`).
+#[cfg(feature = "mcp")]
+pub use cu_mcp as mcp;
+
+/// Provider tool-schema adapters and the agent loop (`cu-agent`).
+#[cfg(feature = "agent")]
+pub use cu_agent as agent;
+
+pub use builder::ComputerBuilder;
+pub use computer::{Computer, Mode};
+pub use permissions::{explain, permission_help, permissions, PermissionScope, PermissionState, Permissions};
+pub use screenshot::Screenshot;
+pub use settle::{SettleOptions, Settled};
+pub use system::{system_backend, System, SystemConfig};
+pub use target::{AppRef, Found, IntoChord, Located, Target, TextHit};
+
+pub use cu_core::{
+    Action, Backend, CaptureOptions, CaptureTarget, Element, ElementId, Error, Frame, Key, KeyChord,
+    Modifiers, MouseButton, Permission, Point, Rect, Result, TreeOptions, TreeTarget, WindowId,
+};

@@ -7,14 +7,56 @@ rust-version.workspace = true
 repository.workspace = true
 
 [features]
-default = ["ocr"]
-# On-device text recognition (Vision).
+default = ["ocr", "safety", "record", "daemon", "mcp", "agent"]
+# On-device text recognition (Vision). Without it the system backend has no OCR.
 ocr = ["dep:cu-ocr"]
+# Policy guard, kill switch and audit log (`ComputerBuilder::policy`).
+safety = ["dep:cu-safety"]
+# Trajectory recording and replay (`ComputerBuilder::record_to`).
+record = ["dep:cu-record"]
+# Daemon client and server (`ComputerBuilder::daemon`, `Computer::daemon_server`).
+daemon = ["dep:cu-daemon"]
+# Model Context Protocol server (`Computer::mcp_server`).
+mcp = ["dep:cu-mcp"]
+# Provider tool-schema adapters and the agent loop (`Computer::agent`).
+agent = ["dep:cu-agent"]
+# The blocking HTTPS transport for the bundled model clients.
+agent-http = ["agent", "cu-agent/http"]
+# The watcher that trips the kill switch when the user presses Escape or takes the mouse.
+kill-switch = ["safety", "cu-safety/watch"]
 
 [dependencies]
 cu-core.workspace = true
+serde.workspace = true
 cu-capture = { path = "../cu-capture", version = "0.1.0" }
 cu-input = { path = "../cu-input", version = "0.1.0" }
 cu-ax = { path = "../cu-ax", version = "0.1.0" }
 cu-apps = { path = "../cu-apps", version = "0.1.0" }
+cu-image = { path = "../cu-image", version = "0.1.0" }
+cu-observe = { path = "../cu-observe", version = "0.1.0" }
+cu-query = { path = "../cu-query", version = "0.1.0" }
 cu-ocr = { path = "../cu-ocr", version = "0.1.0", optional = true }
+cu-safety = { path = "../cu-safety", version = "0.1.0", optional = true }
+cu-record = { path = "../cu-record", version = "0.1.0", optional = true }
+cu-daemon = { path = "../cu-daemon", version = "0.1.0", optional = true }
+cu-mcp = { path = "../cu-mcp", version = "0.1.0", optional = true }
+cu-agent = { path = "../cu-agent", version = "0.1.0", optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[[example]]
+name = "mcp_stdio"
+required-features = ["mcp"]
+
+[[example]]
+name = "daemon"
+required-features = ["daemon"]
+
+[[example]]
+name = "agent_loop"
+required-features = ["agent"]
+
+[[example]]
+name = "guarded_recording"
+required-features = ["safety", "record"]

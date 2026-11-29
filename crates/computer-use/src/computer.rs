@@ -1,0 +1,1132 @@
+//! [`Computer`]: the whole toolkit behind one handle.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use cu_core::mock::MockComputer;
+use cu_core::{
+    Action, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element, ElementId, Error, Frame,
+    Key, Modifiers, MouseButton, Permission, Pid, Point, Rect, Result, TextRegion, Tree, TreeOptions,
+    TreeTarget, WindowId, WindowInfo,
+};
+use cu_image::EncodeOptions;
+use cu_observe::{Observation, ObserveOptions};
+use cu_query::Selector;
+
+use crate::builder::ComputerBuilder;
+use crate::permissions::{PermissionScope, PermissionState, Permissions};
+use crate::screenshot::Screenshot;
+use crate::settle::{SettleOptions, Settled};
+use crate::system::System;
+use crate::target::{AppRef, Found, IntoChord, Located, Target, TextHit};
+
+/// Where a [`Computer`]'s backend lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// In-process macOS backends.
+    System,
+    /// An in-memory [`MockComputer`].
+    Mock,
+    /// A daemon reached over a local socket.
+    Daemon,
+    /// A caller-supplied [`Backend`].
+    Custom,
+}
+
+pub(crate) struct Inner {
+    pub(crate) backend: Backend,
+    pub(crate) mode: Mode,
+    pub(crate) system: Option<System>,
+    pub(crate) mock: Option<MockComputer>,
+    #[cfg(all(feature = "daemon", unix))]
+    pub(crate) client: Option<Arc<cu_daemon::Client>>,
+    #[cfg(feature = "safety")]
+    pub(crate) guard: Option<cu_safety::GuardedBackend>,
+    #[cfg(feature = "record")]
+    pub(crate) recorder: Mutex<Option<cu_record::Recorder>>,
+    pub(crate) encoder: Mutex<cu_image::Encoder>,
+    pub(crate) capture_options: CaptureOptions,
+    pub(crate) encode: EncodeOptions,
+    pub(crate) tree: TreeOptions,
+    pub(crate) observe: ObserveOptions,
+    pub(crate) settle: SettleOptions,
+    pub(crate) auto_settle: bool,
+    pub(crate) poll_interval: Duration,
+    pub(crate) drag_duration: Duration,
+    pub(crate) last_observation: Mutex<Option<Arc<Observation>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A computer you can see and control: screenshots, input, the accessibility tree, apps and
+/// windows, OCR, observations with numbered marks, selectors and waiting — one handle over
+/// every crate in the toolkit.
+///
+/// ```
+/// use computer_use::Computer;
+///
+/// // `Computer::new()` drives the real Mac; the mock runs anywhere and touches nothing.
+/// let computer = Computer::mock();
+/// let shot = computer.screenshot()?;                    // frame + PNG bytes
+/// println!("{}x{} {}", shot.width(), shot.height(), shot.mime());
+///
+/// let seen = computer.observe();                        // compact, numbered UI summary
+/// println!("{}", computer.describe());
+/// computer.click_mark(2)?;                              // "[2] button "OK""
+///
+/// computer.click(r#"textfield[description="Name"]"#)?;  // a selector
+/// computer.type_text("Ada Lovelace")?;
+/// computer.key("cmd+a")?;
+/// # let _ = seen;
+/// # Ok::<(), computer_use::core::Error>(())
+/// ```
+///
+/// Cloning is cheap and clones share everything, including the last observation. All methods
+/// take `&self` and may be called from any thread.
+///
+/// Coordinates are global logical points: origin at the top-left of the main display, `y`
+/// down. Pixels only appear inside frames and encoded screenshots; use
+/// [`Screenshot::to_point`] to go from one to the other.
+#[derive(Clone)]
+pub struct Computer {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for Computer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Computer")
+            .field("mode", &self.inner.mode)
+            .field("guarded", &self.is_guarded())
+            .field("recording", &self.is_recording())
+            .finish_non_exhaustive()
+    }
+}
+
+// ---------------------------------------------------------------- construction
+
+impl Computer {
+    pub(crate) fn from_inner(inner: Inner) -> Self {
+        Self { inner: Arc::new(inner) }
+    }
+
+    /// The real machine with default configuration. Cheap: nothing is captured, no other app
+    /// is contacted and no permission dialog appears until a method needs the OS. Returns
+    /// [`Error::Unsupported`] off macOS.
+    ///
+    /// ```no_run
+    /// let computer = computer_use::Computer::new()?;
+    /// if let Some(help) = computer.permissions().help() {
+    ///     eprintln!("{help}");
+    /// }
+    /// # Ok::<(), computer_use::core::Error>(())
+    /// ```
+    pub fn new() -> Result<Self> {
+        ComputerBuilder::new().build()
+    }
+
+    /// Configure the source (real machine, mock, daemon, custom backend), a safety policy,
+    /// recording, and the facade's defaults.
+    pub fn builder() -> ComputerBuilder {
+        ComputerBuilder::new()
+    }
+
+    /// A computer backed by a fresh in-memory [`MockComputer`]: one display, one window with a
+    /// text field and an OK button. For tests, examples and developing without permissions.
+    pub fn mock() -> Self {
+        ComputerBuilder::new().mock().build().expect("building over the mock cannot fail")
+    }
+
+    /// Wrap any [`Backend`] with default facade settings.
+    pub fn from_backend(backend: Backend) -> Self {
+        ComputerBuilder::new().backend(backend).build().expect("wrapping a backend cannot fail")
+    }
+
+    /// Connect to the daemon at its default socket. See [`ComputerBuilder::daemon`].
+    #[cfg(all(feature = "daemon", unix))]
+    pub fn connect() -> Result<Self> {
+        ComputerBuilder::new().daemon().build()
+    }
+
+    /// Where the backend lives.
+    pub fn mode(&self) -> Mode {
+        self.inner.mode
+    }
+
+    /// The [`Backend`] every call goes through, including any safety guard and recording.
+    /// Hand it to anything written against `cu-core` (an MCP server, an agent executor).
+    pub fn backend(&self) -> &Backend {
+        &self.inner.backend
+    }
+
+    /// The concrete in-process backends, in [`Mode::System`]. Calls made through them bypass
+    /// the safety guard and the recording.
+    pub fn system(&self) -> Option<&System> {
+        self.inner.system.as_ref()
+    }
+
+    /// The mock behind this computer, in [`Mode::Mock`]: inspect recorded input with
+    /// `events()`, or change the fake screen with `set_tree`, `set_frame`, `set_text`.
+    pub fn mock_computer(&self) -> Option<&MockComputer> {
+        self.inner.mock.as_ref()
+    }
+
+    /// The daemon connection, in [`Mode::Daemon`]: pipelining, subscriptions, zero-copy
+    /// frames, the daemon's kill switch.
+    #[cfg(all(feature = "daemon", unix))]
+    pub fn daemon_client(&self) -> Option<&Arc<cu_daemon::Client>> {
+        self.inner.client.as_ref()
+    }
+}
+
+// ------------------------------------------------------------------ permissions
+
+impl Computer {
+    /// What this computer is allowed to do. Never prompts.
+    ///
+    /// For the real machine these are macOS's answers for this process. A mock grants
+    /// everything (minus Accessibility if it was told to revoke it). For a daemon or custom
+    /// backend only the Accessibility answer is known; the rest is
+    /// [`PermissionState::Unknown`].
+    pub fn permissions(&self) -> Permissions {
+        match self.inner.mode {
+            Mode::System => Permissions::of_this_process(),
+            Mode::Mock => {
+                Permissions::delegated(PermissionScope::Mock, self.inner.backend.accessibility.is_trusted())
+            }
+            Mode::Daemon | Mode::Custom => Permissions::delegated(
+                PermissionScope::Delegated,
+                self.inner.backend.accessibility.is_trusted(),
+            ),
+        }
+    }
+
+    /// Ask macOS for a permission on behalf of this process. **This can show a system
+    /// dialog** (at most once per process, and only if the user has never decided), so call it
+    /// in response to a user action, never in a loop. A new grant usually applies only after
+    /// the responsible app restarts. Returns the state right after asking; in every mode but
+    /// [`Mode::System`] nothing is asked and the current state is returned.
+    pub fn request_permission(&self, permission: Permission) -> PermissionState {
+        if self.inner.mode != Mode::System {
+            let report = self.permissions();
+            return match permission {
+                Permission::ScreenRecording => report.screen_recording,
+                Permission::Accessibility => report.accessibility,
+                Permission::InputMonitoring => report.input_monitoring,
+                Permission::Automation => PermissionState::Unknown,
+            };
+        }
+        cu_apps::permissions::request(permission)
+    }
+}
+
+// --------------------------------------------------------------------- screen
+
+impl Computer {
+    /// The attached displays. Needs no permission.
+    pub fn displays(&self) -> Result<Vec<DisplayInfo>> {
+        self.inner.backend.screen.displays()
+    }
+
+    /// Capture a frame without encoding it. Needs Screen Recording.
+    pub fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
+        self.inner.backend.screen.capture(options)
+    }
+
+    /// Capture the screen (see [`ComputerBuilder::capture_options`]) and encode it (see
+    /// [`ComputerBuilder::encode`]; PNG by default). Needs Screen Recording.
+    pub fn screenshot(&self) -> Result<Screenshot> {
+        self.screenshot_with(&self.inner.capture_options, &self.inner.encode)
+    }
+
+    /// Capture one window alone, encoded with the default encode options.
+    pub fn screenshot_window(&self, window: WindowId) -> Result<Screenshot> {
+        let options = CaptureOptions { target: CaptureTarget::Window(window), ..self.inner.capture_options };
+        self.screenshot_with(&options, &self.inner.encode)
+    }
+
+    /// Capture a region given in global points, encoded with the default encode options.
+    pub fn screenshot_region(&self, region: Rect) -> Result<Screenshot> {
+        let options = CaptureOptions { target: CaptureTarget::Region(region), ..self.inner.capture_options };
+        self.screenshot_with(&options, &self.inner.encode)
+    }
+
+    /// Capture and encode with explicit options.
+    pub fn screenshot_with(&self, capture: &CaptureOptions, encode: &EncodeOptions) -> Result<Screenshot> {
+        let frame = self.capture(capture)?;
+        self.encode(frame, encode)
+    }
+
+    /// Encode a frame you already have (from [`capture`](Self::capture) or a
+    /// [`Settled`]) with explicit options, reusing this computer's encoder buffers.
+    pub fn encode(&self, frame: Frame, options: &EncodeOptions) -> Result<Screenshot> {
+        let mut encoder = lock(&self.inner.encoder);
+        let encoded = encoder.encode(&frame, options)?;
+        let (bytes, info) = (encoded.bytes.to_vec(), encoded.info);
+        drop(encoder);
+        Ok(Screenshot { frame, bytes, info })
+    }
+}
+
+// ---------------------------------------------------------------------- input
+
+impl Computer {
+    /// Execute any [`Action`]. Every other input method funnels through here, so the safety
+    /// guard, the recording and [auto-settle](ComputerBuilder::auto_settle) apply uniformly.
+    pub fn perform(&self, action: &Action) -> Result<()> {
+        self.inner.backend.perform(action)?;
+        if self.inner.auto_settle {
+            // The action already happened; a failure to watch the screen must not undo that.
+            let _ = self.settle();
+        }
+        Ok(())
+    }
+
+    /// Current cursor location in global points.
+    pub fn cursor(&self) -> Result<Point> {
+        self.inner.backend.input.cursor_position()
+    }
+
+    /// Left-click a [`Target`]: a point, a selector, a mark, an element or on-screen text.
+    ///
+    /// Points, selectors, elements and text are clicked with the mouse at their centre. A
+    /// mark is clicked the way the observation recommends — an accessibility press when the
+    /// element supports it (no pointer movement, works when occluded), a mouse click
+    /// otherwise. Use [`press`](Self::press) to force the accessibility route.
+    pub fn click(&self, target: impl Into<Target>) -> Result<()> {
+        match target.into() {
+            Target::Mark(index) => self.click_mark(index),
+            other => self.click_with(other, MouseButton::Left, 1, Modifiers::NONE),
+        }
+    }
+
+    /// Double-click a target with the mouse.
+    pub fn double_click(&self, target: impl Into<Target>) -> Result<()> {
+        self.click_with(target, MouseButton::Left, 2, Modifiers::NONE)
+    }
+
+    /// Right-click a target with the mouse.
+    pub fn right_click(&self, target: impl Into<Target>) -> Result<()> {
+        self.click_with(target, MouseButton::Right, 1, Modifiers::NONE)
+    }
+
+    /// Click a target with the mouse: any button, `count` clicks (2 = double, 3 = triple),
+    /// with modifiers held.
+    pub fn click_with(
+        &self,
+        target: impl Into<Target>,
+        button: MouseButton,
+        count: u8,
+        modifiers: Modifiers,
+    ) -> Result<()> {
+        let at = self.locate(target)?.require_point()?;
+        self.perform(&Action::Click { at: Some(at), button, count: count.max(1), modifiers })
+    }
+
+    /// Move the pointer to a target without clicking.
+    pub fn move_to(&self, target: impl Into<Target>) -> Result<()> {
+        let to = self.locate(target)?.require_point()?;
+        self.perform(&Action::MouseMove { to })
+    }
+
+    /// Press at `from`, move to `to`, release. See [`ComputerBuilder::drag_duration`].
+    pub fn drag(&self, from: impl Into<Target>, to: impl Into<Target>) -> Result<()> {
+        let from = self.locate(from)?.require_point()?;
+        let to = self.locate(to)?.require_point()?;
+        self.drag_path(&[from, to], self.inner.drag_duration)
+    }
+
+    /// Press at the first point, move through the rest over `duration`, release at the last.
+    pub fn drag_path(&self, path: &[Point], duration: Duration) -> Result<()> {
+        if path.len() < 2 {
+            return Err(Error::InvalidArgument("a drag needs at least two points".into()));
+        }
+        let duration_ms = u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
+        self.perform(&Action::Drag { path: path.to_vec(), button: MouseButton::Left, duration_ms })
+    }
+
+    /// Scroll under the cursor by a delta in points. Positive `dy` reveals content further
+    /// down; positive `dx` reveals content further right.
+    pub fn scroll(&self, dx: f64, dy: f64) -> Result<()> {
+        self.perform(&Action::Scroll { at: None, dx, dy })
+    }
+
+    /// Scroll with the pointer over a target.
+    pub fn scroll_at(&self, target: impl Into<Target>, dx: f64, dy: f64) -> Result<()> {
+        let at = self.locate(target)?.require_point()?;
+        self.perform(&Action::Scroll { at: Some(at), dx, dy })
+    }
+
+    /// Type text into whatever has keyboard focus, as Unicode, independent of the keyboard
+    /// layout.
+    pub fn type_text(&self, text: &str) -> Result<()> {
+        self.perform(&Action::TypeText { text: text.to_string() })
+    }
+
+    /// Click a target, then type into it.
+    pub fn type_into(&self, target: impl Into<Target>, text: &str) -> Result<()> {
+        self.click(target)?;
+        self.type_text(text)
+    }
+
+    /// Press and release a key or chord: `"return"`, `"cmd+shift+t"`, `Key::Escape`.
+    pub fn key(&self, chord: impl IntoChord) -> Result<()> {
+        self.perform(&Action::Key { chord: chord.into_chord()? })
+    }
+
+    /// Hold a key down until [`key_up`](Self::key_up) or [`release_all`](Self::release_all).
+    pub fn key_down(&self, key: Key) -> Result<()> {
+        self.perform(&Action::KeyDown { key })
+    }
+
+    /// Release a key held with [`key_down`](Self::key_down).
+    pub fn key_up(&self, key: Key) -> Result<()> {
+        self.perform(&Action::KeyUp { key })
+    }
+
+    /// Release every key and mouse button this computer is holding.
+    pub fn release_all(&self) -> Result<()> {
+        self.inner.backend.input.release_all()
+    }
+}
+
+// ------------------------------------------------------------- element actions
+
+impl Computer {
+    /// Perform `AXPress` on an element through accessibility: no pointer movement, and it
+    /// works on occluded elements. The target must be an element — a selector, a mark, an
+    /// element id, or a point (the element under it).
+    pub fn press(&self, target: impl Into<Target>) -> Result<()> {
+        let element = self.element_id(target.into())?;
+        self.perform(&Action::Press { element, action: None })
+    }
+
+    /// Perform a named accessibility action (`AXShowMenu`, `AXIncrement`, ...) on an element.
+    pub fn press_action(&self, target: impl Into<Target>, action: &str) -> Result<()> {
+        let element = self.element_id(target.into())?;
+        self.perform(&Action::Press { element, action: Some(action.to_string()) })
+    }
+
+    /// Set an element's value through accessibility — the fastest way to fill a text field.
+    pub fn set_value(&self, target: impl Into<Target>, value: &str) -> Result<()> {
+        let element = self.element_id(target.into())?;
+        self.perform(&Action::SetValue { element, value: value.to_string() })
+    }
+
+    /// Give an element keyboard focus through accessibility.
+    pub fn focus(&self, target: impl Into<Target>) -> Result<()> {
+        let element = self.element_id(target.into())?;
+        self.perform(&Action::Focus { element })
+    }
+
+    fn element_id(&self, target: Target) -> Result<ElementId> {
+        match target {
+            Target::Element(id) => Ok(id),
+            Target::Point(p) => {
+                let element = self.inner.backend.accessibility.element_at(p)?;
+                element.id.ok_or_else(|| {
+                    Error::NotFound(format!("the element at ({}, {}) has no handle", p.x, p.y))
+                })
+            }
+            other => self.locate(other)?.require_element().cloned(),
+        }
+    }
+}
+
+// ---------------------------------------------------------- accessibility tree
+
+impl Computer {
+    /// The accessibility tree of the default target (the frontmost app unless
+    /// [`ComputerBuilder::tree_options`] says otherwise). Needs Accessibility.
+    pub fn tree(&self) -> Result<Tree> {
+        self.inner.backend.accessibility.tree(&self.inner.tree)
+    }
+
+    /// The accessibility tree of a specific app or window.
+    pub fn tree_of(&self, target: TreeTarget) -> Result<Tree> {
+        self.inner.backend.accessibility.tree(&TreeOptions { target, ..self.inner.tree })
+    }
+
+    /// The deepest element at a point (without its children).
+    pub fn element_at(&self, point: impl Into<Point>) -> Result<Element> {
+        self.inner.backend.accessibility.element_at(point.into())
+    }
+
+    /// The element with keyboard focus (without its children).
+    pub fn focused_element(&self) -> Result<Element> {
+        self.inner.backend.accessibility.focused_element()
+    }
+
+    /// The first element matching a selector, in document order.
+    ///
+    /// Selectors are `cu-query`'s: role names (`button`, `textfield`, `AXSlider`),
+    /// `#identifier`, `"Label"`, attribute tests (`[title^="Sa"]`), pseudo-classes
+    /// (`:enabled`, `:has(...)`, `:nth(2)`, `:below(...)`) and the combinators ` `, `>`, `+`,
+    /// `~`, `,`. A malformed selector is [`Error::InvalidArgument`] with a caret diagnostic;
+    /// no match is [`Error::NotFound`], with a hint when the selector looks misspelled.
+    pub fn find(&self, selector: &str) -> Result<Found> {
+        let selector = Selector::parse(selector)?;
+        let tree = self.tree()?;
+        match selector.select_first(&tree) {
+            Some(m) => Ok(Found::new(m.element, m.path, tree.pid)),
+            // `select_one` builds the helpful not-found error (closest role name and so on).
+            None => Err(selector
+                .select_one(&tree)
+                .err()
+                .map_or_else(|| Error::NotFound(format!("no element matches `{selector}`")), Error::from)),
+        }
+    }
+
+    /// The only element matching a selector. Like [`find`](Self::find), but more than one
+    /// match is an [`Error::InvalidArgument`] listing the candidates and a selector for each.
+    /// This is what actions use: a click must never land on "one of several".
+    pub fn find_one(&self, selector: &str) -> Result<Found> {
+        let selector = Selector::parse(selector)?;
+        let tree = self.tree()?;
+        let m = selector.select_one(&tree)?;
+        Ok(Found::new(m.element, m.path, tree.pid))
+    }
+
+    /// Every element matching a selector, in document order (possibly none).
+    pub fn find_all(&self, selector: &str) -> Result<Vec<Found>> {
+        let selector = Selector::parse(selector)?;
+        let tree = self.tree()?;
+        Ok(selector.select_all(&tree).into_iter().map(|m| Found::new(m.element, m.path, tree.pid)).collect())
+    }
+
+    /// Whether anything matches a selector right now.
+    pub fn exists(&self, selector: &str) -> Result<bool> {
+        let selector = Selector::parse(selector)?;
+        Ok(selector.select_first(&self.tree()?).is_some())
+    }
+
+    /// The elements that best fit a loose description such as `"ok button"` or
+    /// `"search field"`, best first, each with a confidence in `0.0..=1.0`. Empty when
+    /// nothing is plausible.
+    pub fn find_like(&self, description: &str) -> Result<Vec<(Found, f32)>> {
+        let tree = self.tree()?;
+        Ok(cu_query::find_best(&tree, description)
+            .into_iter()
+            .map(|c| (Found::new(c.element, c.path, tree.pid), c.score))
+            .collect())
+    }
+}
+
+// ---------------------------------------------------------------- observation
+
+impl Computer {
+    /// Observe the UI: a pruned accessibility tree, OCR for what the tree misses, window and
+    /// focus context, and numbered **marks** on everything actionable. Remembered as the
+    /// "last observation" that [`click_mark`](Self::click_mark) and [`Target::Mark`] refer to.
+    ///
+    /// Never fails: a missing permission becomes a note on a partial observation
+    /// ([`Observation::notes`]).
+    pub fn observe(&self) -> Arc<Observation> {
+        self.observe_with(&self.inner.observe)
+    }
+
+    /// [`observe`](Self::observe) with explicit options.
+    pub fn observe_with(&self, options: &ObserveOptions) -> Arc<Observation> {
+        let observation = Arc::new(cu_observe::observe(&self.inner.backend, options));
+        *lock(&self.inner.last_observation) = Some(observation.clone());
+        observation
+    }
+
+    /// Observe and also return a screenshot with the marks drawn on it (set-of-marks
+    /// prompting): numbered boxes that match the observation's indices. Fails only if the
+    /// screen cannot be captured.
+    pub fn observe_with_screenshot(&self) -> Result<(Arc<Observation>, Screenshot)> {
+        let options = ObserveOptions {
+            screenshot: true,
+            capture: self.inner.capture_options,
+            ..self.inner.observe.clone()
+        };
+        let (observation, frame) = cu_observe::observe_with_frame(&self.inner.backend, &options);
+        let observation = Arc::new(observation);
+        *lock(&self.inner.last_observation) = Some(observation.clone());
+        let frame = match frame {
+            Some(frame) => frame,
+            // Capture again to surface the real error (a missing permission, usually).
+            None => self.capture(&self.inner.capture_options)?,
+        };
+        let marks: Vec<cu_image::Mark> =
+            observation.overlay().into_iter().map(|b| cu_image::Mark::new(b.rect, b.label)).collect();
+        let annotated = cu_image::annotate::draw_marks(&frame, &marks, &cu_image::MarkStyle::default());
+        Ok((observation, self.encode(annotated, &self.inner.encode)?))
+    }
+
+    /// The most recent observation, if [`observe`](Self::observe) has been called.
+    pub fn last_observation(&self) -> Option<Arc<Observation>> {
+        lock(&self.inner.last_observation).clone()
+    }
+
+    /// Observe and render the result as a compact text outline — a few hundred tokens of
+    /// `[n] role "label"` lines to show a model or print while debugging.
+    pub fn describe(&self) -> String {
+        self.observe().render(&cu_observe::RenderOptions::new(cu_observe::Format::Outline)).text
+    }
+
+    /// A mark of the last observation by its number.
+    pub fn mark(&self, index: u32) -> Result<cu_observe::Mark> {
+        let observation = self.last_observation().ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "mark {index} refers to an observation, but observe() has not been called yet"
+            ))
+        })?;
+        observation.mark(index).cloned().ok_or_else(|| {
+            let range = match (observation.marks.first(), observation.marks.last()) {
+                (Some(first), Some(last)) => format!("marks run from {} to {}", first.index, last.index),
+                _ => "it has no marks".to_string(),
+            };
+            Error::NotFound(format!("mark {index} is not in the last observation ({range}); observe() again"))
+        })
+    }
+
+    /// "Click" a mark of the last observation the best available way: an accessibility press
+    /// when the element supports it, otherwise a mouse click at its centre, otherwise a focus
+    /// for text inputs.
+    pub fn click_mark(&self, index: u32) -> Result<()> {
+        let mark = self.mark(index)?;
+        let action = mark.click_action().ok_or_else(|| {
+            Error::NotFound(format!("mark {index} ({}) has nothing to click", mark.describe()))
+        })?;
+        self.perform(&action)
+    }
+}
+
+// ----------------------------------------------------------------------- text
+
+impl Computer {
+    /// Capture the screen and recognise all text on it, in reading order. Needs Screen
+    /// Recording and a backend with OCR.
+    pub fn read_text(&self) -> Result<Vec<TextRegion>> {
+        let frame = self.capture(&self.inner.capture_options)?;
+        self.inner.backend.recognize_text(&frame)
+    }
+
+    /// The best match for `query` among the text on screen, or `None`. Matching ignores case
+    /// and (with the `ocr` feature) tolerates small recognition errors.
+    pub fn find_text(&self, query: &str) -> Result<Option<TextHit>> {
+        Ok(self.find_all_text(query)?.into_iter().next())
+    }
+
+    /// Every match for `query` among the text on screen, best first.
+    pub fn find_all_text(&self, query: &str) -> Result<Vec<TextHit>> {
+        Ok(search_text(&self.read_text()?, query))
+    }
+
+    /// Click text on screen. Shorthand for `click(Target::text(query))`.
+    pub fn click_text(&self, query: &str) -> Result<()> {
+        self.click(Target::text(query))
+    }
+}
+
+#[cfg(feature = "ocr")]
+fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
+    let lines: Vec<cu_ocr::TextLine> =
+        regions.iter().map(|r| cu_ocr::TextLine::new(r.text.as_str(), r.bounds, r.confidence)).collect();
+    cu_ocr::find_in_lines(&lines, query, &cu_ocr::FindOptions::fuzzy())
+        .into_iter()
+        .map(|m| TextHit {
+            text: m.text,
+            line: m.line_text,
+            bounds: m.bounds,
+            point: m.click_point,
+            confidence: m.confidence,
+        })
+        .collect()
+}
+
+#[cfg(not(feature = "ocr"))]
+fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    regions
+        .iter()
+        .filter(|r| r.text.to_lowercase().contains(&needle))
+        .map(|r| TextHit {
+            text: r.text.clone(),
+            line: r.text.clone(),
+            bounds: r.bounds,
+            point: r.bounds.center(),
+            confidence: r.confidence,
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------- locating
+
+impl Computer {
+    /// Resolve a [`Target`] to where it is right now: its click point, frame and element
+    /// handle, as far as each applies.
+    ///
+    /// * A selector must match exactly one element ([`find_one`](Self::find_one)).
+    /// * A mark is looked up in the last observation; it is not re-read from the screen.
+    /// * An element id is re-read through accessibility ([`Error::StaleElement`] if it is gone).
+    /// * Text is searched by OCR on a fresh capture.
+    pub fn locate(&self, target: impl Into<Target>) -> Result<Located> {
+        match target.into() {
+            Target::Point(p) => Ok(Located {
+                point: Some(p),
+                frame: None,
+                element: None,
+                pressable: false,
+                description: format!("point ({}, {})", p.x, p.y),
+            }),
+            Target::Selector(selector) => Ok(located_element(&self.find_one(&selector)?.element, None)),
+            Target::Mark(index) => {
+                let mark = self.mark(index)?;
+                Ok(Located {
+                    point: mark.point,
+                    frame: mark.frame,
+                    element: mark.id.clone(),
+                    pressable: mark.pressable,
+                    description: format!("mark {index} ({})", mark.describe()),
+                })
+            }
+            Target::Element(id) => {
+                let element = self.inner.backend.accessibility.element(&id)?;
+                Ok(located_element(&element, Some(id)))
+            }
+            Target::Text(query) => {
+                let hit = self
+                    .find_text(&query)?
+                    .ok_or_else(|| Error::NotFound(format!("the text {query:?} is not on screen")))?;
+                Ok(Located {
+                    point: Some(hit.point),
+                    frame: Some(hit.bounds),
+                    element: None,
+                    pressable: false,
+                    description: format!("text {:?}", hit.text),
+                })
+            }
+        }
+    }
+}
+
+fn located_element(element: &Element, id: Option<ElementId>) -> Located {
+    let frame = element.frame.filter(|f| !f.is_empty());
+    Located {
+        point: frame.map(|f| f.center()),
+        frame,
+        element: id.or_else(|| element.id.clone()),
+        pressable: element.actions.iter().any(|a| a == "AXPress"),
+        description: cu_query::describe(element),
+    }
+}
+
+// -------------------------------------------------------------------- waiting
+
+impl Computer {
+    /// Wait until a target can be located, re-checking every
+    /// [poll interval](ComputerBuilder::poll_interval), and return where it is.
+    ///
+    /// "Not there yet" ([`Error::NotFound`], [`Error::StaleElement`]) keeps waiting; anything
+    /// else — a malformed or ambiguous selector, a missing permission — fails immediately.
+    /// After `timeout` the result is [`Error::Timeout`] carrying the last reason.
+    pub fn wait_for(&self, target: impl Into<Target>, timeout: Duration) -> Result<Located> {
+        let target = target.into();
+        let start = Instant::now();
+        loop {
+            let reason = match self.locate(&target) {
+                Ok(located) => return Ok(located),
+                Err(e @ (Error::NotFound(_) | Error::StaleElement(_))) => e,
+                Err(e) => return Err(e),
+            };
+            self.pause_or_time_out(start, timeout, || format!("waiting for {target}: {reason}"))?;
+        }
+    }
+
+    /// Wait until a target can no longer be located (a dialog closed, a spinner went away).
+    pub fn wait_gone(&self, target: impl Into<Target>, timeout: Duration) -> Result<()> {
+        let target = target.into();
+        let start = Instant::now();
+        loop {
+            match self.locate(&target) {
+                Err(Error::NotFound(_) | Error::StaleElement(_)) => return Ok(()),
+                Err(e) => return Err(e),
+                Ok(_) => {}
+            }
+            self.pause_or_time_out(start, timeout, || format!("waiting for {target} to disappear"))?;
+        }
+    }
+
+    /// Wait until text appears on screen (by OCR) and return where it is.
+    pub fn wait_for_text(&self, query: &str, timeout: Duration) -> Result<Located> {
+        self.wait_for(Target::text(query), timeout)
+    }
+
+    /// Wait until a window whose title or app name contains `title` is on screen.
+    pub fn wait_for_window(&self, title: &str, timeout: Duration) -> Result<WindowInfo> {
+        let start = Instant::now();
+        loop {
+            let reason = match self.window(title) {
+                Ok(window) => return Ok(window),
+                Err(e @ Error::NotFound(_)) => e,
+                Err(e) => return Err(e),
+            };
+            self.pause_or_time_out(start, timeout, || format!("waiting for a window: {reason}"))?;
+        }
+    }
+
+    /// Wait until `condition` returns `Ok(true)`. An error from the condition ends the wait.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// let computer = computer_use::Computer::mock();
+    /// computer.wait_until(Duration::from_secs(1), |c| Ok(c.frontmost_app()?.name == "MockApp"))?;
+    /// # Ok::<(), computer_use::core::Error>(())
+    /// ```
+    pub fn wait_until(
+        &self,
+        timeout: Duration,
+        mut condition: impl FnMut(&Computer) -> Result<bool>,
+    ) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            if condition(self)? {
+                return Ok(());
+            }
+            self.pause_or_time_out(start, timeout, || "waiting for a condition".to_string())?;
+        }
+    }
+
+    fn pause_or_time_out(
+        &self,
+        start: Instant,
+        timeout: Duration,
+        what: impl FnOnce() -> String,
+    ) -> Result<()> {
+        let elapsed = start.elapsed();
+        if elapsed >= timeout {
+            return Err(Error::Timeout(timeout, what()));
+        }
+        std::thread::sleep(self.inner.poll_interval.min(timeout - elapsed));
+        Ok(())
+    }
+
+    /// Wait for the screen to stop changing, with the default
+    /// [settle options](ComputerBuilder::settle).
+    ///
+    /// Returns `Ok` whether or not the screen settled — check [`Settled::settled`]. Without
+    /// Screen Recording the wait is a fixed pause ([`SettleOptions::blind_wait`]).
+    pub fn settle(&self) -> Result<Settled> {
+        self.settle_from(None, &self.inner.settle)
+    }
+
+    /// [`settle`](Self::settle) with explicit options.
+    pub fn settle_with(&self, options: &SettleOptions) -> Result<Settled> {
+        self.settle_from(None, options)
+    }
+
+    /// Act, then return the moment the screen is stable: run `action`, wait for the UI to
+    /// settle, and hand back the action's value with the [`Settled`] report (whose `frame` is
+    /// the settled screen and whose `changed` says whether the action had a visible effect).
+    ///
+    /// ```
+    /// let computer = computer_use::Computer::mock();
+    /// let (_, after) = computer.act(|c| c.click(r#"button[title="OK"]"#))?;
+    /// assert!(after.settled);
+    /// # Ok::<(), computer_use::core::Error>(())
+    /// ```
+    pub fn act<T>(&self, action: impl FnOnce(&Computer) -> Result<T>) -> Result<(T, Settled)> {
+        let before = self.capture(&self.fresh_capture()).ok();
+        let value = action(self)?;
+        let settled = self.settle_from(before, &self.inner.settle)?;
+        Ok((value, settled))
+    }
+
+    fn fresh_capture(&self) -> CaptureOptions {
+        CaptureOptions { max_age_ms: 0, ..self.inner.capture_options }
+    }
+
+    fn settle_from(&self, baseline: Option<Frame>, options: &SettleOptions) -> Result<Settled> {
+        let start = Instant::now();
+        let capture = self.fresh_capture();
+        let mut detector = cu_image::SettleDetector::new(options.detector);
+        let mut have_previous = false;
+        if let Some(frame) = &baseline {
+            detector.push(frame);
+            have_previous = true;
+        }
+        let (mut frames, mut changed) = (0u32, false);
+        loop {
+            let frame = match self.capture(&capture) {
+                Ok(frame) => frame,
+                // The screen cannot be watched: pause instead, and say so.
+                Err(Error::PermissionDenied(_) | Error::Unsupported(_)) => {
+                    let pause = options.blind_wait.max(options.min_wait).saturating_sub(start.elapsed());
+                    std::thread::sleep(pause);
+                    let elapsed = start.elapsed();
+                    return Ok(Settled { settled: false, changed: false, elapsed, frames, frame: None });
+                }
+                Err(e) => return Err(e),
+            };
+            frames += 1;
+            let status = detector.push(&frame);
+            changed |= have_previous && status.changed_fraction > options.detector.max_changed_fraction;
+            have_previous = true;
+            let settled = status.settled && start.elapsed() >= options.min_wait;
+            if settled || start.elapsed() >= options.timeout {
+                return Ok(Settled {
+                    settled,
+                    changed,
+                    elapsed: start.elapsed(),
+                    frames,
+                    frame: Some(frame),
+                });
+            }
+            std::thread::sleep(options.interval);
+        }
+    }
+}
+
+// ------------------------------------------------------------ apps and windows
+
+impl Computer {
+    /// Every running application.
+    pub fn apps(&self) -> Result<Vec<AppInfo>> {
+        self.inner.backend.apps.running_apps()
+    }
+
+    /// The application that currently has focus.
+    pub fn frontmost_app(&self) -> Result<AppInfo> {
+        self.inner.backend.apps.frontmost_app()
+    }
+
+    /// A running application by name (case-insensitive), bundle id or path.
+    pub fn app(&self, name: &str) -> Result<AppInfo> {
+        let apps = self.apps()?;
+        let wanted = name.trim();
+        apps.iter()
+            .find(|a| {
+                a.name.eq_ignore_ascii_case(wanted)
+                    || a.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(wanted))
+                    || a.path.as_deref() == Some(wanted)
+            })
+            .cloned()
+            .ok_or_else(|| Error::NotFound(format!("no running application is named {name:?}")))
+    }
+
+    /// All windows, front to back. Titles of other apps' windows are empty without Screen
+    /// Recording.
+    pub fn windows(&self) -> Result<Vec<WindowInfo>> {
+        self.inner.backend.apps.windows()
+    }
+
+    /// The frontmost on-screen window whose title or app name contains `title`
+    /// (case-insensitive).
+    pub fn window(&self, title: &str) -> Result<WindowInfo> {
+        let wanted = title.trim().to_lowercase();
+        self.windows()?
+            .into_iter()
+            .filter(|w| w.on_screen)
+            .find(|w| w.title.to_lowercase().contains(&wanted) || w.app_name.to_lowercase().contains(&wanted))
+            .ok_or_else(|| {
+                Error::NotFound(format!(
+                    "no on-screen window matches {title:?} (window titles of other apps need Screen Recording)"
+                ))
+            })
+    }
+
+    /// Launch an application (or bring it forward if it is running) by bundle id, name or
+    /// path. Returns its process id.
+    pub fn launch(&self, app: &str) -> Result<Pid> {
+        let pid = self.inner.backend.apps.launch(app)?;
+        self.after_app_change();
+        Ok(pid)
+    }
+
+    /// Bring an application to the front.
+    pub fn activate(&self, app: impl Into<AppRef>) -> Result<()> {
+        self.inner.backend.apps.activate(self.pid_of(app.into())?)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    /// Ask an application to quit.
+    pub fn quit(&self, app: impl Into<AppRef>) -> Result<()> {
+        self.inner.backend.apps.quit(self.pid_of(app.into())?)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    /// Hide an application's windows.
+    pub fn hide(&self, app: impl Into<AppRef>) -> Result<()> {
+        self.inner.backend.apps.hide(self.pid_of(app.into())?)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    /// Show a hidden application's windows again.
+    pub fn unhide(&self, app: impl Into<AppRef>) -> Result<()> {
+        self.inner.backend.apps.unhide(self.pid_of(app.into())?)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    /// Raise a window and make it key.
+    pub fn focus_window(&self, window: WindowId) -> Result<()> {
+        self.inner.backend.apps.focus_window(window)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    /// Open a URL or file path with its default handler.
+    pub fn open(&self, target: &str) -> Result<()> {
+        self.inner.backend.apps.open(target)?;
+        self.after_app_change();
+        Ok(())
+    }
+
+    fn pid_of(&self, app: AppRef) -> Result<Pid> {
+        match app {
+            AppRef::Pid(pid) => Ok(pid),
+            AppRef::Name(name) => Ok(self.app(&name)?.pid),
+        }
+    }
+
+    fn after_app_change(&self) {
+        if self.inner.auto_settle {
+            let _ = self.settle();
+        }
+    }
+}
+
+// --------------------------------------------------------------------- safety
+
+impl Computer {
+    /// Whether a safety policy guards this computer.
+    pub fn is_guarded(&self) -> bool {
+        #[cfg(feature = "safety")]
+        {
+            self.inner.guard.is_some()
+        }
+        #[cfg(not(feature = "safety"))]
+        {
+            false
+        }
+    }
+
+    /// The safety guard: its policy, statistics, audit log and
+    /// [`evaluate`](cu_safety::GuardedBackend::evaluate) for asking "would this be allowed?".
+    #[cfg(feature = "safety")]
+    pub fn guard(&self) -> Option<&cu_safety::GuardedBackend> {
+        self.inner.guard.as_ref()
+    }
+
+    /// The kill switch of a guarded computer. Give it to whatever lets a human stop the run.
+    #[cfg(feature = "safety")]
+    pub fn abort_handle(&self) -> Option<cu_safety::AbortHandle> {
+        self.inner.guard.as_ref().map(|g| g.abort_handle())
+    }
+
+    /// Stop now: trip the kill switch (when guarded) so every further action is refused, and
+    /// release every held key and button. Returns whether a kill
+    /// switch was tripped; without a guard only the release happens.
+    pub fn abort(&self, reason: &str) -> bool {
+        #[cfg(feature = "safety")]
+        if let Some(guard) = &self.inner.guard {
+            guard.abort_handle().abort(reason);
+            guard.release_held_input();
+            return true;
+        }
+        let _ = reason;
+        let _ = self.inner.backend.input.release_all();
+        false
+    }
+}
+
+// ------------------------------------------------------------------ recording
+
+impl Computer {
+    /// Whether calls are being recorded to a trajectory.
+    pub fn is_recording(&self) -> bool {
+        #[cfg(feature = "record")]
+        {
+            lock(&self.inner.recorder).is_some()
+        }
+        #[cfg(not(feature = "record"))]
+        {
+            false
+        }
+    }
+
+    /// Add a free-form note to the recording (no-op when not recording).
+    #[cfg(feature = "record")]
+    pub fn note(&self, text: &str) {
+        if let Some(recorder) = lock(&self.inner.recorder).as_ref() {
+            recorder.note(text);
+        }
+    }
+
+    /// Add the agent's reasoning for the next actions to the recording (no-op when not
+    /// recording).
+    #[cfg(feature = "record")]
+    pub fn reasoning(&self, text: &str) {
+        if let Some(recorder) = lock(&self.inner.recorder).as_ref() {
+            recorder.reasoning(text);
+        }
+    }
+
+    /// Run `f` with the recorder, for step boundaries, tagged notes and explicit frames.
+    /// Returns `None` when not recording.
+    #[cfg(feature = "record")]
+    pub fn with_recorder<T>(&self, f: impl FnOnce(&cu_record::Recorder) -> T) -> Option<T> {
+        lock(&self.inner.recorder).as_ref().map(f)
+    }
+
+    /// Finish the recording: flush everything to its sink and return the summary (with the
+    /// trajectory itself for an in-memory sink). `None` when nothing was being recorded.
+    /// Calls made afterwards still work; they are no longer written.
+    #[cfg(feature = "record")]
+    pub fn finish_recording(&self) -> Result<Option<cu_record::RecordSummary>> {
+        let recorder = lock(&self.inner.recorder).take();
+        match recorder {
+            Some(recorder) => Ok(Some(recorder.finish()?)),
+            None => Ok(None),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ frontends
+
+impl Computer {
+    /// A Model Context Protocol server over this computer. Call `serve_stdio()` or
+    /// `serve_http(..)` on it.
+    #[cfg(feature = "mcp")]
+    pub fn mcp_server(&self, config: cu_mcp::Config) -> cu_mcp::Server {
+        cu_mcp::Server::new(self.inner.backend.clone(), config)
+    }
+
+    /// Serve MCP on stdin/stdout until the client disconnects, configured from the
+    /// `CU_MCP_*` environment variables.
+    #[cfg(feature = "mcp")]
+    pub fn serve_mcp_stdio(&self) -> Result<()> {
+        Ok(self.mcp_server(cu_mcp::Config::from_env()).serve_stdio()?)
+    }
+
+    /// Bind a daemon that serves this computer to other processes. Call `run()` to serve on
+    /// this thread or `spawn()` to serve in the background.
+    #[cfg(all(feature = "daemon", unix))]
+    pub fn daemon_server(&self, config: cu_daemon::ServerConfig) -> Result<cu_daemon::Server> {
+        cu_daemon::Server::bind(self.inner.backend.clone(), config)
+    }
+
+    /// An executor that runs model tool calls (Anthropic, OpenAI, Gemini schemas) against
+    /// this computer and produces the provider-shaped results.
+    #[cfg(feature = "agent")]
+    pub fn executor(&self, config: cu_agent::ExecutorConfig) -> cu_agent::Executor {
+        cu_agent::Executor::new(self.inner.backend.clone(), config)
+    }
+
+    /// An agent loop driving this computer with a model client, with default executor
+    /// settings. Add limits, approvals and hooks on the returned [`cu_agent::Agent`].
+    #[cfg(feature = "agent")]
+    pub fn agent<C: cu_agent::ModelClient>(&self, client: C) -> cu_agent::Agent<C> {
+        cu_agent::Agent::new(client, self.executor(cu_agent::ExecutorConfig::default()))
+    }
+}
