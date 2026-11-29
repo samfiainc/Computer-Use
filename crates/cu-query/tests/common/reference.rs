@@ -69,7 +69,7 @@ impl<'t> Flat<'t> {
     fn complex(&self, selector: &ComplexSelector, scope: Option<(usize, Combinator)>) -> Vec<bool> {
         let mut current: Vec<bool> = (0..self.len())
             .map(|e| {
-                scope.map_or(true, |(s, comb)| self.related(s, comb, e)) && self.compound(&selector.first, e)
+                scope.is_none_or(|(s, comb)| self.related(s, comb, e)) && self.compound(&selector.first, e)
             })
             .collect();
         self.positional(&selector.first, &mut current);

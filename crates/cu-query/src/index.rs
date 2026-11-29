@@ -30,11 +30,10 @@ impl FxHasher {
 impl Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            self.add(u64::from_le_bytes(chunk.try_into().expect("8-byte chunk")));
+        let (chunks, rest) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.add(u64::from_le_bytes(*chunk));
         }
-        let rest = chunks.remainder();
         if !rest.is_empty() {
             let mut buf = [0u8; 8];
             buf[..rest.len()].copy_from_slice(rest);
@@ -497,7 +496,7 @@ impl<'t> Index<'t> {
         let mut best: Option<&[u32]> = None;
         let mut missing = false;
         for_each_token(value, scratch, |token| match tokens.get(token) {
-            Some(list) if best.map_or(true, |b| list.len() < b.len()) => best = Some(list),
+            Some(list) if best.is_none_or(|b| list.len() < b.len()) => best = Some(list),
             Some(_) => {}
             None => missing = true,
         });
@@ -517,7 +516,7 @@ impl<'t> Index<'t> {
         let mut scratch = String::new();
         let mut best: Option<&[u32]> = None;
         fn consider<'a>(list: &'a [u32], best: &mut Option<&'a [u32]>) {
-            if best.map_or(true, |b| list.len() < b.len()) {
+            if best.is_none_or(|b| list.len() < b.len()) {
                 *best = Some(list);
             }
         }
@@ -594,7 +593,7 @@ impl<'t> Index<'t> {
             if matches!(c, Candidates::All) {
                 continue;
             }
-            if best.as_ref().map_or(true, |(b, _)| c.len(0) < b.len(0)) {
+            if best.as_ref().is_none_or(|(b, _)| c.len(0) < b.len(0)) {
                 best = Some((c, &link.compound));
             }
         }

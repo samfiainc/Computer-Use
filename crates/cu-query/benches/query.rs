@@ -23,10 +23,10 @@ fn synthetic(n: usize) -> Element {
             _ => {
                 e.title = Some(format!("Save {i}"));
                 e.actions = vec!["AXPress".into()];
-                e.enabled = i % 7 != 0;
+                e.enabled = !i.is_multiple_of(7);
             }
         }
-        if i % 10 == 0 {
+        if i.is_multiple_of(10) {
             e.identifier = Some(format!("id-{i}"));
         }
         e
@@ -217,7 +217,7 @@ fn queries(c: &mut Criterion) {
 fn edit_values(e: &mut Element, k: &mut usize) {
     if e.role == "AXTextField" {
         *k += 1;
-        if *k % 33 == 0 {
+        if (*k).is_multiple_of(33) {
             e.value = Some(format!("edited {k}"));
         }
     }

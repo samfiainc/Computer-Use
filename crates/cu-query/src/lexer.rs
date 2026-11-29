@@ -219,8 +219,7 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, ParseError> {
                     break;
                 }
                 let before = k == 0 || b[k - 1].is_ascii_whitespace();
-                let after =
-                    b.get(k + 2).map_or(true, |c| c.is_ascii_whitespace() || matches!(c, b'(' | b')'));
+                let after = b.get(k + 2).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b'(' | b')'));
                 if before && after {
                     end = k;
                     break;
