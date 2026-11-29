@@ -121,6 +121,12 @@ pub fn responsible_pid(pid: Pid) -> Option<Pid> {
     (r > 0).then_some(r)
 }
 
+dyn_fn! {
+    /// PRIVATE (HIServices, used by every window manager on macOS): the `CGWindowID` behind an AX
+    /// window element. `AXError _AXUIElementGetWindow(AXUIElementRef, CGWindowID *)`.
+    fn ax_element_window_fn(element: *const c_void, out: *mut u32) -> i32 = b"_AXUIElementGetWindow\0";
+}
+
 // ---------------------------------------------------------------------------------------------
 // Process Manager (deprecated since 10.9, still shipped). Last-resort fallback only.
 

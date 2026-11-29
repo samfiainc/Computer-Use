@@ -48,9 +48,6 @@ extern "C" {
     fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> AXError;
     fn AXValueCreate(value_type: u32, value: *const c_void) -> CFTypeRef;
     fn AXValueGetValue(value: CFTypeRef, value_type: u32, out: *mut c_void) -> u8;
-    /// Private but long-stable (used by every window manager on macOS): the CGWindowID behind an
-    /// AX window element.
-    fn _AXUIElementGetWindow(element: AXUIElementRef, out: *mut u32) -> AXError;
 }
 
 /// Whether this process has the Accessibility permission.
@@ -158,10 +155,13 @@ impl Element {
         }
     }
 
+    /// The CG window id, via the private `_AXUIElementGetWindow` (resolved at run time, so its
+    /// absence only disables id matching and [`find_window`] falls back to the frame).
     fn window_id(&self) -> Option<u32> {
+        let get_window = super::sys::ax_element_window_fn()?;
         let mut id = 0u32;
-        // SAFETY: valid element; `id` is a valid out-pointer.
-        let err = unsafe { _AXUIElementGetWindow(self.raw(), &mut id) };
+        // SAFETY: valid element; `id` is a valid out-pointer; signature per `ax_element_window_fn`.
+        let err = unsafe { get_window(self.raw(), &mut id) };
         (err == AX_SUCCESS && id != 0).then_some(id)
     }
 
@@ -318,4 +318,15 @@ pub fn is_fullscreen(win: &WindowInfo) -> Result<Option<bool>> {
 /// The AX-reported title, for when CoreGraphics withholds titles (no Screen Recording).
 pub fn title(win: &WindowInfo) -> Result<Option<String>> {
     with_window(win, |_, el| Ok(el.string("AXTitle")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn private_window_id_symbol_is_resolved_at_run_time() {
+        // Linked by name it would keep the whole binary from loading if Apple dropped it; looked
+        // up with dlsym it degrades to frame matching. On current macOS it is present
+        // (ApplicationServices is linked by this module's public AX calls).
+        assert!(super::super::sys::ax_element_window_fn().is_some());
+    }
 }
