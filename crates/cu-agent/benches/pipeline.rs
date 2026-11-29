@@ -5,7 +5,8 @@
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use cu_agent::anthropic::ToolUse;
-use cu_agent::image::{changed_fraction, downscale, EncodedImage};
+use cu_agent::fast::FastTools;
+use cu_agent::image::{changed_fraction, changed_region, downscale, fingerprint, EncodedImage};
 use cu_agent::{
     CoordMap, Executor, ExecutorConfig, ImageSize, InputTuning, KeyOptions, PngEncoder, ScalePolicy, Settle,
 };
@@ -27,6 +28,16 @@ fn pipeline(c: &mut Criterion) {
     c.bench_function("changed_fraction 2560x1600 (48x48 samples)", |b| {
         b.iter(|| changed_fraction(black_box(&frame), black_box(&frame), 48))
     });
+    let mut other = rgb.clone();
+    let mid = other.data.len() / 2;
+    other.data[mid] ^= 0xFF;
+    c.bench_function("changed_region 1280x800 (identical)", |b| {
+        b.iter(|| changed_region(black_box(&rgb), black_box(&rgb)))
+    });
+    c.bench_function("changed_region 1280x800 (one pixel)", |b| {
+        b.iter(|| changed_region(black_box(&rgb), black_box(&other)))
+    });
+    c.bench_function("fingerprint 1280x800", |b| b.iter(|| fingerprint(black_box(&rgb))));
     c.bench_function("scale policy fit 5120x2880", |b| {
         b.iter(|| ScalePolicy::anthropic_standard().fit(black_box(5120), black_box(2880)))
     });
@@ -50,8 +61,30 @@ fn pipeline(c: &mut Criterion) {
     let mock = MockComputer::new();
     let config = ExecutorConfig { settle: Settle::None, ..ExecutorConfig::default() };
     let mut executor = Executor::new(mock.backend(), config);
-    c.bench_function("observe (capture mock + downscale + png + base64)", |b| {
+    c.bench_function("observe unchanged screen (capture + downscale + compare, encoding reused)", |b| {
         b.iter(|| executor.observe().unwrap())
+    });
+    let (a, b2) = (MockComputer::test_pattern(2560, 1600, bounds), frame.clone());
+    let mut flip = false;
+    let screen = mock.clone();
+    c.bench_function("observe changed screen (capture + downscale + compare + png + base64)", |b| {
+        b.iter(|| {
+            flip = !flip;
+            let mut next = if flip { a.clone() } else { b2.clone() };
+            // Distinct pixels each time so nothing can be reused.
+            let mut data = next.data.to_vec();
+            let row = next.stride * 2;
+            data[..row].fill(if flip { 0 } else { 255 });
+            next = cu_core::Frame::new(next.width, next.height, next.stride, next.format, next.bounds, data);
+            screen.set_frame(next);
+            executor.observe().unwrap()
+        })
+    });
+    mock.set_frame(frame.clone());
+    let mut tools = FastTools::new(executor.clone());
+    let observe = serde_json::json!({});
+    c.bench_function("fast tools observe over mock (AX walk + render)", |b| {
+        b.iter(|| tools.handle("observe", black_box(&observe)).unwrap())
     });
     c.bench_function("execute left_click over mock", |b| {
         b.iter(|| executor.execute_anthropic(black_box(&call)))

@@ -4,7 +4,7 @@
 //! Pixel tools cost a screenshot (1–5k tokens) and a round trip per step, and the model still
 //! has to ground every click. These four tools work on numbered *marks* — the interactive
 //! elements of the frontmost app, read from the accessibility tree — so a model can act on
-//! "[7] button "Save"" directly, batch several actions in one call, and get back only what
+//! `[7] button "Save"` directly, batch several actions in one call, and get back only what
 //! changed:
 //!
 //! | Tool | Input | Does |
