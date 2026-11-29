@@ -335,39 +335,52 @@ pub fn caveats(permission: Permission) -> Vec<&'static str> {
 pub fn caveats_for(permission: Permission, os: Option<crate::OsVersion>) -> Vec<&'static str> {
     let at_least = |major: u32| os.is_some_and(|v| v.major >= major);
     let mut out = vec![
-        "Permissions are attributed to the responsible process (the terminal, IDE or app that          launched this one), not to this binary; see permissions::attribution().",
+        "Permissions are attributed to the responsible process (the terminal, IDE or app that \
+         launched this one), not to this binary; see permissions::attribution().",
     ];
     match permission {
         Permission::ScreenRecording => {
             out.push(
-                "CGRequestScreenCaptureAccess prompts only if the user has not decided yet; a                  previously denied process is not re-prompted and must be enabled in System                  Settings (Apple CGWindow.h header).",
+                "CGRequestScreenCaptureAccess prompts only if the user has not decided yet; a \
+                 previously denied process is not re-prompted and must be enabled in System \
+                 Settings (Apple CGWindow.h header).",
             );
             out.push(
-                "After enabling, the responsible app usually has to be quit and reopened before                  capture works (widely reported; unverified against Apple documentation).",
+                "After enabling, the responsible app usually has to be quit and reopened before \
+                 capture works (widely reported; unverified against Apple documentation).",
             );
             if at_least(15) {
                 out.push(
-                    "macOS 15 and later periodically ask the user to re-confirm screen capture for                      apps that use it (reported as monthly since macOS 15.0, and less often for                      frequently used apps since 15.1; from press reports, not Apple documentation,                      unverified). The preflight check cannot see this: status can say Granted while                      a capture triggers a system alert.",
+                    "macOS 15 and later periodically ask the user to re-confirm screen capture for \
+                     apps that use it (reported as monthly since macOS 15.0, and less often for \
+                     frequently used apps since 15.1; from press reports, not Apple documentation, \
+                     unverified). The preflight check cannot see this: status can say Granted while \
+                     a capture triggers a system alert.",
                 );
             }
             out.push(
-                "Without Screen Recording the window list still works but other apps' window                  titles are empty and every window reports sharing state None (observed on macOS 26).",
+                "Without Screen Recording the window list still works but other apps' window \
+                 titles are empty and every window reports sharing state None (observed on macOS 26).",
             );
         }
         Permission::Accessibility => {
             out.push(
-                "AXIsProcessTrusted caches its answer in-process after the first call (measured                  on macOS 26: ~40 ms cold, under 1 µs after); whether a later grant is picked up                  without restarting is unverified, so restart the responsible app after granting.",
+                "AXIsProcessTrusted caches its answer in-process after the first call (measured \
+                 on macOS 26: ~40 ms cold, under 1 µs after); whether a later grant is picked up \
+                 without restarting is unverified, so restart the responsible app after granting.",
             );
             out.push("Posting synthetic input is also listed under Accessibility in System Settings.");
         }
         Permission::InputMonitoring => {
             out.push(
-                "Needed only to listen to other apps' keyboard and mouse events (event taps);                  posting events needs Accessibility instead.",
+                "Needed only to listen to other apps' keyboard and mouse events (event taps); \
+                 posting events needs Accessibility instead.",
             );
         }
         Permission::Automation => {
             out.push(
-                "Granted per target app; checking needs the target running, and asking blocks                  until the user answers (AEDeterminePermissionToAutomateTarget).",
+                "Granted per target app; checking needs the target running, and asking blocks \
+                 until the user answers (AEDeterminePermissionToAutomateTarget).",
             );
         }
     }
@@ -537,6 +550,16 @@ mod tests {
         assert!(!old.iter().any(|c| c.contains("re-confirm")));
         for p in [Permission::Accessibility, Permission::InputMonitoring, Permission::Automation] {
             assert!(caveats_for(p, None).len() >= 2);
+        }
+        for p in [
+            Permission::ScreenRecording,
+            Permission::Accessibility,
+            Permission::InputMonitoring,
+            Permission::Automation,
+        ] {
+            for c in caveats_for(p, v15) {
+                assert!(!c.contains("  "), "whitespace run in caveat: {c:?}");
+            }
         }
     }
 
