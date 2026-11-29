@@ -14,8 +14,27 @@
 //!    from pure request builders and response parsers over a [`Transport`]; the `http` feature
 //!    supplies a blocking one.
 //!
+//! 4. **[`fast`] tools** — a provider-neutral, accessibility-first tool set (`observe`, `act`,
+//!    `find`, `wait_for`) any tool-calling model can use instead of, or next to, a vendor
+//!    computer-use tool: numbered marks instead of pixel grounding, several actions per call,
+//!    one settle and one observation (or just what changed) per batch.
+//!
+//! Speed features: one shared screenshot per OpenAI/Gemini turn, pixel-identical screenshots
+//! reused without re-encoding (and optionally not resent, [`ExecutorConfig::skip_unchanged`]),
+//! changed-region crops ([`ExecutorConfig::send_changed_region`]), and pluggable encoders
+//! ([`ImageEncoder`]; `CuImageEncoder` with the `image` feature).
+//!
+//! Robustness: retries honour `Retry-After`; failed requests leave client history untouched;
+//! context and image budgets end a run cleanly instead of sending an invalid request; stuck
+//! detection ([`StuckPolicy`]); interrupts cut waits short; every key or button a model left
+//! held is released when a run ends; a [`TranscriptRecorder`] sees every event.
+//!
+//! Features: `http` (blocking `ureq` transport and one-line agent constructors), `observe`
+//! (fast tools observe through `cu-observe`), `image` (`cu-image` encoders). The crate builds
+//! with none of them.
+//!
 //! `PROVIDERS.md` next to this crate records the documentation each adapter was written
-//! against and what could not be verified.
+//! against, the discrepancies a second review found, and what could not be verified.
 //!
 //! ```
 //! use cu_agent::{anthropic, Executor, ExecutorConfig, ToolCall};
