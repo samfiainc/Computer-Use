@@ -29,7 +29,7 @@ use crate::tools::ToolExecutor;
 /// Coordinates are global logical points (not pixels), origin at the top-left of the main
 /// display, y growing downward. Every call releases the GIL while the toolkit works, so other
 /// Python threads keep running. Errors are raised as `computer_use.errors` exceptions.
-#[pyclass(frozen, module = "computer_use._native")]
+#[pyclass(frozen, weakref, module = "computer_use._native")]
 pub struct Computer {
     backend: Backend,
     kind: &'static str,

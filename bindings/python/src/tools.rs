@@ -122,6 +122,27 @@ impl ToolExecutor {
         to_py(py, &output)
     }
 
+    /// Like `execute`, but returns `{"result": <result dict>, "error": <text or None>}`. Use it
+    /// for OpenAI, whose computer-call output has no error field: send `error` to the model
+    /// as an extra message when it is set.
+    #[pyo3(signature = (call, *, safety_acknowledged=false))]
+    fn execute_detailed<'py>(
+        &self,
+        py: Python<'py>,
+        call: &Bound<'py, PyAny>,
+        safety_acknowledged: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let call = self.parse(call)?;
+        let (result, error) = py.detach(|| {
+            let output = self.lock().execute(&call, safety_acknowledged);
+            (output.to_json(), output.error)
+        });
+        let d = PyDict::new(py);
+        d.set_item("result", to_py(py, &result)?)?;
+        d.set_item("error", error)?;
+        Ok(d)
+    }
+
     /// Execute a whole turn's calls in order, stopping at the first failure and answering the
     /// rest as skipped. For Anthropic, a fresh screenshot is attached to the last result when
     /// the turn did not end with one. Calls with safety checks are declined.
