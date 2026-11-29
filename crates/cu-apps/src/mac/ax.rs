@@ -255,7 +255,7 @@ fn frame_matches(el: &Element, target: &WindowInfo) -> bool {
         && (p.y - b.y).abs() <= EPS
         && (s.width - b.width).abs() <= EPS
         && (s.height - b.height).abs() <= EPS;
-    geometry && (target.title.is_empty() || el.string("AXTitle").map_or(true, |t| t == target.title))
+    geometry && (target.title.is_empty() || el.string("AXTitle").is_none_or(|t| t == target.title))
 }
 
 fn with_window<T>(win: &WindowInfo, f: impl FnOnce(&Element, &Element) -> Result<T>) -> Result<T> {
