@@ -180,8 +180,12 @@ pub struct OcrOptions {
     /// Band very tall frames; `None` sends the whole frame to Vision in one go.
     pub tiling: Option<Tiling>,
     /// Feed Vision at most this many pixels per point: denser frames (Retina captures are 2.0)
-    /// are area-averaged down first. `None` sends native pixels. Results stay in global points
-    /// either way. See `BENCHMARKS.md` for the measured latency/accuracy at each scale.
+    /// are resampled down first. `None` (the default) sends native pixels. Results stay in
+    /// global points either way.
+    ///
+    /// Measured (`BENCHMARKS.md`): Vision resamples its input itself, so this saves memory but
+    /// almost no time. The fast level loses accuracy below 1.75 (9 to 10 pt text first); the
+    /// accurate and hybrid levels are unaffected down to 1.25.
     pub max_scale: Option<f64>,
     /// Processor to run on; [`ComputeDevice::Auto`] lets Vision choose.
     pub compute: ComputeDevice,

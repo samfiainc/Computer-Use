@@ -21,9 +21,12 @@
 //! * lookups for agents: [`TextIndex`] answers many `find` queries on one frame, hit-tests
 //!   points, and resolves text-anchored requests such as "the field right of 'Email'"
 //!   ([`TextIndex::relative`], [`VisionOcr::find_relative`]);
-//! * knobs with measured trade-offs (see `BENCHMARKS.md`): [`OcrOptions::max_scale`] to
-//!   downscale Retina frames, [`ComputeDevice`], request revision, and
-//!   [`VisionOcr::recognize_regions`] for several regions in one Vision call.
+//! * every Vision knob, measured (see `BENCHMARKS.md`): [`OcrOptions::max_scale`] to
+//!   downscale Retina frames, [`ComputeDevice`], request revision,
+//!   [`VisionOcr::recognize_regions`] for several regions in one Vision call. None of them
+//!   makes a full pass meaningfully faster on current macOS, and Vision does not scale with
+//!   parallel requests (the crate gates them); the speed comes from not re-reading pixels
+//!   that did not change.
 //!
 //! Nothing here needs the main thread or a run loop: every call runs synchronously on the
 //! calling thread (plus short-lived scoped worker threads for banding and the hybrid level),
