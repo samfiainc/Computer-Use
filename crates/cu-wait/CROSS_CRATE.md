@@ -225,18 +225,31 @@ reset and an `AbortSignal` cannot. A signal derived from a handle must therefore
 operation (or per run): once the handle trips, the derived signal stays cancelled even after
 the human re-arms the handle.
 
-**Finding for the kill-switch work:** the daemon's kill switch reports `Error::Blocked`, but
-cu-core documents `Error::Cancelled` as the error for "kill switch, client cancel, interrupt".
-cu-safety's kill switch returns `Cancelled`, and its threat model records exactly this
-confusion between aborts and policy refusals as a fixed bug. A client of a daemon therefore
-cannot tell a policy refusal from a human pressing stop, and the two kill switches answer
-differently for the same event. This is left to the daemon kill-switch / error-propagation
-work (`blocked_by_kill_switch` in `server/mod.rs`). The `AbortHandle` docs, which also said
-`Blocked`, were corrected (`ea73373`).
+**Kill-switch errors, resolved (`134473e`):** the daemon's kill switch used to reach Rust
+clients as `Error::Blocked`, while cu-core documents `Error::Cancelled` for "kill switch,
+client cancel, interrupt" and cu-safety's kill switch returns `Cancelled`. An agent loop over
+a daemon client therefore treated a human pressing stop as one refused action and kept
+going. The wire code stays `blocked` (it is documented, and the Python/TypeScript clients
+match on it); the daemon's refusal is now recognisable (`WireError::kill_switch`, detail and
+message both `kill switch engaged[: reason]`, which a backend's `Blocked` never produces) and
+`WireError::into_error` turns it into `Cancelled`. The cross-crate test
+`cu-daemon/tests/stack.rs` drives both kill switches through guard → recorder → daemon →
+client → replay and checks `Cancelled` arrives everywhere, that the recorder stores it as
+`cancelled`, that a strict replay reproduces it, and that `release_all` still reaches the
+innermost driver (it is recorded twice: once from the client, once from the daemon's own
+shutdown).
+
+**Bridge (`b8f93e4`, feature `safety` of cu-wait):** `AbortSignal::from_abort_handle(&h)` /
+`AbortSignal::from(&h)` registers an `on_abort` hook (holding only a weak reference) that
+aborts the signal with the switch's reason and wakes blocked waits at once; a handle that
+already tripped yields an aborted signal. `AbortSignal::reset` was added so a signal can be
+re-armed along with the handle. Hooks cannot be removed from an `AbortHandle`, so convert
+once per handle and reuse the signal. No bridge was added between the two `Clock` traits:
+nothing in the lane needs to drive a guard and a waiter from one virtual clock yet, and the
+adapter is one line.
 
 **Recommendation: cu-core** for a minimal `Clock { fn now(&self) -> Duration }` and a
-cancellation token type with an explicit reset policy. Until then, use conversion glue behind
-optional features. The bridge details are added below.
+cancellation token with an explicit reset policy and a wake hook; until then, the glue above.
 
 ## Token and length-safe comparison
 
@@ -264,7 +277,67 @@ entry naming a host the agent never tried to open (`0091ae5`).
 
 ## Element trees: depth and recursion
 
-_Filled in by the depth-handling work._
+`cu_core::Element` derives `Clone`, `Drop`, `PartialEq`, `Debug` and serde, and every one of
+them recurses once per level. Accessibility trees come from other applications, and cu-ax
+has no depth limit of its own, so the depth is attacker-controlled. Measured on this machine
+(Rust 1.98, a single-child chain, the depth at which the operation overflows):
+
+| Operation | debug, 2 MiB thread | debug, 8 MiB | release, 2 MiB | release, 8 MiB |
+|---|---|---|---|---|
+| `Drop` | ~8,800 | ~35,000 | ~26,000 | ~106,000 |
+| `Clone` | ~1,030 | ~4,200 | ~3,600 | ~14,000 |
+| `PartialEq` | ~7,100 | ~28,000 | ~44,000 | ~180,000 |
+| `Debug` (`{:?}`) | ~2,200 | ~8,800 | ~3,200 | ~12,700 |
+| `serde_json` serialize | ~910 | ~3,700 | ~16,600 | ~67,000 |
+| `serde_json` deserialize, recursion limit off | ~214 | — | ~1,140 | — |
+| `serde_json` deserialize, default limit | refused past **63** elements (128 JSON levels, two per element) | | | |
+
+2 MiB is the default for spawned threads and test threads, so an unoptimised build cannot
+even clone a 1,100-level tree. The serde_json limit is the subtler bug: it is not a crash, but
+any tree deeper than 63 elements, which real web content reaches, failed to cross the daemon
+in JSON and failed to load back from a recording.
+
+What each crate does now:
+
+| Crate | Entry point | Bound | Commit |
+|---|---|---|---|
+| cu-daemon | every tree / element reply | cut to `codec::MAX_ELEMENT_DEPTH` (512, what the binary decoder already accepted), `truncated` set, cut subtrees dismantled iteratively; non-finite frames cleared (JSON cannot carry NaN) so both encodings carry the same tree | `132ac27` |
+| cu-daemon | JSON decode of server messages | serde_json's limit is retried, after an iterative nesting pre-scan (`codec::MAX_JSON_NESTING`), on a 32 MiB thread with the limit off; client messages never carry trees and keep the default limit; `float_roundtrip` so coordinates are bit-exact | `132ac27` |
+| cu-record | stored trees | cut to `MAX_TREE_DEPTH` (512) on the writer thread (8 MiB stack) and in `TrajectoryWriter::add_tree`; the caller-thread copy is a bounded iterative copy past the limit; loading accepts deep blobs as the daemon does | `1fc367e` |
+| cu-observe | `observe`, `prune*`, `marks::extract` | `prune::MAX_DEPTH` (256): pruning and the mark/affordance walkers recurse per level and overflowed a 2 MiB debug thread at ~400 levels; owned inputs are cut iteratively first; node counting is iterative; mark extraction skips (but still numbers) deeper subtrees | `5137a3c` |
+| cu-wait | element waits | each polled tree is dropped iteratively | `e7c0802` |
+| cu-safety | secure-field redaction scan | the fetched tree is dropped iteratively (the scan itself was already iterative) | `83d776b` |
+| cu-query | all | already iterative and memoised (tested to a million levels); it only borrows trees | — |
+
+Every crate carries its own ten-line `dismantle` and cut helpers because they share no
+dependency but cu-core. **Recommendation: cu-core** — an iterative `Drop` for `Element`
+(move children onto a heap stack), an iterative `Clone`, and `Element::truncate_depth(max) ->
+bool`. That would remove the crash class at its source, including in frontends outside this
+lane that clone or drop backend trees, and the per-crate helpers could go.
+
+## Backend wrappers and defaulted trait methods
+
+Five crates wrap a `cu_core::Backend` and re-implement the five traits: cu-safety's guard,
+cu-record's recorder and replayer, cu-daemon's client and pool (plus test doubles in
+cu-wait). A wrapper that does not override a *defaulted* method silently answers with the
+default (`None`, a no-op, `Unsupported`) instead of forwarding. All five shipped without
+`ScreenCapture::has_permission`, so a guarded, recorded or remote backend always said "cannot
+tell" (`21600b4`, `dd5ac9f`, `4f8d1a5` — the daemon gained a capability-gated
+`screen_permission` method, and later `permissions`).
+
+Guards against the next one:
+
+* `cu_wait::testing::forwarding::ForwardingProbe` answers every defaulted method
+  distinctively; `unforwarded(&probe, &wrapped)` lists what did not get through. Each wrapper
+  has a test with it, and `cu-daemon/tests/stack.rs` runs it through guard → recorder →
+  daemon → client in both encodings.
+* `cu-wait/tests/forwarding_guard.rs` reads cu-core's `traits.rs`, checks the probe's list of
+  defaulted methods against it (so a new defaulted method fails the build until the probe
+  knows it), and scans every trait `impl` in the seven crates' `src/` for a missing override.
+
+**Recommendation: cu-core** could make this unnecessary by having no lossy defaults (a
+`Forward` blanket helper, or defaults that are documented as "wrappers must override"); until
+then the scan is the cheapest net.
 
 ## Bugs found by the differential tests
 
@@ -278,4 +351,6 @@ _Filled in by the depth-handling work._
 | cu-safety | glob folding vs cu-query / cu-wait | globs (final sigma) | `b6b9833` |
 | cu-record | `ElementDescriptor` vs `Locator` after an element is removed | `ElementDescriptor` picked a differently labelled field | `84e3e99` |
 | cu-safety | `loggable_url` vs `url::split` on `\` in the authority | `loggable_url` | `0091ae5` |
-| cu-daemon | kill switch error vs cu-safety's kill switch and cu-core's docs | daemon (`Blocked` instead of `Cancelled`) | open, see above |
+| cu-daemon | kill switch error vs cu-safety's kill switch and cu-core's docs | daemon (`Blocked` instead of `Cancelled`) | `134473e` |
+| cu-safety | guarded OCR vs cu-record's `Redactor::text_regions` | the guard returned text under redacted windows when given a frame that had not come through its own capture | `42598d5` |
+| cu-daemon | JSON vs binary encoding of the same tree | JSON refused trees deeper than 63 elements and NaN frames; binary carried them | `132ac27` |
