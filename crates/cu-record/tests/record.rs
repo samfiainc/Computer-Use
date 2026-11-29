@@ -377,3 +377,37 @@ fn trim_and_merge() {
     back.frame(&first_frame(&back)).unwrap();
     assert!(merged.calls().any(|(_, c)| matches!(c.call, Call::Recognize { .. })));
 }
+
+#[test]
+fn handles_are_thread_safe_and_concurrent_calls_are_recorded() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<cu_record::Recorder>();
+    send_sync::<Trajectory>();
+    send_sync::<cu_record::ReplayHandle>();
+    send_sync::<cu_record::ReplayControl>();
+    fn send<T: Send>() {}
+    send::<cu_record::Replayer>();
+    send::<cu_record::TrajectoryWriter>();
+
+    let mock = small_frames_mock();
+    let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, RecordOptions::default()).unwrap();
+    std::thread::scope(|s| {
+        for t in 0..4 {
+            let b = b.clone();
+            let rec = rec.clone();
+            s.spawn(move || {
+                for i in 0..50 {
+                    b.input.mouse_move(Point::new(f64::from(t), f64::from(i))).unwrap();
+                    if i % 10 == 0 {
+                        rec.note(format!("thread {t} at {i}"));
+                    }
+                }
+            });
+        }
+    });
+    let t = rec.finish().unwrap().trajectory.unwrap();
+    let ids: std::collections::HashSet<u64> = t.calls().map(|(_, c)| c.id).collect();
+    assert_eq!(ids.len(), 200);
+    assert_eq!(t.summary().notes, 20);
+    assert_eq!(mock.events().len(), 200);
+}
