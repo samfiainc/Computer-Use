@@ -275,8 +275,13 @@ pub fn string(s: &CFString) -> String {
     let ptr = s.c_string_ptr(utf8);
     if !ptr.is_null() {
         // SAFETY: non-null means a valid C string that lives as long as `s`; we copy it at once.
-        if let Ok(text) = unsafe { CStr::from_ptr(ptr) }.to_str() {
-            return text.to_owned();
+        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
+        // CF only hands out an ASCII store for UTF-8, so one byte is one UTF-16 unit. A shorter
+        // C string means an embedded NUL cut it off: take the slow path, which copies `len`.
+        if bytes.len() == len as usize {
+            if let Ok(text) = std::str::from_utf8(bytes) {
+                return text.to_owned();
+            }
         }
     }
     let capacity = CFString::maximum_size_for_encoding(len, utf8).max(0) as usize;
@@ -541,6 +546,10 @@ mod tests {
         }
         let long = "é".repeat(10_000);
         assert_eq!(string(&CFString::from_str(&long)), long);
+        // ASCII with an embedded NUL, long enough not to be a tagged-pointer string: CF hands
+        // out its 8-bit backing store as a C string, which a `CStr` would cut at the NUL.
+        let nul = format!("{}\0{}", "a".repeat(40), "b".repeat(40));
+        assert_eq!(string(&CFString::from_str(&nul)), nul);
     }
 
     #[test]
