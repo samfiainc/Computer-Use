@@ -9,6 +9,22 @@
 //!
 //! Newlines and tabs become real Return / Tab key presses by default, since many apps ignore
 //! `"\n"` or `"\t"` delivered as text.
+//!
+//! Runs of printable ASCII skip grapheme segmentation entirely (two printable ASCII characters
+//! are always separate clusters), so typing plain English, code or URLs costs a byte scan and a
+//! widening copy per event. The last character of a run that is followed by non-ASCII text goes
+//! through the grapheme path, because a combining mark or ZWJ may attach to it.
+//!
+//! # Input methods and dead keys
+//!
+//! Unicode-payload events still pass through the active input method. With a CJK input method
+//! in a composing mode (Japanese Romaji, Pinyin, ...) typed ASCII may be *composed* rather than
+//! inserted — switch the input source to an ASCII-capable layout first, or use the paste
+//! strategy ([`TextStrategy::Paste`](crate::TextStrategy)). Dead keys: the layout reverse map
+//! never contains dead-key sequences (they are dropped when the map is built), so characters
+//! that need one (e.g. `ê` on US, typed `⌥i e`) go out as Unicode payloads, which do not
+//! interact with dead-key state. A dead key the *user* has half-typed on the physical keyboard
+//! can still combine with the first synthetic character; there is no public API to clear it.
 
 use unicode_segmentation::{Graphemes, UnicodeSegmentation};
 
@@ -85,6 +101,23 @@ impl<'a> TextChunker<'a> {
         }
     }
 
+    /// Fast path: move a run of printable ASCII straight into `chunk` (up to its room), leaving
+    /// the run's last character to the grapheme path if non-ASCII text follows it.
+    #[inline]
+    fn fill_ascii(&mut self, chunk: &mut UnicodeChunk) {
+        let rest = self.graphemes.as_str();
+        let bytes = rest.as_bytes();
+        let room = self.max_units.saturating_sub(chunk.len());
+        let mut n = bytes.iter().take(room).take_while(|b| matches!(b, 0x20..=0x7E)).count();
+        if n > 0 && bytes.get(n).is_some_and(|b| !b.is_ascii()) {
+            n -= 1;
+        }
+        if n > 0 {
+            chunk.push_ascii(&bytes[..n]);
+            self.graphemes = rest[n..].graphemes(true);
+        }
+    }
+
     /// Move as much of an oversize cluster's remainder into `chunk` as fits.
     fn fill_oversize(&mut self, chunk: &mut UnicodeChunk) {
         if let Some(chars) = self.oversize.as_mut() {
@@ -109,6 +142,12 @@ impl Iterator for TextChunker<'_> {
             return Some(TextItem::Text(chunk));
         }
         loop {
+            if self.pending.is_none() {
+                self.fill_ascii(&mut chunk);
+                if chunk.len() >= self.max_units {
+                    break;
+                }
+            }
             let g = match self.pending.take() {
                 Some(g) => g,
                 None => match self.graphemes.next() {
@@ -220,6 +259,88 @@ mod tests {
         assert_eq!(shift[1], TextItem::Return { shift: true });
         let text: Vec<_> = TextChunker::new("a\nb\tc", 20, NewlineMode::Text, TabMode::Text).collect();
         assert_eq!(text, [TextItem::Text(UnicodeChunk::new("a\nb\tc").unwrap())]);
+    }
+
+    #[test]
+    fn ascii_fast_path_keeps_clusters_whole() {
+        // The run's last ASCII letter is the base of a combining sequence / ZWJ / modifier.
+        let text = format!("{}e\u{301}x", "a".repeat(18));
+        assert_eq!(chunks(&text, 20), [format!("{}e\u{301}", "a".repeat(18)), "x".to_string()]);
+        let text = format!("{}e\u{301}x", "a".repeat(17));
+        assert_eq!(chunks(&text, 20), [text.clone()]);
+        let text = format!("{}e\u{301}", "a".repeat(19));
+        assert_eq!(chunks(&text, 20), ["a".repeat(19), "e\u{301}".to_string()]);
+        // Keycap sequence: '1' + U+FE0F + U+20E3 is one cluster.
+        let text = format!("{}1\u{FE0F}\u{20E3}", "a".repeat(18));
+        assert_eq!(chunks(&text, 20), ["a".repeat(18), "1\u{FE0F}\u{20E3}".to_string()]);
+        // Pure ASCII fills events exactly; CRLF is still one Return.
+        assert_eq!(chunks(&"x".repeat(45), 20), ["x".repeat(20), "x".repeat(20), "x".repeat(5)]);
+        assert_eq!(chunks("ab\r\ncd\te", 20), ["ab", "<ret>", "cd", "<tab>", "e"]);
+        assert_eq!(chunks("a\u{7f}b", 20), ["a\u{7f}b"], "DEL is sent as text like other controls");
+    }
+
+    /// Every chunk boundary is a grapheme boundary of the whole text, chunks respect the limit
+    /// unless they hold a single cluster, chunking is greedy, and the text round-trips — over a
+    /// few thousand generated strings mixing ASCII with marks, emoji, ZWJ, CR/LF and tabs.
+    #[test]
+    fn chunking_matches_grapheme_reference_on_generated_text() {
+        const PIECES: &[&str] = &[
+            "a",
+            "b",
+            "Z",
+            " ",
+            "1",
+            "~",
+            "\u{301}",
+            "\u{20E3}",
+            "\u{FE0F}",
+            "\u{200D}",
+            "😀",
+            "👍🏽",
+            "🇯🇵",
+            "é",
+            "你",
+            "\n",
+            "\r",
+            "\t",
+            "e\u{301}",
+            "\u{1F3F4}",
+        ];
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..3000 {
+            let len = (next() % 40) as usize;
+            let text: String = (0..len).map(|_| PIECES[(next() % PIECES.len() as u64) as usize]).collect();
+            let max = 1 + (next() % 20) as usize;
+            let boundaries: std::collections::HashSet<usize> =
+                text.grapheme_indices(true).map(|(i, _)| i).chain([text.len()]).collect();
+            let mut pos = 0;
+            let items: Vec<TextItem> =
+                TextChunker::new(&text, max, NewlineMode::Text, TabMode::Text).collect();
+            for (i, item) in items.iter().enumerate() {
+                let TextItem::Text(c) = item else { panic!("specials are text in this mode") };
+                let s = c.to_string_lossy();
+                assert!(text[pos..].starts_with(&s), "{text:?}");
+                pos += s.len();
+                let clusters = s.graphemes(true).count();
+                let oversize = s.encode_utf16().count() > MAX_UNICODE_UNITS || clusters == 1;
+                if !oversize {
+                    assert!(boundaries.contains(&pos), "chunk ends mid-cluster in {text:?} (max {max})");
+                    assert!(c.len() <= max, "{s:?} over {max} in {text:?}");
+                }
+                if i + 1 < items.len() && boundaries.contains(&pos) && c.len() < max {
+                    let next_cluster = text[pos..].graphemes(true).next().unwrap();
+                    let units = next_cluster.encode_utf16().count();
+                    assert!(c.len() + units > max, "not greedy: {s:?} then {next_cluster:?} (max {max})");
+                }
+            }
+            assert_eq!(pos, text.len(), "{text:?}");
+        }
     }
 
     #[test]

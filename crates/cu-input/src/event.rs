@@ -251,6 +251,20 @@ impl UnicodeChunk {
         true
     }
 
+    /// Append ASCII bytes (each one UTF-16 unit) if they all fit; returns whether they were
+    /// appended. Non-ASCII bytes are rejected.
+    pub fn push_ascii(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() > self.remaining() || !bytes.is_ascii() {
+            return false;
+        }
+        let start = self.len as usize;
+        for (dst, &b) in self.buf[start..start + bytes.len()].iter_mut().zip(bytes) {
+            *dst = u16::from(b);
+        }
+        self.len += bytes.len() as u8;
+        true
+    }
+
     /// Append one character if it fits; returns whether it was appended.
     pub fn push_char(&mut self, c: char) -> bool {
         if c.len_utf16() > self.remaining() {

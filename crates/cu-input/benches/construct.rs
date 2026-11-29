@@ -33,6 +33,12 @@ fn plan(c: &mut Criterion) {
     g.bench_function("chunk_text_1k", |b| {
         b.iter(|| TextChunker::new(black_box(&text), 20, NewlineMode::Return, TabMode::Key).count())
     });
+    let ascii: String = "fn main() { println!(\"hello, world\"); } // https://example.com/a?b=c ".repeat(16);
+    g.throughput(Throughput::Bytes(ascii.len() as u64));
+    g.bench_function("chunk_ascii_1k", |b| {
+        b.iter(|| TextChunker::new(black_box(&ascii), 20, NewlineMode::Return, TabMode::Key).count())
+    });
+    g.bench_function("type_ascii_1k", |b| b.iter(|| d.type_text(black_box(&ascii)).unwrap()));
     g.finish();
 }
 
