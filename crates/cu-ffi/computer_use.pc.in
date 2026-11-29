@@ -1,0 +1,18 @@
+# pkg-config template for the computer-use C library.
+# scripts/install.sh fills in @PREFIX@, @VERSION@ and @LIBS_PRIVATE@ and installs the result
+# as <prefix>/lib/pkgconfig/computer_use.pc.
+#
+#   cc $(pkg-config --cflags computer_use) app.c $(pkg-config --libs computer_use)
+#   cc ... $(pkg-config --libs --static computer_use)     # link libcu_ffi.a instead
+prefix=@PREFIX@
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: computer_use
+Description: See and control a Mac from any language: screen capture, input, accessibility, OCR
+URL: https://github.com/samfiainc/Computer-Use
+Version: @VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lcu_ffi
+Libs.private: @LIBS_PRIVATE@

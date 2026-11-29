@@ -1,0 +1,8 @@
+// Lets Swift (and Clang modules) `import ComputerUse`.
+//
+//   swiftc -I <dir containing this file> -L <dir containing libcu_ffi> -lcu_ffi main.swift
+module ComputerUse {
+    header "computer_use.h"
+    link "cu_ffi"
+    export *
+}

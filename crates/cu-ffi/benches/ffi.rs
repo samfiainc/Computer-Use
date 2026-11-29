@@ -11,7 +11,7 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use cu_core::mock::MockComputer;
-use cu_core::{InputDriver, Modifiers, MouseButton, Point};
+use cu_core::{Modifiers, MouseButton, Point};
 use cu_ffi::*;
 
 /// The mock records every event; drain periodically so the log does not grow without bound.

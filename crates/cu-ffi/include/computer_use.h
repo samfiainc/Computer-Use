@@ -1338,8 +1338,8 @@ void cu_observation_destroy(cu_observation_t *observation);
  * ```
  *
  * `format` is a `CU_OBSERVE_*` value. `token_budget` keeps the output under roughly that many
- * tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` appends
- * each mark's click point (`@640,400`). The bracketed numbers are mark indices for
+ * tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` adds
+ * each mark's click point in global points. The bracketed numbers are mark indices for
  * `cu_observation_mark` and `cu_observation_click`.
  *
  * Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
