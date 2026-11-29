@@ -250,6 +250,29 @@ impl FrameDiffer for ImageDiffer {
         if !same_shape(prev, next) {
             return everything(next, scope);
         }
+        // With a region, compare only the region's pixels (rounded outward, as
+        // `SampledDiffer` does): diffing whole frames and clipping the tile rectangles
+        // afterwards would report a change outside the region that shares a tile with it.
+        let cropped;
+        let (prev, next) = match scope.region {
+            None => (prev, next),
+            Some(region) => {
+                let Some(px) = to_pixels(next, &region) else { return FrameDelta::default() };
+                let px = cu_image::PixelRect::new(
+                    px.x0 as u32,
+                    px.y0 as u32,
+                    (px.x1 - px.x0) as u32,
+                    (px.y1 - px.y0) as u32,
+                );
+                match (cu_image::crop_pixels(prev, px), cu_image::crop_pixels(next, px)) {
+                    (Ok(a), Ok(b)) => {
+                        cropped = (a, b);
+                        (&cropped.0, &cropped.1)
+                    }
+                    _ => return everything(next, scope),
+                }
+            }
+        };
         let Ok(diff) = cu_image::diff::diff(prev, next, &self.options) else {
             return everything(next, scope);
         };
@@ -390,5 +413,20 @@ mod tests {
         assert!(delta.bounds().unwrap().contains_rect(&Rect::new(40.0, 20.0, 10.0, 10.0)));
         let masks = [Rect::new(0.0, 0.0, 100.0, 100.0)];
         assert!(d.diff(&a, &b, &DiffScope { region: None, masks: &masks }).is_empty());
+    }
+
+    /// A change outside the region that shares a 32 px tile with it is not "inside".
+    #[cfg(feature = "image")]
+    #[test]
+    fn image_differ_compares_only_inside_the_region() {
+        let a = base();
+        // Pixels 0..8 changed; the region covers pixels 20..30 of the same tile.
+        let b = paint(&a, Rect::new(0.0, 0.0, 4.0, 4.0), [255, 255, 255, 255]);
+        let scope = DiffScope { region: Some(Rect::new(10.0, 0.0, 5.0, 5.0)), masks: &[] };
+        assert!(SampledDiffer::exact().diff(&a, &b, &scope).is_empty());
+        assert!(ImageDiffer::default().diff(&a, &b, &scope).is_empty());
+        let c = paint(&b, Rect::new(12.0, 1.0, 1.0, 1.0), [1, 2, 3, 255]);
+        let delta = ImageDiffer::default().diff(&a, &c, &scope);
+        assert_eq!(delta.rects, [Rect::new(10.0, 0.0, 5.0, 5.0)]);
     }
 }
