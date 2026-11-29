@@ -73,6 +73,7 @@ pub(crate) struct Inner {
     /// A fixed poll interval the caller asked for; `None` polls adaptively.
     pub(crate) poll_interval: Option<Duration>,
     /// How often an event-driven wait looks anyway, in case a notification was lost.
+    #[cfg(feature = "wait")]
     pub(crate) event_fallback: Duration,
     pub(crate) drag_duration: Duration,
     pub(crate) last_observation: Mutex<Option<Arc<Observation>>>,
@@ -1403,6 +1404,27 @@ impl Computer {
     #[cfg(feature = "safety")]
     pub fn abort_handle(&self) -> Option<cu_safety::AbortHandle> {
         self.inner.guard.as_ref().map(|g| g.abort_handle())
+    }
+
+    /// Whether a watcher is running that trips the kill switch when the user takes over
+    /// ([`ComputerBuilder::watch_for_user`]).
+    #[cfg(feature = "kill-switch")]
+    pub fn is_watching_for_user(&self) -> bool {
+        lock(&self.inner.watcher).is_some()
+    }
+
+    /// Stop the user-takeover watcher (and, in event-tap mode, remove its tap). The kill
+    /// switch itself keeps working; it is just no longer tripped by the user's input.
+    /// Returns whether a watcher was running.
+    #[cfg(feature = "kill-switch")]
+    pub fn stop_watching_for_user(&self) -> bool {
+        match lock(&self.inner.watcher).take() {
+            Some(watcher) => {
+                watcher.stop();
+                true
+            }
+            None => false,
+        }
     }
 
     /// Stop now: trip the kill switch so every further action is refused, and release every

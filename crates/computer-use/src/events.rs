@@ -15,7 +15,9 @@
 //! [`ChangeFeed`] lets such a backend push its own events.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+#[cfg(feature = "wait")]
+use std::sync::Weak;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use cu_core::{CaptureOptions, Pid, Rect, ScreenCapture};
@@ -314,6 +316,7 @@ impl Events {
 
     /// Subscribe to the app and window monitor and to frame deliveries, without starting a
     /// capture stream: what a hosted daemon needs. Idempotent.
+    #[cfg(all(feature = "daemon", unix))]
     pub(crate) fn connect_passive(self: &Arc<Self>, system: &System) {
         if !self.enabled {
             return;

@@ -520,11 +520,10 @@ impl ComputerBuilder {
         #[cfg(feature = "wait")]
         let waiter = {
             let waiter = cu_wait::Waiter::new(backend.clone()).with_hub(events.hub().clone());
-            let waiter = match self.clock {
+            match self.clock {
                 Some(clock) => waiter.with_clock(clock),
                 None => waiter,
-            };
-            waiter
+            }
         };
         // The kill switch can be re-armed, which a cu-wait signal cannot: waits watch a flag
         // that mirrors the switch instead, and tripping it wakes whoever is asleep.
@@ -564,6 +563,7 @@ impl ComputerBuilder {
             watcher: Mutex::new(watcher),
             #[cfg(feature = "ocr")]
             text_tracker: std::sync::OnceLock::new(),
+            #[cfg(feature = "wait")]
             event_fallback: self.event_fallback,
             backend,
             mode,
