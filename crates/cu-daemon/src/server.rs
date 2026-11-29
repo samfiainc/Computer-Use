@@ -191,12 +191,23 @@ impl Conn {
     /// Encode and write one message from any thread.
     fn send(&self, encoding: Encoding, msg: &ServerMessage, blob: Option<&[u8]>) -> io::Result<()> {
         let mut scratch = lock(&self.write);
+        self.send_locked(&mut scratch, encoding, msg, blob)
+    }
+
+    /// [`send`](Self::send) for a caller that already holds the write lock.
+    fn send_locked(
+        &self,
+        scratch: &mut Vec<u8>,
+        encoding: Encoding,
+        msg: &ServerMessage,
+        blob: Option<&[u8]>,
+    ) -> io::Result<()> {
         scratch.clear();
-        let start = begin_frame(&mut scratch);
-        encode(encoding, msg, &mut scratch);
-        finish_frame(&mut scratch, start, encoding, blob.map_or(0, <[u8]>::len));
+        let start = begin_frame(scratch);
+        encode(encoding, msg, scratch);
+        finish_frame(scratch, start, encoding, blob.map_or(0, <[u8]>::len));
         let mut w = &self.stream;
-        w.write_all(&scratch)?;
+        w.write_all(scratch)?;
         if let Some(blob) = blob {
             w.write_all(blob)?;
         }
@@ -305,12 +316,17 @@ impl Shared {
     }
 
     fn send_event(&self, sub: &Sub, event: Event, blob: Option<&[u8]>) {
+        // The activity check, the sequence number and the write happen under the connection's
+        // write lock, which is also where `unsubscribe` clears `active`: so no event can reach
+        // the wire after the unsubscribe answer, and sequence numbers go out in order even when
+        // the watcher and a kill-switch notification race.
+        let mut scratch = lock(&sub.conn.write);
         if !sub.active.load(Ordering::Acquire) {
             return;
         }
         let seq = sub.seq.fetch_add(1, Ordering::Relaxed) + 1;
         let msg = ServerMessage::Event { subscription: sub.id, seq, event };
-        match sub.conn.send(sub.conn.encoding(), &msg, blob) {
+        match sub.conn.send_locked(&mut scratch, sub.conn.encoding(), &msg, blob) {
             Ok(()) => {
                 self.counters.events_sent.fetch_add(1, Ordering::Relaxed);
             }
@@ -430,6 +446,9 @@ impl Shared {
         subs.retain(|s| {
             let gone = s.conn.id == conn_id && only.map_or(true, |id| s.id == id);
             if gone {
+                // Under the write lock: an event being written right now finishes first, and
+                // every later one sees the flag (see `send_event`).
+                let _write = lock(&s.conn.write);
                 s.active.store(false, Ordering::Release);
             }
             !gone
@@ -950,6 +969,8 @@ struct Session {
     /// Responses not yet written.
     out: Vec<u8>,
     protocol: u32,
+    /// Subscriptions created by the request being handled, switched on once its answer is out.
+    activate: Vec<Arc<Sub>>,
 }
 
 /// Flush pipelined responses once this many bytes are pending.
@@ -966,6 +987,7 @@ impl Session {
             cancelled: Vec::new(),
             out: Vec::with_capacity(4096),
             protocol: PROTOCOL_VERSION,
+            activate: Vec::new(),
         }
     }
 
@@ -1194,7 +1216,7 @@ impl Session {
         counters.requests.fetch_add(1, Ordering::Relaxed);
         counters.busy_us.fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
         let ok = outcome.is_ok();
-        let alive = match outcome {
+        let mut alive = match outcome {
             Ok((reply, blob)) => {
                 self.respond(encoding, &ServerMessage::Response { id, reply }, blob.as_deref())
             }
@@ -1206,6 +1228,14 @@ impl Session {
         if shutdown_after && ok {
             let _ = self.flush();
             self.shared.request_shutdown("requested by a client");
+        }
+        if !self.activate.is_empty() {
+            alive = alive && self.flush().is_ok();
+            for sub in self.activate.drain(..) {
+                sub.active.store(alive, Ordering::Release);
+            }
+            let _subs = lock(&self.shared.subs);
+            self.shared.subs_changed.notify_all();
         }
         alive
     }
@@ -1289,17 +1319,22 @@ impl Session {
             capture: request.capture,
             transport: request.transport,
             seq: AtomicU64::new(0),
-            active: AtomicBool::new(true),
+            // Activated by `handle` once the `subscribed` answer has been written, so that no
+            // event can overtake the answer that tells the client its subscription id.
+            active: AtomicBool::new(false),
             state: Mutex::new(SubState {
                 next_due: Instant::now(),
                 last_frame: None,
                 front: None,
-                apps: None,
+                // The baseline is taken now, before the answer, so "launched" and "terminated"
+                // mean "since the subscribe answer" rather than "since the watcher first got
+                // round to this subscription".
+                apps: if topics & TOPIC_APPS != 0 { shared.backend.apps.running_apps().ok() } else { None },
             }),
         });
         let id = sub.id;
-        lock(&shared.subs).push(sub);
-        shared.subs_changed.notify_all();
+        lock(&shared.subs).push(sub.clone());
+        self.activate.push(sub);
         Ok(Reply::Subscribed { subscription: id })
     }
 

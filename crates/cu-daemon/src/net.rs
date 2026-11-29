@@ -289,7 +289,13 @@ mod tests {
         assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
         assert!(err.to_string().contains(&std::process::id().to_string()), "{err}");
         drop(first);
-        InstanceLock::acquire(&socket).unwrap();
+        // Another test in this process may fork a child (plutil) while `first` is open; the
+        // child shares the lock until it execs, so allow a moment for that to pass.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while let Err(e) = InstanceLock::acquire(&socket) {
+            assert!(std::time::Instant::now() < deadline, "lock never released: {e}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
