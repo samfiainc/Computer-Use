@@ -162,6 +162,10 @@ const CASES: &[(&str, &[&str])] = &[
     ("window:has(textarea)", &["Untitled"]),
     ("window:has(> textarea)", &["Untitled"]),
     ("window:has(> checkbox)", &[]),
+    ("group:has(> checkbox:has-action(AXPress))", &["content"]),
+    ("*:has(> text + textfield)", &["content"]),
+    ("*:has(> *:has(> row))", &["sidebar"]),
+    ("row:has(> text)", &["AXRow", "AXRow", "AXRow"]),
     ("window:has(checkbox)", &["settings-window"]),
     ("row:has(text[value=\"Accounts\"])", &["AXRow"]),
     ("*:has(> row)", &["AXOutline"]),
@@ -457,4 +461,26 @@ fn deep_trees_do_not_overflow() {
     while let Some(mut e) = next {
         next = e.children.pop();
     }
+}
+
+#[test]
+fn selectors_and_indexes_are_thread_safe() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Selector>();
+    assert_send_sync::<Index<'static>>();
+    assert_send_sync::<QueryError>();
+    assert_send_sync::<cu_query::Match<'static>>();
+
+    // One parsed selector and one index can serve many threads at once.
+    let tree = fixture();
+    let index = Index::new(&tree);
+    let selector = Selector::parse("window button:enabled").unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                assert_eq!(index.select_all(&selector).len(), 4);
+                assert_eq!(selector.select_all(&tree).len(), 4);
+            });
+        }
+    });
 }

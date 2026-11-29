@@ -22,6 +22,8 @@ pub(crate) trait Nav<'t>: Sized {
     /// Call `f` for each strict descendant of `c` in document order until it returns true.
     /// The navigator handed to `f` is the one the cursor is valid for.
     fn any_descendant(&self, c: Self::Cur, f: &mut dyn FnMut(&Self, Self::Cur) -> bool) -> bool;
+    /// The same, for direct children only.
+    fn any_child(&self, c: Self::Cur, f: &mut dyn FnMut(&Self, Self::Cur) -> bool) -> bool;
     fn path(&self, c: Self::Cur) -> ElementPath;
 }
 
@@ -156,6 +158,10 @@ fn test_matches<'t, N: Nav<'t>>(
         Test::Has(rels) => {
             let inner = Ctx { scope: Some(el), ..ctx };
             rels.iter().any(|(leading, chain)| match leading {
+                // `:has(> x)`: only the children can be the subject.
+                Combinator::Child if chain.left.len() == 1 => {
+                    nav.any_child(cur, &mut |n, d| chain_matches(n, chain, d, inner))
+                }
                 Combinator::Descendant | Combinator::Child => {
                     nav.any_descendant(cur, &mut |n, d| chain_matches(n, chain, d, inner))
                 }
@@ -346,6 +352,16 @@ impl<'t> Nav<'t> for WalkNav<'t> {
         // Descending needs a stack of its own; the ancestors above `c` are shared.
         let mut below = WalkNav { stack: self.stack[..c.depth as usize].to_vec() };
         below.descend(c, f)
+    }
+
+    fn any_child(&self, c: WalkCur<'t>, f: &mut dyn FnMut(&Self, WalkCur<'t>) -> bool) -> bool {
+        if c.el.children.is_empty() {
+            return false;
+        }
+        let mut below = WalkNav { stack: self.stack[..c.depth as usize].to_vec() };
+        below.stack.push((c.el, c.idx));
+        let children = c.el.children.iter().enumerate();
+        children.into_iter().any(|(i, el)| f(&below, WalkCur { el, depth: c.depth + 1, idx: i as u32 }))
     }
 
     fn path(&self, c: WalkCur<'t>) -> ElementPath {

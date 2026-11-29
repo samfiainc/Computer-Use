@@ -393,6 +393,18 @@ impl<'t> Nav<'t> for Index<'t> {
         (c + 1..self.end[c as usize]).any(|d| f(self, d))
     }
 
+    fn any_child(&self, c: u32, f: &mut dyn FnMut(&Self, u32) -> bool) -> bool {
+        let end = self.end[c as usize];
+        let mut child = c + 1;
+        while child < end {
+            if f(self, child) {
+                return true;
+            }
+            child = self.end[child as usize];
+        }
+        false
+    }
+
     fn path(&self, c: u32) -> ElementPath {
         self.path_of(c)
     }
