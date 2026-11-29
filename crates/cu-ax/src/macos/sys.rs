@@ -187,10 +187,11 @@ impl AxElement {
         max: usize,
     ) -> Result<CFRetained<CFArray>, AxCode> {
         let mut out: *const CFArray = std::ptr::null();
+        // A plain `as` would wrap counts above `isize::MAX` (say `max_children + 1` with a huge
+        // cap) to negative CFIndex values, which AX rejects.
+        let (index, max) = (clamp_index(index), clamp_index(max));
         // SAFETY: `out` is a valid out pointer; on success it holds a +1 array.
-        check(unsafe {
-            self.0.copy_attribute_values(attribute, index as isize, max as isize, NonNull::from(&mut out))
-        })?;
+        check(unsafe { self.0.copy_attribute_values(attribute, index, max, NonNull::from(&mut out)) })?;
         // SAFETY: success transfers ownership of one retain.
         NonNull::new(out.cast_mut())
             .map(|p| unsafe { CFRetained::from_raw(p) })
@@ -256,6 +257,11 @@ impl AxElement {
         let error = unsafe { get_window(CFRetained::as_ptr(&self.0).as_ptr(), &mut id) };
         (error == AXError::Success && id != 0).then_some(id)
     }
+}
+
+/// A count or index as a `CFIndex`, saturating instead of wrapping negative.
+fn clamp_index(n: usize) -> isize {
+    isize::try_from(n).unwrap_or(isize::MAX)
 }
 
 /// Iterate the entries of an untyped CF array as borrowed objects.
@@ -605,6 +611,14 @@ mod tests {
         );
         assert_eq!(items(untyped).count(), 2);
         assert!(item(untyped, 2).is_none() && item(untyped, -1).is_none());
+    }
+
+    #[test]
+    fn ranged_read_arguments_saturate() {
+        assert_eq!(clamp_index(0), 0);
+        assert_eq!(clamp_index(513), 513);
+        assert_eq!(clamp_index(usize::MAX), isize::MAX);
+        assert_eq!(clamp_index(usize::MAX - 1), isize::MAX, "max_children + 1 with a huge cap");
     }
 
     #[test]
