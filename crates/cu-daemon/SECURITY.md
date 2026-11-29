@@ -1,0 +1,161 @@
+# cu-daemon security notes
+
+The daemon holds macOS privacy grants (Screen Recording, Accessibility) and lends them to
+whoever connects. This document says who that is, what the daemon defends against, how, and
+what it deliberately does not defend against. `PROTOCOL.md` is the wire contract; the code
+referred to is under `src/`.
+
+## Threat model
+
+| Party | Trusted? | What they can do |
+|---|---|---|
+| Processes of the daemon's own user, on the Unix socket | **Yes, fully** | Everything the protocol offers: see the screen, type, click, launch apps. |
+| Other local users | No | Nothing: they can neither connect, nor impersonate the daemon, nor read frames. |
+| TCP peers with the token | Yes, as above, minus shared memory and `shutdown` | Everything else. |
+| TCP peers without the token | No | Occupy at most `max_tcp_connections` slots for `handshake_timeout` each. |
+| A buggy (not malicious) same-user client | Partly | Must not be able to take the daemon down or starve other clients. |
+
+The first row is the important caveat. **The daemon is a permission proxy**: any process
+running as the user — including one that macOS itself would not allow to record the screen or
+post events — can do both through the socket. That is the point of the daemon (grant once, use
+from any language), and it is why it should only run while it is wanted (`idle_timeout`, no
+LaunchAgent unless the user installs one). Per-application access control (verifying the
+connecting binary's code signature from its audit token) is not implemented; see "Not
+defended" below.
+
+## Local transport
+
+* **Socket directory** (`net::prepare_socket_dir`). Created `0700` if missing. An existing
+  directory must not be a symlink (whoever owns the link could re-point it), must belong to
+  the user — or be a root-owned sticky directory such as `/tmp`, where others cannot replace
+  our files — and must not be group- or world-writable.
+* **Socket** (`net::bind_private_socket`). Bound under a random temporary name in the same
+  directory, `chmod 0600`, then `rename`d into place: there is no instant at which the socket
+  exists with looser permissions (a plain `bind` + `chmod` leaves a window governed by the
+  umask). A stale socket from a dead daemon is replaced; anything else at the path — a regular
+  file, a directory, someone else's socket — is refused, never deleted.
+* **Peer check, server side.** Every Unix connection's peer uid is read with `getpeereid`
+  (macOS, BSD) / `SO_PEERCRED` (Linux) and must equal the daemon's effective uid. The kernel
+  records these credentials at `connect(2)`; the peer cannot forge them.
+* **Peer check, client side.** The Rust client (`client.rs`) and the Python client check the
+  *daemon's* uid the same way before sending anything. Without it, anyone able to create the
+  socket path first (the `/tmp/cu-<uid>` fallback, a planted directory) could pose as the
+  daemon, receive typed text and feed the agent fake screens. Node and Go cannot read peer
+  credentials from their standard libraries; their clients check the socket file's owner and
+  directory permissions instead, which is weaker (a check-then-connect race).
+* **Single instance** (`net::InstanceLock`). An exclusive `flock` on `<socket>.lock`, opened
+  with `O_NOFOLLOW` and required to be a regular file owned by the user, so a planted symlink
+  cannot make the daemon truncate another file. The kernel drops the lock if the daemon dies.
+* **Bookkeeping files** (`<socket>.shm`) are written `0600` with `O_NOFOLLOW`.
+
+## Shared memory
+
+* **Name**: `/cu-<pid>-<64 random bits from getentropy>`. Unguessable, so nobody can
+  pre-create it to make delivery fail, and nobody can open it by guessing. Created with
+  `O_CREAT | O_EXCL` and mode `0600`; after creation the daemon `fstat`s it and refuses an
+  object that is not its own and private.
+* **Readers** (Rust `shm::ShmReader`, Python) map only an object owned by their own uid with no
+  group/other permission bits, validate the header, and bounds-check every reference against
+  the ring geometry before touching memory. Torn reads are detected by the slot seqlock and
+  discarded.
+* **Unlinking.** On graceful shutdown (`ServerHandle::shutdown`, idle timeout, a client's
+  `shutdown`) and when the ring is dropped. A daemon that is killed (`SIGKILL`, or a panic in a
+  `panic = "abort"` build, which skips destructors) leaves the object behind; the next daemon on
+  the same socket path reads `<socket>.shm` and unlinks it at startup. Until then it is a `0600`
+  object whose pages are only committed where frames were written. The library installs no
+  signal handlers: a host that wants `SIGTERM` to clean up calls `ServerHandle::shutdown`.
+
+## TCP
+
+* Off by default. `TcpConfig.token` must be at least 16 bytes; binding a non-loopback address
+  requires `allow_non_loopback`.
+* The token is compared in constant time with respect to the presented bytes *and their
+  length* (`net::constant_time_eq` always walks the expected token).
+* **The stream is not encrypted.** The token, screen contents and everything typed cross the
+  wire in the clear. Use it on loopback, or on a host-only virtual network you control; to
+  reach a daemon on another machine, forward its Unix socket over SSH instead.
+* Unauthenticated connections are capped separately (`max_tcp_connections`, default 8) so that
+  they cannot use up `max_connections` and lock out local clients. TCP clients never get shared
+  memory and may not stop the daemon.
+
+## Resource limits (buggy same-user clients)
+
+| Concern | Defence |
+|---|---|
+| Huge frames | Header limits before the handshake (64 KiB, no blob) and after (16 MiB payload, 256 MiB blob, both advertised in `hello_ok`); violations end the connection with `fatal`. |
+| Memory pinned by a stalled upload | Blob memory on the server grows as bytes arrive (`FrameReader::for_untrusted_peer`), so announcing 256 MiB and sending nothing costs nothing. Read buffers that one large message grew are released afterwards. |
+| Decode amplification | The binary decoder charges every collection and string against a budget of 16 bytes per payload byte + 1 MiB (`codec::client_budget`); a payload of 2-byte `wait` actions cannot become gigabytes of `Vec<Action>`. The lenient JSON retry (for omitted `params`) only runs on payloads up to 64 KiB. JSON nesting is bounded by serde_json (128), binary element trees by an explicit 512-level limit and an iterative decoder. |
+| Connection floods | `max_connections` (64), `max_tcp_connections` (8), `handshake_timeout` (5 s). |
+| Slow readers | Events are queued per connection and written by that connection's thread only; a client that stops reading delays nobody else and is disconnected after `write_timeout` (5 s). The queue is bounded (`max_queued_events`, `max_queued_blob_bytes`); frame events are dropped first, visible as `seq` gaps. |
+| Subscription floods | `max_subscriptions` per connection (16), `min_event_interval` (2 ms); subscribers with identical capture options share one capture per tick. |
+| Cancel floods | Pending cancel ids live in a hash set (previously a vector scanned per message). |
+| Abandoned long requests | A client that disconnects during a `batch` or wait has it stopped at the next step instead of holding the input lock on behalf of nobody (detected with a zero-byte send, so half-closed clients that still read are unaffected). A lone `wait` does not take the input lock at all. |
+| Held keys | Engaging the kill switch and shutting down call `InputDriver::release_all`; `release_all` is allowed while the kill switch is engaged. |
+
+## Verification
+
+* `tests/fuzz.rs` — deterministic mutation fuzzing: every message in both encodings mutated
+  40 000 times (bit flips, boundary bytes, inflated varints, splices, truncation, repeated
+  chunks) through every decoder; 5 000 damaged multi-frame streams through both frame readers;
+  150 connections of mutated traffic against a live daemon, which must keep answering. A
+  dedicated test shows the allocation budget rejecting an amplifying payload that an
+  unbudgeted decode accepts.
+* `tests/robustness.rs` — hostile bytes before and after the handshake, connection limits,
+  socket permissions, single instance, stale shared memory, TCP token handling.
+* `tests/features.rs` — slow-reader isolation, subscription and TCP caps, abandoned batches.
+* `src/net.rs` unit tests — planted symlinks (socket directory, lock file, bookkeeping file)
+  are refused and their targets untouched; the socket is never visible with loose
+  permissions; a regular file at the socket path is not clobbered.
+
+## Review log
+
+Problems found in the review of the first version, all fixed unless marked:
+
+1. An event could be written after the `unsubscribe` answer (activity check and write were not
+   atomic with unsubscribe) — the failing `unsubscribe_stops_delivery` test.
+2. A subscription's first event (e.g. the initial focus state) could precede the `subscribed`
+   answer; the Rust client then discarded it.
+3. The `apps` baseline was taken lazily by the watcher, so launches right after subscribing
+   could go unreported.
+4. A subscription activated while the watcher was busy was not noticed until the watcher's next
+   timeout (a lost wake-up), delaying the first event by up to the interval.
+5. Event sequence numbers were assigned outside the write lock, so concurrent producers could
+   put them on the wire out of order.
+6. The socket-directory check followed symlinks.
+7. The socket was `bind`-then-`chmod`ed, leaving a window with umask-governed permissions; and
+   whatever was at the socket path was deleted, regular files included.
+8. The lock file and the `.shm` note were opened following symlinks (the lock file was then
+   truncated): a symlink attack in a shared sticky directory.
+9. Clients did not verify the daemon's identity.
+10. Shared-memory names were predictable (pid and clock), so other users could pre-create
+    them; clients mapped whatever object the name resolved to.
+11. The token comparison returned early on a length mismatch.
+12. Unauthenticated TCP connections shared the connection cap with local clients.
+13. Blob memory was allocated in full from the header before any data arrived; read buffers
+    never shrank.
+14. Binary decoding could amplify a 16 MiB payload into ~0.5 GB; the lenient JSON retry parsed
+    any failing payload into a `serde_json::Value`.
+15. The watcher wrote events synchronously, so one slow reader stalled every subscriber.
+16. Subscriptions per connection were unbounded and could poll every millisecond.
+17. Cancel ids were kept in a vector scanned per message.
+18. A disconnected client's batch kept running with the input lock held; a lone wait took the
+    input lock.
+19. The kill switch and shutdown did not release held keys and buttons.
+20. A refused client reported `EPIPE` instead of the daemon's reason (flaky
+    `connection_limit_is_enforced`).
+
+## Not defended
+
+* **Same-user processes** are trusted completely (see the threat model). They can also open the
+  `0600` shared-memory ring read-write if they learn its name (it is only ever sent to
+  connected clients and cannot be listed on macOS) and corrupt or truncate it; a client mapping
+  a truncated ring takes `SIGBUS`. A same-user attacker has easier ways to do harm.
+* **Per-application access control.** `getpeereid` yields a uid, not an application. A future
+  revision could read the peer's audit token (`LOCAL_PEERTOKEN`) and check its code signature
+  against an allowlist.
+* **Network attackers on a TCP transport** see and can tamper with everything (no TLS).
+* **Denial of service by another local user** who pre-creates `/tmp/cu-<uid>` when the daemon
+  falls back to it (no usable `HOME`): the daemon refuses the directory and does not start, and
+  clients refuse to talk to an impostor.
+* **Input-lock fairness.** A same-user client may hold the input lock for as long as its batch
+  says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it.

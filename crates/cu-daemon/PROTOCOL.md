@@ -4,7 +4,8 @@ A long-lived daemon holds the macOS permissions, the warm capture stream and the
 in any language connect over a local socket and drive the machine through it. This document is
 the complete contract; `src/proto.rs` (messages), `src/codec.rs` (encodings), `src/framing.rs`
 (frames) and `src/shm.rs` (shared memory) are the reference implementation, and
-`examples/client.py` is a dependency-free client in about 150 lines.
+`examples/client.py` (Python), `examples/client.ts` (Node) and `examples/client.go` (Go) are
+dependency-free single-file clients. `SECURITY.md` describes the threat model.
 
 All integers are little-endian. Coordinates are global logical points, origin top-left of the
 main display, y down; pixels only appear inside frames.
@@ -13,8 +14,13 @@ main display, y down; pixels only appear inside frames.
 
 | Transport | Address | Who may connect |
 |---|---|---|
-| Unix stream socket (always on) | `$CU_DAEMON_SOCKET`, else `$XDG_RUNTIME_DIR/cu/daemon.sock`, else `$HOME/.cu/run/daemon.sock`, else `/tmp/cu-<uid>/daemon.sock` | Processes of the daemon's own user. The directory is `0700`, the socket `0600`, and the peer's uid is checked (`getpeereid` / `SO_PEERCRED`). |
-| TCP (off by default) | A configured address, loopback unless explicitly allowed otherwise | Anyone who presents the configured token in `hello`. No shared memory, no `shutdown`. The stream is not encrypted. |
+| Unix stream socket (always on) | `$CU_DAEMON_SOCKET`, else `$XDG_RUNTIME_DIR/cu/daemon.sock`, else `$HOME/.cu/run/daemon.sock`, else `/tmp/cu-<uid>/daemon.sock` | Processes of the daemon's own user. The directory must be a real (non-symlink) directory of that user not writable by others, the socket is `0600` from the moment it appears, and the peer's uid is checked (`getpeereid` / `SO_PEERCRED`). |
+| TCP (off by default) | A configured address, loopback unless explicitly allowed otherwise | Anyone who presents the configured token in `hello`. No shared memory, no `shutdown`. **The stream is not encrypted**: the token and everything after it (screen contents, typed text) cross the network in the clear. At most `max_tcp_connections` (8) TCP connections at a time. |
+
+Clients should verify the other side too: on the Unix socket, check that the daemon's uid
+(peer credentials) is their own before sending anything, so that a socket planted by another
+user cannot impersonate the daemon. The Rust and Python clients do this; Node and Go, lacking
+the system call in their standard libraries, check the socket file's owner instead.
 
 The fallback to `/tmp/cu-<uid>` applies when there is no `HOME` or the path would exceed the
 103-byte limit on Unix socket addresses.
@@ -94,6 +100,14 @@ accepted by methods that take none.
 | `events` | The connection may receive unsolicited `shutdown` events. Subscriptions work regardless. |
 | `batch`, `cancel`, `kill_switch` | The server implements these features. |
 | `ocr` | The daemon has a text recognizer; `recognize` works. |
+| `release_all` | `release_all` is implemented. |
+| `element_pid` | `element_pid` is implemented. |
+| `app_visibility` | `hide` and `unhide` are implemented. |
+| `act_and_observe` | `act_and_observe` is implemented. |
+
+The last four were added after the first release. A client must not send a method whose
+capability was not granted — an older daemon answers it with `invalid_request` — and an old
+client never sends them, so mixing versions in either direction is safe.
 
 Revisions are additive within a major revision: new methods, new optional fields, new event
 kinds, new error codes. A client must ignore fields and event kinds it does not know. The
@@ -121,9 +135,14 @@ binary encoding of an existing message never changes within a revision.
 * if it is a running `batch`, it stops before the next step (interrupting a `wait` step within
   a few milliseconds) and answers normally with a partial report whose `aborted` is
   `"cancelled"`;
-* if it is a running `perform` of a `wait` action, it answers `cancelled`;
+* if it is a running `perform` of a `wait` action, or an `act_and_observe` that is waiting, it
+  answers `cancelled`;
 * otherwise (already finished, unknown id, or a call that cannot be interrupted) nothing
   happens and the request's normal answer stands.
+
+A client that closes its connection while a `batch` or wait is running has the request stopped
+at the next step, as if cancelled (a client that only shut down its sending side, and is still
+reading, is left alone).
 
 ## 4. Errors
 
@@ -147,14 +166,14 @@ binary encoding of an existing message never changes within a revision.
 | `blocked` | Refused by policy: kill switch engaged, shutdown not permitted, ... |
 | `platform` | An OS call failed; see `platform_code`. |
 | `io`, `other` | Anything else from the backend. |
-| `cancelled` | Abandoned because of a `cancel`. |
+| `cancelled` | Abandoned: a `cancel`, or the backend itself (`cu_core::Error::Cancelled`). |
 | `invalid_request` | The request could not be decoded. |
 | `frame_expired` | A `frame_id` is no longer in the daemon's frame cache. |
 | `too_large` | A frame exceeds the blob limit. |
 | `shutting_down` | The daemon is stopping. |
 | `protocol_error`, `unauthorized`, `unsupported_version`, `too_many_connections` | Only in `fatal`. |
 
-The first ten are exactly `cu_core::Error::code()`.
+The first ten, and `cancelled`, are exactly `cu_core::Error::code()`.
 
 ## 5. Methods
 
@@ -198,6 +217,8 @@ serialized daemon-wide and refused with `blocked` while the kill switch is engag
 | 31 | `drag` ✎ | `{path: [Point], button = "left", duration_ms = 0}` | `unit` |
 | 32 | `perform` ✎ | `{action: Action}` | `unit` |
 | 33 | `batch` ✎ | `{actions: [Action], stop_on_error = true}` | `batch` (section 5.2) |
+| 34 | `release_all` ✎ | — | `unit`. Allowed while the kill switch is engaged. Capability `release_all`. |
+| 35 | `act_and_observe` ✎ | section 5.3 | `observation`. ✎ only when it has actions. Capability `act_and_observe`. |
 
 `Action` is the `cu-core` action vocabulary, tagged by `type`: `mouse_move`, `click`,
 `mouse_down`, `mouse_up`, `drag`, `scroll`, `type_text`, `key`, `key_down`, `key_up`, `wait`,
@@ -215,6 +236,7 @@ serialized daemon-wide and refused with `blocked` while the kill switch is engag
 | 45 | `perform_action` ✎ | `{id, action}` e.g. `"AXPress"` | `unit` |
 | 46 | `set_value` ✎ | `{id, value}` | `unit` |
 | 47 | `focus` ✎ | `{id}` | `unit` |
+| 48 | `element_pid` | `{id}` | `maybe_pid`: the owning pid, or `null` when the backend cannot tell cheaply. Capability `element_pid`. |
 
 ### Applications and windows
 
@@ -228,6 +250,8 @@ serialized daemon-wide and refused with `blocked` while the kill switch is engag
 | 55 | `quit` ✎ | `{pid}` | `unit` |
 | 56 | `focus_window` ✎ | `{id}` | `unit` |
 | 57 | `open` ✎ | `{target}` URL or path | `unit` |
+| 58 | `hide` ✎ | `{pid}` | `unit`. Capability `app_visibility`. |
+| 59 | `unhide` ✎ | `{pid}` | `unit`. Capability `app_visibility`. |
 
 ### Text recognition
 
@@ -271,6 +295,38 @@ turns the response itself into an `error`; inspect `steps`.
 "Atomic" here means uninterleaved and reported as a unit. Input that has been delivered to the
 OS cannot be rolled back.
 
+### 5.3 `act_and_observe`
+
+The common agent step — act, wait for the UI to react, look — in one round trip:
+
+```jsonc
+{"actions": [Action], "stop_on_error": true,
+ "until": {"type": "frame_stable", "quiet_ms": 200},   // optional
+ "timeout_ms": 0, "poll_ms": 0,                        // 0: 5000 ms and 10 ms
+ "capture": {},                                        // optional CaptureOptions; absent = no capture
+ "transport": "auto"}
+```
+
+1. `actions` run exactly like a `batch` (under the input lock, uninterleaved).
+2. Unless the actions were aborted or failed with `stop_on_error`, the daemon waits for `until`,
+   checking every `poll_ms`, at most `timeout_ms`, without holding the input lock:
+   * `{"type": "delay", "ms": N}` — just wait;
+   * `{"type": "frame_changed", "capture": CaptureOptions}` — the pixels differ from a capture
+     taken *before* the actions;
+   * `{"type": "frame_stable", "quiet_ms": N, "capture": CaptureOptions}` — no change for `N` ms;
+   * `{"type": "focus_changed"}` — the frontmost app differs from before the actions.
+3. If `capture` is present, the daemon captures and delivers the frame as `capture` would (the
+   last frame a frame condition looked at is reused when the options match).
+
+```jsonc
+{"batch": BatchReport, "wait": {"met": true, "waited_us": 48211, "checks": 5}, "frame": FrameInfo}
+```
+
+Running out of time is not an error: `wait.met` is `false` and the capture is still taken. A
+cancelled, kill-switched or shutting-down batch returns the batch report alone. Changes are
+detected with a hash over every pixel; richer settling (animations, element conditions) belongs
+to the client.
+
 ## 6. Frames
 
 `capture` (and `frames` events) return a `FrameInfo`:
@@ -300,16 +356,17 @@ otherwise; pixels are pushed through the socket only on an explicit `"inline"`.
 
 ## 7. Shared memory
 
-The daemon owns one POSIX shared-memory object, created the first time a frame is delivered
-that way, holding a ring of equally sized slots (4 slots of 64 MiB by default; pages are
+The daemon owns one POSIX shared-memory object, named `/cu-<pid>-<16 random hex digits>`
+(unguessable, created with `O_EXCL` and mode `0600`), created the first time a frame is
+delivered that way, holding a ring of equally sized slots (4 slots of 64 MiB by default; pages are
 committed only when written). A shared-memory reference is
 
 ```jsonc
 {"name": "/cu-4711-1a2b3c4d", "slot": 2, "seq": 18, "offset": 134234112, "len": 16384000}
 ```
 
-Open `name` with `shm_open(name, O_RDONLY)`, `fstat` it for the size, and `mmap` it read-only
-and shared. Keep the mapping for the life of the connection; the name changes only when the
+Open `name` with `shm_open(name, O_RDONLY)`, `fstat` it for the size — and check that its owner
+is your uid and its mode grants nothing to group or others — and `mmap` it read-only and shared. Keep the mapping for the life of the connection; the name changes only when the
 daemon restarts. The object is created `0600` and unlinked when the daemon exits (a daemon that
 was killed has its object unlinked by the next one).
 
@@ -361,15 +418,32 @@ for events.
 | `kill_switch` | `kill_switch` `{engaged, reason}` | |
 | — | `shutdown` `{reason}` | Broadcast with `subscription` 0 to every connection that asked for `events`, just before the daemon closes it. |
 
-`seq` counts events per subscription from 1; a gap means events were dropped. A client that
-does not read its socket for longer than the daemon's write timeout (5 s) is disconnected.
+`seq` counts events per subscription from 1; a gap means events were dropped.
+
+Ordering: the `subscribed` answer always precedes the subscription's first event, and no event
+of a subscription follows the answer to its `unsubscribe`. The baseline for `apps` is taken
+when the subscription is created.
+
+Delivery: events are queued per connection and written by that connection's own thread, so a
+slow client delays only itself. The queue is bounded (256 events, 128 MiB of inline pixels by
+default); when it is full the oldest *frame* events are dropped first. A client that does not
+read its socket for longer than the daemon's write timeout (5 s) is disconnected. A connection
+holds at most 16 subscriptions, and `interval_ms` is at least 2.
+
+Polling and push: the daemon polls each subscription at its interval. When the hosting
+process reports changes directly (`ServerHandle::notify`, e.g. from a capture stream or a
+workspace notification), subscribers are told at once and polling for that topic relaxes to
+a one-second safety net. All subscribers with the same capture options share one capture per
+check, and one copy into shared memory.
+
 Subscriptions end with `unsubscribe` or with the connection.
 
 ### Kill switch
 
 A daemon-wide emergency stop, meant to be wired to a global hotkey by the hosting process. While
-engaged, every ✎ method fails with `blocked`, a running `batch` stops before its next step, and
-observation (capture, tree, queries) keeps working. Any client may engage it with
+engaged, every ✎ method except `release_all` fails with `blocked`, a running `batch` stops
+before its next step, and observation (capture, tree, queries) keeps working. Engaging it
+releases every key and button the input driver holds; so does shutting the daemon down. Any client may engage it with
 `set_kill_switch {engaged: true}`; releasing it over the wire is refused unless the daemon was
 configured to allow it.
 
@@ -406,7 +480,8 @@ server:  1 hello_ok { protocol u32, server str, capabilities [str], session u64,
 
 Result kinds: `0 unit`, `1 pong {time_us u64}`, `2 version`, `3 stats`, `4 subscribed
 {subscription u64}`, `5 displays`, `6 frame`, `7 point`, `8 bool`, `9 tree`, `10 element`,
-`11 apps`, `12 app`, `13 windows`, `14 pid (i32)`, `15 text`, `16 batch`.
+`11 apps`, `12 app`, `13 windows`, `14 pid (i32)`, `15 text`, `16 batch`, `17 maybe_pid
+(Option<i32>)`, `18 observation`.
 
 Event kinds: `0 frame {FrameInfo}`, `1 focus_changed {AppInfo}`, `2 app_launched {AppInfo}`,
 `3 app_terminated {AppInfo}`, `4 kill_switch {engaged bool, reason Option<str>}`,
@@ -440,6 +515,12 @@ WireError        code str, message str, detail Option<str>, permission Option<Pe
                  timeout_ms Option<u64>, platform_code Option<i64>
 StepResult       status (0 ok | 1 error | 2 skipped), error Option<WireError>, elapsed_us u64
 BatchReport      steps [StepResult], completed u32, aborted Option<str>
+Condition        0 delay {ms u32} | 1 frame_changed {CaptureOptions}
+                 | 2 frame_stable {quiet_ms u32, CaptureOptions} | 3 focus_changed
+ActAndObserve    actions [Action], stop_on_error bool, until Option<Condition>, timeout_ms u32,
+                 poll_ms u32, capture Option<CaptureOptions>, transport Transport
+WaitOutcome      met bool, waited_us u64, checks u32
+Observation      batch BatchReport, wait Option<WaitOutcome>, frame Option<FrameInfo>
 VersionInfo      server str, version str, protocol u32, capabilities [str], methods [str], pid u32
 Stats            the twelve fields of section 5.1 in order (u64/u32 as varints, kill_switch bool)
 DisplayInfo      id u32, bounds Rect, scale f64, is_main bool, name Option<str>
@@ -462,7 +543,9 @@ Action           0 mouse_move {to}                    1 click {at Option<Point>,
 ```
 
 Decoders must reject trailing bytes, lengths that exceed the remaining payload, and element
-trees nested deeper than 512 levels. Tag 255 for `Action` exists so an action added to `cu-core`
+trees nested deeper than 512 levels. The daemon also refuses a client message whose decoded
+form would need more than 16 bytes of memory per payload byte plus 1 MiB (tiny elements such
+as 2-byte `wait` actions cannot be inflated into gigabytes). Tag 255 for `Action` exists so an action added to `cu-core`
 later can travel before it is assigned a tag.
 
 A note for JSON clients: an accessibility tree nests one object and one array per level, and
