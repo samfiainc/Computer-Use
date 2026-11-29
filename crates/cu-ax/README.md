@@ -19,6 +19,7 @@ ideas: **ask for less** and **don't ask again**.
 | Huge lists | Children of scroll areas are listed with a ranged read; a list longer than 512 is read through `AXVisibleRows` / `AXVisibleChildren` (never `AXRows`), or capped at `max_children` with `truncated` set. |
 | Prioritised limits | With a time or node limit, the focused window is read first, then outwards from the focused element. |
 | Adaptive threads | Per-thread queues with batching; the thread count follows the measured fetch latency. |
+| Remembered action names | Action names are a round trip of their own; a snapshot reuses those read for the same element within `action_max_age` (10 s). |
 | Patched cache (opt-in) | `cache_max_age`: an `AXObserver` logs which element each notification is about; the next snapshot re-reads only those subtrees. |
 | Diffs | `tree_delta` returns the snapshot plus a `TreeDiff` against the previous one. |
 | Change hook | `watch` / `on_change`: a waitable subscription or a callback per application, with `wait_quiet` for settling. No dependency on other crates. |
@@ -37,11 +38,92 @@ Reads are read-only. The calls that write to an application are `perform_action`
 `focus` and `enable_enhanced_ui`; tests that use them against other applications are
 `#[ignore]`d and additionally require `CU_LIVE_TESTS=1`.
 
-## Measured so far
+## Measured on real applications
 
-All in-process (this process asking AppKit about its own UI: no IPC, so this is AppKit's cost
-plus this crate's), release build, Apple Silicon, macOS 26.6. Cross-process numbers need the
-Accessibility permission and have not been taken yet — see the next section.
+Cross-process, read-only, release build, Mac17,9 (Apple Silicon), macOS 26.6, Accessibility
+granted, 2026-11-29. Other agents were compiling throughout (load average 6–10, at times 28), so
+every comparison below is **interleaved** (configurations alternate round by round) and reports
+the **median** of 5–7 rounds after a warm-up. Applications were the ones the user had open,
+idle in the background; nothing was clicked, focused or written.
+
+| Application, snapshot | Elements | Time |
+|---|---|---|
+| Finder, visible only, first snapshot | 382 | 27–33 ms (4 threads) |
+| Finder, visible only, repeat (actions remembered) | 382 | 21 ms |
+| Finder, visible only, repeat with `cache_max_age` | 382 | 9–20 µs (`Cached`) |
+| Finder, everything | 818–826 | 130–390 ms (see below) |
+| Dia (Chromium), visible only, first / repeat | 1 881 | 146 / 90 ms |
+| Discord (Electron, tree already enabled), visible only, first / repeat | 1 883 | 124 / 99 ms |
+| System Settings, visible only | 141 | 40 ms |
+| Messages, visible only | 103 | 420 ms (≈ 4 ms per element: Messages is slow to answer) |
+| Any of the above, repeat with `cache_max_age` and an idle app | – | 10–55 µs (`Cached`) |
+| `focused_element`, after the first call | – | p50 90–120 µs |
+| `focused_element`, first call in a process | – | 25–40 ms (opens the window-server connection, once) |
+
+**What one read costs.** Finder answers one batched read in 87 µs on one thread; a single
+attribute costs 11–30 µs, almost all of it the round trip, and the whole batch 39–65 µs, so
+batching is what makes a read cheap. `AXFrame` beats `AXPosition` + `AXSize` clearly per element
+(an `AXButton`'s structure read: 35 vs 94 µs) but only by ~6 % over a whole Finder walk. No
+attribute dominates in Finder; tailored attribute sets save ~8 %, under the 10 % bar for a
+default.
+
+**Threads.** An application answers on its main thread, one request at a time, so threads only
+overlap this side's share of each round trip — which is still worth a lot. Interleaved medians,
+visible only:
+
+| Threads | 1 | 2 | 3 | 4 | 8 | adaptive (default) |
+|---|---|---|---|---|---|---|
+| Finder, 382 elements | 45.5 | 34.5 | 33.8 | 31.6 | 33.0 | 30.7 ms |
+| Dia, 448 elements | 84.1 | 68.0 | 66.0 | 66.2 | 66.7 | 67.1 ms |
+| Discord, 1 881 elements | 243 | 158 | 148 | 150 | 136 | 140 ms |
+
+The second thread is the win (20–35 %); past three there is nothing left, so the adaptive cap of
+four stays. The per-read time measured with several threads includes the wait behind the other
+threads' requests (Finder: 87 µs on one thread, 330–400 µs on four), which is why the adaptive
+choice always lands on 3–4 for real applications — harmless, since 2–8 are within noise.
+
+**Action names** are a separate round trip per element, and the most expensive part of a
+snapshot that nobody had measured. Interleaved medians, adaptive threads:
+
+| | all | interactive roles | none |
+|---|---|---|---|
+| Finder, everything | 327 | 202 | 164 ms |
+| Dia, 448 elements visible | 59.8 | 57.9 | 20.3 ms |
+| Discord, 1 878 elements visible | 133 | 106 | 101 ms |
+
+`ActionMode::Interactive` is *not* a safe default: it drops `AXPress` from 351 clickable
+`AXGroup`s in Discord, `AXOpen` from Finder's icon cells and Messages' per-message actions
+(Reply, Tapback, …). Instead, action names are now remembered per element for
+`AxConfig::action_max_age` (default 10 s): across ~30 000 re-reads of Finder, Dia, Discord,
+Messages and System Settings no live element's action list ever changed. A repeat snapshot then
+costs what one without actions costs (Dia 146 → 90 ms, Discord 124 → 99 ms, Finder visible
+27.7 → 21.4 ms, Finder everything 391 → 240 ms), while single-element reads always ask.
+
+**The observer cache** (`cache_max_age`) serves an unchanged application in 10–55 µs. One
+exception: walking *everything* in Finder (closed menus included) makes Finder rebuild menu items
+as they are read, and it posts 13–17 notifications per walk (`AXUIElementDestroyed` for menu items
+the snapshot never held, `AXValueChanged` on images), so that snapshot is walked again every time
+and its element count alternates 818 / 826. Visible-only snapshots do not touch closed menus and
+cache normally. Idle Dia, Discord, Spotify and Messages posted nothing; whether Chromium posts
+everything it should while in use was not measured (that needs interaction).
+
+**Elements under two parents.** Finder lists each sidebar section's header text and "Show All"
+button both inside the section's row and directly under the outline: 12 of 818 elements appear
+twice, as two ids (two paths) sharing one registry handle. Patching refreshes every copy.
+
+**Windows of other applications.** `_AXUIElementGetWindow` resolves them (Finder, Dia, Discord,
+Spotify, System Settings, Messages: 45 µs–1.3 ms per call), so `TreeTarget::Window` resolves in
+1–8 ms without the geometry fallback.
+
+**The system-wide element needs a window-server connection.** Until the process has one, it
+answers `AXFocusedUIElement` and `AXFocusedApplication` with `kAXErrorCannotComplete` in under a
+microsecond, without asking anyone — every time. Hit-testing and any CoreGraphics window-list call
+open the connection; `focused_element` now does so itself on that error and asks again.
+
+## Measured in-process
+
+In-process (this process asking AppKit about its own UI: no IPC, so this is AppKit's cost
+plus this crate's), release build, Apple Silicon, macOS 26.6.
 
 | | before | after |
 |---|---|---|
@@ -57,15 +139,13 @@ Accessibility permission and have not been taken yet — see the next section.
 | Same, after one element's title changed | 4.8 ms (walk) | 0.1–0.2 ms (1 read) |
 | Diff for one renamed item | 108 elements | 1 element |
 
-The first pass measured its 1 507-element fixture window at 113 ms (65 µs per element). That
-window could not be measured again for this pass: the screen locked during development, and
-AppKit exposes no windows of a process while it is (it then reports the application element
-as its own child — which is how the cycle guard got a real test). Menus stay readable, so
-everything above that says "menu" is the real `AXUIElement` path against real AppKit elements.
-Run `cargo test --release -p cu-ax --test inprocess -- --nocapture` and
-`cargo bench -p cu-ax --bench snapshot -- inprocess` with the screen unlocked to get the
-window numbers (two-phase reads on the 460 scrolled labels, the 100 000-row table, sheet and
-popover); both print a `SKIPPED` line instead of numbers when they cannot.
+The 1 507-element fixture window: 57–66 ms full snapshot (38 µs per element). AppKit exposes no
+windows of a process while the screen is locked (it then reports the application element as its
+own child — which is how the cycle guard got a real test); menus stay readable. Run
+`cargo test --release -p cu-ax --test inprocess -- --nocapture` and
+`cargo bench -p cu-ax --bench snapshot -- inprocess` with the screen unlocked to get the window
+numbers (two-phase reads on the 460 scrolled labels, the 100 000-row table, sheet and popover);
+both print a `SKIPPED` line instead of numbers when they cannot.
 
 ### A HIServices hazard worth knowing
 

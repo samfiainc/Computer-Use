@@ -157,28 +157,50 @@ about 30 from other agents, so expect noise):
 | Rich, everything with max_children 200 | 72.9 ms |
 | Rich, 5 ms deadline, prioritised | 5.6 ms |
 
-## Assumptions only a permitted live run can confirm
+## Live run with the permission (2026-11-29)
 
-A live run needs the Accessibility permission and an unlocked screen.
+The Accessibility permission was granted to this process tree, so the cross-process paths ran
+for the first time, read-only, against the applications the user had open (Finder, Dia, Discord,
+Spotify, Messages, System Settings, the Dock). `cargo test -p cu-ax` passes (90 unit tests, the
+in-process fixture, 15 live tests; the 3 `#[ignore]`d writing tests were not run).
 
-- **Cross-process ownership.** Every cross-process path is untested. The retain/release
-  reasoning above is the same code as the in-process path, but cross-process replies, such as
-  `kAXErrorCannotComplete` mid-walk or replies from hung apps, have never been seen.
-- **`_AXUIElementGetWindow` on other processes' windows.** It resolves on 26.6 and the
-  in-process window target resolved, but the run did not record whether that went through the
-  symbol or the geometry fallback.
+Confirmed or refuted:
+
+- **Cross-process ownership: confirmed in practice.** Thousands of cross-process snapshots
+  (up to 1 883 elements each), patched snapshots, hit-tests and focus queries ran without a crash
+  or leak symptom. Hung applications and `kAXErrorCannotComplete` mid-walk were still not seen.
+- **`_AXUIElementGetWindow` on other processes' windows: confirmed.** It returned the window
+  server's id for windows of Finder, Dia, Discord, Spotify, System Settings and Messages
+  (45 µs–1.3 ms), and `kAXErrorIllegalArgument` for one Finder window element with no window id;
+  `TreeTarget::Window` resolved through it, not the geometry fallback.
+- **`AXFrame` on other toolkits: confirmed for Finder** (`reading_strategies_agree_on_a_real_tree`
+  passes; same elements and frames as `AXPosition` + `AXSize`). Chromium and Electron trees
+  (Dia, Discord) walk with `AXFrame` without falling back.
+- **Thread safety of AXUIElement across threads: no counter-evidence.** Walks with 2–8 threads
+  against real applications returned the same trees as single-threaded ones.
+- **New: the system-wide element needs a window-server connection.** Before the process has one,
+  `AXFocusedUIElement` / `AXFocusedApplication` on the system-wide element fail with
+  `kAXErrorCannotComplete` in under a microsecond, every time; after any CoreGraphics window-list
+  call, never. `focused_element` now opens the connection on that error and retries (12a22bc).
+  Not a soundness issue, but it made the first `focused_element` of every process guess the
+  frontmost application from the window list.
+- **New: one element at two places in a tree.** Finder's sidebar lists 12 elements under two
+  parents. Ids differ by path and share a registry handle, which is correct; the patched cache
+  refreshed only one copy (a stale-data bug, fixed in a195387).
+
+## Assumptions still unconfirmed
+
+- **Hung applications.** No application stopped answering during the run, so the breaker and
+  the partial-tree path have still only been exercised by unit tests.
 - **The refcon hazard and its fix.** Both are reported from the original author's runs: crashes
   about one run in ten, and 300 clean runs since. This review confirms the null-refcon design is
   memory-safe, but cannot confirm HIServices' behaviour. The claim that HIServices keeps using
   an observer after `AXObserverAddNotification` returns, which is why observers are never
   released while the tracker lives, is likewise taken on trust.
-- **Thread safety of AXUIElement.** Calling AX functions on the same element from several
-  threads, as the walker does with up to 8, is assumed safe; Apple documents no
-  thread-safety. `AXUIElementSetMessagingTimeout` on one element object from two threads is a
-  racy float store inside HIServices: benign in practice, but formally a data race.
-- **`AXFrame`.** It is not public API. The in-process run shows it agreeing with
-  `AXPosition` + `AXSize` for AppKit. Other toolkits are unverified (`live.rs`
-  `reading_strategies_agree_on_a_real_tree`).
+- **Thread safety of AXUIElement, formally.** Apple documents none; the live run found no
+  problem. `AXUIElementSetMessagingTimeout` on one element object from two threads is a racy
+  float store inside HIServices: benign in practice, but formally a data race.
+- **`AXFrame`** is not public API; it agreed wherever it was checked (AppKit, Finder).
 - **Own-process requests run on the caller's thread.** Inferred from the fixture behaving only
   on the main thread; not confirmed from Apple documentation.
 
