@@ -638,23 +638,32 @@ fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
         .collect()
 }
 
+/// Without `cu-ocr`'s matcher: case-insensitive substring search over whole regions, lines
+/// that are exactly the query first.
 #[cfg(not(feature = "ocr"))]
 fn search_text(regions: &[TextRegion], query: &str) -> Vec<TextHit> {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Vec::new();
     }
-    regions
+    let mut hits: Vec<(bool, TextHit)> = regions
         .iter()
-        .filter(|r| r.text.to_lowercase().contains(&needle))
-        .map(|r| TextHit {
-            text: r.text.clone(),
-            line: r.text.clone(),
-            bounds: r.bounds,
-            point: r.bounds.center(),
-            confidence: r.confidence,
+        .filter_map(|r| {
+            let text = r.text.to_lowercase();
+            text.contains(&needle).then(|| {
+                let hit = TextHit {
+                    text: r.text.clone(),
+                    line: r.text.clone(),
+                    bounds: r.bounds,
+                    point: r.bounds.center(),
+                    confidence: r.confidence,
+                };
+                (text.trim() != needle, hit)
+            })
         })
-        .collect()
+        .collect();
+    hits.sort_by_key(|(partial, _)| *partial);
+    hits.into_iter().map(|(_, hit)| hit).collect()
 }
 
 // ------------------------------------------------------------------- locating

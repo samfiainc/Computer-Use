@@ -432,7 +432,7 @@ fn text_search() {
         .union(&Rect::new(500.0, 300.0, 60.0, 20.0))
         .contains(best.point));
     assert!(best.bounds.contains(best.point));
-    assert!(best.text.eq_ignore_ascii_case("submit"));
+    assert!(best.text.eq_ignore_ascii_case("submit"), "the whole-line match ranks first");
 
     assert!(computer.find_text("checkout").unwrap().is_none());
     let err = computer.click_text("checkout").unwrap_err();

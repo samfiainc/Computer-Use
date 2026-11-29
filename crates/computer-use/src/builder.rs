@@ -1,6 +1,8 @@
 //! [`ComputerBuilder`]: choose where the computer lives and what wraps it.
 
-use std::sync::{Arc, Mutex};
+#[cfg(any(feature = "safety", all(feature = "daemon", unix)))]
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use cu_core::mock::MockComputer;
@@ -349,6 +351,8 @@ impl ComputerBuilder {
                 (Mode::Daemon, backend)
             }
         };
+        // Reassigned by whichever layers are compiled in and asked for.
+        #[allow(unused_mut)]
         let mut backend = base;
 
         // Innermost wrapper: the guard, so a recording shows exactly what was attempted and
