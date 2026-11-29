@@ -1,0 +1,155 @@
+//! Pluggable lossless frame codecs.
+//!
+//! Frames are stored once per unique content hash, encoded by a [`FrameEncoder`]. The default is
+//! [`QoiEncoder`] (the "Quite OK Image" format, implemented here): lossless, single pass, a few
+//! hundred MB/s, typically 3-10x smaller than raw for UI screenshots. [`RawEncoder`] stores the
+//! pixels untouched for maximum speed. Readers find the codec by the name stored with each blob,
+//! so register custom codecs in a [`Codecs`] registry when opening trajectories they wrote.
+
+mod png;
+mod qoi;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use cu_core::Frame;
+
+pub use self::png::encode_png_rgba;
+pub use self::qoi::QoiEncoder;
+use crate::error::{RecordError, Result};
+
+/// Decoded pixels: tightly packed, 4 bytes per pixel, in the byte order they were encoded in.
+/// The pixel format (BGRA vs RGBA) is carried by the referencing [`FrameRef`](crate::FrameRef).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawImage {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// A lossless frame codec.
+///
+/// Implementations must be deterministic and round-trip exactly: `decode(encode(f))` must
+/// reproduce `f`'s visible pixels byte for byte (row padding dropped).
+pub trait FrameEncoder: Send + Sync {
+    /// Stable identifier written with every blob, e.g. `"qoi"`. Must be unique per codec.
+    fn name(&self) -> &str;
+
+    /// File extension (without dot) for blobs in directory trajectories.
+    fn extension(&self) -> &str {
+        self.name()
+    }
+
+    /// Append the encoded frame to `out`.
+    fn encode(&self, frame: &Frame, out: &mut Vec<u8>) -> Result<()>;
+
+    /// Decode bytes produced by [`encode`](Self::encode).
+    fn decode(&self, bytes: &[u8]) -> Result<RawImage>;
+}
+
+/// Uncompressed storage: an 8-byte header (`width`, `height` little-endian) plus tight pixels.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RawEncoder;
+
+impl FrameEncoder for RawEncoder {
+    fn name(&self) -> &str {
+        "raw"
+    }
+
+    fn encode(&self, frame: &Frame, out: &mut Vec<u8>) -> Result<()> {
+        let row = frame.width as usize * 4;
+        out.reserve(8 + row * frame.height as usize);
+        out.extend_from_slice(&frame.width.to_le_bytes());
+        out.extend_from_slice(&frame.height.to_le_bytes());
+        for y in 0..frame.height {
+            out.extend_from_slice(frame.row(y));
+        }
+        Ok(())
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Result<RawImage> {
+        if bytes.len() < 8 {
+            return Err(RecordError::Corrupt("raw frame shorter than header".into()));
+        }
+        let width = u32::from_le_bytes(bytes[0..4].try_into().expect("4 bytes"));
+        let height = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes"));
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| RecordError::Corrupt("raw frame dimensions overflow".into()))?;
+        if bytes.len() != 8 + len {
+            return Err(RecordError::Corrupt(format!(
+                "raw frame {width}x{height} expects {} bytes, found {}",
+                8 + len,
+                bytes.len()
+            )));
+        }
+        Ok(RawImage { width, height, data: bytes[8..].to_vec() })
+    }
+}
+
+/// A registry of codecs by name, used when reading trajectories.
+#[derive(Clone)]
+pub struct Codecs {
+    by_name: HashMap<String, Arc<dyn FrameEncoder>>,
+}
+
+impl Default for Codecs {
+    /// The built-in codecs: `qoi` and `raw`.
+    fn default() -> Self {
+        let mut c = Codecs { by_name: HashMap::new() };
+        c.register(Arc::new(QoiEncoder));
+        c.register(Arc::new(RawEncoder));
+        c
+    }
+}
+
+impl std::fmt::Debug for Codecs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut names: Vec<_> = self.by_name.keys().collect();
+        names.sort();
+        f.debug_struct("Codecs").field("names", &names).finish()
+    }
+}
+
+impl Codecs {
+    /// Add (or replace) a codec under its [`FrameEncoder::name`].
+    pub fn register(&mut self, codec: Arc<dyn FrameEncoder>) {
+        self.by_name.insert(codec.name().to_string(), codec);
+    }
+
+    pub fn get(&self, name: &str) -> Result<&Arc<dyn FrameEncoder>> {
+        self.by_name.get(name).ok_or_else(|| RecordError::UnknownCodec(name.to_string()))
+    }
+
+    /// Every registered codec.
+    pub fn all(&self) -> impl Iterator<Item = &Arc<dyn FrameEncoder>> {
+        self.by_name.values()
+    }
+
+    /// Find a codec by its directory-layout file extension.
+    pub fn by_extension(&self, ext: &str) -> Option<&Arc<dyn FrameEncoder>> {
+        self.by_name.values().find(|c| c.extension() == ext)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cu_core::{PixelFormat, Rect};
+
+    #[test]
+    fn raw_round_trip_drops_padding() {
+        let mut data = vec![0u8; 12 * 2];
+        data[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        data[12..20].copy_from_slice(&[9, 10, 11, 12, 13, 14, 15, 16]);
+        let f = Frame::new(2, 2, 12, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 2.0, 2.0), data);
+        let mut out = Vec::new();
+        RawEncoder.encode(&f, &mut out).unwrap();
+        let img = RawEncoder.decode(&out).unwrap();
+        assert_eq!(img.data, (1..=16).collect::<Vec<u8>>());
+        assert!(RawEncoder.decode(&out[..out.len() - 1]).is_err());
+        assert!(Codecs::default().get("qoi").is_ok());
+        assert!(matches!(Codecs::default().get("nope"), Err(RecordError::UnknownCodec(_))));
+    }
+}
