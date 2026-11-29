@@ -270,6 +270,17 @@ fn actions(c: &mut Criterion) {
     c.bench_function("guard/audit/mouse_move", |b| b.iter(|| audited.input.mouse_move(black_box(AT))));
     c.bench_function("guard/audit/type_text", |b| b.iter(|| audited.perform(black_box(&typing))));
 
+    // Same, batching records of performed actions in memory (`audit.buffer_bytes`).
+    let mut buffered = default_policy();
+    buffered.audit.path = Some(temp_log("buffered.jsonl"));
+    buffered.audit.max_bytes = 0;
+    buffered.audit.buffer_bytes = 64 * 1024;
+    let (_g, buffered) = guard(buffered);
+    c.bench_function("guard/audit_buffered/mouse_move", |b| {
+        b.iter(|| buffered.input.mouse_move(black_box(AT)))
+    });
+    c.bench_function("guard/audit_buffered/type_text", |b| b.iter(|| buffered.perform(black_box(&typing))));
+
     // Dry run and the kill switch.
     let mut dry = default_policy();
     dry.dry_run = true;
