@@ -470,6 +470,28 @@ mod tests {
         assert!(Policy::from_json_str(r#"{"keys": {"deny_chords": ["hyper+x"]}}"#).is_err());
     }
 
+    /// The example in the crate documentation must stay a valid policy.
+    #[cfg(feature = "toml")]
+    #[test]
+    fn documented_example_parses() {
+        let docs = include_str!("lib.rs");
+        let start = docs.find("//! ```toml").expect("toml example in crate docs");
+        let example: String = docs[start..]
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.starts_with("//! ```"))
+            .map(|line| line.trim_start_matches("//!").strip_prefix(' ').unwrap_or("").to_string() + "\n")
+            .collect();
+        let p = Policy::from_toml_str(&example).unwrap();
+        assert_eq!(p.apps.deny.len(), 3);
+        assert_eq!(p.keys.deny_chords.len(), 4);
+        assert_eq!(p.regions.deny[0].height, 30.0);
+        assert_eq!(p.limits.max_session_secs, 1800);
+        assert_eq!(p.sensitive.mode, SensitiveMode::Confirm);
+        assert!(p.audit.path.is_some());
+        crate::CompiledPolicy::new(p).unwrap();
+    }
+
     #[cfg(feature = "toml")]
     #[test]
     fn toml_round_trip_and_load() {

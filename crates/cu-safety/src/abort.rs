@@ -13,6 +13,8 @@ struct Inner {
     epoch: Instant,
     /// Nanoseconds after `epoch` of the most recent synthetic input, plus one (0 = never).
     last_synthetic: AtomicU64,
+    /// Same, for the most recent synthetic Escape key event.
+    last_synthetic_escape: AtomicU64,
     watched: AtomicBool,
 }
 
@@ -52,6 +54,7 @@ impl AbortHandle {
                 hooks: Mutex::new(Vec::new()),
                 epoch: Instant::now(),
                 last_synthetic: AtomicU64::new(0),
+                last_synthetic_escape: AtomicU64::new(0),
                 watched: AtomicBool::new(false),
             }),
         }
@@ -115,13 +118,32 @@ impl AbortHandle {
         }
     }
 
-    /// Time since the agent last injected input, or `None` if it never has (or nothing called
-    /// [`set_watched`](Self::set_watched)).
-    pub fn since_synthetic_input(&self) -> Option<Duration> {
-        match self.inner.last_synthetic.load(Ordering::Relaxed) {
+    /// Record that the agent itself is sending an Escape key event right now, so a watcher
+    /// using Escape as the stop key does not mistake it for the user's.
+    #[inline]
+    pub fn mark_synthetic_escape(&self) {
+        if self.inner.watched.load(Ordering::Relaxed) {
+            let nanos = self.inner.epoch.elapsed().as_nanos() as u64;
+            self.inner.last_synthetic_escape.store(nanos + 1, Ordering::Relaxed);
+        }
+    }
+
+    fn since(&self, stamp: &AtomicU64) -> Option<Duration> {
+        match stamp.load(Ordering::Relaxed) {
             0 => None,
             stamp => Some(self.inner.epoch.elapsed().saturating_sub(Duration::from_nanos(stamp - 1))),
         }
+    }
+
+    /// Time since the agent last injected input, or `None` if it never has (or nothing called
+    /// [`set_watched`](Self::set_watched)).
+    pub fn since_synthetic_input(&self) -> Option<Duration> {
+        self.since(&self.inner.last_synthetic)
+    }
+
+    /// Time since the agent last sent an Escape key event itself, if it ever has while watched.
+    pub fn since_synthetic_escape(&self) -> Option<Duration> {
+        self.since(&self.inner.last_synthetic_escape)
     }
 }
 
@@ -168,6 +190,9 @@ mod tests {
         handle.mark_synthetic_input();
         let since = handle.since_synthetic_input().unwrap();
         assert!(since < Duration::from_secs(5), "{since:?}");
+        assert_eq!(handle.since_synthetic_escape(), None);
+        handle.mark_synthetic_escape();
+        assert!(handle.since_synthetic_escape().unwrap() < Duration::from_secs(5));
     }
 
     #[test]

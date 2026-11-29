@@ -1061,3 +1061,24 @@ fn target_cache_expires_and_is_dropped_after_focus_changes() {
     mock.set_windows(windows);
     backend.input.mouse_move(SAFE).unwrap();
 }
+
+#[test]
+fn the_guard_stamps_its_own_input_for_watchers() {
+    let mock = world();
+    let (guard, backend) = guarded(&mock, |_| {});
+    let abort = guard.abort_handle();
+    // Nobody is watching: nothing is stamped.
+    backend.perform(&Action::click(SAFE)).unwrap();
+    assert_eq!(abort.since_synthetic_input(), None);
+    abort.set_watched(true);
+    backend.perform(&Action::click(SAFE)).unwrap();
+    assert!(abort.since_synthetic_input().unwrap() < Duration::from_secs(5));
+    assert_eq!(abort.since_synthetic_escape(), None);
+    backend.perform(&Action::key(chord("escape"))).unwrap();
+    assert!(abort.since_synthetic_escape().unwrap() < Duration::from_secs(5));
+    // A refused action injects nothing and stamps nothing new.
+    let before = abort.since_synthetic_input().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    blocked(backend.perform(&Action::key(chord("cmd+q"))));
+    assert!(abort.since_synthetic_input().unwrap() >= before + Duration::from_millis(15));
+}

@@ -521,11 +521,23 @@ impl Shared {
                     return Err(self.reject(op, Outcome::Aborted, &self.abort_reason(), &resolved, check));
                 }
                 self.counters.bump(outcome);
-                self.abort.mark_synthetic_input();
+                let sends_escape = matches!(
+                    op,
+                    Op::Key { chord: KeyChord { key: Key::Escape, .. } }
+                        | Op::KeyDown { chord: KeyChord { key: Key::Escape, .. } }
+                        | Op::KeyUp { key: Key::Escape }
+                );
+                let mark = || {
+                    self.abort.mark_synthetic_input();
+                    if sends_escape {
+                        self.abort.mark_synthetic_escape();
+                    }
+                };
+                mark();
                 let exec_started = started.map(|_| Instant::now());
                 let result = exec();
                 let exec_time = exec_started.map(|t| t.elapsed());
-                self.abort.mark_synthetic_input();
+                mark();
                 self.after(op, result.is_ok());
                 self.audit(
                     op,
