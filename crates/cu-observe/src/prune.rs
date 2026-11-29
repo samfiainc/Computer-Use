@@ -464,7 +464,7 @@ impl Pruner<'_> {
 
 /// Whether text at `b` continues the text at `a`: same line with a small gap, or the next line.
 fn continues(a: Rect, b: Rect) -> bool {
-    let line = a.height.min(b.height).min(20.0).max(1.0);
+    let line = a.height.min(b.height).clamp(1.0, 20.0);
     let v_overlap = a.bottom().min(b.bottom()) - a.y.max(b.y);
     let same_line = v_overlap >= a.height.min(b.height) * 0.5
         && b.x >= a.right() - CUT_TOLERANCE
