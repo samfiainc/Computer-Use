@@ -10,7 +10,9 @@
 //! | `A6/ax-press` | `AXPress` → `action` journaled | l1 |
 //! | `C7/probe-pixels` | click on the latency probe → first fresh capture showing the new colour | l1, l2, l3 render, l4 observe; stale = a capture taken after the frame was drawn still showed the old colour |
 //! | `S2/act-observe-immediate` | click → one AX read of the counter label; stale if it does not show the new count | — |
-//! | `S2/act-observe-settle` | click → AX reads until the label changes → checked against the journal | — |
+//! | `S2/act-observe-settle` | click → `cu-wait` `wait_for` (AX probe) until the label changes → checked against the journal | — |
+//! | `S2/act-settle-screen` | click → `cu-wait` `act_and_settle` on the fixture window's pixels → one AX read → checked | — |
+//! | `S2/act-sleep-{150,300,1000,2000}ms` | click → fixed sleep → one AX read; stale if it predates the effect (the live counterpart of `cu-bench settle-sim`) | — |
 //! | `S8/script-10-steps` | reset, 10 clicks / typing / keys, each verified in the journal | — |
 //! | `I3/<tool> …` | baseline click commands (cliclick, osascript, pyautogui, peekaboo) → `action` journaled | — |
 
@@ -271,20 +273,125 @@ fn probe_pixels(c: &Shared) -> Outcome {
     })())
 }
 
-fn act_observe(c: &Shared, settle: bool) -> Outcome {
+/// How an `S2` scenario decides when to read the result of its click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObserveAfter {
+    /// Read once, immediately.
+    Immediate,
+    /// `cu-wait` `wait_for` with an AX probe: re-read the label until it differs from before.
+    AxChange,
+    /// `cu-wait` `act_and_settle_with` on the fixture window's pixels (after-action defaults),
+    /// then read the label once. Needs Screen Recording.
+    ScreenSettle,
+    /// Sleep a fixed time, then read once (the waits competing stacks use).
+    Sleep(u64),
+}
+
+impl ObserveAfter {
+    /// Every variant the live harness runs, in report order: the fixed sleeps are the ones the
+    /// settle simulation compares against.
+    pub fn all() -> Vec<ObserveAfter> {
+        vec![
+            ObserveAfter::Immediate,
+            ObserveAfter::AxChange,
+            ObserveAfter::ScreenSettle,
+            ObserveAfter::Sleep(150),
+            ObserveAfter::Sleep(300),
+            ObserveAfter::Sleep(1000),
+            ObserveAfter::Sleep(2000),
+        ]
+    }
+
+    /// Case variant name under `S2`.
+    pub fn variant(self) -> String {
+        match self {
+            ObserveAfter::Immediate => "act-observe-immediate".into(),
+            ObserveAfter::AxChange => "act-observe-settle".into(),
+            ObserveAfter::ScreenSettle => "act-settle-screen".into(),
+            ObserveAfter::Sleep(ms) => format!("act-sleep-{ms}ms"),
+        }
+    }
+
+    pub fn title(self) -> String {
+        match self {
+            ObserveAfter::Immediate => {
+                "click → one immediate AX read of the counter label; stale if it predates the effect".into()
+            }
+            ObserveAfter::AxChange => "click → cu-wait wait_for(AX probe: counter label changed), verified \
+                                       against the journal"
+                .into(),
+            ObserveAfter::ScreenSettle => "click → cu-wait act_and_settle on the fixture window's pixels \
+                                           (after_action defaults), then one AX read, verified against the journal"
+                .into(),
+            ObserveAfter::Sleep(ms) => {
+                format!("click → fixed {ms} ms sleep → one AX read; stale if it predates the effect")
+            }
+        }
+    }
+
+    /// Samples for a run asking for `n`: long fixed sleeps get fewer, so a run stays bounded.
+    pub fn samples(self, n: usize) -> usize {
+        match self {
+            ObserveAfter::Sleep(ms) if ms >= 1000 => (n / 4).max(10),
+            _ => n,
+        }
+    }
+}
+
+fn act_observe(c: &Shared, how: ObserveAfter) -> Outcome {
     outcome((|| {
         let mut c = c.borrow_mut();
         let at = c.centre("push_button")?;
         let before = c.label_value()?;
         let since = c.seq()?;
-        let (t0, _) = c.click(at)?;
-        let mut seen = c.label_value()?;
-        if settle {
-            let deadline = Instant::now() + Duration::from_millis(c.timeout_ms);
-            while seen == before && Instant::now() < deadline {
-                seen = c.label_value()?;
+        let guard = c.guard.clone();
+        let click = |g: &GuardedInput| -> cu_core::Result<(u64, u64)> {
+            g.click(at, MouseButton::Left, 1, Modifiers::NONE)?;
+            Ok(g.last_injection())
+        };
+        let waiter = cu_wait::Waiter::new(c.sys.clone());
+        let timeout = Duration::from_millis(c.timeout_ms);
+        let (t0, seen) = match how {
+            ObserveAfter::Immediate => {
+                let (t0, _) = io(click(&guard))?;
+                (t0, c.label_value()?)
             }
-        }
+            ObserveAfter::Sleep(ms) => {
+                let (t0, _) = io(click(&guard))?;
+                std::thread::sleep(Duration::from_millis(ms));
+                (t0, c.label_value()?)
+            }
+            ObserveAfter::AxChange => {
+                let (t0, _) = io(click(&guard))?;
+                let cc: &Ctx = &c;
+                let probe = cu_wait::FnProbe {
+                    description: "push_count_label changed".into(),
+                    interest: cu_wait::ChangeKinds::ACCESSIBILITY,
+                    check: |_: &Backend| -> cu_core::Result<Option<String>> {
+                        let v = cc.label_value().map_err(cu_core::Error::NotFound)?;
+                        Ok((v != before).then_some(v))
+                    },
+                };
+                // A timeout is a stale observation, not a harness error: read what is there.
+                let seen = match waiter.wait_for(probe, &cu_wait::WaitOptions::timeout(timeout)) {
+                    Ok(w) => w.value,
+                    Err(cu_core::Error::Timeout(..)) => cc.label_value()?,
+                    Err(e) => return Err(e.to_string()),
+                };
+                (t0, seen)
+            }
+            ObserveAfter::ScreenSettle => {
+                let content = io(c.fx.window_info())?
+                    .main()
+                    .map(|w| w.content_frame)
+                    .ok_or("fixture main window not found")?;
+                let options =
+                    cu_wait::SettleOptions { max_wait: timeout, ..cu_wait::SettleOptions::after_action() }
+                        .with_region(content);
+                let ((t0, _), _report) = io(waiter.act_and_settle_with(|_| click(&guard), &options))?;
+                (t0, c.label_value()?)
+            }
+        };
         let t_obs = uptime_ns();
         let action = c.wait(since, "action", Some("push_button"))?;
         let truth = format!("Pushed: {}", action.get("value").and_then(Value::as_u64).unwrap_or(0));
@@ -512,20 +619,18 @@ pub fn run(opts: &LiveOptions, run_opts: &RunOptions) -> Result<LiveRun, String>
             reason: "Screen Recording not granted".into(),
         });
     }
-    for settle in [false, true] {
+    for how in ObserveAfter::all() {
+        let key = CaseKey::new("S2", &how.variant(), "cu", Tier::T0, Mode::Warm);
+        if how == ObserveAfter::ScreenSettle && !perms.screen_recording {
+            skipped.push(Skipped {
+                key,
+                meta: meta(&how.title(), via),
+                reason: "Screen Recording not granted (the pixel settle captures the fixture window)".into(),
+            });
+            continue;
+        }
         let c = ctx.clone();
-        let variant = if settle { "act-observe-settle" } else { "act-observe-immediate" };
-        let title = if settle {
-            "click → AX reads until the counter label changes, verified against the journal"
-        } else {
-            "click → one immediate AX read of the counter label; stale if it predates the effect"
-        };
-        cases.push(Case::single(
-            CaseKey::new("S2", variant, "cu", Tier::T0, Mode::Warm),
-            meta(title, via),
-            n,
-            move || act_observe(&c, settle),
-        ));
+        cases.push(Case::single(key, meta(&how.title(), via), how.samples(n), move || act_observe(&c, how)));
     }
     let c = ctx.clone();
     cases.push(Case::single(
@@ -584,4 +689,28 @@ pub fn run(opts: &LiveOptions, run_opts: &RunOptions) -> Result<LiveRun, String>
     let _ = c.fx.reset();
     let _ = c.guard.release_all();
     Ok((results, skipped, guard.abort_reason()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observe_strategies_cover_the_simulated_sleeps() {
+        let all = ObserveAfter::all();
+        let names: Vec<String> = all.iter().map(|h| h.variant()).collect();
+        for ms in [150, 300, 1000, 2000] {
+            assert!(names.contains(&format!("act-sleep-{ms}ms")), "{names:?}");
+        }
+        // The first pass's keys are kept so runs stay comparable.
+        assert!(names.contains(&"act-observe-immediate".to_string()));
+        assert!(names.contains(&"act-observe-settle".to_string()));
+        let mut dedup = names.clone();
+        dedup.sort();
+        dedup.dedup();
+        assert_eq!(dedup.len(), names.len());
+        assert_eq!(ObserveAfter::Sleep(2000).samples(200), 50);
+        assert_eq!(ObserveAfter::Sleep(150).samples(200), 200);
+        assert!(ObserveAfter::ScreenSettle.title().contains("cu-wait"));
+    }
 }
