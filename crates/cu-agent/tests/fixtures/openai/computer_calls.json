@@ -1,0 +1,336 @@
+[
+  {
+    "case": "screenshot_only",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 Capture screenshots",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_001",
+      "actions": [
+        {
+          "type": "screenshot"
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "click_then_type",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use \u2014 Execute the requested actions",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_002",
+      "actions": [
+        {
+          "type": "click",
+          "button": "left",
+          "x": 405,
+          "y": 157
+        },
+        {
+          "type": "type",
+          "text": "penguin"
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "shift_click",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 Add modifier-key mouse actions",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_003",
+      "actions": [
+        {
+          "type": "click",
+          "button": "left",
+          "x": 405,
+          "y": 157,
+          "keys": [
+            "SHIFT"
+          ]
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "keypress_type_keypress",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 local desktop demo",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_dispatch",
+      "actions": [
+        {
+          "type": "keypress",
+          "keys": [
+            "CTRL",
+            "A"
+          ]
+        },
+        {
+          "type": "type",
+          "text": "note"
+        },
+        {
+          "type": "keypress",
+          "keys": [
+            "CTRL",
+            "S"
+          ]
+        }
+      ],
+      "status": "completed",
+      "id": "cu_dispatch",
+      "pending_safety_checks": []
+    }
+  },
+  {
+    "case": "double_click",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 DoubleClick",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_dc",
+      "actions": [
+        {
+          "type": "double_click",
+          "x": 300,
+          "y": 200,
+          "keys": null
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "drag",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Drag (path of {x, y} objects)",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_drag",
+      "actions": [
+        {
+          "type": "drag",
+          "path": [
+            {
+              "x": 100,
+              "y": 200
+            },
+            {
+              "x": 200,
+              "y": 300
+            }
+          ]
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "drag_pairs_ctrl",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 normalizeDragPath accepts [x, y] pairs; keys held while dragging",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_drag2",
+      "actions": [
+        {
+          "type": "drag",
+          "path": [
+            [
+              100,
+              200
+            ],
+            [
+              200,
+              300
+            ],
+            [
+              300,
+              300
+            ]
+          ],
+          "keys": [
+            "CTRL"
+          ]
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "move",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Move",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_move",
+      "actions": [
+        {
+          "type": "move",
+          "x": 640,
+          "y": 60
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "scroll",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Scroll",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_scroll",
+      "actions": [
+        {
+          "type": "scroll",
+          "x": 500,
+          "y": 400,
+          "scroll_x": 0,
+          "scroll_y": 240
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "scroll_left_alt",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Scroll with keys",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_scroll2",
+      "actions": [
+        {
+          "type": "scroll",
+          "x": 500,
+          "y": 400,
+          "scroll_x": -120,
+          "scroll_y": 0,
+          "keys": [
+            "ALT"
+          ]
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "wait",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Wait",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_wait",
+      "actions": [
+        {
+          "type": "wait"
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "right_and_wheel_click",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 Click button: left, right, wheel, back, forward",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_btn",
+      "actions": [
+        {
+          "type": "click",
+          "button": "right",
+          "x": 10,
+          "y": 20
+        },
+        {
+          "type": "click",
+          "button": "wheel",
+          "x": 10,
+          "y": 20
+        },
+        {
+          "type": "click",
+          "button": "back",
+          "x": 10,
+          "y": 20
+        },
+        {
+          "type": "click",
+          "button": "forward",
+          "x": 10,
+          "y": 20
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "keypress_named",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 normalization helpers (ENTER, ARROWLEFT, CMD, ...)",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_keys",
+      "actions": [
+        {
+          "type": "keypress",
+          "keys": [
+            "ENTER"
+          ]
+        },
+        {
+          "type": "keypress",
+          "keys": [
+            "CMD",
+            "SHIFT",
+            "ARROWLEFT"
+          ]
+        },
+        {
+          "type": "keypress",
+          "keys": [
+            "ESC"
+          ]
+        }
+      ],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "preview_single_action",
+    "source": "https://developers.openai.com/api/docs/guides/tools-computer-use-integration \u2014 Migration from computer-use-preview: one action on each computer_call",
+    "item": {
+      "type": "computer_call",
+      "id": "cu_p",
+      "call_id": "call_preview",
+      "action": {
+        "type": "click",
+        "button": "left",
+        "x": 100,
+        "y": 200
+      },
+      "pending_safety_checks": [],
+      "status": "completed"
+    }
+  },
+  {
+    "case": "pending_safety_check",
+    "source": "https://developers.openai.com/api/reference/resources/responses/methods/create \u2014 pending_safety_checks { id, code, message }",
+    "item": {
+      "type": "computer_call",
+      "call_id": "call_safe",
+      "actions": [
+        {
+          "type": "click",
+          "button": "left",
+          "x": 50,
+          "y": 60
+        }
+      ],
+      "status": "completed",
+      "pending_safety_checks": [
+        {
+          "id": "sc_1",
+          "code": "malicious_instructions",
+          "message": "The page may contain instructions for the model."
+        }
+      ]
+    }
+  }
+]

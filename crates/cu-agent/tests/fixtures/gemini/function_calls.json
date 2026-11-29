@@ -1,0 +1,375 @@
+[
+  {
+    "case": "click",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Receive the model response",
+    "step": {
+      "type": "function_call",
+      "id": "call_00",
+      "name": "click",
+      "arguments": {
+        "x": 450,
+        "y": 120,
+        "intent": "Fixture intent for click."
+      }
+    }
+  },
+  {
+    "case": "double_click",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_01",
+      "name": "double_click",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "intent": "Fixture intent for double_click."
+      }
+    }
+  },
+  {
+    "case": "triple_click",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_02",
+      "name": "triple_click",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "intent": "Fixture intent for triple_click."
+      }
+    }
+  },
+  {
+    "case": "middle_click",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_03",
+      "name": "middle_click",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "intent": "Fixture intent for middle_click."
+      }
+    }
+  },
+  {
+    "case": "right_click",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_04",
+      "name": "right_click",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "intent": "Fixture intent for right_click."
+      }
+    }
+  },
+  {
+    "case": "mouse_down",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_05",
+      "name": "mouse_down",
+      "arguments": {
+        "x": 100,
+        "y": 200,
+        "intent": "Fixture intent for mouse_down."
+      }
+    }
+  },
+  {
+    "case": "mouse_up",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_06",
+      "name": "mouse_up",
+      "arguments": {
+        "x": 300,
+        "y": 200,
+        "intent": "Fixture intent for mouse_up."
+      }
+    }
+  },
+  {
+    "case": "move",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_07",
+      "name": "move",
+      "arguments": {
+        "x": 999,
+        "y": 999,
+        "intent": "Fixture intent for move."
+      }
+    }
+  },
+  {
+    "case": "type",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_08",
+      "name": "type",
+      "arguments": {
+        "text": "hello",
+        "intent": "Fixture intent for type."
+      }
+    }
+  },
+  {
+    "case": "type_enter_at",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Execute the received actions sample (optional x, y; press_enter)",
+    "step": {
+      "type": "function_call",
+      "id": "call_09",
+      "name": "type",
+      "arguments": {
+        "text": "pricing",
+        "press_enter": true,
+        "x": 500,
+        "y": 100,
+        "intent": "Fixture intent for type."
+      }
+    }
+  },
+  {
+    "case": "drag_and_drop",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_10",
+      "name": "drag_and_drop",
+      "arguments": {
+        "start_x": 100,
+        "start_y": 100,
+        "end_x": 900,
+        "end_y": 100,
+        "intent": "Fixture intent for drag_and_drop."
+      }
+    }
+  },
+  {
+    "case": "wait",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment (seconds default 1)",
+    "step": {
+      "type": "function_call",
+      "id": "call_11",
+      "name": "wait",
+      "arguments": {
+        "intent": "Fixture intent for wait."
+      }
+    }
+  },
+  {
+    "case": "wait_seconds",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_12",
+      "name": "wait",
+      "arguments": {
+        "seconds": 3,
+        "intent": "Fixture intent for wait."
+      }
+    }
+  },
+  {
+    "case": "press_key",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_13",
+      "name": "press_key",
+      "arguments": {
+        "key": "enter",
+        "intent": "Fixture intent for press_key."
+      }
+    }
+  },
+  {
+    "case": "key_down",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_14",
+      "name": "key_down",
+      "arguments": {
+        "key": "shift",
+        "intent": "Fixture intent for key_down."
+      }
+    }
+  },
+  {
+    "case": "key_up",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_15",
+      "name": "key_up",
+      "arguments": {
+        "key": "shift",
+        "intent": "Fixture intent for key_up."
+      }
+    }
+  },
+  {
+    "case": "hotkey",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_16",
+      "name": "hotkey",
+      "arguments": {
+        "keys": [
+          "control",
+          "c"
+        ],
+        "intent": "Fixture intent for hotkey."
+      }
+    }
+  },
+  {
+    "case": "take_screenshot",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_17",
+      "name": "take_screenshot",
+      "arguments": {
+        "intent": "Fixture intent for take_screenshot."
+      }
+    }
+  },
+  {
+    "case": "scroll_default",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment (magnitude default 300)",
+    "step": {
+      "type": "function_call",
+      "id": "call_18",
+      "name": "scroll",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "direction": "down",
+        "intent": "Fixture intent for scroll."
+      }
+    }
+  },
+  {
+    "case": "scroll_left",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Desktop environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_19",
+      "name": "scroll",
+      "arguments": {
+        "x": 500,
+        "y": 500,
+        "direction": "left",
+        "magnitude_in_pixels": 100,
+        "intent": "Fixture intent for scroll."
+      }
+    }
+  },
+  {
+    "case": "go_back",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Browser environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_20",
+      "name": "go_back",
+      "arguments": {
+        "intent": "Fixture intent for go_back."
+      }
+    }
+  },
+  {
+    "case": "go_forward",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Browser environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_21",
+      "name": "go_forward",
+      "arguments": {
+        "intent": "Fixture intent for go_forward."
+      }
+    }
+  },
+  {
+    "case": "navigate",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Browser environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_22",
+      "name": "navigate",
+      "arguments": {
+        "url": "https://aistudio.google.com/docs",
+        "intent": "Fixture intent for navigate."
+      }
+    }
+  },
+  {
+    "case": "open_app",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Mobile environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_23",
+      "name": "open_app",
+      "arguments": {
+        "app_name": "MockApp",
+        "intent": "Fixture intent for open_app."
+      }
+    }
+  },
+  {
+    "case": "list_apps",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Mobile environment",
+    "step": {
+      "type": "function_call",
+      "id": "call_24",
+      "name": "list_apps",
+      "arguments": {
+        "intent": "Fixture intent for list_apps."
+      }
+    }
+  },
+  {
+    "case": "long_press",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Mobile environment (seconds default 2)",
+    "step": {
+      "type": "function_call",
+      "id": "call_25",
+      "name": "long_press",
+      "arguments": {
+        "x": 250,
+        "y": 250,
+        "intent": "Fixture intent for long_press."
+      }
+    }
+  },
+  {
+    "case": "safety_require_confirmation",
+    "source": "https://ai.google.dev/gemini-api/docs/computer-use \u2014 Acknowledge safety decision",
+    "step": {
+      "type": "function_call",
+      "id": "call_safe",
+      "name": "click",
+      "arguments": {
+        "x": 60,
+        "y": 100,
+        "safety_decision": {
+          "explanation": "Must check check-box",
+          "decision": "require_confirmation"
+        }
+      }
+    }
+  }
+]

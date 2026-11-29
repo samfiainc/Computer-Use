@@ -1,0 +1,375 @@
+[
+  {
+    "case": "screenshot",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_00",
+      "name": "computer",
+      "input": {
+        "action": "screenshot"
+      }
+    }
+  },
+  {
+    "case": "zoom",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_01",
+      "name": "computer",
+      "input": {
+        "action": "zoom",
+        "region": [
+          100,
+          200,
+          400,
+          350
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_02",
+      "name": "computer",
+      "input": {
+        "action": "left_click",
+        "coordinate": [
+          512,
+          742
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_click_shift",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_03",
+      "name": "computer",
+      "input": {
+        "action": "left_click",
+        "coordinate": [
+          500,
+          300
+        ],
+        "text": "shift"
+      }
+    }
+  },
+  {
+    "case": "left_click_at_cursor",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_04",
+      "name": "computer",
+      "input": {
+        "action": "left_click"
+      }
+    }
+  },
+  {
+    "case": "right_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_05",
+      "name": "computer",
+      "input": {
+        "action": "right_click",
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "middle_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_06",
+      "name": "computer",
+      "input": {
+        "action": "middle_click",
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "double_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_07",
+      "name": "computer",
+      "input": {
+        "action": "double_click",
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "triple_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_08",
+      "name": "computer",
+      "input": {
+        "action": "triple_click",
+        "coordinate": [
+          100,
+          120
+        ],
+        "text": "ctrl+shift"
+      }
+    }
+  },
+  {
+    "case": "left_click_drag",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_09",
+      "name": "computer",
+      "input": {
+        "action": "left_click_drag",
+        "start_coordinate": [
+          200,
+          300
+        ],
+        "coordinate": [
+          600,
+          300
+        ]
+      }
+    }
+  },
+  {
+    "case": "mouse_move",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_10",
+      "name": "computer",
+      "input": {
+        "action": "mouse_move",
+        "coordinate": [
+          640,
+          60
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_mouse_down",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_11",
+      "name": "computer",
+      "input": {
+        "action": "left_mouse_down"
+      }
+    }
+  },
+  {
+    "case": "left_mouse_up",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_12",
+      "name": "computer",
+      "input": {
+        "action": "left_mouse_up"
+      }
+    }
+  },
+  {
+    "case": "cursor_position",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_13",
+      "name": "computer",
+      "input": {
+        "action": "cursor_position"
+      }
+    }
+  },
+  {
+    "case": "scroll_down",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_14",
+      "name": "computer",
+      "input": {
+        "action": "scroll",
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "down",
+        "scroll_amount": 3
+      }
+    }
+  },
+  {
+    "case": "scroll_up_shift",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_15",
+      "name": "computer",
+      "input": {
+        "action": "scroll",
+        "scroll_direction": "up",
+        "scroll_amount": 2,
+        "text": "shift"
+      }
+    }
+  },
+  {
+    "case": "scroll_left",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_16",
+      "name": "computer",
+      "input": {
+        "action": "scroll",
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "left",
+        "scroll_amount": 1
+      }
+    }
+  },
+  {
+    "case": "scroll_right",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_17",
+      "name": "computer",
+      "input": {
+        "action": "scroll",
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "right",
+        "scroll_amount": 1
+      }
+    }
+  },
+  {
+    "case": "type",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_18",
+      "name": "computer",
+      "input": {
+        "action": "type",
+        "text": "pictures of cats"
+      }
+    }
+  },
+  {
+    "case": "key_repeat",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_19",
+      "name": "computer",
+      "input": {
+        "action": "key",
+        "text": "Tab"
+      }
+    }
+  },
+  {
+    "case": "key_ctrl_s",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_20",
+      "name": "computer",
+      "input": {
+        "action": "key",
+        "text": "ctrl+s"
+      }
+    }
+  },
+  {
+    "case": "key_alt_tab",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_21",
+      "name": "computer",
+      "input": {
+        "action": "key",
+        "text": "alt+Tab"
+      }
+    }
+  },
+  {
+    "case": "key_return",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_22",
+      "name": "computer",
+      "input": {
+        "action": "key",
+        "text": "Return"
+      }
+    }
+  },
+  {
+    "case": "hold_key",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_23",
+      "name": "computer",
+      "input": {
+        "action": "hold_key",
+        "text": "shift",
+        "duration": 2
+      }
+    }
+  },
+  {
+    "case": "wait",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool \u2014 Migrate from computer_20251124: the action name moves from input.action to name; remaining fields unchanged",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_24",
+      "name": "computer",
+      "input": {
+        "action": "wait",
+        "duration": 1.5
+      }
+    }
+  }
+]

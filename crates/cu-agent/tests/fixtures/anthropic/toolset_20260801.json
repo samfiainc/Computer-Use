@@ -1,0 +1,371 @@
+[
+  {
+    "case": "screenshot",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Quick start response",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_00",
+      "name": "screenshot",
+      "toolset_name": "computer",
+      "input": {}
+    }
+  },
+  {
+    "case": "zoom",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: zoom",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_01",
+      "name": "zoom",
+      "toolset_name": "computer",
+      "input": {
+        "region": [
+          100,
+          200,
+          400,
+          350
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Quick start response",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_02",
+      "name": "left_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          512,
+          742
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_click_shift",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: shift+click",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_03",
+      "name": "left_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          500,
+          300
+        ],
+        "text": "shift"
+      }
+    }
+  },
+  {
+    "case": "left_click_at_cursor",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: coordinate is optional",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_04",
+      "name": "left_click",
+      "toolset_name": "computer",
+      "input": {}
+    }
+  },
+  {
+    "case": "right_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_05",
+      "name": "right_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "middle_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_06",
+      "name": "middle_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "double_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_07",
+      "name": "double_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          100,
+          120
+        ]
+      }
+    }
+  },
+  {
+    "case": "triple_click",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: +-joined modifiers",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_08",
+      "name": "triple_click",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          100,
+          120
+        ],
+        "text": "ctrl+shift"
+      }
+    }
+  },
+  {
+    "case": "left_click_drag",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: drag",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_09",
+      "name": "left_click_drag",
+      "toolset_name": "computer",
+      "input": {
+        "start_coordinate": [
+          200,
+          300
+        ],
+        "coordinate": [
+          600,
+          300
+        ]
+      }
+    }
+  },
+  {
+    "case": "mouse_move",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_10",
+      "name": "mouse_move",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          640,
+          60
+        ]
+      }
+    }
+  },
+  {
+    "case": "left_mouse_down",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_11",
+      "name": "left_mouse_down",
+      "toolset_name": "computer",
+      "input": {}
+    }
+  },
+  {
+    "case": "left_mouse_up",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_12",
+      "name": "left_mouse_up",
+      "toolset_name": "computer",
+      "input": {}
+    }
+  },
+  {
+    "case": "cursor_position",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: cursor position",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_13",
+      "name": "cursor_position",
+      "toolset_name": "computer",
+      "input": {}
+    }
+  },
+  {
+    "case": "scroll_down",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: scroll",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_14",
+      "name": "scroll",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "down",
+        "scroll_amount": 3
+      }
+    }
+  },
+  {
+    "case": "scroll_up_shift",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: scroll at cursor with modifier",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_15",
+      "name": "scroll",
+      "toolset_name": "computer",
+      "input": {
+        "scroll_direction": "up",
+        "scroll_amount": 2,
+        "text": "shift"
+      }
+    }
+  },
+  {
+    "case": "scroll_left",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_16",
+      "name": "scroll",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "left",
+        "scroll_amount": 1
+      }
+    }
+  },
+  {
+    "case": "scroll_right",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_17",
+      "name": "scroll",
+      "toolset_name": "computer",
+      "input": {
+        "coordinate": [
+          500,
+          400
+        ],
+        "scroll_direction": "right",
+        "scroll_amount": 1
+      }
+    }
+  },
+  {
+    "case": "type",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Batch actions example",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_18",
+      "name": "type",
+      "toolset_name": "computer",
+      "input": {
+        "text": "pictures of cats"
+      }
+    }
+  },
+  {
+    "case": "key_repeat",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Example actions: key repeat",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_19",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+        "text": "Tab",
+        "repeat": 4
+      }
+    }
+  },
+  {
+    "case": "key_ctrl_s",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: key",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_20",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+        "text": "ctrl+s"
+      }
+    }
+  },
+  {
+    "case": "key_alt_tab",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: key",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_21",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+        "text": "alt+Tab"
+      }
+    }
+  },
+  {
+    "case": "key_return",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: key",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_22",
+      "name": "key",
+      "toolset_name": "computer",
+      "input": {
+        "text": "Return"
+      }
+    }
+  },
+  {
+    "case": "hold_key",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: hold_key",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_23",
+      "name": "hold_key",
+      "toolset_name": "computer",
+      "input": {
+        "text": "shift",
+        "duration": 2
+      }
+    }
+  },
+  {
+    "case": "wait",
+    "source": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool — Available actions: wait",
+    "block": {
+      "type": "tool_use",
+      "id": "toolu_24",
+      "name": "wait",
+      "toolset_name": "computer",
+      "input": {
+        "duration": 1.5
+      }
+    }
+  }
+]
