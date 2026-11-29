@@ -1,0 +1,30 @@
+app: TextEdit
+windows: "Untitled"
+focus: [15] textfield "Save As:"
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "TextEdit"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Window"
+  [7] menubaritem "Help"
+window "Untitled"
+  [8] button "close button"
+  [9] button "minimize button"
+  [10] button "full screen button"
+  toolbar
+    [11] popup "Font family" = "Helvetica"
+    [12] combobox "Font size" = "12"
+    [13] checkbox "Bold" (unchecked)
+    [14] checkbox "Italic" (checked)
+  sheet
+    [15] textfield "Save As:" = "Untitled" (focused)
+    [16] textfield "Tags:"
+    [17] popup "Where:" = "Documents"
+    [18] button "show more options"
+    [19] popup "File Format:" = "Rich Text Document"
+    [20] checkbox "If no extension is provided, use \".rtf\"" (checked)
+    [21] button "Cancel"
+    [22] button "Save"
+  [23] textarea = "Meeting notes  Attendees: Riley, Sam, Taylor. Decisions: sh…" (72 chars)

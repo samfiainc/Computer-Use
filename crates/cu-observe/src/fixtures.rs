@@ -5,7 +5,11 @@
 //! buttons with no label, and (for the Electron-style app) a tree so poor that OCR has to fill
 //! in. Every element has an id, as a real backend would mint.
 //!
-//! [`synthetic`] generates trees of arbitrary size for benchmarks.
+//! [`shapes`] adds one scenario per hard case for pruning (deep web pages, a 10,000-row table,
+//! open menus, sheets, secure fields, canvases). [`synthetic`] generates trees of arbitrary
+//! size for benchmarks.
+
+pub mod shapes;
 
 use cu_core::mock::MockComputer;
 use cu_core::{AppInfo, Element, ElementId, Pid, Rect, TextRegion, Tree, WindowId, WindowInfo};
@@ -28,6 +32,15 @@ impl Scenario {
         mock.set_apps(self.apps.clone());
         mock.set_windows(self.windows.clone());
         mock.set_text(self.ocr.clone());
+    }
+
+    /// Observation options for this scenario: `profile`'s defaults with the viewport set to the
+    /// scenario's display. [`MockComputer`] always reports a 1280×800 display, which would clip
+    /// the right and bottom edges of these 1440×900 layouts.
+    pub fn options(&self, profile: crate::Profile) -> crate::ObserveOptions {
+        let mut options = crate::ObserveOptions::profile(profile);
+        options.prune.viewport = Some(self.display);
+        options
     }
 
     /// A mock computer already loaded with this scenario.

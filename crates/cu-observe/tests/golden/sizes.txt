@@ -1,7 +1,16 @@
 fixture   raw-nodes pruned-nodes marks  raw-json  outline  compact  markdown  json  html  minimal-compact  reduction(outline)
 finder          558           84    73     31353     1302     1071      1652  1654  1522             1060              24.1x
-safari          327           44    29     19312      398      279       530   478   528              254              48.5x
-settings        181           64    52     10328      599      394       782   842   805              391              17.2x
-electron        388           49    28     21636      604      263       498   439   742              260              35.8x
+safari          327           53    36     19312      482      311       612   568   636              287              40.1x
+settings        181           64    52     10328      592      386       774   834   797              383              17.4x
+electron        388           49    28     21636      598      256       491   432   735              253              36.2x
+browser         499           81    49     30207      910      549       971   825  1135              446              33.2x
+table         90092           57    50   5170335     1036      900      1321  1274  1199              889            4990.7x
+editor          171           44    34     11343      480      373       666   615   599              335              23.6x
+chat            574           84    62     34627      886      588      1089   936  1135              480              39.1x
+network         166           47    35      8829      470      311       577   596   581              284              18.8x
+menu             81           27    22      4107      258      206       400   365   328              181              15.9x
+sheet            94           28    23      4901      297      237       430   409   369              225              16.5x
+secure           11            8     4       643       93       60       105    91   113               60               6.9x
+canvas          108           32    34      5624      378      267       539   517   478              254              14.9x
 
 tokens estimated with cu_observe::tokens::heuristic; raw-json = serde_json of the unpruned cu_core::Tree

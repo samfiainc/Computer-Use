@@ -23,7 +23,7 @@ focus: [20] textarea
 17	clickable	# launch-plan
 18	clickable	# support
 19	clickable	# watercooler
--	scroll	scrollarea: 11 of 24 items in view · scroll up for 11 more, down for 2 more
+-	scroll	scrollarea: scroll up for 11 more items, down for 2 more items
 20	textarea			focused
 21	button
 @ window "engineering - Acme Inc - Chatter"

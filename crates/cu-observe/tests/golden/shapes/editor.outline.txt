@@ -1,0 +1,46 @@
+app: Xcode
+windows: "wordcount — main.rs"
+focus: [29] textarea "Source Editor"
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "Xcode"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Window"
+  [7] menubaritem "Help"
+window "wordcount — main.rs"
+  toolbar
+    [8] button "Run"
+    [9] button "Stop" (disabled)
+    [10] popup "Scheme" = "wordcount › My Mac"
+    text "Build Succeeded"
+    [11] button "2"
+  [12] button "close button"
+  [13] button "minimize button"
+  [14] button "full screen button"
+  [15] searchfield "Filter"
+  [16] popup "wordcount"
+  [17] popup "main.rs"
+  [18] popup "count_words(text:)"
+  outline "Project navigator"
+    [19] row "wordcount"
+      [20] disclosure (expanded)
+    [21] row "src"
+      [22] disclosure (expanded)
+    [23] row "main.rs" (selected)
+    [24] row "lib.rs"
+    [25] row "cli.rs"
+    [26] row "tests"
+    [27] row "Cargo.toml"
+    [28] row "README.md"
+  scrollarea
+    (scrolled 8% · more above and below)
+    [29] textarea "Source Editor" = "use std::collections::HashMap;  /// Counts words in the given text. pub fn count_words(text: &str) -> HashMap<&str, usize> {     let mut counts = HashMap::new();     for word in text.split_whitespace() {         *counts.entry(word).or_inse…" (6,732 chars) (focused)
+  [30] button
+  [31] button
+  [32] button
+  [33] button
+  text "wordcount"
+  [34] textarea "Console" = "   Compiling wordcount v0.1.0     Finished dev [unoptimized…" (156 chars)
+  text "Line 6, Column 9"

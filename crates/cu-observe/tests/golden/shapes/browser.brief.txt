@@ -1,0 +1,35 @@
+app: Google Chrome
+windows: "Rust (programming language) - Wikipedia - Google Chrome"
+type in: [21] textfield "Address and search bar"
+selected: [8] tab "Rust (programming language) - Wikipedia"
+menus: Chrome, File, Edit, View, Window, Help
+scroll: group: scroll up for 1 more item, down for 1 more item
+scroll: group: scroll up for 22 more items, down for 32 more items
+window "Rust (programming language) - Wikipedia - Google Chrome"
+  tabgroup
+    [8] tab "Rust (programming language) - Wikipedia" (selected)
+      [9] button "Close"
+    [10] tab "crates.io: Rust Package Registry"
+      [11] button "Close"
+    [12] tab "Inbox (3)"
+      [13] button "Close"
+    [14] button "New Tab"
+  toolbar
+    [18] button "Back"
+    [20] button "Reload"
+    [21] textfield "Address and search bar" = "en.wikipedia.org/wiki/Rust_(programming_language)"
+  webarea "Rust (programming language) - Wikipedia"
+    group
+      navigation "Contents"
+        list
+          [24] link "History"
+          … 10 more
+      main
+        group
+          [35] link "the Rust book"
+          heading "Types and polymorphism"
+          heading "Macros"
+          … 26 more
+        table
+          [46] row "First appeared · 2015"
+… 17 more elements elsewhere not shown

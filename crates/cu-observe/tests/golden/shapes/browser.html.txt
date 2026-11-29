@@ -1,0 +1,94 @@
+app: Google Chrome
+windows: "Rust (programming language) - Wikipedia - Google Chrome"
+<menubar>
+  <button id=1>Apple</button>
+  <button id=2>Chrome</button>
+  <button id=3>File</button>
+  <button id=4>Edit</button>
+  <button id=5>View</button>
+  <button id=6>Window</button>
+  <button id=7>Help</button>
+</menubar>
+<window title="Rust (programming language) - Wikipedia - Google Chrome">
+  <tabgroup>
+    <tab id=8 selected>Rust (programming language) - Wikipedia</tab>
+      <button id=9>Close</button>
+    <tab id=10>crates.io: Rust Package Registry</tab>
+      <button id=11>Close</button>
+    <tab id=12>Inbox (3)</tab>
+      <button id=13>Close</button>
+    <button id=14>New Tab</button>
+  </tabgroup>
+  <button id=15>close button</button>
+  <button id=16>minimize button</button>
+  <button id=17>full screen button</button>
+  <toolbar>
+    <button id=18>Back</button>
+    <button id=19 disabled>Forward</button>
+    <button id=20>Reload</button>
+    <input id=21 value="en.wikipedia.org/wiki/Rust_(programming_language)">Address and search bar</input>
+    <button id=22>Bookmark this tab</button>
+    <button id=23>Chrome</button>
+  </toolbar>
+  <webarea title="Rust (programming language) - Wikipedia">
+    <group>
+      <!-- scroll up for 1 more item, down for 1 more item -->
+      <navigation title="Contents">
+        <list>
+          <a id=24>History</a>
+          <a id=25>Syntax and features</a>
+          <a id=26>Memory safety</a>
+          <a id=27>Ownership</a>
+          <a id=28>Types and polymorphism</a>
+          <a id=29>Macros</a>
+          <a id=30>Interface with C and C++</a>
+          <a id=31>Ecosystem</a>
+          <a id=32>Performance</a>
+          <a id=33>Adoption</a>
+          <a id=34>References</a>
+        </list>
+      </navigation>
+      <main>
+        <group>
+          <!-- scroll up for 22 more items, down for 32 more items -->
+          <p>Paragraph 17 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=35>the Rust book</a>
+          <p>Paragraph 18 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=36>the Rust book</a>
+          <p>Paragraph 19 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=37>the Rust book</a>
+          <h2>Types and polymorphism</h2>
+          <p>Paragraph 20 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=38>the Rust book</a>
+          <p>Paragraph 21 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=39>the Rust book</a>
+          <p>Paragraph 22 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=40>the Rust book</a>
+          <p>Paragraph 23 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=41>the Rust book</a>
+          <p>Paragraph 24 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=42>the Rust book</a>
+          <p>fn main() { println!("Hello, world!"); }</p>
+          <list>
+            <p>List item 0 about traits</p>
+            <p>List item 1 about traits</p>
+            <p>List item 2 about traits</p>
+          </list>
+          <h2>Macros</h2>
+          <p>Paragraph 25 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=43>the Rust book</a>
+          <p>Paragraph 26 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=44>the Rust book</a>
+          <p>Paragraph 27 opens with a plain run about ownership and borrowing in the Rust b…</p>
+          <a id=45>the Rust book</a>
+        </group>
+        <table>
+          <row id=46>First appeared · 2015</row>
+          <row id=47>Stable release · 1.91</row>
+          <row id=48>License · MIT, Apache 2.0</row>
+          <row id=49>Website · rust-lang.org</row>
+        </table>
+      </main>
+    </group>
+  </webarea>
+</window>

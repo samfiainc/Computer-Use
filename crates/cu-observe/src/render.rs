@@ -302,28 +302,52 @@ fn build_items<'a>(tree: Option<&'a Element>, marks: &'a [Mark], o: &RenderOptio
         }
         layout.items.push(item(ItemKind::Mark(m), usize::from(parent.is_some()), parent, region));
     }
-    number_runs(&mut layout.items);
+    let focus = marks.iter().find(|m| m.states.focused).and_then(|m| m.point);
+    number_runs(&mut layout.items, focus);
     layout.has_modal = layout.items.iter().any(|it| it.modal);
     layout
 }
 
 const OCR_GROUP: &str = "ocr (text seen on screen, not in the accessibility tree)";
 
-/// Number runs of consecutive same-kind siblings (the rows of a list, the items of a menu bar),
-/// so long lists can be thinned from the tail under a budget.
-fn number_runs(items: &mut [Item<'_>]) {
-    // Last key and run length seen under each parent (slot 0 is "no parent").
-    let mut last: Vec<(Option<(u8, Kind)>, u32)> = vec![(None, 0); items.len() + 1];
-    for i in 0..items.len() {
-        let key = match items[i].kind {
-            ItemKind::Mark(m) => Some((0u8, m.kind)),
-            ItemKind::Text(_, k) => Some((1u8, k)),
+/// Number each item among its siblings of the same kind (the rows of a list, the links of a
+/// navigation bar, the paragraphs of a page), so long lists can be thinned under a budget.
+/// Lists are thinned from the tail — or from the head, when the focused element sits past the
+/// end of the list (a chat's composer below its messages: the newest messages matter most).
+fn number_runs(items: &mut [Item<'_>], focus: Option<Point>) {
+    use std::collections::HashMap;
+    type Key = (usize, u8, Kind);
+    let key = |it: &Item<'_>| -> Option<Key> {
+        let parent = it.parent.map_or(0, |p| p + 1);
+        match it.kind {
+            ItemKind::Mark(m) => Some((parent, 0, m.kind)),
+            ItemKind::Text(_, k) => Some((parent, 1, k)),
             _ => None,
-        };
-        let slot = &mut last[items[i].parent.map_or(0, |p| p + 1)];
-        slot.1 = if key.is_some() && key == slot.0 { slot.1 + 1 } else { 0 };
-        slot.0 = key;
-        items[i].run = slot.1;
+        }
+    };
+    let center = |it: &Item<'_>| match it.kind {
+        ItemKind::Mark(m) => m.frame.map(|f| f.center()),
+        ItemKind::Text(e, _) => e.frame.map(|f| f.center()),
+        _ => None,
+    };
+    // Per group: members seen, and the centres of the first and last.
+    let mut groups: HashMap<Key, (u32, Option<Point>, Option<Point>)> = HashMap::new();
+    for it in items.iter_mut() {
+        let Some(k) = key(it) else { continue };
+        let c = center(it);
+        let g = groups.entry(k).or_insert((0, c, c));
+        it.run = g.0;
+        g.0 += 1;
+        g.2 = c;
+    }
+    let Some(focus) = focus else { return };
+    for it in items.iter_mut() {
+        let Some(g) = key(it).and_then(|k| groups.get(&k)) else { continue };
+        if let (count, Some(first), Some(last)) = *g {
+            if count > 2 && last.distance(focus) < first.distance(focus) {
+                it.run = count - 1 - it.run;
+            }
+        }
     }
 }
 
@@ -491,10 +515,11 @@ fn score(item: &Item<'_>, cx: &ScoreCx) -> f64 {
             }
             s
         }
+        // Text is what the screen says; it competes with controls, and its tail goes first.
         ItemKind::Text(e, kind) => {
-            8.0 + near(e.frame) + modal + if kind == Kind::Heading { 8.0 } else { -decay(3.0, 12.0) }
+            18.0 + near(e.frame) + modal + if kind == Kind::Heading { 8.0 } else { -decay(5.0, 24.0) }
         }
-        ItemKind::Leaf(e) => 6.0 + near(e.frame) + modal,
+        ItemKind::Leaf(e) => 10.0 + near(e.frame) + modal,
         // One short line that says how much of a list is not on screen.
         ItemKind::Hint(..) => 34.0 + modal,
         ItemKind::Container(..) | ItemKind::OcrGroup => 0.0,

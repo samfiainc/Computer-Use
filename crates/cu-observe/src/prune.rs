@@ -163,9 +163,31 @@ pub fn is_hint(e: &Element) -> bool {
     e.role == HINT_ROLE
 }
 
+/// The result of [`prune_report`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pruned {
+    pub root: Element,
+    pub stats: PruneStats,
+    /// Visible frames (clipped to what is on screen) of large elements that expose nothing: no
+    /// label, no value, no children, no actions — a canvas, a drawn minimap, an image without
+    /// a description, an empty web area. The tree cannot say what is there; a screenshot can
+    /// (see [`crate::crops`]).
+    pub opaque: Vec<Rect>,
+}
+
+/// Elements smaller than this on either side are not worth reporting as opaque.
+const OPAQUE_MIN_SIDE: f64 = 64.0;
+
 /// Prune a tree. The root is always kept (possibly with no children).
 pub fn prune(root: &Element, options: &PruneOptions) -> (Element, PruneStats) {
+    let p = prune_report(root, options);
+    (p.root, p.stats)
+}
+
+/// [`prune()`], also reporting the regions the tree says nothing about.
+pub fn prune_report(root: &Element, options: &PruneOptions) -> Pruned {
     let mut p = Pruner {
+        opaque: Vec::new(),
         o: options,
         stats: PruneStats { input_nodes: count(root), ..Default::default() },
         dropped: None,
@@ -190,7 +212,7 @@ pub fn prune(root: &Element, options: &PruneOptions) -> (Element, PruneStats) {
         wrapper
     };
     p.stats.output_nodes = count(&root);
-    (root, p.stats)
+    Pruned { root, stats: p.stats, opaque: p.opaque }
 }
 
 /// Subtree size, without the heap-allocated stack of [`Element::iter`].
@@ -247,6 +269,7 @@ struct Pruner<'a> {
     bar: Option<f64>,
     /// Scroll hints emitted so far.
     hints: usize,
+    opaque: Vec<Rect>,
 }
 
 impl Pruner<'_> {
@@ -258,7 +281,9 @@ impl Pruner<'_> {
             return false;
         }
         let kind = Kind::of(e);
-        if self.o.drop_chrome && kind.is_chrome() {
+        // List bullets and rulers (line numbers, tab stops) are decoration.
+        let decoration = matches!(e.role.as_str(), "AXListMarker" | "AXRuler" | "AXRulerMarker");
+        if self.o.drop_chrome && (kind.is_chrome() || decoration) {
             self.stats.chrome += 1;
             if kind == Kind::ScrollBar && e.enabled {
                 let vertical = e.frame.map_or(true, |f| f.height >= f.width);
@@ -352,6 +377,16 @@ impl Pruner<'_> {
         let mut node = self.shallow_clean(e, kind, inter.is_some());
         if self.o.sort_reading_order {
             sort_reading_order(&mut kids);
+            // Rows scroll underneath a table's header, so geometry alone interleaves them.
+            if matches!(kind, Kind::Table | Kind::Outline) {
+                kids.sort_by_key(|k| Kind::of(k) == Kind::Row);
+            }
+        }
+        // A menu item whose (closed) submenu was dropped still leads somewhere.
+        if kind == Kind::MenuItem && kids.is_empty() && e.children.iter().any(|c| Kind::of(c) == Kind::Menu) {
+            if let Some(t) = node.title.as_mut().or(node.description.as_mut()) {
+                t.push_str(" ▸");
+            }
         }
         if self.o.merge_text {
             self.absorb_text(&mut node, kind, inter.is_some(), &mut kids);
@@ -362,7 +397,12 @@ impl Pruner<'_> {
         if self.o.associate_labels {
             self.associate_labels(&mut kids);
         }
-        if self.o.merge_text && kids.len() >= 2 {
+        // The children of a list are separate items however closely they are stacked.
+        let itemised = matches!(
+            kind,
+            Kind::List | Kind::Table | Kind::Outline | Kind::Menu | Kind::MenuBar | Kind::TabGroup
+        );
+        if self.o.merge_text && kids.len() >= 2 && !itemised {
             self.merge_text_runs(&mut kids);
         }
         // A container with a scroll summary is never spliced away: the summary describes it.
@@ -413,6 +453,16 @@ impl Pruner<'_> {
             || region
             || hinted;
 
+        // Something sizeable is drawn here and the tree has nothing to say about it.
+        if kids.is_empty() && inter.is_none() && node.label().is_none() && kind != Kind::Application {
+            let visible = match (e.frame, clip) {
+                (Some(f), Some(c)) => f.intersection(&c),
+                (f, _) => f,
+            };
+            if let Some(v) = visible.filter(|v| v.width.min(v.height) >= OPAQUE_MIN_SIDE) {
+                self.opaque.push(v);
+            }
+        }
         if kind.is_surface() || cx.depth == 0 {
             node.children = kids;
             out.push(node);
@@ -606,38 +656,75 @@ impl Pruner<'_> {
         }
     }
 
-    /// Merge consecutive plain-text siblings that read as one passage: runs on the same line,
-    /// or lines directly below one another.
+    /// Merge consecutive siblings that read as one passage — text runs on the same line or on
+    /// lines directly below one another, and the links set inline among them, as browsers
+    /// expose a paragraph. Pure text becomes one text element. A passage with links becomes one
+    /// text element holding the whole sentence, with the links as its children so they stay
+    /// actionable.
     fn merge_text_runs(&mut self, kids: &mut Vec<Element>) {
         let plain = |e: &Element| e.children.is_empty() && Kind::of(e) == Kind::Text && e.frame.is_some();
+        let inline = |e: &Element| {
+            e.children.is_empty() && Kind::of(e) == Kind::Link && name(e).is_some() && e.frame.is_some()
+        };
         let mut out: Vec<Element> = Vec::with_capacity(kids.len());
+        let mut run: Vec<Element> = Vec::new();
         for k in kids.drain(..) {
-            if let Some(prev) = out.last_mut() {
-                if let (true, true, Some(a), Some(b)) = (plain(prev), plain(&k), prev.frame, k.frame) {
-                    if !continues(a, b) {
-                        out.push(k);
-                        continue;
-                    }
-                    let text = prev.title.get_or_insert_with(String::new);
-                    if let Some(t) = &k.title {
-                        if !text.is_empty() {
-                            text.push(' ');
-                        }
-                        text.push_str(t);
-                    }
-                    if let Some(limit) = self.o.text_limit {
-                        truncate_in_place(text, limit);
-                    }
-                    prev.frame = Some(a.union(&b));
-                    // A merged run no longer corresponds to one element.
-                    prev.id = None;
-                    self.stats.merged += 1;
-                    continue;
-                }
+            let joins = (plain(&k) || inline(&k))
+                && match (run.last().and_then(|p| p.frame), k.frame) {
+                    (Some(a), Some(b)) => continues(a, b),
+                    _ => true,
+                };
+            if !joins {
+                self.flush_run(&mut run, &mut out);
             }
-            out.push(k);
+            if plain(&k) || inline(&k) {
+                run.push(k);
+            } else {
+                out.push(k);
+            }
         }
+        self.flush_run(&mut run, &mut out);
         *kids = out;
+    }
+
+    fn flush_run(&mut self, run: &mut Vec<Element>, out: &mut Vec<Element>) {
+        let texts = run.iter().filter(|e| Kind::of(e) == Kind::Text).count();
+        // A lone element, or links with no prose between them (a navigation bar), stay as is.
+        if run.len() < 2 || texts == 0 {
+            out.append(run);
+            return;
+        }
+        let mut title = String::new();
+        let mut frame: Option<Rect> = None;
+        let mut links = Vec::new();
+        for e in run.drain(..) {
+            if let Some(t) = name(&e) {
+                if !title.is_empty() {
+                    title.push(' ');
+                }
+                title.push_str(t);
+            }
+            frame = match (frame, e.frame) {
+                (Some(a), Some(b)) => Some(a.union(&b)),
+                (a, b) => a.or(b),
+            };
+            if Kind::of(&e) == Kind::Link {
+                links.push(e);
+            }
+        }
+        self.stats.merged += texts - 1;
+        if let Some(limit) = self.o.text_limit {
+            truncate_in_place(&mut title, limit);
+        }
+        // A merged run no longer corresponds to one element, so it has no id.
+        out.push(Element {
+            role: "AXStaticText".to_owned(),
+            title: Some(title),
+            frame,
+            enabled: true,
+            children: links,
+            ..Default::default()
+        });
     }
 }
 
@@ -662,23 +749,35 @@ fn clipped_hint(t: &Tally, kids: &[Element]) -> (String, String) {
     let total = visible + total_clipped;
     let (back, forward) = if t.horizontal * 2 > total_clipped { ("left", "right") } else { ("up", "down") };
     let mut s = String::with_capacity(72);
-    if rows && visible > 0 {
-        s.push_str(&format!(
-            "rows {}–{} of {}",
-            thousands(t.before + 1),
-            thousands(t.before + visible),
-            thousands(total)
-        ));
+    if rows {
+        if visible > 0 {
+            s.push_str(&format!(
+                "rows {}–{} of {}",
+                thousands(t.before + 1),
+                thousands(t.before + visible),
+                thousands(total)
+            ));
+        } else {
+            s.push_str(&format!("0 of {} rows in view", thousands(total)));
+        }
+        s.push_str(" · scroll ");
+        match (t.before, t.after) {
+            (b, 0) => s.push_str(&format!("{back} for {} more", thousands(b))),
+            (0, a) => s.push_str(&format!("{forward} for {} more", thousands(a))),
+            (b, a) => {
+                s.push_str(&format!("{back} for {} more, {forward} for {} more", thousands(b), thousands(a)))
+            }
+        }
     } else {
-        let unit = if rows { "rows" } else { "items" };
-        s.push_str(&format!("{} of {} {unit} in view", thousands(visible), thousands(total)));
-    }
-    s.push_str(" · scroll ");
-    match (t.before, t.after) {
-        (b, 0) => s.push_str(&format!("{back} for {} more", thousands(b))),
-        (0, a) => s.push_str(&format!("{forward} for {} more", thousands(a))),
-        (b, a) => {
-            s.push_str(&format!("{back} for {} more, {forward} for {} more", thousands(b), thousands(a)))
+        // Mixed content: what is in view has been merged and flattened, so only the clipped
+        // side can be counted honestly.
+        let items =
+            |n: usize| if n == 1 { "1 more item".to_owned() } else { format!("{} more items", thousands(n)) };
+        s.push_str("scroll ");
+        match (t.before, t.after) {
+            (b, 0) => s.push_str(&format!("{back} for {}", items(b))),
+            (0, a) => s.push_str(&format!("{forward} for {}", items(a))),
+            (b, a) => s.push_str(&format!("{back} for {}, {forward} for {}", items(b), items(a))),
         }
     }
     if t.selected > 0 {
@@ -706,8 +805,8 @@ fn continues(a: Rect, b: Rect) -> bool {
     let same_line = v_overlap >= a.height.min(b.height) * 0.5
         && b.x >= a.right() - CUT_TOLERANCE
         && b.x - a.right() <= line * 2.0;
-    let h_overlap = a.right().min(b.right()) - a.x.max(b.x);
-    let next_line = b.y >= a.bottom() - 1.0 && b.y - a.bottom() <= line * 0.5 && h_overlap > 0.0;
+    // The next line starts at or left of where this one ended (a wrap, or stacked lines).
+    let next_line = b.y >= a.bottom() - 1.0 && b.y - a.bottom() <= line * 0.5 && b.x < a.right();
     same_line || next_line
 }
 
@@ -834,6 +933,11 @@ fn xy_cut(items: &mut [(usize, Rect)], out: &mut Vec<usize>, depth: u32) {
         if let Some(vertical) = vertical {
             // `cut_points` leaves the slice sorted along the last axis it examined.
             let cuts = if vertical { cols } else { cut_points(items, false).0 };
+            // Cut only at the widest gaps. A toolbar spanning two columns is then split off
+            // first, and the columns below it are found on the next level instead of being
+            // sliced into bands that interleave them.
+            let widest = if vertical { col_gap } else { row_gap };
+            let cuts = wide_cuts(items, cuts, vertical, widest);
             let mut rest = items;
             let mut taken = 0;
             for c in cuts.into_iter().chain(std::iter::once(usize::MAX)) {
@@ -847,6 +951,29 @@ fn xy_cut(items: &mut [(usize, Rect)], out: &mut Vec<usize>, depth: u32) {
         }
     }
     out.extend(row_band(items));
+}
+
+/// Keep the cut points whose gap is at least three quarters of the widest one. `items` must be
+/// sorted along the axis, as [`cut_points`] leaves it.
+fn wide_cuts(items: &[(usize, Rect)], cuts: Vec<usize>, vertical: bool, widest: f64) -> Vec<usize> {
+    if cuts.len() < 2 || widest <= CUT_TOLERANCE {
+        return cuts;
+    }
+    let span = |r: &Rect| if vertical { (r.x, r.right()) } else { (r.y, r.bottom()) };
+    let mut out = Vec::with_capacity(cuts.len());
+    let mut max_end = f64::NEG_INFINITY;
+    let mut next = cuts.iter().copied().peekable();
+    for (i, (_, r)) in items.iter().enumerate() {
+        let (start, end) = span(r);
+        if next.peek() == Some(&i) {
+            next.next();
+            if start - max_end >= widest * 0.75 {
+                out.push(i);
+            }
+        }
+        max_end = max_end.max(end);
+    }
+    out
 }
 
 /// Sort along one axis; return the indices where a clean gap starts a new part, and the widest
@@ -971,7 +1098,7 @@ mod tests {
         let opts = PruneOptions::default().with_viewport(Rect::new(0.0, 0.0, 1280.0, 800.0));
         let (out, stats) = prune(&tree, &opts);
         let labels: Vec<_> = out.iter().filter_map(|(e, _)| e.label()).collect();
-        assert_eq!(labels, ["Win", "1 of 2 items in view · scroll down for 1 more", "Visible"]);
+        assert_eq!(labels, ["Win", "scroll down for 1 more item", "Visible"]);
         assert_eq!(stats.offscreen, 2);
         // The summary lives in the scroll area, which is kept to hold it.
         let scroll = &out.children[0];
@@ -1130,8 +1257,209 @@ mod tests {
         assert_eq!(stats.output_nodes, 1);
     }
 
+    fn labels(e: &Element) -> Vec<String> {
+        e.iter().filter_map(|(e, _)| e.label().map(str::to_owned)).collect()
+    }
+
+    #[test]
+    fn closed_menus_are_dropped_and_open_ones_escape_their_window() {
+        let menu = |frame: Option<(f64, f64, f64, f64)>, items: &[&str]| {
+            let mut m = Element::new("AXMenu");
+            m.frame = frame.map(|f| Rect::new(f.0, f.1, f.2, f.3));
+            m.children = items
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let mut it = Element::new("AXMenuItem");
+                    if !t.is_empty() {
+                        it.title = Some((*t).into());
+                    }
+                    it.frame = frame.map(|f| Rect::new(f.0, f.1 + 20.0 * i as f64, f.2, 20.0));
+                    it
+                })
+                .collect();
+            m
+        };
+        // Closed menus: one with no frames at all, one with zero-size frames.
+        let mut file = titled("AXMenuBarItem", "File", (0.0, 0.0, 40.0, 22.0));
+        file.children = vec![menu(None, &["New", "Open"])];
+        let mut edit = titled("AXMenuBarItem", "Edit", (40.0, 0.0, 40.0, 22.0));
+        edit.children = vec![menu(Some((0.0, 0.0, 0.0, 0.0)), &["Undo"])];
+        // An open menu with a separator and an item that has a closed submenu.
+        let mut view = titled("AXMenuBarItem", "View", (80.0, 0.0, 40.0, 22.0));
+        view.selected = true;
+        let mut open = menu(Some((80.0, 22.0, 200.0, 60.0)), &["Zoom In", "", "Sort By"]);
+        open.children[2].children = vec![menu(None, &["Name", "Date"])];
+        view.children = vec![open];
+        let mut bar = el("AXMenuBar", (0.0, 0.0, 800.0, 22.0));
+        bar.children = vec![file, edit, view];
+        // A pop-up inside a small window whose menu hangs below the window's bottom edge.
+        let mut popup = titled("AXPopUpButton", "Size", (10.0, 80.0, 80.0, 20.0));
+        popup.children = vec![menu(Some((10.0, 100.0, 120.0, 60.0)), &["Small", "Large", "Huge"])];
+        let mut win = titled("AXWindow", "Win", (0.0, 30.0, 300.0, 80.0));
+        win.children = vec![popup];
+        let mut app = Element::new("AXApplication");
+        app.children = vec![bar, win];
+        let opts = PruneOptions::default().with_viewport(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let (out, _) = prune(&app, &opts);
+        assert_eq!(
+            labels(&out),
+            ["File", "Edit", "View", "Zoom In", "Sort By ▸", "Win", "Size", "Small", "Large", "Huge"]
+        );
+    }
+
+    #[test]
+    fn scroll_summaries_count_rows_and_selection() {
+        let mut table = titled("AXTable", "Files", (0.0, -1000.0, 300.0, 2400.0));
+        table.children = (0..120)
+            .map(|i| {
+                let mut r =
+                    titled("AXRow", &format!("row {i}"), (0.0, -1000.0 + 20.0 * i as f64, 300.0, 20.0));
+                r.selected = i == 3 || i == 60;
+                r
+            })
+            .collect();
+        // A header the rows scroll underneath.
+        let mut header = el("AXGroup", (0.0, 100.0, 300.0, 20.0));
+        header.children = vec![titled("AXButton", "Name", (0.0, 100.0, 300.0, 20.0))];
+        table.children.push(header);
+        let mut scroll = el("AXScrollArea", (0.0, 100.0, 300.0, 200.0));
+        scroll.children = vec![table];
+        let opts = PruneOptions::default().with_viewport(Rect::new(0.0, 0.0, 1280.0, 800.0));
+        let (out, _) = prune(&window(vec![scroll]), &opts);
+        let table = &out.children[0];
+        assert_eq!(table.role, "AXTable");
+        let hint = &table.children[0];
+        assert!(is_hint(hint));
+        assert_eq!(
+            hint.title.as_deref(),
+            Some("rows 56–65 of 120 · scroll up for 55 more, down for 55 more · 1 selected out of view")
+        );
+        assert_eq!(hint.value.as_deref(), Some("55,10,55"));
+        // Header first, then the rows in order.
+        assert_eq!(table.children[1].label(), Some("Name"));
+        assert_eq!(table.children[2].label(), Some("row 55"));
+        assert!(table.children.iter().any(|r| r.selected && r.label() == Some("row 60")));
+    }
+
+    #[test]
+    fn scroll_bar_position_stands_in_when_clipped_content_is_absent() {
+        let mut bar = el("AXScrollBar", (285.0, 100.0, 15.0, 200.0));
+        bar.value = Some("0.35".into());
+        let mut scroll = el("AXScrollArea", (0.0, 100.0, 300.0, 200.0));
+        scroll.children = vec![
+            titled("AXButton", "One", (0.0, 110.0, 100.0, 20.0)),
+            titled("AXButton", "Two", (0.0, 140.0, 100.0, 20.0)),
+            bar,
+        ];
+        let (out, _) = prune(&window(vec![scroll]), &PruneOptions::default());
+        assert_eq!(labels(&out), ["Win", "scrolled 35% · more above and below", "One", "Two"]);
+        assert_eq!(out.children[0].role, "AXScrollArea");
+    }
+
+    #[test]
+    fn secure_values_headings_and_decoration() {
+        let mut secret = el("AXSecureTextField", (0.0, 0.0, 200.0, 20.0));
+        secret.value = Some("hunter2".into());
+        secret.description = Some("Password".into());
+        let mut heading = el("AXHeading", (0.0, 30.0, 200.0, 20.0));
+        heading.value = Some("2".into());
+        heading.children = vec![text("Billing", (0.0, 30.0, 100.0, 20.0))];
+        let mut bullet = el("AXListMarker", (0.0, 60.0, 10.0, 20.0));
+        bullet.value = Some("• ".into());
+        let mut ruler = el("AXRuler", (0.0, 90.0, 40.0, 200.0));
+        let mut marker = el("AXRulerMarker", (0.0, 90.0, 40.0, 17.0));
+        marker.value = Some("1".into());
+        ruler.children = vec![marker];
+        let (out, _) = prune(&window(vec![secret, heading, bullet, ruler]), &PruneOptions::default());
+        assert_eq!(out.children.len(), 2);
+        assert_eq!(out.children[0].value.as_deref(), Some("•••"));
+        assert_eq!((out.children[1].role.as_str(), out.children[1].label()), ("AXHeading", Some("Billing")));
+        assert!(serde_json::to_string(&out).is_ok_and(|json| !json.contains("hunter2")));
+    }
+
+    #[test]
+    fn selection_and_landmarks_survive_on_wrappers() {
+        // A calendar grid: cells are the targets, and one is selected.
+        let mut grid = el("AXGrid", (0.0, 0.0, 140.0, 20.0));
+        grid.children = (0..7)
+            .map(|i| {
+                let mut c = el("AXCell", (20.0 * i as f64, 0.0, 20.0, 20.0));
+                c.children = vec![text(&format!("{}", i + 1), (20.0 * i as f64, 0.0, 20.0, 20.0))];
+                c.selected = i == 3;
+                c
+            })
+            .collect();
+        // A selected wrapper with no actions, and a landmark with one child.
+        let mut tab = el("AXGroup", (0.0, 40.0, 200.0, 20.0));
+        tab.selected = true;
+        tab.children = vec![
+            text("Inbox", (0.0, 40.0, 60.0, 20.0)),
+            titled("AXButton", "Close", (180.0, 40.0, 20.0, 20.0)),
+        ];
+        let mut nav = el("AXGroup", (0.0, 80.0, 200.0, 20.0));
+        nav.subrole = Some("AXLandmarkNavigation".into());
+        nav.children = vec![titled("AXLink", "Home", (0.0, 80.0, 40.0, 20.0))];
+        let (out, _) = prune(&window(vec![grid, tab, nav]), &PruneOptions::default());
+        let grid = &out.children[0];
+        assert_eq!(grid.children.len(), 7);
+        assert_eq!((grid.children[3].role.as_str(), grid.children[3].label()), ("AXCell", Some("4")));
+        assert!(grid.children[3].selected);
+        let marks = crate::marks::extract(&out, &crate::marks::MarkOptions::default());
+        assert!(marks
+            .iter()
+            .any(|m| m.role == "cell" && m.label.as_deref() == Some("4") && m.states.selected));
+        assert!(out.children[1].selected && out.children[1].role == "AXGroup");
+        assert_eq!(out.children[2].subrole.as_deref(), Some("AXLandmarkNavigation"));
+    }
+
+    #[test]
+    fn inline_links_merge_into_their_paragraph() {
+        let mut link = titled("AXLink", "the book", (112.0, 0.0, 60.0, 18.0));
+        link.id = Some(ElementId::new("link"));
+        let mut para = el("AXGroup", (0.0, 0.0, 400.0, 40.0));
+        para.children = vec![
+            text("before you start.", (0.0, 20.0, 120.0, 18.0)),
+            link,
+            text("As described in", (0.0, 0.0, 108.0, 18.0)),
+        ];
+        // A row of links with no prose is navigation, not a paragraph.
+        let mut nav = el("AXGroup", (0.0, 100.0, 400.0, 18.0));
+        nav.children = vec![
+            titled("AXLink", "Docs", (0.0, 100.0, 40.0, 18.0)),
+            titled("AXLink", "Blog", (44.0, 100.0, 40.0, 18.0)),
+        ];
+        let (out, _) = prune(&window(vec![para, nav]), &PruneOptions::default());
+        let p = &out.children[0];
+        assert_eq!(
+            (p.role.as_str(), p.title.as_deref()),
+            ("AXStaticText", Some("As described in the book before you start."))
+        );
+        assert_eq!(p.children.len(), 1);
+        assert_eq!(p.children[0].id, Some(ElementId::new("link")));
+        assert_eq!(out.children.len(), 3);
+        let marks = crate::marks::extract(&out, &crate::marks::MarkOptions::default());
+        assert_eq!(marks.iter().filter(|m| m.kind == Kind::Link).count(), 3);
+    }
+
+    #[test]
+    fn opaque_regions_are_reported() {
+        let canvas = el("AXLayoutArea", (0.0, 100.0, 900.0, 600.0));
+        let icon = el("AXImage", (10.0, 10.0, 16.0, 16.0));
+        let report = prune_report(
+            &window(vec![canvas, icon, titled("AXButton", "Go", (10.0, 40.0, 50.0, 20.0))]),
+            &PruneOptions::default(),
+        );
+        // Clipped to the 800×600 window; the small icon is not worth reporting.
+        assert_eq!(report.opaque, [Rect::new(0.0, 100.0, 800.0, 500.0)]);
+        assert_eq!(report.stats.empty, 2);
+    }
+
     #[test]
     fn helpers() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(clean(Some("  a  b\n c ")), Some("a b c".into()));
         assert_eq!(clean(Some("   ")), None);
         let mut s = "abcdefgh".to_string();

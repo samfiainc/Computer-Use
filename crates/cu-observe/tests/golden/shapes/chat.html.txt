@@ -1,0 +1,94 @@
+app: Slack
+windows: "general (Channel) - Acme - Slack"
+focus: [57] textarea "Message to general"
+<menubar>
+  <button id=1>Apple</button>
+  <button id=2>Slack</button>
+  <button id=3>File</button>
+  <button id=4>Edit</button>
+  <button id=5>View</button>
+  <button id=6>Window</button>
+  <button id=7>Help</button>
+</menubar>
+<window title="general (Channel) - Acme - Slack">
+  <webarea title="general (Channel) - Acme - Slack">
+    <banner>
+      <button id=8>Search Acme</button>
+    </banner>
+    <navigation title="Channels and direct messages">
+      <button id=9>Acme</button>
+      <button id=10>New message</button>
+      <outline title="Channels">
+        <row id=11># · announcements</row>
+        <row id=12 selected># · general</row>
+        <row id=13># · engineering · 3</row>
+        <row id=14># · design</row>
+        <row id=15># · random</row>
+        <row id=16># · support</row>
+        <row id=17># · incidents</row>
+      </outline>
+    </navigation>
+    <main title="Channel general">
+      <button id=18># general</button>
+      <button id=19>Start huddle</button>
+      <button id=20>42</button>
+      <list title="Messages in general">
+        <!-- scroll up for 29 more items -->
+        <p>Deploy 29 went out; thanks @sam for the review.</p>
+        <a id=21>@sam</a>
+        <button id=22>Riley</button>
+        <p>10:30 AM Deploy 30 went out; thanks @sam for the review.</p>
+        <a id=23>10:30 AM</a>
+        <a id=24>@sam</a>
+        <button id=25>Sam</button>
+        <p>10:31 AM Deploy 31 went out; thanks @sam for the review.</p>
+        <a id=26>10:31 AM</a>
+        <a id=27>@sam</a>
+        <button id=28>👍 3</button>
+        <button id=29>Taylor</button>
+        <p>10:32 AM Deploy 32 went out; thanks @sam for the review.</p>
+        <a id=30>10:32 AM</a>
+        <a id=31>@sam</a>
+        <button id=32>Alex</button>
+        <p>10:33 AM Deploy 33 went out; thanks @sam for the review.</p>
+        <a id=33>10:33 AM</a>
+        <a id=34>@sam</a>
+        <button id=35>Jordan</button>
+        <p>10:34 AM Deploy 34 went out; thanks @sam for the review.</p>
+        <a id=36>10:34 AM</a>
+        <a id=37>@sam</a>
+        <button id=38>Riley</button>
+        <p>10:35 AM Deploy 35 went out; thanks @sam for the review.</p>
+        <a id=39>10:35 AM</a>
+        <a id=40>@sam</a>
+        <button id=41>Sam</button>
+        <p>10:36 AM Deploy 36 went out; thanks @sam for the review.</p>
+        <a id=42>10:36 AM</a>
+        <a id=43>@sam</a>
+        <button id=44>Taylor</button>
+        <p>10:37 AM Deploy 37 went out; thanks @sam for the review.</p>
+        <a id=45>10:37 AM</a>
+        <a id=46>@sam</a>
+        <button id=47>Alex</button>
+        <p>10:38 AM Deploy 38 went out; thanks @sam for the review.</p>
+        <a id=48>10:38 AM</a>
+        <a id=49>@sam</a>
+        <button id=50>👍 3</button>
+        <button id=51>Jordan</button>
+        <p>10:39 AM Deploy 39 went out; thanks @sam for the review.</p>
+        <a id=52>10:39 AM</a>
+        <a id=53>@sam</a>
+      </list>
+      <button id=54>Bold</button>
+      <button id=55>Italic</button>
+      <button id=56>Link</button>
+      <textarea id=57 focused>Message to general</textarea>
+        <p>Message #general</p>
+      <button id=58>Attach</button>
+      <button id=59 disabled>Send now</button>
+    </main>
+  </webarea>
+  <button id=60>close button</button>
+  <button id=61>minimize button</button>
+  <button id=62>full screen button</button>
+</window>

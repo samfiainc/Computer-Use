@@ -3,15 +3,15 @@ windows: "Documents", "Rust Programming Language" (Safari)
 window "Documents"
   toolbar
     [9] button "Back"
+    text "Documents"
     list
       [11] radio "Icons"
       [12] radio "List" (selected)
       [13] radio "Columns"
     [15] button "Group"
-    [16] button "Share"
-    [17] button "Edit Tags"
     [19] searchfield "Search"
       [20] button "search"
+    … 4 more
   outline "sidebar"
     (rows 1–21 of 25 · scroll down for 4 more)
     [24] row "Favorites"
@@ -25,5 +25,5 @@ window "Documents"
     [49] row "report-00.pdf · Nov 1, 2026 at 9:00 AM · 12 KB · PDF Document"
     [50] row "Project 01 · Nov 2, 2026 at 9:01 AM · -- · Folder"
     … 25 more
-  … 4 more
+  text "40 items, 512.3 GB available"
 … 12 more elements elsewhere not shown

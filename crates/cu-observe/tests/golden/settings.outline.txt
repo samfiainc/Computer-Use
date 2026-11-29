@@ -38,7 +38,7 @@ window "Appearance"
     [31] row "Privacy & Security"
   heading "Appearance"
   group
-    (8 of 9 items in view · scroll down for 1 more)
+    (scroll down for 1 more item)
     list "Appearance"
       [32] radio "Auto" (selected)
       [33] radio "Light"

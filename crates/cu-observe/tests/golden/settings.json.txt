@@ -34,7 +34,7 @@ focus: [12] searchfield "Search"
 {"i":29,"role":"row","label":"Screen Time"},
 {"i":30,"role":"row","label":"Lock Screen"},
 {"i":31,"role":"row","label":"Privacy & Security"},
-{"role":"scroll","label":"group: 8 of 9 items in view · scroll down for 1 more"},
+{"role":"scroll","label":"group: scroll down for 1 more item"},
 {"i":32,"role":"radio","label":"Auto","state":["selected"]},
 {"i":33,"role":"radio","label":"Light"},
 {"i":34,"role":"radio","label":"Dark"},

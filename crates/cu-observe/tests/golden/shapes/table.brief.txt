@@ -1,0 +1,25 @@
+app: Ledger
+windows: "Invoices"
+focus: table "Invoices"
+type in: [10] searchfield "Search"
+selected: [27] row "04011 · Customer 4011 · Overdue · 2026-…"
+menus: Ledger, File, Edit, View, Window, Help
+scroll: table "Invoices": rows 3,999–4,031 of 10,000 · scroll up for 3,998 more, down for 5,969 more · 2 selected out of view
+window "Invoices"
+  toolbar
+    [8] button "New Invoice"
+    [9] button "Export…"
+    [10] searchfield "Search"
+  table "Invoices" (focused)
+    (rows 3,999–4,031 of 10,000 · scroll up for 3,998 more, down for 5,969 more · 2 selected out of view)
+    [11] button "ID"
+    [12] button "Customer"
+    [13] button "Status"
+    [15] row "03999 · Customer 3999 · Overdue · 2026-03-23"
+    [16] row "04000 · Customer 4000 · Refunded · 2026-04-24"
+    [27] row "04011 · Customer 4011 · Overdue · 2026-03-07" (selected)
+    … 31 more
+  [48] button "close button"
+  text "10000 invoices, 3 selected"
+  … 2 more
+… 7 more elements elsewhere not shown

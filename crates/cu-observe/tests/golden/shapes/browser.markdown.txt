@@ -1,0 +1,62 @@
+app: Google Chrome
+windows: "Rust (programming language) - Wikipedia - Google Chrome"
+| # | role | label | value | state |
+|---|---|---|---|---|
+| | **menubar** | | | |
+| 1 | menubaritem | Apple |  |  |
+| 2 | menubaritem | Chrome |  |  |
+| 3 | menubaritem | File |  |  |
+| 4 | menubaritem | Edit |  |  |
+| 5 | menubaritem | View |  |  |
+| 6 | menubaritem | Window |  |  |
+| 7 | menubaritem | Help |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome" › tabgroup** | | | |
+| 8 | tab | Rust (programming language) - Wikipedia |  | selected |
+| 9 | button | Close |  |  |
+| 10 | tab | crates.io: Rust Package Registry |  |  |
+| 11 | button | Close |  |  |
+| 12 | tab | Inbox (3) |  |  |
+| 13 | button | Close |  |  |
+| 14 | button | New Tab |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome"** | | | |
+| 15 | button | close button |  |  |
+| 16 | button | minimize button |  |  |
+| 17 | button | full screen button |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome" › toolbar** | | | |
+| 18 | button | Back |  |  |
+| 19 | button | Forward |  | disabled |
+| 20 | button | Reload |  |  |
+| 21 | textfield | Address and search bar | en.wikipedia.org/wiki/Rust_(programming_language) |  |
+| 22 | button | Bookmark this tab |  |  |
+| 23 | button | Chrome |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome" › webarea "Rust (programming language) - Wikipedia"** | | | |
+| - | scroll | group: scroll up for 1 more item, down for 1 more item |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome" › webarea "Rust (programming language) - Wikipedia" › navigation "Contents"** | | | |
+| 24 | link | History |  |  |
+| 25 | link | Syntax and features |  |  |
+| 26 | link | Memory safety |  |  |
+| 27 | link | Ownership |  |  |
+| 28 | link | Types and polymorphism |  |  |
+| 29 | link | Macros |  |  |
+| 30 | link | Interface with C and C++ |  |  |
+| 31 | link | Ecosystem |  |  |
+| 32 | link | Performance |  |  |
+| 33 | link | Adoption |  |  |
+| 34 | link | References |  |  |
+| | **window "Rust (programming language) - Wikipedia - Google Chrome" › webarea "Rust (programming language) - Wikipedia" › main** | | | |
+| - | scroll | group: scroll up for 22 more items, down for 32 more items |  |  |
+| 35 | link | the Rust book |  |  |
+| 36 | link | the Rust book |  |  |
+| 37 | link | the Rust book |  |  |
+| 38 | link | the Rust book |  |  |
+| 39 | link | the Rust book |  |  |
+| 40 | link | the Rust book |  |  |
+| 41 | link | the Rust book |  |  |
+| 42 | link | the Rust book |  |  |
+| 43 | link | the Rust book |  |  |
+| 44 | link | the Rust book |  |  |
+| 45 | link | the Rust book |  |  |
+| 46 | row | First appeared · 2015 |  |  |
+| 47 | row | Stable release · 1.91 |  |  |
+| 48 | row | License · MIT, Apache 2.0 |  |  |
+| 49 | row | Website · rust-lang.org |  |  |

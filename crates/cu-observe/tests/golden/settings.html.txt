@@ -40,7 +40,7 @@ focus: [12] searchfield "Search"
   </outline>
   <h2>Appearance</h2>
   <group>
-    <!-- 8 of 9 items in view · scroll down for 1 more -->
+    <!-- scroll down for 1 more item -->
     <list title="Appearance">
       <input id=32 type=radio selected>Auto</input>
       <input id=33 type=radio>Light</input>

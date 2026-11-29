@@ -17,22 +17,29 @@ windows: "Rust Programming Language", "Documents" (Finder)
 12	button	Go forward		disabled
 13	searchfield	Smart Search Field	rust-lang.org
 14	button	Reload this page
+15	button	Share
+16	button	New Tab
+17	button	Show Tab Overview
 @ window "Rust Programming Language"
-15	button	close button
-16	button	minimize button
-17	button	full screen button
+18	button	close button
+19	button	minimize button
+20	button	full screen button
 @ window "Rust Programming Language" › tabgroup
-18	tab	Apple
-19	button	Close Tab
-20	tab	Rust Programming Language		selected
+21	tab	Apple
+22	button	Close Tab
+23	tab	Rust Programming Language		selected
 @ window "Rust Programming Language" › webarea "Rust Programming Language"
--	scroll	webarea "Rust Programming Language": 11 of 43 items in view · scroll down for 32 more
-21	link	Rust Logo
-22	link	Install
-23	link	Learn
-24	link	Playground
-25	link	Tools
-26	link	Governance
-27	link	Community
-28	link	Get Started
-29	link	Version 1.98.1
+-	scroll	webarea "Rust Programming Language": scroll down for 30 more items
+24	link	Rust Logo
+25	link	Install
+26	link	Learn
+27	link	Playground
+28	link	Tools
+29	link	Governance
+30	link	Community
+31	link	Blog
+32	link	Get Started
+33	link	Version 1.98.1
+34	link	production users
+35	textfield	Email address
+36	button	Subscribe

@@ -61,7 +61,9 @@ pub use observe::{
     observe, observe_with_frame, AppSummary, FocusSummary, Observation, ObservationStats, ObserveOptions,
     OcrMode, Parts, ScreenshotMeta, Timings, WindowSummary,
 };
-pub use prune::{prune, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats};
+pub use prune::{
+    prune, prune_report, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats, Pruned,
+};
 pub use render::{render, Coords, Format, RenderOptions, Rendered};
 pub use role::{interaction, short_role, Interaction, Kind, Strength};
 pub use tokens::Estimator;

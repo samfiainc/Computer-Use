@@ -1,0 +1,10 @@
+app: SecurityAgent
+windows: "untitled"
+focus: [2] securefield "Password:"
+dialog
+  image "Lock"
+  text "System Settings is trying to unlock Privacy & Security settings. Enter your pas…"
+  [1] textfield "User Name:" = "sam"
+  [2] securefield "Password:" = "•••" (focused)
+  [3] button "Cancel"
+  [4] button "Unlock"

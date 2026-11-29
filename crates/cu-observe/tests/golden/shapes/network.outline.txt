@@ -1,0 +1,48 @@
+app: System Settings
+windows: "Network"
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "System Settings"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Window"
+  [7] menubaritem "Help"
+window "Network"
+  [8] button "close button"
+  [9] button "minimize button"
+  [10] button "full screen button"
+  outline
+    [11] row "Wi-Fi"
+    [12] row "Bluetooth"
+    [13] row "Network" (selected)
+    [14] row "VPN"
+    [15] row "Notifications"
+    [16] row "Sound"
+    [17] row "Focus"
+    [18] row "General"
+  table "Services"
+    [19] row "Wi-Fi Connected" (selected)
+    [20] row "Ethernet Not connected"
+    [21] row "Thunderbolt Bridge Not connected"
+  heading "Wi-Fi"
+  tabgroup
+    [22] tab "TCP/IP" (selected)
+    [23] tab "DNS"
+    [24] tab "Proxies"
+    [25] tab "Hardware"
+    [26] popup "Configure IPv4:" = "Using DHCP" (disabled)
+    [27] textfield "IP address:" = "192.168.1.24" (disabled)
+    [28] textfield "Router:" = "192.168.1.1" (disabled)
+    [29] textfield "MTU:" = "1500" (disabled)
+    [30] stepper (disabled)
+    text "Signal strength:"
+    level = "3"
+    [31] slider "Transmit power:" = "0.75" (disabled)
+    [32] checkbox "Limit IP address tracking" (disabled, checked)
+    progress "Renewing DHCP lease" = "0.4"
+    text "Renewing DHCP lease…"
+  [33] button "Click the lock to make changes"
+  text "Click the lock to make changes."
+  [34] button "Revert" (disabled)
+  [35] button "Apply" (disabled)

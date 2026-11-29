@@ -18,7 +18,7 @@ use crate::crops::{crop_suggestions, CropOptions, CropSuggestion};
 use crate::diff::{diff_marks, stabilize, Delta, MatchOptions};
 use crate::fuse::{fuse, FuseOptions, FuseStats};
 use crate::marks::{self, extract, Mark, MarkOptions, OverlayBox, Target};
-use crate::prune::{prune, Profile, PruneOptions, PruneStats};
+use crate::prune::{prune_report, Profile, PruneOptions, PruneStats};
 use crate::render::{render, RenderOptions, Rendered};
 use crate::role::short_role;
 
@@ -123,6 +123,11 @@ pub struct Observation {
     /// Why parts are missing (permissions, errors) and other caveats.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// Visible regions drawn by elements that expose nothing to accessibility (canvases,
+    /// unlabelled images, empty web areas); see [`crate::prune::Pruned::opaque`]. Candidates
+    /// for [`Observation::crop_suggestions`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opaque: Vec<Rect>,
 }
 
 /// When to run OCR.
@@ -344,7 +349,8 @@ impl Pending {
         if let Some(tree) = &parts.tree {
             let t = Instant::now();
             let prune_opts = PruneOptions { viewport, ..options.prune.clone() };
-            let (root, stats) = prune(&tree.root, &prune_opts);
+            let crate::prune::Pruned { root, stats, opaque } = prune_report(&tree.root, &prune_opts);
+            obs.opaque = opaque;
             obs.timings.prune_us = micros(t);
             obs.stats.raw_nodes = stats.input_nodes;
             obs.stats.pruned_nodes = stats.output_nodes;
@@ -402,7 +408,13 @@ impl Pending {
             }
             obs.focused = Some(FocusSummary {
                 role: short_role(&f.role, f.subrole.as_deref()).into_owned(),
-                label: [&f.title, &f.description].into_iter().flatten().find(|s| !s.is_empty()).cloned(),
+                // The mark may carry a label the element itself lacks (a text beside it).
+                label: [&f.title, &f.description]
+                    .into_iter()
+                    .flatten()
+                    .find(|s| !s.is_empty())
+                    .cloned()
+                    .or_else(|| hit.and_then(|i| obs.marks[i].label.clone())),
                 value: f.value.clone().filter(|v| !v.is_empty()),
                 mark: hit.map(|i| obs.marks[i].index),
             });
@@ -514,7 +526,7 @@ impl Observation {
             })
             .or(self.screenshot.as_ref().map(|s| s.bounds));
         match area {
-            Some(area) => crop_suggestions(self.tree.as_ref(), &self.marks, area, options),
+            Some(area) => crop_suggestions(self.tree.as_ref(), &self.marks, &self.opaque, area, options),
             None => Vec::new(),
         }
     }

@@ -36,7 +36,7 @@ focus: [12] searchfield "Search"
 29	row	Screen Time
 30	row	Lock Screen
 31	row	Privacy & Security
--	scroll	group: 8 of 9 items in view · scroll down for 1 more
+-	scroll	group: scroll down for 1 more item
 32	radio	Auto		selected
 33	radio	Light
 34	radio	Dark

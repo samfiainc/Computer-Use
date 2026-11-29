@@ -1,0 +1,21 @@
+browser
+  (nothing worth a screenshot)
+table
+  (nothing worth a screenshot)
+editor
+  Unexplained 1294,118 90x562 score 0.05 marks []
+  UnlabelledControls 303,678 112x32 score 0.00 marks [30, 31, 32, 33]
+  UnlabelledControls 42,119 42x48 score 0.00 marks [20, 22]
+chat
+  (nothing worth a screenshot)
+network
+  UnlabelledControls 878,342 28x36 score 0.00 marks [30]
+menu
+  (nothing worth a screenshot)
+sheet
+  (nothing worth a screenshot)
+secure
+  (nothing worth a screenshot)
+canvas
+  Unexplained 136,110 984x720 score 0.71 marks [28, 29, 30, 31, 32, 33, 34]
+  UnlabelledControls 86,114 44x364 score 0.02 marks [13, 14, 15, 16, 17, 18, 19, 20, 21]

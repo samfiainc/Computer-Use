@@ -26,7 +26,7 @@ window "engineering - Acme Inc - Chatter"
     [18] clickable "# support"
     [19] clickable "# watercooler"
     scrollarea
-      (11 of 24 items in view · scroll up for 11 more, down for 2 more)
+      (scroll up for 11 more items, down for 2 more items)
       text "Message 11: status update on the launch checklist, item 33 is done."
       text "Riley 10:22 AM Message 12: status update on the launch checklist, item 36 is do…"
       text "Sam 10:23 AM Message 13: status update on the launch checklist, item 39 is done."

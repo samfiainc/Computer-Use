@@ -1,0 +1,30 @@
+app: TextEdit
+windows: "Untitled"
+modal: menu — pick an item or press Escape to close it
+menus: TextEdit, File, Edit, View, Window, Help
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "TextEdit"
+  [3] menubaritem "File" (selected)
+    menu
+      [4] menuitem "New"
+      [5] menuitem "Open…"
+      [6] menuitem "Open Recent ▸"
+      [7] menuitem "Close"
+      [8] menuitem "Save…"
+      [9] menuitem "Revert To ▸" (disabled)
+      [10] menuitem "Print…"
+  [11] menubaritem "Edit"
+  [12] menubaritem "View"
+  [13] menubaritem "Window"
+  [14] menubaritem "Help"
+window "Untitled"
+  [15] button "close button"
+  [16] button "minimize button"
+  [17] button "full screen button"
+  toolbar
+    [18] popup "Font family" = "Helvetica"
+    [19] combobox "Font size" = "12"
+    [20] checkbox "Bold" (unchecked)
+    [21] checkbox "Italic" (checked)
+  [22] textarea = "Meeting notes  Attendees: Riley, Sam, Taylor. Decisions: sh…" (72 chars)

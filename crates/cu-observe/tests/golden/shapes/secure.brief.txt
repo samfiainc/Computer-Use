@@ -1,0 +1,13 @@
+app: SecurityAgent
+windows: "untitled"
+focus: [2] securefield "Password:"
+modal: dialog — the window behind it does not respond until it is dismissed
+default: [4] button "Unlock" (Return) · cancel: [3] button "Cancel" (Escape)
+type in: [2] securefield "Password:" (focused), [1] textfield "User Name:"
+dialog
+  image "Lock"
+  text "System Settings is trying to unlock Privacy & Security settings. Enter your pas…"
+  [1] textfield "User Name:" = "sam"
+  [2] securefield "Password:" = "•••" (focused)
+  [3] button "Cancel"
+  [4] button "Unlock"

@@ -3,22 +3,21 @@
 //!
 //! Three kinds of region qualify:
 //!
-//! * [`CropReason::Unexplained`] — a large part of the window that no labelled element or text
-//!   covers: a canvas, a map, a video, a game view, a web view the app does not expose;
+//! * [`CropReason::Unexplained`] — an element of some size that exposes nothing (a canvas, a
+//!   map, a video, a drawn minimap, an image without a description, an empty web view); or,
+//!   when there is no usable tree at all, the largest parts of the window no labelled mark
+//!   covers;
 //! * [`CropReason::UnlabelledControls`] — a cluster of interactive elements with no label (an
 //!   icon toolbar): the agent can click them but cannot tell them apart without seeing them;
 //! * [`CropReason::OcrOnly`] — a cluster of text found only by OCR, i.e. drawn content.
 //!
-//! The analysis is geometric (a coarse occupancy grid over the window) and never looks at
-//! pixels, so blank padding in a well-described window can also come back as "unexplained";
-//! [`CropSuggestion::score`] is the fraction of the window involved, and callers should only act
-//! on suggestions when the tree is poor (few marks, many unlabelled) or the score is high.
+//! The analysis is geometric and never looks at pixels. [`CropSuggestion::score`] is the
+//! fraction of the window involved.
 
 use cu_core::{Element, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::marks::{Mark, Source};
-use crate::role::Kind;
 
 /// Why a rectangle is suggested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,7 +49,9 @@ pub struct CropSuggestion {
 pub struct CropOptions {
     /// Return at most this many suggestions.
     pub max: usize,
-    /// An unexplained rectangle must cover at least this fraction of the area.
+    /// An opaque element must cover at least this fraction of the area to be suggested.
+    pub min_opaque_fraction: f64,
+    /// Without a tree to go by, an uncovered rectangle must cover at least this fraction.
     pub min_fraction: f64,
     /// ...and be at least this many points on its shorter side.
     pub min_side: f64,
@@ -62,80 +63,98 @@ pub struct CropOptions {
 
 impl Default for CropOptions {
     fn default() -> Self {
-        Self { max: 3, min_fraction: 0.12, min_side: 96.0, cluster_gap: 24.0, padding: 6.0 }
+        Self {
+            max: 3,
+            min_opaque_fraction: 0.02,
+            min_fraction: 0.12,
+            min_side: 96.0,
+            cluster_gap: 24.0,
+            padding: 6.0,
+        }
     }
 }
 
 /// Cells per side of the occupancy grid.
 const GRID: usize = 48;
 
-/// Suggest crops of `area` (usually the focused window) given the pruned `tree` and its `marks`.
-/// Best first. Empty when everything on screen is explained.
+/// Suggest crops of `area` (usually the focused window) given the pruned `tree`, its `marks`,
+/// and the `opaque` regions pruning reported ([`crate::prune::Pruned::opaque`]). Best first.
+/// Empty when everything on screen is explained.
+///
+/// With a tree, "unexplained" means an opaque element: something sizeable that exposes no
+/// label, value, children or actions. Without one (no Accessibility permission, or an app that
+/// exposes nothing actionable in `area`) there is no such evidence, so the largest parts of the
+/// area not covered by any labelled mark are suggested instead.
 pub fn crop_suggestions(
     tree: Option<&Element>,
     marks: &[Mark],
+    opaque: &[Rect],
     area: Rect,
     options: &CropOptions,
 ) -> Vec<CropSuggestion> {
     if area.is_empty() || options.max == 0 {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    let mut grid = Grid::new(area);
+    let mut out: Vec<CropSuggestion> = Vec::new();
     let total = area.area();
 
+    // What the tree cannot describe.
+    for r in opaque {
+        let Some(rect) = r.intersection(&area) else { continue };
+        let score = rect.area() / total;
+        if score >= options.min_opaque_fraction && !out.iter().any(|o| o.rect.contains_rect(&rect)) {
+            out.retain(|o| !rect.contains_rect(&o.rect));
+            out.push(CropSuggestion { rect, reason: CropReason::Unexplained, score, marks: Vec::new() });
+        }
+    }
+
     // Clusters of unlabelled controls and of OCR-only text.
-    for (reason, pick) in [
-        (
-            CropReason::UnlabelledControls,
-            (|m: &Mark| m.label.is_none() && m.source != Source::Ocr) as fn(&Mark) -> bool,
-        ),
-        (CropReason::OcrOnly, |m: &Mark| m.source == Source::Ocr),
-    ] {
-        let members: Vec<(Rect, u32)> = marks
-            .iter()
-            .filter(|m| pick(m))
-            .filter_map(|m| Some((m.frame?.intersection(&area)?, m.index)))
-            .collect();
+    let unlabelled: fn(&Mark) -> bool =
+        |m| m.label.is_none() && m.value.is_none() && !m.kind.is_editable() && m.source != Source::Ocr;
+    let ocr_only: fn(&Mark) -> bool = |m| m.source == Source::Ocr;
+    for (reason, pick) in [(CropReason::UnlabelledControls, unlabelled), (CropReason::OcrOnly, ocr_only)] {
+        let mut members: Vec<(Rect, u32)> = Vec::new();
+        for m in marks.iter().filter(|m| pick(m)) {
+            let Some(f) = m.frame.and_then(|f| f.intersection(&area)) else { continue };
+            // Text drawn on an opaque element is already covered by that element's crop.
+            match out.iter_mut().find(|o| o.reason == CropReason::Unexplained && o.rect.contains(f.center()))
+            {
+                Some(o) => o.marks.push(m.index),
+                None => members.push((f, m.index)),
+            }
+        }
         for (rect, indices) in cluster(&members, options.cluster_gap) {
             // One stray OCR word is not worth an image; one unlabelled button is.
             if reason == CropReason::OcrOnly && indices.len() < 3 {
                 continue;
             }
             let rect = rect.inset(-options.padding).intersection(&area).unwrap_or(rect);
-            grid.cover(&rect);
             out.push(CropSuggestion { rect, reason, score: rect.area() / total, marks: indices });
         }
     }
 
-    // Everything that explains its own pixels: labelled marks, text, labelled leaves.
-    for m in marks.iter().filter(|m| m.label.is_some() || m.value.is_some()) {
-        if let Some(f) = m.frame {
-            grid.cover_explained(&f, total);
+    // No evidence from the tree at all: fall back to geometry.
+    let blind = tree.is_none()
+        || !marks.iter().any(|m| m.source != Source::Ocr && m.frame.is_some_and(|f| f.intersects(&area)));
+    if blind && !out.iter().any(|o| o.reason == CropReason::Unexplained) {
+        let mut grid = Grid::new(area);
+        for o in &out {
+            grid.cover(&o.rect);
         }
-    }
-    if let Some(root) = tree {
-        for (e, _) in root.iter() {
-            let kind = Kind::of(e);
-            let says_something = e.label().is_some() && (e.children.is_empty() || kind.is_control());
-            if let (true, Some(f)) = (says_something, e.frame) {
-                grid.cover_explained(&f, total);
+        for m in marks.iter().filter(|m| m.label.is_some() || m.value.is_some()) {
+            if let Some(f) = m.frame {
+                grid.cover(&f);
             }
         }
-    }
-    for _ in 0..options.max {
-        let Some(rect) = grid.largest_empty() else { break };
-        let fraction = rect.area() / total;
-        if fraction < options.min_fraction || rect.width.min(rect.height) < options.min_side {
-            break;
+        for _ in 0..options.max {
+            let Some(rect) = grid.largest_empty() else { break };
+            let score = rect.area() / total;
+            if score < options.min_fraction || rect.width.min(rect.height) < options.min_side {
+                break;
+            }
+            grid.cover(&rect);
+            out.push(CropSuggestion { rect, reason: CropReason::Unexplained, score, marks: Vec::new() });
         }
-        grid.cover(&rect);
-        out.push(CropSuggestion {
-            rect,
-            reason: CropReason::Unexplained,
-            score: fraction,
-            marks: Vec::new(),
-        });
     }
     out.sort_by(|a, b| b.score.total_cmp(&a.score));
     out.truncate(options.max);
@@ -202,14 +221,6 @@ impl Grid {
         }
     }
 
-    /// Cover `r` unless it is so large that its label cannot be describing its pixels (a text
-    /// area or a labelled group the size of the window explains little of what is drawn in it).
-    fn cover_explained(&mut self, r: &Rect, total: f64) {
-        if r.area() <= total * 0.2 {
-            self.cover(r);
-        }
-    }
-
     /// The largest rectangle of uncovered cells (maximal rectangle under a histogram).
     fn largest_empty(&self) -> Option<Rect> {
         let mut heights = [0usize; GRID];
@@ -254,6 +265,7 @@ impl Grid {
 mod tests {
     use super::*;
     use crate::marks::{extract, MarkOptions};
+    use crate::prune::{prune_report, PruneOptions};
 
     fn el(role: &str, title: &str, frame: (f64, f64, f64, f64)) -> Element {
         let mut e = Element::new(role);
@@ -266,67 +278,76 @@ mod tests {
 
     const AREA: Rect = Rect::new(0.0, 0.0, 960.0, 720.0);
 
+    fn suggest(window: &Element, options: &CropOptions) -> Vec<CropSuggestion> {
+        let p = prune_report(window, &PruneOptions::default().with_viewport(AREA));
+        let marks = extract(&p.root, &MarkOptions { include_unlabelled_weak: true, ..Default::default() });
+        crop_suggestions(Some(&p.root), &marks, &p.opaque, AREA, options)
+    }
+
     #[test]
-    fn finds_the_canvas_between_toolbar_and_panel() {
-        // Toolbar across the top, inspector down the right, nothing in between.
+    fn finds_the_canvas_and_ignores_blank_padding() {
+        // Toolbar across the top, an unlabelled canvas, and a lot of empty window to its right.
         let mut window = el("AXWindow", "Drawing", (0.0, 0.0, 960.0, 720.0));
-        for i in 0..16 {
+        for i in 0..4 {
             window.children.push(el("AXButton", &format!("Tool {i}"), (60.0 * i as f64, 0.0, 60.0, 60.0)));
         }
-        for i in 0..11 {
-            window.children.push(el(
-                "AXTextField",
-                &format!("Field {i}"),
-                (720.0, 60.0 + 60.0 * i as f64, 240.0, 60.0),
-            ));
-        }
-        let marks = extract(&window, &MarkOptions::default());
-        let crops = crop_suggestions(Some(&window), &marks, AREA, &CropOptions::default());
+        window.children.push(el("AXLayoutArea", "", (0.0, 60.0, 480.0, 660.0)));
+        let crops = suggest(&window, &CropOptions::default());
         assert_eq!(crops.len(), 1, "{crops:?}");
         assert_eq!(crops[0].reason, CropReason::Unexplained);
-        assert_eq!(crops[0].rect, Rect::new(0.0, 60.0, 720.0, 660.0));
-        assert!((crops[0].score - 0.6875).abs() < 1e-9);
+        assert_eq!(crops[0].rect, Rect::new(0.0, 60.0, 480.0, 660.0));
+        assert!((crops[0].score - 480.0 * 660.0 / (960.0 * 720.0)).abs() < 1e-9);
+        // Without the canvas, the empty space is just empty space.
+        window.children.pop();
+        assert!(suggest(&window, &CropOptions::default()).is_empty());
     }
 
     #[test]
-    fn fully_described_window_has_no_suggestions() {
-        let mut window = el("AXWindow", "Form", (0.0, 0.0, 960.0, 720.0));
-        for row in 0..12 {
-            for col in 0..8 {
-                window.children.push(el(
-                    "AXButton",
-                    &format!("{row}/{col}"),
-                    (120.0 * col as f64, 60.0 * row as f64, 120.0, 60.0),
-                ));
-            }
-        }
-        let marks = extract(&window, &MarkOptions::default());
-        assert!(crop_suggestions(Some(&window), &marks, AREA, &CropOptions::default()).is_empty());
-    }
-
-    #[test]
-    fn clusters_unlabelled_controls() {
+    fn clusters_unlabelled_controls_but_not_text_fields() {
         let mut window = el("AXWindow", "Icons", (0.0, 0.0, 960.0, 720.0));
-        // Four icon buttons in a row, one far away; the rest of the window is described.
+        // Four icon buttons in a row, one far away, and an unlabelled document body.
         for i in 0..4 {
             window.children.push(el("AXButton", "", (20.0 + 36.0 * i as f64, 20.0, 28.0, 28.0)));
         }
         window.children.push(el("AXButton", "", (900.0, 680.0, 28.0, 28.0)));
-        let marks = extract(&window, &MarkOptions::default());
-        let options = CropOptions { min_fraction: 2.0, ..Default::default() };
-        let crops = crop_suggestions(Some(&window), &marks, AREA, &options);
-        assert_eq!(crops.len(), 2);
+        let mut body = el("AXTextArea", "", (100.0, 100.0, 700.0, 500.0));
+        body.value = Some("Some text".into());
+        window.children.push(body);
+        let crops = suggest(&window, &CropOptions::default());
+        assert_eq!(crops.len(), 2, "{crops:?}");
         assert_eq!(crops[0].reason, CropReason::UnlabelledControls);
         assert_eq!(crops[0].marks, [1, 2, 3, 4]);
         assert_eq!(crops[0].rect, Rect::new(14.0, 14.0, 148.0, 40.0));
-        assert_eq!(crops[1].marks, [5]);
+        assert_eq!(crops[1].marks, [6]);
     }
 
     #[test]
-    fn degenerate_inputs() {
-        assert!(crop_suggestions(None, &[], Rect::default(), &CropOptions::default()).is_empty());
+    fn ocr_text_on_a_canvas_joins_the_canvas_crop() {
+        let mut window = el("AXWindow", "Map", (0.0, 0.0, 960.0, 720.0));
+        window.children.push(el("AXButton", "Zoom In", (0.0, 0.0, 60.0, 30.0)));
+        window.children.push(el("AXImage", "", (0.0, 60.0, 960.0, 660.0)));
+        let p = prune_report(&window, &PruneOptions::default().with_viewport(AREA));
+        let mut marks = extract(&p.root, &MarkOptions::default());
+        let regions: Vec<cu_core::TextRegion> = ["Paris", "Lyon", "Marseille"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| cu_core::TextRegion {
+                text: (*t).into(),
+                bounds: Rect::new(200.0, 200.0 + 150.0 * i as f64, 80.0, 18.0),
+                confidence: 0.9,
+            })
+            .collect();
+        crate::fuse(&p.root, &mut marks, &regions, &crate::FuseOptions::default());
+        let crops = crop_suggestions(Some(&p.root), &marks, &p.opaque, AREA, &CropOptions::default());
+        assert_eq!(crops.len(), 1, "{crops:?}");
+        assert_eq!((crops[0].reason, crops[0].marks.as_slice()), (CropReason::Unexplained, &[2, 3, 4][..]));
+    }
+
+    #[test]
+    fn without_a_tree_falls_back_to_uncovered_space() {
+        assert!(crop_suggestions(None, &[], &[], Rect::default(), &CropOptions::default()).is_empty());
         // Nothing known about the area at all: the whole of it is unexplained.
-        let crops = crop_suggestions(None, &[], AREA, &CropOptions::default());
+        let crops = crop_suggestions(None, &[], &[], AREA, &CropOptions::default());
         assert_eq!(crops.len(), 1);
         assert_eq!(crops[0].rect, AREA);
     }

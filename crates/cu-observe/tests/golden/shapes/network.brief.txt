@@ -1,0 +1,31 @@
+app: System Settings
+windows: "Network"
+selected: [13] row "Network", [19] row "Wi-Fi Connected", [22] tab "TCP/IP"
+menus: System Settings, File, Edit, View, Window, Help
+window "Network"
+  [8] button "close button"
+  outline
+    [11] row "Wi-Fi"
+    [12] row "Bluetooth"
+    [13] row "Network" (selected)
+    … 5 more
+  table "Services"
+    [19] row "Wi-Fi Connected" (selected)
+    [20] row "Ethernet Not connected"
+    [21] row "Thunderbolt Bridge Not connected"
+  heading "Wi-Fi"
+  tabgroup
+    [22] tab "TCP/IP" (selected)
+    [23] tab "DNS"
+    [24] tab "Proxies"
+    [26] popup "Configure IPv4:" = "Using DHCP" (disabled)
+    [27] textfield "IP address:" = "192.168.1.24" (disabled)
+    [28] textfield "Router:" = "192.168.1.1" (disabled)
+    [29] textfield "MTU:" = "1500" (disabled)
+    text "Signal strength:"
+    [31] slider "Transmit power:" = "0.75" (disabled)
+    [32] checkbox "Limit IP address tracking" (disabled, checked)
+    … 5 more
+  text "Click the lock to make changes."
+  … 5 more
+… 7 more elements elsewhere not shown

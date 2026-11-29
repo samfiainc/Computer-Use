@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use cu_observe::fixtures::{self, Scenario};
 use cu_observe::tokens::{chars_div4, heuristic};
-use cu_observe::{observe, DeltaRenderOptions, Format, Observation, ObserveOptions, Profile, RenderOptions};
+use cu_observe::{observe, DeltaRenderOptions, Format, Observation, Profile, RenderOptions};
 
 fn check(name: &str, actual: &str) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden").join(name);
@@ -24,7 +24,7 @@ fn check(name: &str, actual: &str) {
 }
 
 fn observe_scenario(s: &Scenario, profile: Profile) -> Observation {
-    observe(&s.mock().backend(), &ObserveOptions::profile(profile))
+    observe(&s.mock().backend(), &s.options(profile))
 }
 
 #[test]
@@ -36,6 +36,51 @@ fn renderers() {
             check(&format!("{}.{}.txt", s.name, format.name()), &r.text);
         }
     }
+}
+
+/// The realistic shapes: full outline, a budgeted brief with the affordance summary, and the
+/// flat formats for the two web trees.
+#[test]
+fn shapes() {
+    for s in fixtures::shapes::all() {
+        let obs = observe_scenario(&s, Profile::Balanced);
+        let outline = obs.render(&RenderOptions::new(Format::Outline));
+        check(&format!("shapes/{}.outline.txt", s.name), &outline.text);
+        let brief = RenderOptions::new(Format::Outline).with_affordances(true).with_budget(350);
+        let r = obs.render(&brief);
+        assert!(r.tokens <= 365, "{}: {}", s.name, r.tokens);
+        check(&format!("shapes/{}.brief.txt", s.name), &r.text);
+        if matches!(s.name, "browser" | "chat") {
+            for format in [Format::Compact, Format::Markdown, Format::Json, Format::Html] {
+                check(
+                    &format!("shapes/{}.{}.txt", s.name, format.name()),
+                    &obs.render(&RenderOptions::new(format)).text,
+                );
+            }
+        }
+    }
+}
+
+/// Where the tree does not explain the pixels, per shape.
+#[test]
+fn crop_suggestions() {
+    let mut out = String::new();
+    for s in fixtures::shapes::all() {
+        let obs = observe_scenario(&s, Profile::Balanced);
+        out.push_str(&format!("{}\n", s.name));
+        let crops = obs.crop_suggestions(&cu_observe::CropOptions::default());
+        if crops.is_empty() {
+            out.push_str("  (nothing worth a screenshot)\n");
+        }
+        for c in crops {
+            let r = c.rect;
+            out.push_str(&format!(
+                "  {:?} {:.0},{:.0} {:.0}x{:.0} score {:.2} marks {:?}\n",
+                c.reason, r.x, r.y, r.width, r.height, c.score, c.marks
+            ));
+        }
+    }
+    check("shapes/crops.txt", &out);
 }
 
 #[test]
@@ -59,7 +104,7 @@ fn deltas() {
     let s = fixtures::settings();
     let mock = s.mock();
     let backend = mock.backend();
-    let before = observe(&backend, &ObserveOptions::default());
+    let before = observe(&backend, &s.options(Profile::Balanced));
     let mut tree = s.tree.clone();
     fn edit(e: &mut cu_core::Element) {
         match e.subrole.as_deref() {
@@ -80,7 +125,7 @@ fn deltas() {
     saved.frame = Some(cu_core::Rect::new(440.0, 680.0, 200.0, 16.0));
     tree.root.children[1].children.push(saved);
     mock.set_tree(tree);
-    let after = observe(&backend, &ObserveOptions::default());
+    let after = observe(&backend, &s.options(Profile::Balanced));
     let delta = after.diff(&before);
     let text = delta.render(&DeltaRenderOptions::default());
     let full = after.render(&RenderOptions::default()).tokens;
@@ -94,7 +139,7 @@ fn size_report() {
     let mut out = String::from(
         "fixture   raw-nodes pruned-nodes marks  raw-json  outline  compact  markdown  json  html  minimal-compact  reduction(outline)\n",
     );
-    for s in fixtures::all() {
+    for s in fixtures::all().into_iter().chain(fixtures::shapes::all()) {
         let raw_json = serde_json::to_string(&s.tree).unwrap();
         let raw = heuristic(&raw_json);
         let obs = observe_scenario(&s, Profile::Balanced);
@@ -117,7 +162,9 @@ fn size_report() {
             minimal,
             format!("{:.1}x", raw as f64 / outline as f64),
         ));
-        assert!(outline * 10 < raw, "{}: outline {outline} vs raw {raw}", s.name);
+        // The authentication dialog is nine elements; there is little to remove.
+        let factor = if s.name == "secure" { 3 } else { 10 };
+        assert!(outline * factor < raw, "{}: outline {outline} vs raw {raw}", s.name);
         assert!(compact < outline, "{}", s.name);
         // The heuristic and chars/4 estimators should be in the same ballpark on real output.
         let text = obs.render(&RenderOptions::new(Format::Outline)).text;

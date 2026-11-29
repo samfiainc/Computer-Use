@@ -1,0 +1,41 @@
+app: Sketchpad
+windows: "Homepage mockup"
+menubar
+  [1] menubaritem "Apple"
+  [2] menubaritem "Sketchpad"
+  [3] menubaritem "File"
+  [4] menubaritem "Edit"
+  [5] menubaritem "View"
+  [6] menubaritem "Window"
+  [7] menubaritem "Help"
+window "Homepage mockup"
+  toolbar
+    [8] button "Share"
+    [9] popup "Zoom" = "100%"
+  [10] button "close button"
+  [11] button "minimize button"
+  [12] button "full screen button"
+  [13] button
+  [14] button
+  [15] button
+  [16] button
+  [17] button
+  [18] button
+  [19] button
+  [20] button
+  [21] button
+  text "Inspector"
+  [22] textfield "X" = "320"
+  [23] textfield "Y" = "180"
+  [24] textfield "Width" = "640"
+  [25] textfield "Height" = "360"
+  [26] slider "Opacity" = "0.8"
+  [27] colorwell "Fill" = "rgb 0.2 0.4 1.0"
+ocr (text seen on screen, not in the accessibility tree)
+  [28] text "Acme Analytics" (ocr)
+  [29] text "Pricing" (ocr)
+  [30] text "Docs" (ocr)
+  [31] text "Sign up" (ocr)
+  [32] text "Understand your users in minutes" (ocr)
+  [33] text "Start free trial" (ocr)
+  [34] text "No credit card required" (ocr)

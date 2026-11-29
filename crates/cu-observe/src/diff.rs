@@ -286,7 +286,8 @@ pub fn diff_marks(
 /// Non-interactive text in a pruned tree, in order.
 fn texts(root: &Element) -> Vec<String> {
     root.iter()
-        .filter(|(e, _)| Kind::of(e).is_text() && e.children.is_empty())
+        // Leaf text, and passages whose only children are their inline links.
+        .filter(|(e, _)| Kind::of(e).is_text() && e.children.iter().all(|c| Kind::of(c) == Kind::Link))
         .filter_map(|(e, _)| e.label().map(str::to_owned))
         .collect()
 }
