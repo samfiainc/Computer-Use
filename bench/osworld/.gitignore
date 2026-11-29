@@ -1,0 +1,16 @@
+vendor/
+vm/
+.venv/
+__pycache__/
+*.pyc
+*.qcow2
+*.vmdk
+*.zip
+*.log
+cache/
+logs/
+results/*/tasks/*/screenshots/
+results/*/tasks/*/transcript.jsonl
+results/*/tasks/*/*.png
+.uv-python/
+.uv-cache/
