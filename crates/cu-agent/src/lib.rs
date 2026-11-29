@@ -56,7 +56,7 @@ pub use agent::{
     Agent, Decision, Limits, ModelClient, ModelTurn, RunOutcome, StepEvent, StopReason, TurnInput, TurnStop,
 };
 pub use call::{CustomCall, CustomResult, OutputPayload, SafetyPrompt, ToolCall, ToolOutput};
-pub use exec::{Executor, ExecutorConfig, Observation, Produced, Settle};
+pub use exec::{Executor, ExecutorConfig, Observation, Produced, ScreenChange, Settle};
 pub use image::{EncodedImage, ImageEncoder, PngEncoder, RgbImage};
 pub use keys::KeyOptions;
 pub use ops::{InputTuning, Op};

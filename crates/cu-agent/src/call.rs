@@ -242,10 +242,21 @@ impl Executor {
         self.decline(call, text)
     }
 
-    /// Call once after a turn's calls have all been answered. For Anthropic, attaches a fresh
-    /// screenshot to the last computer result when the turn did not end with one and nothing
-    /// failed (see [`crate::ExecutorConfig::screenshot_after_actions`]).
+    /// Call once after a turn's calls have all been answered (it also ends a turn started with
+    /// [`begin_turn`](Executor::begin_turn)).
+    ///
+    /// * OpenAI and Gemini results built during the turn without a screenshot get one, taken
+    ///   once now and shared by all of them.
+    /// * For Anthropic, attaches a fresh screenshot to the last computer result when the turn
+    ///   did not end with one and nothing failed (see
+    ///   [`crate::ExecutorConfig::screenshot_after_actions`]).
     pub fn finish_turn(&mut self, outputs: &mut [ToolOutput]) {
+        self.batching = false;
+        let pending = std::mem::take(&mut self.pending_screenshots);
+        if !pending.is_empty() {
+            self.fill_pending(outputs, &pending);
+            return;
+        }
         if !self.config.screenshot_after_actions || outputs.iter().any(ToolOutput::is_error) {
             return;
         }
@@ -260,8 +271,44 @@ impl Executor {
             return;
         }
         if let (Ok(observation), OutputPayload::Anthropic(result)) = (self.observe(), &mut last.payload) {
-            result.push_image(&observation.image);
+            result.push_blocks(anthropic::screenshot_blocks(&observation, &self.config));
             last.observation = Some(observation);
+        }
+    }
+
+    fn fill_pending(&mut self, outputs: &mut [ToolOutput], pending: &[String]) {
+        let observed = self.observe();
+        let skip_unchanged = self.config.skip_unchanged;
+        let is_pending = |o: &ToolOutput| match &o.payload {
+            OutputPayload::OpenAi(r) => pending.contains(&r.call_id),
+            OutputPayload::Gemini(r) => pending.contains(&r.call_id) && !r.has_image(),
+            _ => false,
+        };
+        let last = outputs.iter().rposition(is_pending);
+        for (i, output) in outputs.iter_mut().enumerate() {
+            if !is_pending(output) {
+                continue;
+            }
+            match (&observed, &mut output.payload) {
+                (Ok(obs), OutputPayload::OpenAi(r)) => r.set_screenshot(&obs.image),
+                (Ok(obs), OutputPayload::Gemini(r)) => r.attach_screenshot(obs, skip_unchanged),
+                (Err(e), payload) => {
+                    let text = format!("could not capture the screen: {e}");
+                    match payload {
+                        OutputPayload::OpenAi(r) => r.set_screenshot(&openai::placeholder_image()),
+                        OutputPayload::Gemini(r) => {
+                            r.set_field("error", serde_json::json!(text));
+                            r.is_error = Some(true);
+                        }
+                        _ => {}
+                    }
+                    output.error.get_or_insert(text);
+                }
+                _ => {}
+            }
+            if Some(i) == last {
+                output.observation = observed.as_ref().ok().cloned();
+            }
         }
     }
 
@@ -269,6 +316,7 @@ impl Executor {
     /// rest as skipped, then [`finish_turn`](Self::finish_turn). Calls with safety prompts are
     /// refused; use the agent loop (or [`execute`](Self::execute)) to approve them.
     pub fn execute_batch(&mut self, calls: &[ToolCall]) -> Vec<ToolOutput> {
+        self.begin_turn();
         let mut outputs = Vec::with_capacity(calls.len());
         let mut failed = false;
         for call in calls {

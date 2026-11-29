@@ -298,6 +298,7 @@ impl<C: ModelClient> Agent<C> {
     /// Run the calls of one turn in order. Returns the outputs and, if the run must end
     /// afterwards, why.
     fn run_calls(&mut self, calls: &[ToolCall]) -> (Vec<ToolOutput>, Option<StopReason>) {
+        self.executor.begin_turn();
         let mut outputs = Vec::with_capacity(calls.len());
         let mut halt: Option<StopReason> = None;
         let mut failed = false;

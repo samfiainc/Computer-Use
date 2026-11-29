@@ -348,6 +348,24 @@ impl ComputerCallOutput {
     }
 }
 
+impl ComputerCallOutput {
+    /// Replace the screenshot.
+    pub fn set_screenshot(&mut self, image: &EncodedImage) {
+        self.output.image_url = image.data_url();
+    }
+}
+
+/// A 1x1 black PNG, sent when a computer call must be answered but the screen could not be
+/// captured (the item has no other way to stay well-formed).
+pub(crate) fn placeholder_image() -> EncodedImage {
+    EncodedImage::encode(&RgbImage { width: 1, height: 1, data: vec![0; 3] }, &crate::PngEncoder::default())
+        .unwrap_or(EncodedImage {
+            media_type: "image/png",
+            base64: String::new(),
+            size: crate::ImageSize::new(1, 1),
+        })
+}
+
 /// A `function_call_output` input item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionCallOutput {
@@ -370,6 +388,20 @@ impl Executor {
         acknowledged: Vec<SafetyCheck>,
         mut error: Option<String>,
     ) -> ToolOutput {
+        if self.batching {
+            // Filled in with the turn's single screenshot by `finish_turn`.
+            self.pending_screenshots.push(call.call_id.clone());
+            let empty = EncodedImage {
+                media_type: "image/png",
+                base64: String::new(),
+                size: crate::ImageSize::new(0, 0),
+            };
+            return ToolOutput {
+                payload: OutputPayload::OpenAi(ComputerCallOutput::new(&call.call_id, &empty, acknowledged)),
+                error,
+                observation: None,
+            };
+        }
         // The API requires a screenshot for every computer call, even one that failed.
         let observation = match self.observe() {
             Ok(obs) => Some(obs),
@@ -382,15 +414,7 @@ impl Executor {
         let image = match &observation {
             Some(obs) => obs.image.clone(),
             // A 1x1 placeholder keeps the item well-formed so the conversation can continue.
-            None => EncodedImage::encode(
-                &RgbImage { width: 1, height: 1, data: vec![0; 3] },
-                &crate::PngEncoder::default(),
-            )
-            .unwrap_or(EncodedImage {
-                media_type: "image/png",
-                base64: String::new(),
-                size: crate::ImageSize::new(1, 1),
-            }),
+            None => placeholder_image(),
         };
         ToolOutput {
             payload: OutputPayload::OpenAi(ComputerCallOutput::new(&call.call_id, &image, acknowledged)),

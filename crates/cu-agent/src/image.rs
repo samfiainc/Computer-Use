@@ -149,6 +149,69 @@ pub fn downscale_rgb(image: &RgbImage, target: ImageSize) -> RgbImage {
     RgbImage { width: dw as u32, height: dh as u32, data: out }
 }
 
+/// The bounding box of the pixels that differ between two images of the same size, or `None`
+/// when they are identical. Compares whole rows first (a `memcmp`), so an unchanged screen
+/// costs one pass over memory. Images of different sizes count as entirely changed.
+pub fn changed_region(a: &RgbImage, b: &RgbImage) -> Option<PixelRect> {
+    if a.size() != b.size() || a.data.len() != b.data.len() {
+        return Some(PixelRect { x: 0, y: 0, width: b.width, height: b.height });
+    }
+    let stride = a.width as usize * 3;
+    if stride == 0 {
+        return None;
+    }
+    let (mut top, mut bottom, mut left, mut right) = (usize::MAX, 0usize, usize::MAX, 0usize);
+    for (y, (ra, rb)) in a.data.chunks_exact(stride).zip(b.data.chunks_exact(stride)).enumerate() {
+        if ra == rb {
+            continue;
+        }
+        top = top.min(y);
+        bottom = y;
+        let first = ra.iter().zip(rb).position(|(p, q)| p != q).unwrap_or(0) / 3;
+        let last =
+            (stride - 1 - ra.iter().rev().zip(rb.iter().rev()).position(|(p, q)| p != q).unwrap_or(0)) / 3;
+        left = left.min(first);
+        right = right.max(last);
+    }
+    (top != usize::MAX).then(|| PixelRect {
+        x: left as u32,
+        y: top as u32,
+        width: (right - left + 1) as u32,
+        height: (bottom - top + 1) as u32,
+    })
+}
+
+/// Copy a rectangle out of an image (clamped to it).
+pub fn crop_rgb(image: &RgbImage, rect: &PixelRect) -> RgbImage {
+    let x0 = rect.x.min(image.width.saturating_sub(1)) as usize;
+    let y0 = rect.y.min(image.height.saturating_sub(1)) as usize;
+    let w = (rect.width as usize).min(image.width as usize - x0).max(1);
+    let h = (rect.height as usize).min(image.height as usize - y0).max(1);
+    let stride = image.width as usize * 3;
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in y0..y0 + h {
+        data.extend_from_slice(&image.data[y * stride + x0 * 3..y * stride + (x0 + w) * 3]);
+    }
+    RgbImage { width: w as u32, height: h as u32, data }
+}
+
+/// A fast 64-bit fingerprint of an image's size and pixels (FNV-1a over 8-byte words; not
+/// cryptographic). Equal images always match; different ones collide with negligible odds.
+pub fn fingerprint(image: &RgbImage) -> u64 {
+    const PRIME: u64 = 0x0000_0100_0000_01B3;
+    let mut h = 0xCBF2_9CE4_8422_2325u64 ^ (u64::from(image.width) << 32 | u64::from(image.height));
+    let mut words = image.data.chunks_exact(8);
+    for word in &mut words {
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(word);
+        h = (h ^ u64::from_le_bytes(buf)).wrapping_mul(PRIME);
+    }
+    for &byte in words.remainder() {
+        h = (h ^ u64::from(byte)).wrapping_mul(PRIME);
+    }
+    h
+}
+
 /// Encodes an [`RgbImage`] into an image file format. Implement this to plug in a faster or
 /// smaller encoder (SIMD PNG, JPEG, WebP); the executor only needs the bytes and media type.
 pub trait ImageEncoder: Send + Sync {
@@ -511,6 +574,27 @@ mod tests {
         let frame = Frame::new(2, 2, 12, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 2.0, 2.0), data);
         let image = downscale(&frame, ImageSize::new(2, 2));
         assert_eq!(image.data, [3, 2, 1, 6, 5, 4, 7, 8, 9, 4, 5, 6]);
+    }
+
+    #[test]
+    fn changed_region_crop_and_fingerprint() {
+        let mut a = RgbImage { width: 8, height: 6, data: vec![10; 8 * 6 * 3] };
+        let b = a.clone();
+        assert_eq!(changed_region(&a, &b), None);
+        assert_eq!(fingerprint(&a), fingerprint(&b));
+        // Change pixels (2, 1) and (5, 3): the box spans both.
+        a.data[(8 + 2) * 3 + 1] = 99;
+        a.data[(3 * 8 + 5) * 3 + 2] = 99;
+        assert_eq!(changed_region(&a, &b), Some(PixelRect { x: 2, y: 1, width: 4, height: 3 }));
+        assert_ne!(fingerprint(&a), fingerprint(&b));
+        let crop = crop_rgb(&a, &PixelRect { x: 2, y: 1, width: 4, height: 3 });
+        assert_eq!(crop.size(), ImageSize::new(4, 3));
+        assert_eq!(crop.pixel(0, 0), [10, 99, 10]);
+        assert_eq!(crop.pixel(3, 2), [10, 10, 99]);
+        // Out-of-range rectangles are clamped.
+        assert_eq!(crop_rgb(&a, &PixelRect { x: 7, y: 5, width: 9, height: 9 }).size(), ImageSize::new(1, 1));
+        let other = RgbImage { width: 4, height: 6, data: vec![10; 4 * 6 * 3] };
+        assert_eq!(changed_region(&a, &other), Some(PixelRect { x: 0, y: 0, width: 4, height: 6 }));
     }
 
     #[test]

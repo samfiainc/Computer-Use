@@ -425,6 +425,37 @@ impl FunctionResult {
         }
     }
 
+    /// Add the screenshot, or — when `skip_unchanged` and the screen did not change — the
+    /// field `"screen_unchanged": true` in the JSON text part instead of the image.
+    pub fn attach_screenshot(&mut self, observation: &crate::Observation, skip_unchanged: bool) {
+        if skip_unchanged && observation.change.is_unchanged() {
+            self.set_field("screen_unchanged", json!(true));
+        } else {
+            self.result.push(ResultPart::Image {
+                data: observation.image.base64.clone(),
+                mime_type: observation.image.media_type.into(),
+            });
+        }
+    }
+
+    /// Set a field of the JSON object in the first text part (creating the part if needed).
+    pub fn set_field(&mut self, key: &str, value: Value) {
+        if let Some(ResultPart::Text { text }) = self.result.first_mut() {
+            let mut body: Map<String, Value> = serde_json::from_str(text).unwrap_or_default();
+            body.insert(key.into(), value);
+            *text = Value::Object(body).to_string();
+        } else {
+            let mut body = Map::new();
+            body.insert(key.into(), value);
+            self.result.insert(0, ResultPart::Text { text: Value::Object(body).to_string() });
+        }
+    }
+
+    /// Whether the result carries an image part.
+    pub fn has_image(&self) -> bool {
+        self.result.iter().any(|p| matches!(p, ResultPart::Image { .. }))
+    }
+
     /// A text-only result (custom functions): `{"output": text}` or `{"error": text}`.
     pub fn text(call: &FunctionCall, text: &str, is_error: bool) -> Self {
         let mut body = Map::new();
@@ -440,6 +471,15 @@ impl Executor {
         mut body: Map<String, Value>,
         mut error: Option<String>,
     ) -> ToolOutput {
+        if self.batching {
+            // The screenshot is taken once, after the last call of the turn (`finish_turn`).
+            if let Some(message) = &error {
+                body.insert("error".into(), json!(message));
+            }
+            self.pending_screenshots.push(call.id.clone().unwrap_or_default());
+            let result = FunctionResult::new(call, &body, None, error.is_some());
+            return ToolOutput { payload: OutputPayload::Gemini(result), error, observation: None };
+        }
         let observation = match self.observe() {
             Ok(obs) => Some(obs),
             Err(e) => {
@@ -450,8 +490,10 @@ impl Executor {
         if let Some(message) = &error {
             body.insert("error".into(), json!(message));
         }
-        let result =
-            FunctionResult::new(call, &body, observation.as_ref().map(|o| &o.image), error.is_some());
+        let mut result = FunctionResult::new(call, &body, None, error.is_some());
+        if let Some(obs) = &observation {
+            result.attach_screenshot(obs, self.config.skip_unchanged);
+        }
         ToolOutput { payload: OutputPayload::Gemini(result), error, observation }
     }
 

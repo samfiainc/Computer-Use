@@ -730,11 +730,16 @@ impl ToolResult {
 
     /// Append an image block (turning string content into a text block first).
     pub fn push_image(&mut self, image: &EncodedImage) {
+        self.push_blocks(vec![ResultBlock::image(image)]);
+    }
+
+    /// Append blocks (turning string content into a text block first).
+    pub fn push_blocks(&mut self, extra: Vec<ResultBlock>) {
         let mut blocks = match std::mem::replace(&mut self.content, ResultContent::Blocks(Vec::new())) {
             ResultContent::Text(t) => vec![ResultBlock::text(t)],
             ResultContent::Blocks(b) => b,
         };
-        blocks.push(ResultBlock::image(image));
+        blocks.extend(extra);
         self.content = ResultContent::Blocks(blocks);
     }
 
@@ -766,7 +771,7 @@ impl Executor {
                 for item in produced {
                     match item {
                         Produced::Screenshot(obs) => {
-                            blocks.push(ResultBlock::image(&obs.image));
+                            blocks.extend(screenshot_blocks(&obs, &self.config));
                             observation = Some(obs);
                         }
                         Produced::Zoom(image) => blocks.push(ResultBlock::image(&image)),
@@ -791,6 +796,25 @@ impl Executor {
                 }
             }
         }
+    }
+}
+
+/// The blocks that answer with a screenshot: the image, or under
+/// [`ExecutorConfig::skip_unchanged`](crate::ExecutorConfig::skip_unchanged) a note that nothing
+/// changed, or under [`send_changed_region`](crate::ExecutorConfig::send_changed_region) a
+/// note plus just the changed region.
+pub fn screenshot_blocks(
+    observation: &crate::Observation,
+    config: &crate::ExecutorConfig,
+) -> Vec<ResultBlock> {
+    match &observation.change {
+        crate::ScreenChange::Unchanged if config.skip_unchanged => {
+            vec![ResultBlock::text(crate::exec::UNCHANGED_TEXT)]
+        }
+        crate::ScreenChange::Changed { region, image: Some(crop) } if config.send_changed_region => {
+            vec![ResultBlock::text(crate::exec::region_text(region)), ResultBlock::image(crop)]
+        }
+        _ => vec![ResultBlock::image(&observation.image)],
     }
 }
 
