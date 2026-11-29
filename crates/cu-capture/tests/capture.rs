@@ -450,7 +450,7 @@ mod macos {
         let scale = main.scale.max(side.scale);
         assert_eq!((frame.width, frame.height), ((120.0 * scale) as u32, (30.0 * scale) as u32));
         assert_eq!(screen.stats().composited_regions, 1);
-        assert!(frame.data.chunks_exact(4).all(|p| p[3] == 255), "every pixel is on a display");
+        assert!(frame.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255), "every pixel is on a display");
     }
 
     #[test]

@@ -51,7 +51,7 @@ impl Drop for FakeStream {
 /// A frame whose pixel (x, y) is BGRA `[x, y, tag, 255]`.
 fn fill(buffer: &mut [u8], stride: usize, tag: u8) {
     for (y, row) in buffer.chunks_mut(stride).enumerate() {
-        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             px.copy_from_slice(&[x as u8, y as u8, tag, 255]);
         }
     }

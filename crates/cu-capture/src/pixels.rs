@@ -57,7 +57,7 @@ pub fn copy_rows(
 /// Copy one row of 4-byte pixels, exchanging channels 0 and 2.
 #[inline]
 fn swap_red_blue_row(src: &[u8], dst: &mut [u8]) {
-    for (s, d) in src.chunks_exact(BPP).zip(dst.chunks_exact_mut(BPP)) {
+    for (s, d) in src.as_chunks::<BPP>().0.iter().zip(dst.as_chunks_mut::<BPP>().0.iter_mut()) {
         d[0] = s[2];
         d[1] = s[1];
         d[2] = s[0];
@@ -72,7 +72,7 @@ pub fn swap_red_blue_in_place(data: &mut [u8], stride: usize, width: u32, height
         return;
     }
     for line in data.chunks_mut(stride).take(height as usize) {
-        for px in line[..row].chunks_exact_mut(BPP) {
+        for px in line[..row].as_chunks_mut::<BPP>().0 {
             px.swap(0, 2);
         }
     }
@@ -80,7 +80,7 @@ pub fn swap_red_blue_in_place(data: &mut [u8], stride: usize, width: u32, height
 
 /// A zero-filled shared buffer, written in a single pass.
 pub fn zeroed(len: usize) -> Arc<[u8]> {
-    std::iter::repeat(0u8).take(len).collect()
+    std::iter::repeat_n(0u8, len).collect()
 }
 
 /// Copy a sub-rectangle of `frame` into a new tightly packed frame covering `bounds`.
@@ -151,9 +151,9 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
                 *sum += u32::from(byte);
             }
         }
-        for (dst, &(x0, x1)) in dst_row.chunks_exact_mut(BPP).zip(&columns) {
+        for (dst, &(x0, x1)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&columns) {
             let mut total = [0u32; BPP];
-            for px in sums[x0 * BPP..x1 * BPP].chunks_exact(BPP) {
+            for px in sums[x0 * BPP..x1 * BPP].as_chunks::<BPP>().0 {
                 for c in 0..BPP {
                     total[c] += px[c];
                 }
@@ -192,7 +192,7 @@ fn enlarge(frame: &Frame, width: u32, height: u32) -> Frame {
             _ => {
                 let line = &frame.data[src_y * frame.stride..][..frame.width as usize * BPP];
                 let dst_row = &mut out[y * stride..(y + 1) * stride];
-                for (dst, &x) in dst_row.chunks_exact_mut(BPP).zip(&columns) {
+                for (dst, &x) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&columns) {
                     dst.copy_from_slice(&line[x..x + BPP]);
                 }
                 expanded = Some((src_y, y));
@@ -385,7 +385,7 @@ mod tests {
     fn downscale_averages_blocks() {
         // 4x2 → 2x1: each output pixel is the mean of a 2x2 block.
         let mut data = vec![0u8; 4 * 2 * 4];
-        for (i, px) in data.chunks_exact_mut(4).enumerate() {
+        for (i, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let v = if i % 4 < 2 { 10 } else { 201 };
             px.copy_from_slice(&[v, v / 2, 0, 255]);
         }
@@ -404,7 +404,7 @@ mod tests {
         let out = downscale(&src, 3, 2);
         assert_eq!((out.width, out.height), (3, 2));
         // Alpha is uniform, so it must survive any averaging exactly.
-        assert!(out.data.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(out.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
         // The gradient is monotonic in x, so the output must be too.
         assert!(out.rgba(0, 0)[2] < out.rgba(1, 0)[2] && out.rgba(1, 0)[2] < out.rgba(2, 0)[2]);
     }

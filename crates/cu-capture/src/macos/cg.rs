@@ -255,12 +255,12 @@ mod tests {
         // Gradient direction survives: red grows with x, green with y.
         assert!(frame.rgba(7, 0)[0] > frame.rgba(0, 0)[0] + 60);
         assert!(frame.rgba(0, 3)[1] > frame.rgba(0, 0)[1] + 20);
-        assert!(frame.data.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(frame.data.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     /// A solid opaque BGRA image.
     fn solid(width: usize, height: usize, bgra: [u8; 4]) -> CFRetained<CGImage> {
-        let bytes: Vec<u8> = std::iter::repeat(bgra).take(width * height).flatten().collect();
+        let bytes: Vec<u8> = std::iter::repeat_n(bgra, width * height).flatten().collect();
         let data = CFData::from_bytes(&bytes);
         let provider = CGDataProvider::with_cf_data(Some(&data)).unwrap();
         let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).unwrap();
@@ -303,7 +303,7 @@ mod tests {
         // A cursor on another display leaves the direct-copy path untouched.
         let elsewhere = Cursor { frame: Rect::new(0.0, 0.0, 4.0, 2.0), ..sprite };
         let plain = image_to_frame(&screen, 32, 16, bounds, PixelFormat::Bgra8, 1, Some(&elsewhere)).unwrap();
-        assert!(plain.data.chunks_exact(4).all(|p| p == [255, 0, 0, 255]));
+        assert!(plain.data.as_chunks::<4>().0.iter().all(|p| *p == [255, 0, 0, 255]));
     }
 
     #[test]
