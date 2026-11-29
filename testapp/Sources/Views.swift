@@ -52,7 +52,9 @@ final class JournalWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     override func fieldEditor(_ createFlag: Bool, for object: Any?) -> NSText? {
-        if object is NSSecureTextField || object is NSSecureTextFieldCell {
+        // Only the fixture's own AppKit text fields get the deterministic editor; secure fields
+        // and SwiftUI's text fields need their own field-editor classes.
+        guard let v = object as? NSTextField, !(v is NSSecureTextField), Registry.shared.id(of: v) != nil else {
             return super.fieldEditor(createFlag, for: object)
         }
         return editor

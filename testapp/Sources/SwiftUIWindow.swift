@@ -5,10 +5,10 @@ import SwiftUI
 final class SwiftUIModel: ObservableObject {
     var quiet = false
     @Published var count = 0
-    @Published var toggle = false { didSet { report("swiftui_toggle", toggle) } }
-    @Published var text = "" { didSet { if !quiet { Journal.shared.log("text_change", ["id": "swiftui_text_field", "value": text]) } } }
-    @Published var slider = 0.5 { didSet { report("swiftui_slider", slider) } }
-    @Published var choice = 0 { didSet { report("swiftui_picker", choice) } }
+    @Published var toggle = false { didSet { if toggle != oldValue { report("swiftui_toggle", toggle) } } }
+    @Published var text = "" { didSet { if !quiet && text != oldValue { Journal.shared.log("text_change", ["id": "swiftui_text_field", "value": text]) } } }
+    @Published var slider = 0.5 { didSet { if slider != oldValue { report("swiftui_slider", slider) } } }
+    @Published var choice = 0 { didSet { if choice != oldValue { report("swiftui_picker", choice) } } }
 
     static let choices = ["Red", "Green", "Blue"]
 

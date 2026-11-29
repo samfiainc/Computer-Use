@@ -177,6 +177,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         w.contentView = root
         w.initialFirstResponder = root
         mainWindow = w
+        cloak(w)
         Geo.setContentRect(w, config.contentRect)
 
         // Column 1: buttons and text.
@@ -460,6 +461,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         w.setAccessibilityIdentifier("sheet_window")
         sheetRoot = FlippedView(frame: NSRect(origin: .zero, size: Self.sheetSize))
         w.contentView = sheetRoot
+        cloak(w)
         sheet = w
         let l = label("Enter a value:")
         add(l, "sheet_label", "label", "AXStaticText", NSRect(x: 20, y: 20, width: 320, height: 20), in: sheetRoot,
@@ -520,6 +522,10 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         w.setAccessibilityIdentifier("second_window")
         w.contentView = NSHostingView(rootView: SecondWindowView(model: swiftModel, fontSize: config.fontSize))
         secondWindow = w
+        cloak(w)
+        let o = config.origin
+        Geo.setContentRect(w, NSRect(origin: NSPoint(x: o.x + Self.secondOffset.x, y: o.y + Self.secondOffset.y),
+                                     size: Self.secondSize))
         for spec in SwiftUIModel.frames {
             let c = Control(id: spec.id, kind: spec.kind, role: spec.role, container: "second", behavior: spec.behavior)
             c.specFrame = spec.frame
@@ -740,6 +746,7 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
     func showSheet() -> PanelError? {
         if hidden { return .hidden }
         if mainWindow.attachedSheet != nil { return .busy }
+        placeSheet(sheet)
         let gen = generation
         Journal.shared.log("sheet_open", ["id": "sheet"])
         mainWindow.beginSheet(sheet) { [unowned self] resp in
@@ -765,6 +772,9 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         }
         a.window.setAccessibilityIdentifier("alert_window")
         alert = a
+        a.layout()
+        cloak(a.window)
+        placeSheet(a.window)
         let gen = generation
         Journal.shared.log("alert_open", ["id": "alert"])
         a.beginSheetModal(for: mainWindow) { [unowned self] resp in
@@ -782,11 +792,32 @@ final class TestUI: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTextViewD
         return nil
     }
 
+    /// Offscreen mode: macOS 14+ WindowServer keeps part of every ordered-in window on a
+    /// display no matter what frame is requested, so windows are also made fully transparent
+    /// and click-through. They are still ordered in, laid out, drawn and composited.
+    private func cloak(_ w: NSWindow) {
+        guard config.windowMode == .offscreen else { return }
+        w.alphaValue = 0
+        w.ignoresMouseEvents = true
+        w.hasShadow = false
+    }
+
+    /// Puts a sheet window where AppKit will attach it (top-centre of the main window's content)
+    /// before it is shown, so it never flashes up at a default position — this matters in
+    /// offscreen mode.
+    private func placeSheet(_ w: NSWindow) {
+        let c = Geo.contentRect(of: mainWindow)
+        let size = w.frame.size
+        w.setFrame(Geo.flip(NSRect(x: c.midX - size.width / 2, y: c.minY, width: size.width, height: size.height)),
+                   display: false)
+    }
+
     @discardableResult
     func showPopover() -> PanelError? {
         if hidden { return .hidden }
         if !popover.isShown {
             popover.show(relativeTo: openPopoverButton.bounds, of: openPopoverButton, preferredEdge: .maxY)
+            if let w = popoverRoot.window { cloak(w) }
         }
         return nil
     }
