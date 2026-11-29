@@ -9,7 +9,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::convert::from_py;
-use crate::errors::OrRaise;
+use crate::errors::{invalid, OrRaise};
 
 /// Controls for the in-memory mock behind `Computer.mock()`: inspect the input it would have
 /// sent to the OS and change what it reports. Nothing here touches the real machine.
@@ -172,6 +172,34 @@ impl Mock {
     /// covering the mock display.
     fn set_screen_size(&self, width: u32, height: u32) {
         self.mock.set_frame(MockComputer::test_pattern(width, height, MockComputer::DISPLAY));
+    }
+
+    /// Replace the screen contents with raw pixels: `height` rows of `stride` bytes (default
+    /// `width * 4`) in `format` order (`"bgra"` or `"rgba"`), covering the mock display.
+    #[pyo3(signature = (data, width, height, *, stride=None, format="bgra"))]
+    fn set_screen_pixels(
+        &self,
+        data: Vec<u8>,
+        width: u32,
+        height: u32,
+        stride: Option<usize>,
+        format: &str,
+    ) -> PyResult<()> {
+        let stride = stride.unwrap_or(width as usize * 4);
+        let format = match format {
+            "bgra" => cu_core::PixelFormat::Bgra8,
+            "rgba" => cu_core::PixelFormat::Rgba8,
+            other => return Err(invalid(format!("unknown pixel format {other:?} (bgra, rgba)"))),
+        };
+        let needed = if height == 0 { 0 } else { stride * (height as usize - 1) + width as usize * 4 };
+        if stride < width as usize * 4 || data.len() < needed {
+            return Err(invalid(format!(
+                "{} bytes with stride {stride} cannot hold {width}x{height} pixels",
+                data.len()
+            )));
+        }
+        self.mock.set_frame(cu_core::Frame::new(width, height, stride, format, MockComputer::DISPLAY, data));
+        Ok(())
     }
 
     fn __repr__(&self) -> String {
