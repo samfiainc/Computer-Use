@@ -232,6 +232,8 @@ pub struct ChangeHub {
     counts: [AtomicU64; KIND_COUNT],
     pushed: AtomicU8,
     subscriptions: Mutex<Vec<Subscription>>,
+    /// The newest events with their details (`rect`, `pid`), oldest first.
+    recent: Mutex<std::collections::VecDeque<ChangeEvent>>,
 }
 
 impl std::fmt::Debug for ChangeHub {
@@ -270,10 +272,32 @@ impl ChangeHub {
         ChangeKinds(self.pushed.load(Ordering::SeqCst))
     }
 
-    /// Record an event and wake waiters.
+    /// How many events [`recent_events`](ChangeHub::recent_events) keeps.
+    pub const RECENT: usize = 64;
+
+    /// Record an event and wake waiters. Its details (`rect`, `pid`) are kept among the
+    /// [`recent_events`](ChangeHub::recent_events).
     pub fn publish(&self, event: ChangeEvent) {
+        {
+            let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            if recent.len() == Self::RECENT {
+                recent.pop_front();
+            }
+            recent.push_back(event);
+        }
         self.counts[event.kind.index()].fetch_add(1, Ordering::SeqCst);
         self.notify.notify();
+    }
+
+    /// The newest published events (at most [`RECENT`](ChangeHub::RECENT)), oldest first, with
+    /// whatever `rect` and `pid` their sources attached.
+    pub fn recent_events(&self) -> Vec<ChangeEvent> {
+        self.recent.lock().unwrap_or_else(|e| e.into_inner()).iter().copied().collect()
+    }
+
+    /// The newest published event of `kind`, if one is still among the recent events.
+    pub fn last_event(&self, kind: ChangeKind) -> Option<ChangeEvent> {
+        self.recent.lock().unwrap_or_else(|e| e.into_inner()).iter().rev().find(|e| e.kind == kind).copied()
     }
 
     /// A cursor positioned at the present: only later events are seen through it.
@@ -542,6 +566,24 @@ mod tests {
     use cu_core::AppControl;
 
     const MS: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn published_details_are_kept_not_dropped() {
+        let hub = ChangeHub::new();
+        let sender = hub.sender();
+        let rect = Rect::new(1.0, 2.0, 3.0, 4.0);
+        assert!(sender.send(ChangeEvent::new(ChangeKind::Screen).with_rect(rect)));
+        assert!(sender.send(ChangeEvent::new(ChangeKind::Focus).with_pid(42)));
+        assert_eq!(hub.last_event(ChangeKind::Screen).unwrap().rect, Some(rect));
+        assert_eq!(hub.last_event(ChangeKind::Focus).unwrap().pid, Some(42));
+        assert!(hub.last_event(ChangeKind::Windows).is_none());
+        for _ in 0..ChangeHub::RECENT {
+            hub.publish(ChangeKind::Windows.into());
+        }
+        let recent = hub.recent_events();
+        assert_eq!(recent.len(), ChangeHub::RECENT);
+        assert!(recent.iter().all(|e| e.kind == ChangeKind::Windows));
+    }
 
     #[test]
     fn kinds_set_operations() {
