@@ -2,10 +2,11 @@
 //!
 //! * `walker/*` — the walk machinery alone (queueing, limits, tree assembly) on a synthetic
 //!   tree with a free source, i.e. this crate's fixed overhead per element.
-//! * `inprocess/*` — the real AXUIElement path against an AppKit window owned by this process.
-//!   There is no IPC here (requests about one's own process are answered in-process), so this
-//!   is AppKit's cost of producing the attributes plus this crate's decoding; it needs no
-//!   permission.
+//! * `inprocess_menu/*`, `inprocess/*`, `inprocess_rich/*` — the real AXUIElement path against
+//!   an AppKit menu and windows owned by this process. There is no IPC here (requests about
+//!   one's own process are answered in-process), so this is AppKit's cost of producing the
+//!   attributes plus this crate's decoding; it needs no permission. The window groups are
+//!   skipped while the screen is locked, because AppKit then exposes no windows.
 //! * `live/*` — full snapshots of the frontmost application and of Finder. These need the
 //!   Accessibility permission and are skipped with a note when it is missing.
 
@@ -92,23 +93,85 @@ mod support;
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use criterion::Criterion;
-    use cu_ax::{ActionMode, AxBackend, AxConfig};
+    use cu_ax::walk::Phases;
+    use cu_ax::{ActionMode, AttributeProfile, AxBackend, AxConfig, SnapshotSource};
     use cu_core::{Accessibility, Pid, TreeOptions, TreeTarget};
+    use objc2_foundation::NSString;
+
+    use super::support::{Fixture, Layout, TITLE};
 
     const LABELS: usize = 1500;
+
+    fn me() -> Pid {
+        std::process::id() as Pid
+    }
+
+    fn app(visible_only: bool) -> TreeOptions {
+        TreeOptions { target: TreeTarget::App(me()), visible_only, ..Default::default() }
+    }
+
+    fn window_is_exposed() -> bool {
+        let shallow = TreeOptions { max_depth: Some(1), ..app(false) };
+        AxBackend::new().tree(&shallow).is_ok_and(|t| t.root.children.iter().any(|c| c.role == "AXWindow"))
+    }
+
+    /// The application's menus: readable in-process even while the screen is locked, so these
+    /// always run. Small (a few dozen elements) but real AppKit elements.
+    fn menus(c: &mut Criterion, mtm: objc2::MainThreadMarker) {
+        let fixture = Fixture::build_with(mtm, Layout { menu: true, ..Layout::default() });
+        let mut group = c.benchmark_group("inprocess_menu");
+        group.sample_size(30).measurement_time(Duration::from_secs(3));
+        for (name, frame_attribute) in [("axframe", true), ("position_and_size", false)] {
+            let backend = AxBackend::with_config(AxConfig { frame_attribute, ..Default::default() });
+            let count = backend.tree(&app(false)).expect("own tree").root.count();
+            group.bench_function(format!("snapshot_{count}_elements_{name}"), |b| {
+                b.iter(|| backend.tree(&app(false)).unwrap().root.children.len());
+            });
+        }
+        let backend = AxBackend::with_config(AxConfig { actions: ActionMode::None, ..Default::default() });
+        group.bench_function("snapshot_no_actions", |b| {
+            b.iter(|| backend.tree(&app(false)).unwrap().root.children.len());
+        });
+        let backend = AxBackend::new();
+        group.bench_function("snapshot_visible_only_closed_menus_pruned", |b| {
+            b.iter(|| backend.tree(&app(true)).unwrap().root.children.len());
+        });
+        let tree = backend.tree(&app(false)).unwrap();
+        let item = tree.root.find(|e| e.role == "AXMenuItem").and_then(|e| e.id.clone()).expect("menu item");
+        group.bench_function("element_by_id", |b| b.iter(|| backend.element(&item).unwrap().enabled));
+        let handle_only = cu_ax::id::encode(me(), cu_ax::id::handle_of(item.as_str()), None);
+        group.bench_function("locate_by_climbing_parents", |b| {
+            b.iter(|| {
+                backend.forget_elements();
+                // Re-register the element without its path, then find the path again.
+                let known = backend.tree(&TreeOptions { max_depth: Some(0), ..app(false) }).unwrap();
+                (known.pid, backend.locate(&handle_only).is_ok())
+            });
+        });
+        group.bench_function("tree_delta_unchanged", |b| {
+            b.iter(|| backend.tree_delta(&app(false)).unwrap().diff.map(|d| d.unchanged));
+        });
+        group.finish();
+        drop(fixture);
+    }
 
     pub fn inprocess(c: &mut Criterion) {
         let Some(mtm) = objc2::MainThreadMarker::new() else {
             return eprintln!("inprocess benches skipped: not on the main thread");
         };
-        let fixture = super::support::Fixture::build(mtm, LABELS);
-        let me = std::process::id() as Pid;
-        let everything =
-            TreeOptions { target: TreeTarget::App(me), visible_only: false, ..Default::default() };
-        let visible = TreeOptions { target: TreeTarget::App(me), ..Default::default() };
+        menus(c, mtm);
+        let fixture = Fixture::build(mtm, LABELS);
+        if !window_is_exposed() {
+            return eprintln!(
+                "inprocess window benches skipped: AppKit does not expose the fixture window \
+                 (screen locked or displays asleep?)"
+            );
+        }
+        let everything = app(false);
+        let visible = app(true);
 
         let mut group = c.benchmark_group("inprocess");
         group.sample_size(20).measurement_time(Duration::from_secs(4));
@@ -119,6 +182,17 @@ mod mac {
                 b.iter(|| backend.tree(&everything).unwrap().root.children.len());
             });
         }
+        // The first pass's way of asking for frames, for comparison.
+        let legacy = AxBackend::with_config(AxConfig { frame_attribute: false, ..Default::default() });
+        group.bench_function("snapshot_actions_all_position_and_size", |b| {
+            b.iter(|| legacy.tree(&everything).unwrap().root.children.len());
+        });
+        let tailored =
+            AxBackend::with_config(AxConfig { attributes: AttributeProfile::Tailored, ..Default::default() });
+        tailored.tree(&everything).unwrap(); // learn the roles
+        group.bench_function("snapshot_actions_all_tailored_attributes", |b| {
+            b.iter(|| tailored.tree(&everything).unwrap().root.children.len());
+        });
         let backend = AxBackend::new();
         group.bench_function("snapshot_visible_only", |b| {
             b.iter(|| backend.tree(&visible).unwrap().root.children.len());
@@ -132,10 +206,7 @@ mod mac {
             max_depth: Some(0),
             ..everything
         };
-        assert_eq!(
-            backend.tree(&window).expect("window target").root.title.as_deref(),
-            Some(super::support::TITLE)
-        );
+        assert_eq!(backend.tree(&window).expect("window target").root.title.as_deref(), Some(TITLE));
         group.bench_function("resolve_window_target", |b| b.iter(|| backend.tree(&window).unwrap().pid));
         let sample = backend.tree(&everything).unwrap();
         let button = sample.root.find(|e| e.role == "AXButton").and_then(|e| e.id.clone()).expect("button");
@@ -154,7 +225,75 @@ mod mac {
         group.bench_function("snapshot_cached_unchanged_cloned", |b| {
             b.iter(|| cached.tree(&everything).unwrap().pid);
         });
+        // One value changes between snapshots: the cache re-reads that element instead of
+        // walking all 1500. Only the snapshot is timed, not the edit or its notification.
+        let mut patched = 0u64;
+        let mut walked = 0u64;
+        group.bench_function("snapshot_cached_after_one_value_change", |b| {
+            b.iter_custom(|iterations| {
+                let mut total = Duration::ZERO;
+                for i in 0..iterations {
+                    let before = cached.change_count(me()).unwrap_or(0);
+                    fixture.field.setStringValue(&NSString::from_str(&format!("edit {i}")));
+                    for _ in 0..200 {
+                        if cached.change_count(me()).unwrap_or(0) != before {
+                            break;
+                        }
+                        super::support::pump(0.001);
+                    }
+                    let started = Instant::now();
+                    let (_, stats) = cached.tree_with_stats(&everything).unwrap();
+                    total += started.elapsed();
+                    match stats.source {
+                        SnapshotSource::Patched => patched += 1,
+                        _ => walked += 1,
+                    }
+                }
+                total
+            });
+        });
+        eprintln!(
+            "inprocess/snapshot_cached_after_one_value_change: {patched} patched, {walked} walked or cached"
+        );
         group.finish();
+        drop(fixture);
+
+        // The rich fixture: a 100 000-row table, 460 labels in nested scroll views, a menu.
+        let rich = Fixture::build_with(
+            mtm,
+            Layout { labels: 60, table_rows: 100_000, scrolled_labels: 400, menu: true },
+        );
+        let mut group = c.benchmark_group("inprocess_rich");
+        group.sample_size(20).measurement_time(Duration::from_secs(4));
+        for (name, phases, attributes) in [
+            ("single_pass", Phases::Single, AttributeProfile::Full),
+            ("auto_two_phase", Phases::Auto, AttributeProfile::Full),
+            ("always_two_phase", Phases::Two, AttributeProfile::Full),
+            ("auto_two_phase_tailored", Phases::Auto, AttributeProfile::Tailored),
+        ] {
+            let backend = AxBackend::with_config(AxConfig { phases, attributes, ..Default::default() });
+            let (tree, stats) = backend.tree_with_stats(&visible).expect("visible tree");
+            eprintln!(
+                "inprocess_rich/visible_only_{name}: {} elements, {} reads ({} structure-only), {} culled",
+                tree.root.count(),
+                stats.walk.fetches + stats.walk.detail_fetches,
+                stats.walk.structure_fetches,
+                stats.walk.culled
+            );
+            group.bench_function(format!("visible_only_{name}"), |b| {
+                b.iter(|| backend.tree(&visible).unwrap().root.children.len());
+            });
+        }
+        let capped = AxBackend::with_config(AxConfig { max_children: 200, ..Default::default() });
+        group.bench_function("everything_max_children_200", |b| {
+            b.iter(|| capped.tree(&everything).unwrap().root.children.len());
+        });
+        let deadline = TreeOptions { timeout_ms: 5, ..visible };
+        group.bench_function("visible_only_5ms_deadline_prioritised", |b| {
+            b.iter(|| backend.tree(&deadline).unwrap().root.children.len());
+        });
+        group.finish();
+        drop(rich);
     }
 
     fn finder_pid() -> Option<Pid> {

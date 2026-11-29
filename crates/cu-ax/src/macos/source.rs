@@ -104,45 +104,40 @@ impl AxSource<'_> {
             0 => usize::MAX,
             n => n,
         };
-        if self.visible_only && cull::reports_visible_subset(role) {
-            // Ask only for what is on screen. `AXRows` is deliberately not requested: for a
-            // table with a hundred thousand rows it is as expensive as `AXChildren`.
-            if let Ok(values) = handle.copy_multiple(names().visible_of_large.as_ref()) {
-                let part =
-                    |index| attrs::element_list(&values, index).filter(|v: &Vec<AxElement>| !v.is_empty());
-                if let Some(mut visible) = part(0).or_else(|| part(1)) {
-                    if let Some(header) = attrs::element_at(&values, 2) {
-                        visible.push(header);
-                    }
-                    // Their position in the full child list is unknown: no path in their ids.
-                    let partial = visible.len() > cap;
-                    visible.truncate(cap);
-                    return (visible.into_iter().map(|h| Child::new(h, None)).collect(), partial);
-                }
-            }
-        }
-        // No visible subset to be had: take the leading `cap` children and say so.
-        let mut children = first;
-        if cap > children.len() {
+        // Ask only for what is on screen. `AXRows` is deliberately not requested: for a table
+        // with a hundred thousand rows it is as expensive as `AXChildren`.
+        let visible = (self.visible_only && cull::reports_visible_subset(role))
+            .then(|| handle.copy_multiple(names().visible_of_large.as_ref()).ok())
+            .flatten();
+        let part = |index| visible.as_deref().and_then(|values| attrs::element_list(values, index));
+        let (visible_children, visible_rows) = (part(0), part(1));
+        let header = visible.as_deref().and_then(|values| attrs::element_at(values, 2));
+        let reported = visible_children.as_ref().is_some_and(|v| !v.is_empty())
+            || visible_rows.as_ref().is_some_and(|v| !v.is_empty());
+
+        // Without a visible subset, read up to the cap (one ranged request).
+        let mut leading = first;
+        let mut more = false;
+        if !reported {
             if cap == usize::MAX {
                 if let Some(all) =
                     handle.copy_attribute(&names().children).ok().and_then(|v| sys::elements(&v))
                 {
-                    children = all;
+                    leading = all;
                 }
-            } else if let Ok(values) = handle.copy_values(&names().children, 0, cap + 1) {
-                children = sys::items(&values).filter_map(AxElement::from_cf).collect();
+            } else if cap > leading.len() {
+                if let Ok(values) = handle.copy_values(&names().children, 0, cap + 1) {
+                    leading = sys::items(&values).filter_map(AxElement::from_cf).collect();
+                }
             }
+            more = leading.len() > cap;
         }
-        let partial = children.len() > cap;
-        children.truncate(cap);
-        // Anything in a list this long may itself be long (a column next to its rows).
-        let hint = if self.visible_only { 0 } else { HINT_CAREFUL };
-        let children = children
-            .into_iter()
-            .enumerate()
-            .map(|(i, handle)| Child { hint, ..Child::new(handle, Some(i as u32)) });
-        (children.collect(), partial)
+        let (chosen, cut) =
+            cull::select_from_large(leading, more, visible_children, visible_rows, header, cap);
+        // Anything in a list this long may itself be long (a column next to its rows); rows
+        // that came from the visible subset are known not to be.
+        let hint = if reported { 0 } else { HINT_CAREFUL };
+        (chosen.into_iter().map(|(handle, index)| Child { hint, ..Child::new(handle, index) }).collect(), cut)
     }
 
     /// After a read that asked for `AXFrame`: note that it answered, or ask for position and

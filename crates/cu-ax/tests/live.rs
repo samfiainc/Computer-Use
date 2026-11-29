@@ -275,6 +275,146 @@ fn cached_snapshots_are_shared() {
     assert_eq!(shallow.root.count(), 1);
 }
 
+/// Role, frame and depth of every element: what must not depend on how the tree was read.
+fn geometry(tree: &Tree) -> Vec<(usize, String, Option<cu_core::Rect>)> {
+    tree.root.iter().map(|(e, depth)| (depth, e.role.clone(), e.frame)).collect()
+}
+
+#[test]
+fn reading_strategies_agree_on_a_real_tree() {
+    use cu_ax::walk::Phases;
+    use cu_ax::AttributeProfile;
+    let Some(_) = backend() else { return };
+    let Some(pid) = finder_pid() else { return };
+    let visible = TreeOptions { target: TreeTarget::App(pid), ..Default::default() };
+    let reference = AxBackend::with_config(AxConfig {
+        frame_attribute: false,
+        phases: Phases::Single,
+        ..Default::default()
+    });
+    let Ok(want) = reference.tree(&visible) else { return };
+    let configs: [(&str, AxConfig); 4] = [
+        ("AXFrame", AxConfig { phases: Phases::Single, ..Default::default() }),
+        ("two-phase", AxConfig { phases: Phases::Two, ..Default::default() }),
+        ("defaults", AxConfig::default()),
+        ("tailored", AxConfig { attributes: AttributeProfile::Tailored, ..Default::default() }),
+    ];
+    for (name, config) in configs {
+        let backend = AxBackend::with_config(config);
+        let (tree, stats) = backend.tree_with_stats(&visible).unwrap();
+        eprintln!("Finder visible-only, {name}: {} elements, {:?}", tree.root.count(), stats.walk);
+        // Finder may change between two snapshots; frames of the elements both have must agree.
+        let (a, b) = (geometry(&want), geometry(&tree));
+        let same = a.iter().zip(&b).filter(|(x, y)| x == y).count();
+        assert!(same * 10 >= a.len().min(b.len()) * 9, "{name}: only {same} of {} elements agree", a.len());
+        assert!(tree.root.iter().any(|(e, _)| e.frame.is_some()), "{name}: no element has a frame");
+    }
+}
+
+#[test]
+fn subtrees_stats_and_deltas_on_a_real_tree() {
+    let Some(backend) = backend() else { return };
+    let Some(pid) = finder_pid() else { return };
+    let options = all(TreeTarget::App(pid));
+    let (tree, stats) = backend.tree_with_stats(&options).unwrap();
+    eprintln!("Finder everything: {:?} in {:?}: {:?}", stats.source, stats.elapsed, stats.walk);
+    assert_eq!(stats.source, cu_ax::SnapshotSource::Walked);
+    assert!(stats.walk.fetches as usize >= tree.root.count());
+    assert!(stats.walk.threads >= 1);
+
+    let bar = tree.root.children.iter().find(|c| c.role == "AXMenuBar").expect("menu bar");
+    let sub = backend.subtree(bar.id.as_ref().unwrap(), &options).unwrap();
+    assert_eq!(sub.root.role, "AXMenuBar");
+    assert_eq!(sub.root.id, bar.id);
+    assert!(sub.root.count() * 10 >= bar.count() * 9);
+    assert_eq!(backend.element_pid(bar.id.as_ref().unwrap()).unwrap(), Some(pid));
+    assert_eq!(backend.child_count(bar.id.as_ref().unwrap()).unwrap(), bar.children.len());
+
+    let before = backend.tree_delta(&options).unwrap();
+    assert!(before.diff.is_none());
+    let delta = backend.tree_delta(&options).unwrap();
+    let diff = delta.diff.expect("second delta has a diff");
+    eprintln!(
+        "Finder delta between two snapshots: {} of {} elements",
+        diff.elements(),
+        delta.tree.root.count()
+    );
+    assert_eq!(
+        diff.apply(&before.tree.root).as_ref(),
+        Some(&delta.tree.root),
+        "the diff reproduces the snapshot"
+    );
+    assert!(!backend.is_unresponsive(pid));
+}
+
+#[test]
+fn hit_tested_elements_get_a_path() {
+    let Some(backend) = backend() else { return };
+    // Somewhere in the menu bar: owned by the frontmost application or the system UI.
+    let Ok(element) = backend.element_at(Point::new(20.0, 10.0)) else { return };
+    let id = element.id.expect("id");
+    let parsed = id::parse(&id).unwrap();
+    eprintln!("element at (20, 10): {} with id {id}", element.role);
+    match backend.locate(&id) {
+        Ok(located) => {
+            let located = id::parse(&located).unwrap();
+            assert_eq!(located.handle, parsed.handle, "locating does not change which element it is");
+            let (hash, path) = located.path.expect("a located id has a path");
+            // The path alone leads back to an element of the same role.
+            let by_path = id::encode(located.pid, None, Some((hash, &id::join_path(&path))));
+            assert_eq!(backend.element(&by_path).unwrap().role, element.role);
+        }
+        Err(Error::NotFound(why)) => eprintln!("note: {why}"),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[test]
+fn watching_is_read_only() {
+    use cu_ax::{ChangeMask, ChangeSource};
+    let Some(backend) = backend() else { return };
+    let Some(pid) = finder_pid() else { return };
+    let subscription = match backend.watch(pid, ChangeMask::ALL) {
+        Ok(s) => s,
+        Err(Error::Unsupported(why)) => return eprintln!("skipped: {why}"),
+        Err(e) => panic!("{e}"),
+    };
+    assert!(backend.change_count(pid).is_some());
+    // Nothing is done to Finder; whatever it posts on its own in 100 ms is reported.
+    let mut seen = 0;
+    while let Some(event) = subscription.wait(Duration::from_millis(100)) {
+        assert_eq!(event.pid, pid);
+        seen += 1;
+        if seen >= 50 {
+            break;
+        }
+    }
+    eprintln!("Finder posted {seen} notification(s) while idle");
+    let source: &dyn ChangeSource = &backend;
+    assert!(source.subscribe(pid, ChangeMask::ALL).is_ok());
+    assert!(matches!(backend.watch(99_999_999, ChangeMask::ALL), Err(Error::NotFound(_))));
+}
+
+#[test]
+fn dock_and_status_items() {
+    let Some(backend) = backend() else { return };
+    let dock = std::process::Command::new("pgrep").args(["-x", "Dock"]).output().ok();
+    let dock =
+        dock.and_then(|o| String::from_utf8_lossy(&o.stdout).lines().next()?.trim().parse::<Pid>().ok());
+    if let Some(pid) = dock {
+        let tree = backend.tree(&TreeOptions { target: TreeTarget::App(pid), ..Default::default() }).unwrap();
+        let items = tree.root.iter().filter(|(e, _)| e.role == "AXDockItem").count();
+        eprintln!("Dock: {} visible elements, {items} dock items", tree.root.count());
+        check_tree(&tree);
+    }
+    let extras = AxBackend::with_config(AxConfig { menu_extras: true, ..Default::default() });
+    if let Ok(tree) = extras.tree(&TreeOptions::default()) {
+        let bars = tree.root.children.iter().filter(|c| c.role == "AXMenuBar").count();
+        eprintln!("{}: {bars} menu bar element(s) with status items included", tree.app_name);
+        assert!(tree.root.iter().all(|(e, _)| e.id.is_some()));
+    }
+}
+
 fn live_actions_allowed() -> bool {
     std::env::var("CU_LIVE_TESTS").as_deref() == Ok("1")
 }

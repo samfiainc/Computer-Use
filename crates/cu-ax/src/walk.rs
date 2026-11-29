@@ -239,15 +239,18 @@ impl WalkStats {
 
 /// How many walker threads are worth running when one fetch takes `latency`.
 ///
-/// The application answers accessibility requests one at a time, so extra threads only
-/// overlap this side's share of a round trip (encoding, the Mach message, decoding) with the
-/// application's. Below ~25 µs per fetch there is nothing to overlap and a second thread only
-/// adds contention; from there the useful count grows slowly and tops out at four.
+/// Below ~8 µs per fetch (a source answering from memory, or in-process) there is nothing to
+/// overlap and a second thread only adds contention. Above that, threads pay off as far as the
+/// source can serve requests concurrently: a synthetic 20 µs source scales almost linearly,
+/// while a real application answers one request at a time and extra threads only overlap this
+/// side's share of each round trip with the application's. The steps are therefore a
+/// heuristic — cheap to be wrong about, since they only ever choose between one and four
+/// threads — and not yet calibrated against real cross-process latencies.
 pub fn threads_for_latency(latency: Duration, max: usize) -> usize {
     let wanted = match latency.as_micros() {
-        0..=24 => 1,
-        25..=79 => 2,
-        80..=249 => 3,
+        0..=7 => 1,
+        8..=29 => 2,
+        30..=99 => 3,
         _ => 4,
     };
     wanted.min(max.max(1))
@@ -1190,10 +1193,13 @@ mod tests {
         assert_eq!(titles(&w.root), ["app", "a", "b"]);
         assert!(w.truncated && w.timed_out, "an unanswered element makes the tree partial");
 
+        assert!(!w.hung, "a quick refusal is not a hang");
+
         // With a hang threshold of zero the first timeout abandons the rest of the walk.
         let p = WalkParams { hang_threshold: Some(Duration::ZERO), ..params(1) };
         let w = walk(&Fake::default(), tree, &p).unwrap();
         assert_eq!(titles(&w.root), ["app", "a"]);
+        assert!(w.hung && w.timed_out && w.truncated, "which is what trips the circuit breaker");
     }
 
     #[test]
@@ -1460,8 +1466,8 @@ mod tests {
     #[test]
     fn thread_count_follows_fetch_latency() {
         assert_eq!(threads_for_latency(Duration::from_micros(2), 8), 1);
-        assert_eq!(threads_for_latency(Duration::from_micros(40), 8), 2);
-        assert_eq!(threads_for_latency(Duration::from_micros(120), 8), 3);
+        assert_eq!(threads_for_latency(Duration::from_micros(20), 8), 2);
+        assert_eq!(threads_for_latency(Duration::from_micros(60), 8), 3);
         assert_eq!(threads_for_latency(Duration::from_millis(5), 8), 4);
         assert_eq!(threads_for_latency(Duration::from_millis(5), 2), 2);
         assert_eq!(threads_for_latency(Duration::from_millis(5), 0), 1);

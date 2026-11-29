@@ -122,6 +122,38 @@ pub fn select_children<H: Eq + Hash>(
     children.into_iter().enumerate().map(|(i, h)| (h, Some(i as u32))).collect()
 }
 
+/// Choose which children to descend into for an element whose child list is too long to read
+/// in full.
+///
+/// * When only visible elements are wanted and the element reports a visible subset
+///   (`AXVisibleChildren`, else `AXVisibleRows`), that subset is used, followed by the header
+///   if there is one. Their positions in the full list are unknown, so they carry no index.
+/// * Otherwise the leading children are used, in order, with their indices.
+///
+/// Either way at most `cap` children are returned, and the flag says whether some were cut —
+/// which is a truncation the caller has to report. `leading` are the first children of the
+/// full list, and `more` says whether the list goes on beyond them.
+pub fn select_from_large<H>(
+    leading: Vec<H>,
+    more: bool,
+    visible_children: Option<Vec<H>>,
+    visible_rows: Option<Vec<H>>,
+    header: Option<H>,
+    cap: usize,
+) -> (Vec<(H, Option<u32>)>, bool) {
+    let visible = visible_children.filter(|v| !v.is_empty()).or(visible_rows.filter(|v| !v.is_empty()));
+    if let Some(mut visible) = visible {
+        visible.extend(header);
+        let cut = visible.len() > cap;
+        visible.truncate(cap);
+        return (visible.into_iter().map(|h| (h, None)).collect(), cut);
+    }
+    let cut = more || leading.len() > cap;
+    let mut leading = leading;
+    leading.truncate(cap);
+    (leading.into_iter().enumerate().map(|(i, h)| (h, Some(i as u32))).collect(), cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +242,36 @@ mod tests {
         for role in ["AXGroup", "AXStaticText", "AXWindow", "AXScrollArea", "AXButton", ""] {
             assert!(!reports_visible_subset(role), "{role}");
         }
+    }
+
+    #[test]
+    fn large_lists_are_read_through_their_visible_part_or_capped() {
+        let rows = |n: u32| (0..n).collect::<Vec<u32>>();
+        // A table of 100 000 rows of which 40 are on screen: those, plus the header.
+        let (kids, cut) =
+            select_from_large(rows(513), true, None, Some((5000..5040).collect()), Some(999_999), 5000);
+        assert_eq!(kids.len(), 41);
+        assert!(!cut, "everything visible was kept");
+        assert_eq!(kids[0], (5000, None), "visible rows carry no index");
+        assert_eq!(kids[40], (999_999, None));
+        // `AXVisibleChildren` wins over `AXVisibleRows`; empty lists are not trusted.
+        let (kids, _) = select_from_large(rows(513), true, Some(vec![7, 8]), Some(vec![1]), None, 5000);
+        assert_eq!(kids, [(7, None), (8, None)]);
+        let (kids, cut) = select_from_large(rows(513), true, Some(vec![]), Some(vec![]), None, 100);
+        assert_eq!((kids.len(), cut), (100, true));
+        // More visible children than the cap allows is still a truncation.
+        let (kids, cut) = select_from_large(rows(513), true, Some(rows(600)), None, None, 500);
+        assert_eq!((kids.len(), cut), (500, true));
+        // Nothing reported: the leading children, indexed, and flagged when the list goes on.
+        let (kids, cut) = select_from_large(rows(5001), false, None, None, Some(1), 5000);
+        assert_eq!((kids.len(), cut), (5000, true));
+        assert_eq!(kids[4999], (4999, Some(4999)));
+        let (kids, cut) = select_from_large(rows(600), false, None, None, None, 5000);
+        assert_eq!((kids.len(), cut), (600, false), "a list that fits is not truncated");
+        let (kids, cut) = select_from_large(rows(600), true, None, None, None, 5000);
+        assert_eq!((kids.len(), cut), (600, true), "unless there is more that was never read");
+        let (kids, cut) = select_from_large(Vec::<u32>::new(), false, None, None, None, 0);
+        assert!(kids.is_empty() && !cut);
     }
 
     #[test]
