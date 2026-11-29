@@ -95,6 +95,12 @@ fn error_from_retained(error: &NSError, what: &str) -> Error {
     error_from_ns(error as *const NSError as *mut NSError, what)
 }
 
+/// The target exists (the caller looked it up through CoreGraphics) but ScreenCaptureKit does
+/// not offer it. Not `NotFound`: the CoreGraphics fallback may still be able to capture it.
+fn not_shareable(kind: &str, id: u32) -> Error {
+    Error::Unsupported(format!("{kind} {id} is not offered for capture by ScreenCaptureKit"))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Shareable content
 // ---------------------------------------------------------------------------------------------
@@ -160,10 +166,7 @@ impl ContentCache {
         if !content.displays.contains_key(&display) {
             self.refresh(&mut content, timeout)?;
         }
-        let sc_display = content
-            .displays
-            .get(&display)
-            .ok_or_else(|| Error::NotFound(format!("display {display} is not capturable")))?;
+        let sc_display = content.displays.get(&display).ok_or_else(|| not_shareable("display", display))?;
         let no_windows = NSArray::<SCWindow>::new();
         // SAFETY: all arguments are live objects of the expected classes.
         let filter = unsafe {
@@ -190,10 +193,7 @@ impl ContentCache {
         if !content.windows.contains_key(&window) {
             self.refresh(&mut content, timeout)?;
         }
-        let sc_window = content
-            .windows
-            .get(&window)
-            .ok_or_else(|| Error::NotFound(format!("window {window} is not capturable")))?;
+        let sc_window = content.windows.get(&window).ok_or_else(|| not_shareable("window", window))?;
         // SAFETY: `sc_window` is a live SCWindow.
         let filter = unsafe {
             SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &sc_window.0)

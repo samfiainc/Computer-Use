@@ -34,16 +34,44 @@
 //!
 //! A running stream costs one buffer copy per changed frame (about a millisecond for a Retina
 //! display) and nothing while the screen is still; macOS shows its screen-recording indicator
-//! for as long as it runs. Streams nobody reads from stop after
+//! for as long as it runs. Streams nobody reads from or watches stop after
 //! [`CaptureConfig::idle_stop`] and restart on the next capture.
+//!
+//! With [`CopyMode::OnDemand`] a stream copies nothing by itself: it keeps the newest capture
+//! buffer and copies it when a capture first asks for that frame (later captures of the same
+//! frame share the copy), and [`ScreenCapturer::with_frame`] reads it in place.
 //!
 //! # Targets
 //!
 //! * Displays come from the stream, scaled by ScreenCaptureKit when `max_dimension` is set (one
 //!   stream per display / size / cursor combination, see [`CaptureConfig::max_streams`]).
-//! * Regions are cropped from the native-resolution stream of the display they overlap most and
-//!   clipped to it; the returned frame's `bounds` say exactly what was captured.
-//! * Windows are one-shot `SCScreenshotManager` captures of the window alone, without shadow.
+//! * Regions are cropped from the native-resolution streams of the displays they lie on and
+//!   clipped to them. A region spanning displays is assembled at the highest pixel density
+//!   involved; parts of its bounding box that no display covers are transparent. The returned
+//!   frame's `bounds` say exactly what was captured.
+//! * Windows are one-shot `SCScreenshotManager` captures of the window alone, without shadow,
+//!   or, with [`CaptureConfig::window_streams`], frames from a persistent stream of that window
+//!   (which keeps showing the window's own pixels while other windows cover it).
+//!
+//! # Changes
+//!
+//! The streams know when the screen changes, so nothing has to poll for it:
+//! [`ScreenCapturer::watch`] returns a [`ChangeSignal`] to block on,
+//! [`ScreenCapturer::on_change`] registers a callback, and each [`FrameChange`] carries the
+//! rectangles the window server redrew when the system reports them.
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use cu_core::CaptureOptions;
+//!
+//! let screen = cu_capture::ScreenCapturer::new();
+//! let signal = screen.watch(&CaptureOptions::default())?;
+//! // ... click something ...
+//! // Wait until the main display has been still for 150 ms, at most 2 s.
+//! let settled = signal.wait_quiet(Duration::from_millis(150), Duration::from_secs(2));
+//! # let _ = settled;
+//! # Ok::<(), cu_core::Error>(())
+//! ```
 //!
 //! # Permission
 //!

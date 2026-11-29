@@ -561,15 +561,23 @@ fn start_failures_back_off_longer_each_time() {
     failures = StartFailures { count: 40, last: ago(STREAM_RETRY_BACKOFF_MAX + Duration::from_secs(1)) };
     assert!(!failures.backing_off(), "the pause is capped");
 
-    // A success resets the count.
+    // A success resets the count, and one source's failures do not hold up another's.
     let (engine, state) = engine();
+    let main = FrameSource::Display(DisplayId(1));
+    let count = |engine: &Engine<Fake>| {
+        lock(&engine.start_failures).iter().find(|(source, _)| *source == main).map(|(_, f)| f.count)
+    };
     state.fail_start.store(true, Ordering::SeqCst);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
-    assert_eq!(lock(&engine.start_failures).count, 1);
+    assert_eq!((count(&engine), attempts(&state)), (Some(1), 1));
     state.fail_start.store(false, Ordering::SeqCst);
-    *lock(&engine.start_failures) = StartFailures { count: 1, last: ago(Duration::from_secs(2)) };
-    assert_eq!(engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap().sequence, 2);
-    assert_eq!(lock(&engine.start_failures).count, 0);
+    let side = engine.capture(&cached(CaptureTarget::Display(DisplayId(2)))).unwrap();
+    assert_eq!((side.rgba(0, 0)[0], attempts(&state)), (1, 2), "display 2 streams right away");
+    assert_eq!(engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap().rgba(0, 0)[0], TAG_SHOT);
+    assert_eq!(attempts(&state), 2, "the main display is still pausing");
+    lock(&engine.start_failures)[0].1.last = ago(Duration::from_secs(2));
+    assert_eq!(engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap().rgba(0, 0)[0], 1);
+    assert_eq!((count(&engine), attempts(&state)), (None, 3));
 }
 
 #[test]

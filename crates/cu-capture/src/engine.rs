@@ -513,7 +513,8 @@ pub(crate) struct Engine<P: Platform> {
     hub: Arc<ChangeHub>,
     topology: ArcSwapOption<Topology>,
     streams: Arc<Streams<P>>,
-    start_failures: Mutex<StartFailures>,
+    /// Per display or window: one that cannot be streamed must not hold up the others.
+    start_failures: Mutex<Vec<(FrameSource, StartFailures)>>,
     shots: Mutex<Vec<Shot>>,
     /// Kept alive here; the platform only holds it weakly.
     _reconfigured: Arc<dyn Fn() + Send + Sync>,
@@ -559,7 +560,7 @@ impl<P: Platform> Engine<P> {
             hub: Arc::default(),
             topology: ArcSwapOption::const_empty(),
             streams,
-            start_failures: Mutex::new(StartFailures::default()),
+            start_failures: Mutex::new(Vec::new()),
             shots: Mutex::new(Vec::new()),
             _reconfigured: reconfigured,
         }
@@ -861,7 +862,7 @@ impl<P: Platform> Engine<P> {
         if let Some(stream) = streams.iter().find(|s| usable(&s.shared)) {
             return Ok(stream.clone());
         }
-        if lock(&self.start_failures).backing_off() {
+        if lock(&self.start_failures).iter().any(|(source, f)| *source == key.source && f.backing_off()) {
             return Err(Error::other("stream start failed recently; not retrying yet"));
         }
         // Make room first so the new stream never pushes the total past the limit.
@@ -873,7 +874,7 @@ impl<P: Platform> Engine<P> {
         }
         match self.start_stream(key, bounds, scale) {
             Ok(stream) => {
-                *lock(&self.start_failures) = StartFailures::default();
+                lock(&self.start_failures).retain(|(source, _)| *source != key.source);
                 streams.push(stream.clone());
                 drop(streams);
                 self.streams.ensure_reaper(self.config.idle_stop);
@@ -883,8 +884,15 @@ impl<P: Platform> Engine<P> {
                 if !matches!(error, Error::PermissionDenied(_)) {
                     bump(&self.counters.stream_errors);
                     let mut failures = lock(&self.start_failures);
-                    failures.count += 1;
-                    failures.last = Some(Instant::now());
+                    // Sources come and go (windows close); keep only pauses still in force.
+                    failures.retain(|(source, f)| *source == key.source || f.backing_off());
+                    let index =
+                        failures.iter().position(|(source, _)| *source == key.source).unwrap_or_else(|| {
+                            failures.push((key.source, StartFailures::default()));
+                            failures.len() - 1
+                        });
+                    failures[index].1.count += 1;
+                    failures[index].1.last = Some(Instant::now());
                 }
                 Err(error)
             }
