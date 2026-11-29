@@ -345,8 +345,9 @@ pub fn covers_display(window: &Rect, display: &Rect) -> bool {
         && (window.height - display.height).abs() <= EPS
 }
 
+/// Test support: read JSON fixtures shaped like CoreGraphics window dictionaries.
 #[cfg(test)]
-mod tests {
+pub(crate) mod fixtures {
     use super::*;
     use serde_json::Value;
 
@@ -374,6 +375,18 @@ mod tests {
             ))
         }
     }
+
+    /// Parse a fixture into details, front to back.
+    pub fn details(json: &str, query: &WindowQuery) -> Vec<WindowDetails> {
+        let v: Vec<Value> = serde_json::from_str(json).unwrap();
+        v.iter().filter_map(|d| parse_details(d, query)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
 
     fn fixture() -> Vec<Value> {
         serde_json::from_str(include_str!("../tests/fixtures/windows.json")).unwrap()

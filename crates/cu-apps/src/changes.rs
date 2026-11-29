@@ -29,18 +29,23 @@ pub const DEFAULT_CAPACITY: usize = 1024;
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Change {
-    /// Another app became frontmost (receives key events).
+    /// Another app became frontmost (receives key events). Reported while someone is
+    /// interested in [`ChangeMask::FRONTMOST`], or always when the main run loop runs.
     FrontmostChanged { pid: Pid },
     /// A LaunchServices-registered app (regular, accessory or background-only) appeared.
+    /// Reported while someone is interested in [`ChangeMask::APPS`], when the main run loop
+    /// runs, or at the next app-list query otherwise.
     AppLaunched { pid: Pid },
-    /// A LaunchServices-registered app exited.
+    /// A LaunchServices-registered app exited (reported immediately, via kqueue).
     AppTerminated { pid: Pid },
-    /// An app was hidden (⌘H).
+    /// An app was hidden (⌘H). Reported while someone is interested in [`ChangeMask::APPS`],
+    /// or always when the main run loop runs.
     AppHidden { pid: Pid },
-    /// An app was unhidden.
+    /// An app was unhidden (same conditions as [`Change::AppHidden`]).
     AppUnhidden { pid: Pid },
     /// The on-screen window list changed: a window appeared, disappeared, moved, resized,
-    /// changed layer or transparency, or the stacking order changed.
+    /// changed layer or transparency, or the stacking order changed. Reported (by polling the
+    /// window list) while someone is interested in [`ChangeMask::WINDOWS`].
     WindowsChanged,
     /// Any BSD process appeared (not only apps). Only reported while someone is interested in
     /// [`ChangeMask::PROCESSES`].

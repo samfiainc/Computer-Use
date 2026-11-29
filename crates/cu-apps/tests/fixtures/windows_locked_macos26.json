@@ -1,0 +1,8 @@
+[
+  {"kCGWindowNumber": 6, "kCGWindowOwnerPID": 414, "kCGWindowOwnerName": "Window Server", "kCGWindowLayer": 2147483630, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": 658, "Y": 568, "Width": 28, "Height": 40}},
+  {"kCGWindowNumber": 43552, "kCGWindowOwnerPID": 414, "kCGWindowOwnerName": "Window Server", "kCGWindowLayer": 2147483646, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 982}},
+  {"kCGWindowNumber": 43554, "kCGWindowOwnerPID": 417, "kCGWindowOwnerName": "loginwindow", "kCGWindowLayer": 2001, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": -15000, "Y": -15000, "Width": 30000, "Height": 30000}},
+  {"kCGWindowNumber": 43555, "kCGWindowOwnerPID": 417, "kCGWindowOwnerName": "loginwindow", "kCGWindowLayer": 2000, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 982}},
+  {"kCGWindowNumber": 41716, "kCGWindowOwnerPID": 414, "kCGWindowOwnerName": "Window Server", "kCGWindowName": "Menubar", "kCGWindowLayer": 24, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": 0, "Y": 0, "Width": 1512, "Height": 33}},
+  {"kCGWindowNumber": 41937, "kCGWindowOwnerPID": 63853, "kCGWindowOwnerName": "Editor", "kCGWindowLayer": 0, "kCGWindowIsOnscreen": true, "kCGWindowAlpha": 1, "kCGWindowBounds": {"X": 144, "Y": 88, "Width": 1282, "Height": 780}}
+]

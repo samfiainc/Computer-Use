@@ -65,15 +65,19 @@ impl Monitor {
             interest: AtomicU32::new(0),
             poll_us: AtomicU64::new(DEFAULT_POLL.as_micros() as u64),
         });
+        static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         START.call_once(|| {
             if m.kq >= 0 {
                 let spawned =
                     std::thread::Builder::new().name("cu-apps-monitor".into()).spawn(move || m.run());
-                if spawned.is_ok() {
-                    m.source.set_interest_hook(move |mask| m.set_interest(mask));
-                }
+                RUNNING.store(spawned.is_ok(), Ordering::Release);
             }
         });
+        // Outside `call_once`: installing the hook may seed baselines, which must be free to
+        // call back into `Monitor::get`. Installing is idempotent.
+        if RUNNING.load(Ordering::Acquire) {
+            m.source.set_interest_hook(move |mask| m.set_interest(mask));
+        }
         m
     }
 
@@ -155,6 +159,14 @@ impl Monitor {
     }
 
     fn run(&self) {
+        // Learn the current apps up front so their exits are reported (and caches invalidated)
+        // the moment they happen, even if nobody ever asks for the app list.
+        objc2::rc::autoreleasepool(|_| {
+            if let Some(diff) = Registry::get().refresh(Duration::ZERO) {
+                let out = self.absorb_quiet(&diff, true);
+                self.emit_all(out);
+            }
+        });
         // SAFETY: plain data.
         let mut events: [libc::kevent; 32] = unsafe { std::mem::zeroed() };
         loop {

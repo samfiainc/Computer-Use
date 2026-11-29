@@ -191,6 +191,8 @@ impl Apps {
     /// [`ChangeSource::keep_alive`] (or subscribe) and read [`ChangeSource::latest`] *before*
     /// acting, then [`ChangeSource::wait`].
     pub fn changes(&self) -> ChangeSource {
+        #[cfg(target_os = "macos")]
+        mac::monitor::Monitor::get();
         changes::global().clone()
     }
 
@@ -223,13 +225,15 @@ impl Apps {
     }
 
     /// Run `listener` (on the main thread) every time another app becomes frontmost. Only fires
-    /// while the main run loop runs.
+    /// while the main run loop runs; for notifications in any process use
+    /// [`changes`](Self::changes) with [`ChangeMask::FRONTMOST`].
     pub fn on_frontmost_change(&self, listener: FrontmostListener) {
         mac::watcher::Watcher::get().add_listener(listener);
     }
 
     /// Counter bumped on every observed frontmost change; compare two reads to detect a switch
-    /// without copying an [`AppInfo`]. Stays at 0 without a running main run loop.
+    /// without copying an [`AppInfo`]. Stays at 0 without a running main run loop (use
+    /// [`ChangeSource::latest`] on [`changes`](Self::changes) instead).
     pub fn frontmost_generation(&self) -> u64 {
         mac::watcher::Watcher::get().generation()
     }

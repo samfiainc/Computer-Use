@@ -368,6 +368,58 @@ mod tests {
         assert_eq!(v.best_point(), None);
     }
 
+    const MAIN: Rect = Rect::new(0.0, 0.0, 1512.0, 982.0);
+    const UPPER: Rect = Rect::new(-204.0, -1080.0, 1920.0, 1080.0);
+
+    fn macos26() -> Vec<WindowDetails> {
+        let json = include_str!("../tests/fixtures/windows_macos26.json");
+        crate::window::fixtures::details(json, &crate::window::WindowQuery::default())
+    }
+
+    #[test]
+    fn real_two_display_layout() {
+        let ws = macos26();
+        assert_eq!(ws.len(), 20);
+        let at = |x, y| window_at_point(&ws, Point::new(x, y), &[MAIN, UPPER]).map(|w| w.info.id.0);
+        // The cursor sprite and the window server's full-display shield are skipped; the Dock's
+        // full-display surface does not swallow clicks meant for the editor.
+        assert_eq!(at(660.0, 575.0), Some(41937));
+        // Status item and menu bar on the main display, menu bar on the upper display.
+        assert_eq!(at(1400.0, 10.0), Some(33));
+        assert_eq!(at(10.0, 10.0), Some(41716));
+        assert_eq!(at(0.0, -1070.0), Some(43518));
+        // Upper display: the chat window is in front of the design app.
+        assert_eq!(at(300.0, -900.0), Some(37003));
+        assert_eq!(at(-150.0, -900.0), Some(157));
+        // The small Notes palette sits behind the editor in z-order.
+        assert_eq!(at(630.0, 160.0), Some(41937));
+        // Bottom strip of the main display: only the Dock surface remains (where its icons are).
+        assert_eq!(at(700.0, 950.0), Some(25259));
+        // Notes is entirely behind the editor and the full-width browser.
+        let notes = visibility(&ws, WindowId(389), &[MAIN, UPPER], &OcclusionOptions::default()).unwrap();
+        assert!(!notes.is_visible());
+        assert_eq!(notes.occluded_by, vec![WindowId(41937), WindowId(34125)]);
+        // The browser shows around the editor: left strip, right strip, top and bottom bands.
+        let browser = visibility(&ws, WindowId(34125), &[MAIN, UPPER], &OcclusionOptions::default()).unwrap();
+        let expected = 1512.0 * 871.0 - 1282.0 * 780.0 - 72.0 * 120.0;
+        assert!((browser.visible_area - expected).abs() < 1e-6, "{}", browser.visible_area);
+        assert!(browser.contains(Point::new(50.0, 500.0)));
+        let design = visibility(&ws, WindowId(157), &[MAIN, UPPER], &OcclusionOptions::default()).unwrap();
+        assert!(design.is_visible() && !design.fully_visible());
+        assert_eq!(design.occluded_by, vec![WindowId(37003)]);
+    }
+
+    #[test]
+    fn locked_screen_covers_everything() {
+        let json = include_str!("../tests/fixtures/windows_locked_macos26.json");
+        let ws = crate::window::fixtures::details(json, &crate::window::WindowQuery::default());
+        let hit = window_at_point(&ws, Point::new(500.0, 500.0), &[MAIN]).unwrap();
+        assert_eq!(hit.info.app_name, "loginwindow");
+        let editor = visibility(&ws, WindowId(41937), &[MAIN], &OcclusionOptions::default()).unwrap();
+        assert!(!editor.is_visible());
+        assert_eq!(editor.occluded_by, vec![WindowId(43554)]);
+    }
+
     #[test]
     fn translucent_windows_do_not_occlude() {
         let ws = vec![
