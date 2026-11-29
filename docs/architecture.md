@@ -175,7 +175,8 @@ assert!(after.settled);
 
 // A mark whose element supports it is pressed through accessibility: no pointer movement.
 let events = computer.mock_computer().expect("mock mode").events();
-assert_eq!(events, [InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }]);
+let press = InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() };
+assert_eq!(events, [press]);
 ```
 
 ## Threading model
