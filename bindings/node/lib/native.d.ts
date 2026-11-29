@@ -97,6 +97,15 @@ export declare class NativeComputer {
   serve(socketPath?: string | undefined | null): NativeDaemon
   /** JSON array of every input event the mock has recorded, oldest first. */
   mockEvents(take?: boolean | undefined | null): string
+  /**
+   * JSON array of the recorded input events in the toolkit's canonical serde form,
+   * `{"event": "mouse_down", "data": {...}}` (snake_case throughout), oldest first.
+   */
+  mockCanonicalEvents(take?: boolean | undefined | null): string
+  /** Forget every recorded input event. */
+  mockClearEvents(): void
+  /** How many times `releaseAll` has run on the mock. */
+  mockReleaseAllCount(): number
   /** Simulate granting or revoking the Accessibility permission on the mock. */
   mockSetTrusted(trusted: boolean): void
 }

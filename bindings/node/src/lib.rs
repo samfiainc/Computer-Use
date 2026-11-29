@@ -16,4 +16,6 @@ mod computer;
 mod error;
 mod frame;
 mod json;
+mod num;
 mod task;
+mod testing;

@@ -48,6 +48,25 @@ pub fn invalid(message: impl AsRef<str>) -> napi::Error {
     to_napi(Error::InvalidArgument(message.as_ref().to_string()))
 }
 
+/// The code of failures that are bugs in the native layer rather than conditions of the machine:
+/// a Rust panic (contained at the boundary) or an N-API call that failed unexpectedly.
+pub const INTERNAL: &str = "internal";
+
+/// An `internal` error describing a contained panic. Consumes the payload without running a
+/// destructor that could panic again.
+pub fn panicked(payload: Box<dyn std::any::Any + Send>) -> napi::Error {
+    let detail = if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        // An arbitrary payload may panic again when dropped; leaking it is the lesser evil.
+        std::mem::forget(payload);
+        return encode(INTERNAL, "internal error: native code panicked", json!({}));
+    };
+    encode(INTERNAL, &format!("internal error: native code panicked: {detail}"), json!({}))
+}
+
 /// What the task machinery passes around: either error kind, already encoded.
 pub type Result<T> = std::result::Result<T, napi::Error>;
 
@@ -69,5 +88,38 @@ mod tests {
         let p = payload(to_napi(Error::platform(-25204, "AX failure")));
         assert_eq!((p["code"].as_str(), p["platformCode"].as_i64()), (Some("platform"), Some(-25204)));
         assert_eq!(payload(invalid("nope"))["message"], "invalid argument: nope");
+    }
+
+    #[test]
+    fn every_variant_keeps_its_code_and_message() {
+        let cases: Vec<(Error, &str)> = vec![
+            (Error::PermissionDenied(cu_core::Permission::Accessibility), "permission_denied"),
+            (Error::NotFound("x".into()), "not_found"),
+            (Error::Timeout(std::time::Duration::from_secs(1), "x".into()), "timeout"),
+            (Error::Unsupported("x".into()), "unsupported"),
+            (Error::InvalidArgument("x".into()), "invalid_argument"),
+            (Error::StaleElement("x".into()), "stale_element"),
+            (Error::Blocked("x".into()), "blocked"),
+            (Error::Cancelled("x".into()), "cancelled"),
+            (Error::platform(1, "x"), "platform"),
+            (Error::Io(std::io::Error::other("x")), "io"),
+            (Error::other("x"), "other"),
+        ];
+        for (error, code) in cases {
+            let text = error.to_string();
+            let p = payload(to_napi(error));
+            assert_eq!(p["code"], code);
+            assert_eq!(p["message"], text);
+        }
+    }
+
+    #[test]
+    fn panics_become_internal_errors() {
+        let caught = std::panic::catch_unwind(|| panic!("boom {}", 1)).unwrap_err();
+        let p = payload(panicked(caught));
+        assert_eq!(p["code"], "internal");
+        assert_eq!(p["message"], "internal error: native code panicked: boom 1");
+        let caught = std::panic::catch_unwind(|| std::panic::panic_any(7_u8)).unwrap_err();
+        assert_eq!(payload(panicked(caught))["message"], "internal error: native code panicked");
     }
 }

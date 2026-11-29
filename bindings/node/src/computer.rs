@@ -21,6 +21,7 @@ use serde_json::json;
 use crate::error::{invalid, query_to_napi, to_napi, Result};
 use crate::frame::{NativeFrame, NativeRect};
 use crate::json::{camel_keys, snake_keys};
+use crate::num::{finite, id_i32, id_u32, limit_u32, opt_limit};
 use crate::task::Job;
 
 /// What to capture. At most one of `display`, `window` and `region` may be set; none means the
@@ -28,30 +29,37 @@ use crate::task::Job;
 #[napi(object)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NativeCaptureOptions {
-    pub display: Option<u32>,
-    pub window: Option<u32>,
+    pub display: Option<f64>,
+    pub window: Option<f64>,
     pub region: Option<NativeRect>,
     /// Downscale so neither dimension exceeds this many pixels.
-    pub max_dimension: Option<u32>,
+    pub max_dimension: Option<f64>,
     pub show_cursor: Option<bool>,
     /// Accept a cached frame no older than this many milliseconds.
-    pub max_age_ms: Option<u32>,
+    pub max_age_ms: Option<f64>,
 }
 
 impl NativeCaptureOptions {
     fn resolve(self) -> Result<CaptureOptions> {
         let target = match (self.display, self.window, self.region) {
             (None, None, None) => CaptureTarget::MainDisplay,
-            (Some(id), None, None) => CaptureTarget::Display(DisplayId(id)),
-            (None, Some(id), None) => CaptureTarget::Window(WindowId(id)),
-            (None, None, Some(rect)) => CaptureTarget::Region(rect.into()),
+            (Some(id), None, None) => CaptureTarget::Display(DisplayId(id_u32("display", id)?)),
+            (None, Some(id), None) => CaptureTarget::Window(WindowId(id_u32("window", id)?)),
+            (None, None, Some(rect)) => {
+                for (name, value) in
+                    [("x", rect.x), ("y", rect.y), ("width", rect.width), ("height", rect.height)]
+                {
+                    finite(&format!("region.{name}"), value)?;
+                }
+                CaptureTarget::Region(rect.into())
+            }
             _ => return Err(invalid("set at most one of display, window and region")),
         };
         Ok(CaptureOptions {
             target,
-            max_dimension: self.max_dimension,
+            max_dimension: opt_limit("maxDimension", self.max_dimension)?,
             show_cursor: self.show_cursor.unwrap_or(false),
-            max_age_ms: self.max_age_ms.unwrap_or(0),
+            max_age_ms: opt_limit("maxAgeMs", self.max_age_ms)?.unwrap_or(0),
         })
     }
 }
@@ -61,14 +69,14 @@ impl NativeCaptureOptions {
 #[napi(object)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NativeTreeOptions {
-    pub pid: Option<i32>,
-    pub window: Option<u32>,
-    pub max_depth: Option<u32>,
-    pub max_nodes: Option<u32>,
+    pub pid: Option<f64>,
+    pub window: Option<f64>,
+    pub max_depth: Option<f64>,
+    pub max_nodes: Option<f64>,
     /// Skip elements outside their window or the screen (default true).
     pub visible_only: Option<bool>,
     /// Return a partial tree after this long (0 = no limit).
-    pub timeout_ms: Option<u32>,
+    pub timeout_ms: Option<f64>,
 }
 
 impl NativeTreeOptions {
@@ -76,16 +84,16 @@ impl NativeTreeOptions {
         let defaults = TreeOptions::default();
         let target = match (self.pid, self.window) {
             (None, None) => defaults.target,
-            (Some(pid), None) => TreeTarget::App(pid),
-            (None, Some(id)) => TreeTarget::Window(WindowId(id)),
+            (Some(pid), None) => TreeTarget::App(id_i32("pid", pid)?),
+            (None, Some(id)) => TreeTarget::Window(WindowId(id_u32("window", id)?)),
             _ => return Err(invalid("set at most one of pid and window")),
         };
         Ok(TreeOptions {
             target,
-            max_depth: self.max_depth,
-            max_nodes: self.max_nodes,
+            max_depth: opt_limit("maxDepth", self.max_depth)?,
+            max_nodes: opt_limit("maxNodes", self.max_nodes)?,
             visible_only: self.visible_only.unwrap_or(defaults.visible_only),
-            timeout_ms: self.timeout_ms.unwrap_or(defaults.timeout_ms),
+            timeout_ms: opt_limit("timeoutMs", self.timeout_ms)?.unwrap_or(defaults.timeout_ms),
         })
     }
 }
@@ -104,8 +112,8 @@ pub struct NativeObserveOptions {
     pub screenshot: Option<bool>,
     /// `none` (default), `point` or `frame`.
     pub coords: Option<String>,
-    pub max_elements: Option<u32>,
-    pub token_budget: Option<u32>,
+    pub max_elements: Option<f64>,
+    pub token_budget: Option<f64>,
     /// Keep the pruned accessibility tree on the result.
     pub include_tree: Option<bool>,
     pub tree: Option<NativeTreeOptions>,
@@ -136,8 +144,8 @@ impl NativeObserveOptions {
         if let Some(coords) = &self.coords {
             render.coords = named("coords", coords)?;
         }
-        render.max_elements = self.max_elements.map(|n| n as usize);
-        render.token_budget = self.token_budget.map(|n| n as usize);
+        render.max_elements = opt_limit("maxElements", self.max_elements)?.map(|n| n as usize);
+        render.token_budget = opt_limit("tokenBudget", self.token_budget)?.map(|n| n as usize);
         Ok((observe, render, self.include_tree.unwrap_or(false)))
     }
 }
@@ -153,13 +161,13 @@ pub struct NativeObservation {
 impl NativeObservation {
     /// `{"observation": ..., "rendered": ..., "actions": [...]}` with one click action (or null)
     /// per mark.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn json(&self) -> &str {
         &self.json
     }
 
     /// The screenshot taken while observing, if any.
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn frame(&self) -> Option<NativeFrame> {
         self.frame.clone().map(NativeFrame::from)
     }
@@ -236,13 +244,14 @@ struct Hit {
     element: Element,
 }
 
-fn button(code: Option<u32>) -> MouseButton {
-    match code.unwrap_or(0) {
+fn button(code: Option<f64>) -> Result<MouseButton> {
+    Ok(match code.map(|c| id_u32("button", c)).transpose()?.unwrap_or(0) {
         0 => MouseButton::Left,
         1 => MouseButton::Right,
         2 => MouseButton::Middle,
-        n => MouseButton::Other(n.min(255) as u8),
-    }
+        n if n <= 255 => MouseButton::Other(n as u8),
+        n => return Err(invalid(format!("button must be at most 255, got {n}"))),
+    })
 }
 
 /// Parse `"cmd+shift"` using the same aliases as key chords.
@@ -254,22 +263,32 @@ fn modifiers(names: Option<&str>) -> cu_core::Result<Modifiers> {
     }
 }
 
-fn point(x: Option<f64>, y: Option<f64>) -> Option<Point> {
-    Some(Point::new(x?, y?))
+/// Both coordinates or neither. One without the other is an error rather than "at the cursor":
+/// `click(5)` must not click wherever the pointer happens to be.
+fn point(x: Option<f64>, y: Option<f64>) -> Result<Option<Point>> {
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(Some(Point::new(finite("x", x)?, finite("y", y)?))),
+        (None, None) => Ok(None),
+        _ => Err(invalid("x and y must be given together")),
+    }
+}
+
+fn required_point(x: f64, y: f64) -> Result<Point> {
+    Ok(Point::new(finite("x", x)?, finite("y", y)?))
 }
 
 fn click_action(
     x: Option<f64>,
     y: Option<f64>,
-    button_code: Option<u32>,
-    count: Option<u32>,
+    button_code: Option<f64>,
+    count: Option<f64>,
     modifier_names: Option<&str>,
-) -> cu_core::Result<Action> {
+) -> Result<Action> {
     Ok(Action::Click {
-        at: point(x, y),
-        button: button(button_code),
-        count: count.unwrap_or(1).clamp(1, 255) as u8,
-        modifiers: modifiers(modifier_names)?,
+        at: point(x, y)?,
+        button: button(button_code)?,
+        count: opt_limit("count", count)?.unwrap_or(1).clamp(1, 255) as u8,
+        modifiers: modifiers(modifier_names).map_err(to_napi)?,
     })
 }
 
@@ -405,7 +424,7 @@ fn recognize(
 #[napi]
 impl NativeComputer {
     /// The real machine. Fails with `unsupported` off macOS; never prompts for permissions.
-    #[napi(factory)]
+    #[napi(catch_unwind, factory)]
     pub fn system() -> napi::Result<Self> {
         #[cfg(feature = "system")]
         {
@@ -417,14 +436,14 @@ impl NativeComputer {
     }
 
     /// An in-memory fake: one 1280x800 @2x display, one app, one window. Records input.
-    #[napi(factory)]
+    #[napi(catch_unwind, factory)]
     pub fn mock() -> Self {
         let mock = MockComputer::new();
         Self { backend: mock.backend(), kind: Kind::Mock, mock: Some(mock) }
     }
 
     /// Connect to a running daemon over its Unix socket (default path when omitted).
-    #[napi(factory)]
+    #[napi(catch_unwind, factory)]
     pub fn connect(socket_path: Option<String>) -> napi::Result<Self> {
         #[cfg(unix)]
         {
@@ -442,7 +461,7 @@ impl NativeComputer {
     }
 
     /// Connect to a daemon's token-protected TCP listener, e.g. `127.0.0.1:7878`.
-    #[napi(factory)]
+    #[napi(catch_unwind, factory)]
     pub fn connect_tcp(address: String, token: String) -> napi::Result<Self> {
         #[cfg(unix)]
         {
@@ -458,7 +477,7 @@ impl NativeComputer {
     }
 
     /// `system`, `mock` or `daemon`.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn kind(&self) -> &'static str {
         match self.kind {
             #[cfg(feature = "system")]
@@ -469,32 +488,32 @@ impl NativeComputer {
     }
 
     /// Whether a text recognizer is available.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn has_ocr(&self) -> bool {
         self.backend.ocr.is_some()
     }
 
     // --- Screen -----------------------------------------------------------------------------
 
-    #[napi(ts_return_type = "Promise<NativeFrame>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeFrame>")]
     pub fn capture(&self, options: Option<NativeCaptureOptions>) -> napi::Result<Task<NativeFrame>> {
         let options = options.unwrap_or_default().resolve()?;
         Ok(self.job(move |b| b.screen.capture(&options).map(NativeFrame::from)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn capture_sync(&self, options: Option<NativeCaptureOptions>) -> napi::Result<NativeFrame> {
         let options = options.unwrap_or_default().resolve()?;
         self.backend.screen.capture(&options).map(NativeFrame::from).map_err(to_napi)
     }
 
     /// JSON array of displays.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn displays(&self) -> Task<String> {
         self.job(|b| camel(&b.screen.displays()?))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn displays_sync(&self) -> napi::Result<String> {
         self.backend.screen.displays().and_then(|d| camel(&d)).map_err(to_napi)
     }
@@ -503,105 +522,108 @@ impl NativeComputer {
 
     /// Click at (`x`, `y`), or at the cursor when either is omitted. `button` is 0 left,
     /// 1 right, 2 middle, n for extra buttons; `modifiers` is e.g. `cmd+shift`.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn click(
         &self,
         x: Option<f64>,
         y: Option<f64>,
-        button: Option<u32>,
-        count: Option<u32>,
+        button: Option<f64>,
+        count: Option<f64>,
         modifiers: Option<String>,
     ) -> napi::Result<Task<()>> {
-        let action = click_action(x, y, button, count, modifiers.as_deref()).map_err(to_napi)?;
+        let action = click_action(x, y, button, count, modifiers.as_deref())?;
         Ok(self.job(move |b| b.perform(&action)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn click_sync(
         &self,
         x: Option<f64>,
         y: Option<f64>,
-        button: Option<u32>,
-        count: Option<u32>,
+        button: Option<f64>,
+        count: Option<f64>,
         modifiers: Option<String>,
     ) -> napi::Result<()> {
-        let action = click_action(x, y, button, count, modifiers.as_deref()).map_err(to_napi)?;
+        let action = click_action(x, y, button, count, modifiers.as_deref())?;
         self.backend.perform(&action).map_err(to_napi)
     }
 
-    #[napi(js_name = "move", ts_return_type = "Promise<void>")]
-    pub fn move_to(&self, x: f64, y: f64) -> Task<()> {
-        self.job(move |b| b.input.mouse_move(Point::new(x, y)))
+    #[napi(catch_unwind, js_name = "move", ts_return_type = "Promise<void>")]
+    pub fn move_to(&self, x: f64, y: f64) -> napi::Result<Task<()>> {
+        let to = required_point(x, y)?;
+        Ok(self.job(move |b| b.input.mouse_move(to)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn move_sync(&self, x: f64, y: f64) -> napi::Result<()> {
-        self.backend.input.mouse_move(Point::new(x, y)).map_err(to_napi)
+        self.backend.input.mouse_move(required_point(x, y)?).map_err(to_napi)
     }
 
     /// Scroll by a delta in points at (`x`, `y`) or under the cursor. Positive `dy` reveals
     /// content further down.
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn scroll(&self, dx: f64, dy: f64, x: Option<f64>, y: Option<f64>) -> Task<()> {
-        self.job(move |b| b.input.scroll(point(x, y), dx, dy))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn scroll(&self, dx: f64, dy: f64, x: Option<f64>, y: Option<f64>) -> napi::Result<Task<()>> {
+        let (at, dx, dy) = (point(x, y)?, finite("dx", dx)?, finite("dy", dy)?);
+        Ok(self.job(move |b| b.input.scroll(at, dx, dy)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn scroll_sync(&self, dx: f64, dy: f64, x: Option<f64>, y: Option<f64>) -> napi::Result<()> {
-        self.backend.input.scroll(point(x, y), dx, dy).map_err(to_napi)
+        let (at, dx, dy) = (point(x, y)?, finite("dx", dx)?, finite("dy", dy)?);
+        self.backend.input.scroll(at, dx, dy).map_err(to_napi)
     }
 
     /// Type text as Unicode, independent of the keyboard layout.
-    #[napi(js_name = "type", ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, js_name = "type", ts_return_type = "Promise<void>")]
     pub fn type_text(&self, text: String) -> Task<()> {
         self.job(move |b| b.input.type_text(&text))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn type_sync(&self, text: String) -> napi::Result<()> {
         self.backend.input.type_text(&text).map_err(to_napi)
     }
 
     /// Press and release a chord such as `cmd+shift+a` or `Return`.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn key(&self, chord: String) -> napi::Result<Task<()>> {
         let chord = KeyChord::from_str(&chord).map_err(to_napi)?;
         Ok(self.job(move |b| b.input.key_chord(chord)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn key_sync(&self, chord: String) -> napi::Result<()> {
         let chord = KeyChord::from_str(&chord).map_err(to_napi)?;
         self.backend.input.key_chord(chord).map_err(to_napi)
     }
 
     /// The cursor location as `[x, y]`.
-    #[napi(ts_return_type = "Promise<number[]>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<number[]>")]
     pub fn cursor_position(&self) -> Task<Vec<f64>> {
         self.job(|b| b.input.cursor_position().map(|p| vec![p.x, p.y]))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn cursor_position_sync(&self) -> napi::Result<Vec<f64>> {
         self.backend.input.cursor_position().map(|p| vec![p.x, p.y]).map_err(to_napi)
     }
 
     /// Run any action given as JSON (`{"type":"drag","path":[...],"durationMs":200}`); element
     /// actions are routed to accessibility.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn perform(&self, action: String) -> napi::Result<Task<()>> {
         let action = parse_action(&action).map_err(to_napi)?;
         Ok(self.job(move |b| b.perform(&action)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn perform_sync(&self, action: String) -> napi::Result<()> {
         let action = parse_action(&action).map_err(to_napi)?;
         self.backend.perform(&action).map_err(to_napi)
     }
 
     /// Release every key and button the input driver is holding.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn release_all(&self) -> Task<()> {
         self.job(|b| b.input.release_all())
     }
@@ -609,39 +631,41 @@ impl NativeComputer {
     // --- Accessibility ----------------------------------------------------------------------
 
     /// JSON of the accessibility tree.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn tree(&self, options: Option<NativeTreeOptions>) -> napi::Result<Task<String>> {
         let options = options.unwrap_or_default().resolve()?;
         Ok(self.job(move |b| camel(&b.accessibility.tree(&options)?)))
     }
 
     /// JSON of the deepest element at a point (without children).
-    #[napi(ts_return_type = "Promise<string>")]
-    pub fn element_at(&self, x: f64, y: f64) -> Task<String> {
-        self.job(move |b| camel(&b.accessibility.element_at(Point::new(x, y))?))
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn element_at(&self, x: f64, y: f64) -> napi::Result<Task<String>> {
+        let at = required_point(x, y)?;
+        Ok(self.job(move |b| camel(&b.accessibility.element_at(at)?)))
     }
 
     /// JSON of the element with keyboard focus (without children).
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn focused_element(&self) -> Task<String> {
         self.job(|b| camel(&b.accessibility.focused_element()?))
     }
 
     /// JSON of one element re-read by handle (without children).
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn element(&self, id: String) -> Task<String> {
         self.job(move |b| camel(&b.accessibility.element(&ElementId::new(id))?))
     }
 
     /// Run a selector against a fresh tree. `mode` 0 returns every match, 1 the first, 2 exactly
     /// one (`not_found` / `ambiguous` otherwise). JSON array of `{path, element}`.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn find(
         &self,
         selector: String,
-        mode: u32,
+        mode: f64,
         options: Option<NativeTreeOptions>,
     ) -> napi::Result<Task<String>> {
+        let mode = id_u32("mode", mode)?;
         let options = options.unwrap_or_default().resolve()?;
         let backend = self.backend.clone();
         Ok(Job::spawn(move || find(&backend, &selector, mode, &options)))
@@ -649,20 +673,20 @@ impl NativeComputer {
 
     /// Rank elements against a loose description such as `ok button`. JSON array of
     /// `{path, score, element}`, best first.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn find_best(
         &self,
         query: String,
-        limit: Option<u32>,
+        limit: Option<f64>,
         options: Option<NativeTreeOptions>,
     ) -> napi::Result<Task<String>> {
         let options = options.unwrap_or_default().resolve()?;
-        let limit = limit.map_or(usize::MAX, |n| n as usize);
+        let limit = opt_limit("limit", limit)?.map_or(usize::MAX, |n| n as usize);
         Ok(self.job(move |b| find_best(b, &query, limit, &options)))
     }
 
     /// Prune, mark and render what is on screen.
-    #[napi(ts_return_type = "Promise<NativeObservation>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeObservation>")]
     pub fn observe(&self, options: Option<NativeObserveOptions>) -> napi::Result<Task<NativeObservation>> {
         let options = options.unwrap_or_default().resolve()?;
         Ok(self.job(move |b| observe(b, &options)))
@@ -671,7 +695,7 @@ impl NativeComputer {
     // --- Text recognition -------------------------------------------------------------------
 
     /// Recognize text in `frame`, or in a fresh capture when omitted. JSON array of regions.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn ocr(
         &self,
         frame: Option<&NativeFrame>,
@@ -685,80 +709,85 @@ impl NativeComputer {
     // --- Applications and windows -----------------------------------------------------------
 
     /// JSON array of running applications.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn apps(&self) -> Task<String> {
         self.job(|b| camel(&b.apps.running_apps()?))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn apps_sync(&self) -> napi::Result<String> {
         self.backend.apps.running_apps().and_then(|a| camel(&a)).map_err(to_napi)
     }
 
     /// JSON of the frontmost application.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn frontmost_app(&self) -> Task<String> {
         self.job(|b| camel(&b.apps.frontmost_app()?))
     }
 
     /// JSON array of windows, front to back.
-    #[napi(ts_return_type = "Promise<string>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
     pub fn windows(&self) -> Task<String> {
         self.job(|b| camel(&b.apps.windows()?))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn windows_sync(&self) -> napi::Result<String> {
         self.backend.apps.windows().and_then(|w| camel(&w)).map_err(to_napi)
     }
 
     /// Launch (or activate) by bundle id, name or path; resolves to the pid.
-    #[napi(ts_return_type = "Promise<number>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<number>")]
     pub fn launch(&self, app: String) -> Task<i32> {
         self.job(move |b| b.apps.launch(&app))
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn activate(&self, pid: i32) -> Task<()> {
-        self.job(move |b| b.apps.activate(pid))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn activate(&self, pid: f64) -> napi::Result<Task<()>> {
+        let pid = id_i32("pid", pid)?;
+        Ok(self.job(move |b| b.apps.activate(pid)))
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn quit(&self, pid: i32) -> Task<()> {
-        self.job(move |b| b.apps.quit(pid))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn quit(&self, pid: f64) -> napi::Result<Task<()>> {
+        let pid = id_i32("pid", pid)?;
+        Ok(self.job(move |b| b.apps.quit(pid)))
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn hide(&self, pid: i32) -> Task<()> {
-        self.job(move |b| b.apps.hide(pid))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn hide(&self, pid: f64) -> napi::Result<Task<()>> {
+        let pid = id_i32("pid", pid)?;
+        Ok(self.job(move |b| b.apps.hide(pid)))
     }
 
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn unhide(&self, pid: i32) -> Task<()> {
-        self.job(move |b| b.apps.unhide(pid))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn unhide(&self, pid: f64) -> napi::Result<Task<()>> {
+        let pid = id_i32("pid", pid)?;
+        Ok(self.job(move |b| b.apps.unhide(pid)))
     }
 
     /// Raise a window and make it key.
-    #[napi(ts_return_type = "Promise<void>")]
-    pub fn focus_window(&self, id: u32) -> Task<()> {
-        self.job(move |b| b.apps.focus_window(WindowId(id)))
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn focus_window(&self, id: f64) -> napi::Result<Task<()>> {
+        let id = WindowId(id_u32("window", id)?);
+        Ok(self.job(move |b| b.apps.focus_window(id)))
     }
 
     /// Open a URL or file path with its default handler.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn open(&self, target: String) -> Task<()> {
         self.job(move |b| b.apps.open(&target))
     }
 
     // --- Permissions ------------------------------------------------------------------------
 
-    #[napi(ts_return_type = "Promise<NativePermissions>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<NativePermissions>")]
     pub fn permissions(&self) -> Task<NativePermissions> {
         let kind = self.kind;
         self.job(move |b| Ok(Self::permissions_of(b, kind)))
     }
 
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn permissions_sync(&self) -> NativePermissions {
         Self::permissions_of(&self.backend, self.kind)
     }
@@ -766,7 +795,7 @@ impl NativeComputer {
     // --- Daemon -----------------------------------------------------------------------------
 
     /// Serve this computer to other processes over a Unix socket (default path when omitted).
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn serve(&self, socket_path: Option<String>) -> napi::Result<NativeDaemon> {
         NativeDaemon::start(self.backend.clone(), socket_path)
     }
@@ -774,15 +803,63 @@ impl NativeComputer {
     // --- Mock -------------------------------------------------------------------------------
 
     /// JSON array of every input event the mock has recorded, oldest first.
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn mock_events(&self, take: Option<bool>) -> napi::Result<String> {
         let mock = self.mock_ref()?;
         let events = if take.unwrap_or(false) { mock.take_events() } else { mock.events() };
         Ok(serde_json::Value::Array(events.iter().map(event_json).collect()).to_string())
     }
 
+    /// JSON array of the recorded input events in the toolkit's canonical serde form,
+    /// `{"event": "mouse_down", "data": {...}}` (snake_case throughout), oldest first.
+    #[napi(catch_unwind)]
+    pub fn mock_canonical_events(&self, take: Option<bool>) -> napi::Result<String> {
+        let mock = self.mock_ref()?;
+        let events = if take.unwrap_or(false) { mock.take_events() } else { mock.events() };
+        to_json(&events).map_err(to_napi)
+    }
+
+    /// Forget every recorded input event.
+    #[napi(catch_unwind)]
+    pub fn mock_clear_events(&self) -> napi::Result<()> {
+        self.mock_ref()?.clear_events();
+        Ok(())
+    }
+
+    /// How many times `releaseAll` has run on the mock.
+    #[napi(catch_unwind)]
+    pub fn mock_release_all_count(&self) -> napi::Result<f64> {
+        Ok(self.mock_ref()?.release_all_count() as f64)
+    }
+
+    /// Test hook, not part of the API: replace the mock's screen with a fresh `width` x
+    /// `height` BGRA test pattern (the same gradient as the default screen) whose rows carry
+    /// `padding` extra bytes of 0xAA.
+    #[napi(catch_unwind, js_name = "_mockSetFrame", skip_typescript)]
+    pub fn mock_set_frame(&self, width: f64, height: f64, padding: Option<f64>) -> napi::Result<()> {
+        let mock = self.mock_ref()?;
+        let (width, height) = (limit_u32("width", width)?.min(8192), limit_u32("height", height)?.min(8192));
+        let padding = opt_limit("padding", padding)?.unwrap_or(0).min(4096) as usize;
+        let stride = width as usize * 4 + padding;
+        let mut data = vec![0xAA_u8; stride * height as usize];
+        for (y, row) in data.chunks_exact_mut(stride.max(1)).enumerate().take(height as usize) {
+            for (x, px) in row.chunks_exact_mut(4).take(width as usize).enumerate() {
+                px.copy_from_slice(&[(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255]);
+            }
+        }
+        mock.set_frame(cu_core::Frame::new(
+            width,
+            height,
+            stride,
+            cu_core::PixelFormat::Bgra8,
+            MockComputer::DISPLAY,
+            data,
+        ));
+        Ok(())
+    }
+
     /// Simulate granting or revoking the Accessibility permission on the mock.
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn mock_set_trusted(&self, trusted: bool) -> napi::Result<()> {
         self.mock_ref()?.set_trusted(trusted);
         Ok(())
@@ -818,13 +895,13 @@ impl NativeDaemon {
 #[napi]
 impl NativeDaemon {
     /// The socket clients connect to.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn socket_path(&self) -> &str {
         &self.socket_path
     }
 
     /// Shut down gracefully; resolves once the daemon has stopped. Safe to call twice.
-    #[napi(ts_return_type = "Promise<void>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn stop(&self) -> Task<()> {
         #[cfg(unix)]
         {
@@ -837,7 +914,7 @@ impl NativeDaemon {
 }
 
 /// Where a daemon listens when no socket path is given.
-#[napi]
+#[napi(catch_unwind)]
 pub fn default_socket_path() -> napi::Result<String> {
     #[cfg(unix)]
     {

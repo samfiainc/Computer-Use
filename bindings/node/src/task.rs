@@ -3,7 +3,7 @@
 use napi::bindgen_prelude::{AsyncTask, ToNapiValue, TypeName};
 use napi::{Env, Task};
 
-use crate::error::{to_napi, Result};
+use crate::error::{panicked, Result};
 
 type Work<T> = Box<dyn FnOnce() -> Result<T> + Send>;
 
@@ -23,9 +23,10 @@ impl<T: ToNapiValue + TypeName + Send + 'static> Task for Job<T> {
 
     fn compute(&mut self) -> napi::Result<T> {
         let work = self.0.take().ok_or_else(|| napi::Error::from_reason("task polled twice"))?;
-        // A panic must reject the Promise, not unwind into libuv.
+        // napi-rs calls `compute` straight from its `extern "C"` libuv callback, where an
+        // escaping panic aborts the process. Contain it and reject the Promise instead.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-            .unwrap_or_else(|_| Err(to_napi(cu_core::Error::other("native task panicked"))))
+            .unwrap_or_else(|payload| Err(panicked(payload)))
     }
 
     fn resolve(&mut self, _env: Env, output: T) -> napi::Result<T> {

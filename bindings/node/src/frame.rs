@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cu_core::{Frame, PixelFormat};
@@ -12,6 +13,7 @@ use napi::{sys, Env, Unknown};
 use napi_derive::napi;
 
 use crate::error::{invalid, to_napi, Result};
+use crate::num::{limit_u32, opt_limit};
 use crate::task::Job;
 
 /// A rectangle in global logical points.
@@ -40,20 +42,37 @@ impl From<NativeRect> for cu_core::Rect {
 #[napi(object)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NativeFit {
-    pub max_long_edge: Option<u32>,
-    pub max_short_edge: Option<u32>,
+    pub max_long_edge: Option<f64>,
+    pub max_short_edge: Option<f64>,
     pub max_pixels: Option<f64>,
     pub max_pixels_per_point: Option<f64>,
 }
 
-impl From<NativeFit> for Fit {
-    fn from(f: NativeFit) -> Self {
-        Fit {
-            max_long_edge: f.max_long_edge,
-            max_short_edge: f.max_short_edge,
-            max_pixels: f.max_pixels.filter(|p| p.is_finite() && *p >= 1.0).map(|p| p as u64),
-            max_pixels_per_point: f.max_pixels_per_point.filter(|p| p.is_finite() && *p > 0.0),
-        }
+impl NativeFit {
+    /// `Infinity` means "no limit" for every field; `NaN`, negative limits and a density that
+    /// is not positive are errors rather than silently "no limit".
+    fn resolve(self) -> Result<Fit> {
+        let max_pixels = match self.max_pixels {
+            Some(p) if p.is_nan() || p < 0.0 => {
+                return Err(invalid(format!("maxPixels must be a non-negative number, got {p}")))
+            }
+            Some(p) if p.is_finite() => Some(p.max(1.0) as u64),
+            _ => None,
+        };
+        let max_pixels_per_point = match self.max_pixels_per_point {
+            Some(p) if p.is_nan() || p <= 0.0 => {
+                return Err(invalid(format!("maxPixelsPerPoint must be a positive number, got {p}")))
+            }
+            Some(p) if p.is_finite() => Some(p),
+            _ => None,
+        };
+        let edge = |name, value: Option<f64>| opt_limit(name, value.filter(|v| *v != f64::INFINITY));
+        Ok(Fit {
+            max_long_edge: edge("maxLongEdge", self.max_long_edge)?,
+            max_short_edge: edge("maxShortEdge", self.max_short_edge)?,
+            max_pixels,
+            max_pixels_per_point,
+        })
     }
 }
 
@@ -63,7 +82,7 @@ impl From<NativeFit> for Fit {
 pub struct NativeEncodeOptions {
     pub format: Option<String>,
     /// JPEG quality, 1..=100 (default 80).
-    pub quality: Option<u32>,
+    pub quality: Option<f64>,
     pub fit: Option<NativeFit>,
 }
 
@@ -71,12 +90,14 @@ impl NativeEncodeOptions {
     fn resolve(&self) -> Result<EncodeOptions> {
         let mut options = match self.format.as_deref().unwrap_or("png") {
             "png" => EncodeOptions::png(),
-            "jpeg" | "jpg" => EncodeOptions::jpeg(self.quality.unwrap_or(80).clamp(1, 100) as u8),
+            "jpeg" | "jpg" => {
+                EncodeOptions::jpeg(opt_limit("quality", self.quality)?.unwrap_or(80).clamp(1, 100) as u8)
+            }
             "qoi" => EncodeOptions::qoi(),
             "webp" => EncodeOptions::webp(),
             other => return Err(invalid(format!("unknown image format {other:?}"))),
         };
-        options.fit = self.fit.map(Fit::from).filter(|fit| *fit != Fit::NONE);
+        options.fit = self.fit.map(NativeFit::resolve).transpose()?.filter(|fit| *fit != Fit::NONE);
         options.filter = Filter::Auto;
         Ok(options)
     }
@@ -110,10 +131,14 @@ fn encode(frame: &Frame, options: &EncodeOptions) -> cu_core::Result<NativeEncod
 
 /// The size `fit` would shrink a `width` x `height` pixel image to, as `[width, height]`.
 /// `pixels_per_point` is the display's backing scale.
-#[napi]
-pub fn fit_size(width: u32, height: u32, pixels_per_point: f64, fit: NativeFit) -> Vec<u32> {
-    let (w, h) = Fit::from(fit).size(width, height, pixels_per_point);
-    vec![w, h]
+#[napi(catch_unwind)]
+pub fn fit_size(width: f64, height: f64, pixels_per_point: f64, fit: NativeFit) -> napi::Result<Vec<u32>> {
+    let (width, height) = (limit_u32("width", width)?, limit_u32("height", height)?);
+    if pixels_per_point.is_nan() || pixels_per_point <= 0.0 {
+        return Err(invalid(format!("pixelsPerPoint must be a positive number, got {pixels_per_point}")));
+    }
+    let (w, h) = fit.resolve()?.size(width, height, pixels_per_point);
+    Ok(vec![w, h])
 }
 
 /// One captured image. Cheap to hold: the pixels are shared with the capture backend.
@@ -131,25 +156,25 @@ impl From<Frame> for NativeFrame {
 #[napi]
 impl NativeFrame {
     /// Width in pixels.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn width(&self) -> u32 {
         self.frame.width
     }
 
     /// Height in pixels.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn height(&self) -> u32 {
         self.frame.height
     }
 
     /// Bytes per row of `pixels()`; may exceed `width * 4`.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn stride(&self) -> u32 {
         self.frame.stride as u32
     }
 
     /// `bgra8` or `rgba8`.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn format(&self) -> &'static str {
         match self.frame.format {
             PixelFormat::Bgra8 => "bgra8",
@@ -158,25 +183,25 @@ impl NativeFrame {
     }
 
     /// The region of the global point space this frame covers.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn bounds(&self) -> NativeRect {
         self.frame.bounds.into()
     }
 
     /// Pixels per point.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn scale(&self) -> f64 {
         self.frame.scale_x()
     }
 
     /// Capture counter; equal values mean the same frame.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn sequence(&self) -> f64 {
         self.frame.sequence as f64
     }
 
     /// Capture time in milliseconds since the Unix epoch.
-    #[napi(getter)]
+    #[napi(catch_unwind, getter)]
     pub fn captured_at_ms(&self) -> f64 {
         self.frame
             .captured_at
@@ -187,7 +212,7 @@ impl NativeFrame {
 
     /// The raw pixels as a `Buffer` that aliases the native allocation (no copy). The memory is
     /// shared and must be treated as read-only.
-    #[napi(ts_return_type = "Buffer")]
+    #[napi(catch_unwind, ts_return_type = "Buffer")]
     pub fn pixels<'env>(&self, env: &'env Env) -> napi::Result<Unknown<'env>> {
         let value = external_view(env.raw(), &self.frame.data)?;
         // SAFETY: `value` is a live Buffer handle created in `env`'s current scope.
@@ -195,22 +220,25 @@ impl NativeFrame {
     }
 
     /// The pixel at (`x`, `y`) as `[r, g, b, a]`.
-    #[napi]
-    pub fn pixel_at(&self, x: u32, y: u32) -> napi::Result<Vec<u32>> {
-        if x >= self.frame.width || y >= self.frame.height {
+    #[napi(catch_unwind)]
+    pub fn pixel_at(&self, x: f64, y: f64) -> napi::Result<Vec<u32>> {
+        // Fractional coordinates (as `toPixel` produces) round down.
+        let in_range = |v: f64, size: u32| v >= 0.0 && v < f64::from(size);
+        if !in_range(x, self.frame.width) || !in_range(y, self.frame.height) {
             return Err(invalid(format!("pixel ({x}, {y}) is outside the frame")));
         }
+        let (x, y) = (x as u32, y as u32);
         Ok(self.frame.rgba(x, y).iter().map(|&c| u32::from(c)).collect())
     }
 
     /// A tightly packed RGBA copy, safe to mutate.
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn rgba(&self) -> Buffer {
         self.frame.to_rgba().into()
     }
 
     /// Encode off the event loop.
-    #[napi(ts_return_type = "Promise<NativeEncoded>")]
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeEncoded>")]
     pub fn encode(
         &self,
         options: Option<NativeEncodeOptions>,
@@ -221,7 +249,7 @@ impl NativeFrame {
     }
 
     /// Encode on the calling thread.
-    #[napi]
+    #[napi(catch_unwind)]
     pub fn encode_sync(&self, options: Option<NativeEncodeOptions>) -> napi::Result<NativeEncoded> {
         encode(&self.frame, &options.unwrap_or_default().resolve()?).map_err(to_napi)
     }
@@ -239,9 +267,24 @@ struct View {
 /// (cloned frames, cached captures), so every view goes through this table.
 static VIEWS: Mutex<Option<HashMap<usize, View>>> = Mutex::new(None);
 
+/// Test hook: pretend the runtime forbids external buffers.
+pub(crate) static FORCE_COPY: AtomicBool = AtomicBool::new(false);
+/// Test hook: the next view finalizer panics once its cleanup is done.
+pub(crate) static PANIC_IN_FINALIZER: AtomicBool = AtomicBool::new(false);
+
+/// Number of live entries in the table.
+pub(crate) fn view_count() -> usize {
+    views(|map| map.len())
+}
+
 fn views<R>(f: impl FnOnce(&mut HashMap<usize, View>) -> R) -> R {
     let mut guard = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
     f(guard.get_or_insert_with(HashMap::new))
+}
+
+/// Run `f` while the table is locked: lets the test hooks panic with the lock held.
+pub(crate) fn with_views_locked<R>(f: impl FnOnce() -> R) -> R {
+    views(|_| f())
 }
 
 fn check(status: sys::napi_status, what: &str) -> napi::Result<()> {
@@ -263,26 +306,62 @@ fn copied(env: sys::napi_env, data: &[u8]) -> napi::Result<sys::napi_value> {
 }
 
 /// Finalizer of an external view: forget it, then release the allocation it kept alive.
+///
+/// Node runs this on the JavaScript thread of the environment that created the Buffer, some time
+/// after the Buffer's backing store was collected (from a `SetImmediate`, or at the latest when
+/// the environment is torn down), never during garbage collection itself.
 unsafe extern "C" fn release_view(env: sys::napi_env, _data: *mut c_void, hint: *mut c_void) {
-    // SAFETY: `hint` is the `Box<Arc<[u8]>>` leaked in `external_view`, finalized exactly once.
-    let data = unsafe { Box::from_raw(hint.cast::<Arc<[u8]>>()) };
-    let key = data.as_ptr() as usize;
-    let reference = views(|map| match map.get(&key) {
-        Some(view) if view.env == env as usize => map.remove(&key).map(|v| v.reference),
-        _ => None,
+    // Unwinding out of an `extern "C"` function aborts the process, so nothing may escape.
+    let outcome = std::panic::catch_unwind(|| {
+        // SAFETY: `hint` is the `Box<Arc<[u8]>>` leaked in `external_view`, finalized exactly once.
+        let data = unsafe { Box::from_raw(hint.cast::<Arc<[u8]>>()) };
+        let key = data.as_ptr() as usize;
+        // The entry is still this view's: nothing replaces an entry while the `Arc` in `hint`
+        // pins the address, and only this finalizer removes it. The env check is defensive.
+        let reference = views(|map| match map.get(&key) {
+            Some(view) if view.env == env as usize => map.remove(&key).map(|v| v.reference),
+            _ => None,
+        });
+        if let Some(reference) = reference.filter(|r| *r != 0) {
+            // SAFETY: the reference was created in this environment and is deleted exactly once.
+            unsafe { sys::napi_delete_reference(env, reference as sys::napi_ref) };
+        }
+        drop(data);
+        if PANIC_IN_FINALIZER.swap(false, Ordering::Relaxed) {
+            panic!("test panic in a finalizer");
+        }
     });
-    if let Some(reference) = reference.filter(|r| *r != 0) {
-        // SAFETY: the reference was created in this environment and is deleted exactly once.
-        unsafe { sys::napi_delete_reference(env, reference as sys::napi_ref) };
+    if let Err(payload) = outcome {
+        // A payload whose own `Drop` panics must not get a second chance to unwind.
+        std::mem::forget(payload);
     }
-    drop(data);
+}
+
+/// Whether `value` is still a Buffer over all of `data`. A Buffer whose `ArrayBuffer` was
+/// detached (`buffer.transfer()`, a failed `postMessage` transfer in some runtimes) reports a
+/// zero length and must not be handed out again.
+fn views_whole(env: sys::napi_env, value: sys::napi_value, data: &[u8]) -> bool {
+    let mut pointer = ptr::null_mut();
+    let mut length = 0usize;
+    // SAFETY: `value` is a live handle in the current scope; both out-pointers are valid.
+    let status = unsafe { sys::napi_get_buffer_info(env, value, &mut pointer, &mut length) };
+    status == sys::Status::napi_ok && length == data.len() && pointer as *const u8 == data.as_ptr()
 }
 
 /// A Buffer over `data` without copying. Falls back to a copy when the runtime forbids external
 /// buffers, or when another live view of the same allocation cannot be reused (it belongs to a
-/// different environment, or was collected but not yet finalized).
+/// different environment, was detached, or was collected but not yet finalized).
+///
+/// Table invariants:
+/// * an entry exists exactly from the moment an address is claimed until the finalizer of the
+///   Buffer created for it has run, so at most one external backing store per address exists
+///   in the process at any time;
+/// * the `Arc` leaked into the finalizer hint keeps the allocation alive (and its address
+///   unavailable to the allocator) for as long as the entry exists, so a key is never reused
+///   for different memory;
+/// * `reference` is only ever dereferenced on the thread of the environment in `env`.
 fn external_view(env: sys::napi_env, data: &Arc<[u8]>) -> napi::Result<sys::napi_value> {
-    if data.is_empty() {
+    if data.is_empty() || FORCE_COPY.load(Ordering::Relaxed) {
         return copied(env, data);
     }
     let key = data.as_ptr() as usize;
@@ -297,10 +376,11 @@ fn external_view(env: sys::napi_env, data: &Arc<[u8]>) -> napi::Result<sys::napi
     if let Some((owner, reference)) = existing {
         if owner == env as usize && reference != 0 {
             let mut value = ptr::null_mut();
-            // SAFETY: `reference` is a live reference created in this environment.
+            // SAFETY: `reference` is a live reference created in this environment; its entry
+            // is removed (and the reference deleted) only by the finalizer, on this thread.
             let status =
                 unsafe { sys::napi_get_reference_value(env, reference as sys::napi_ref, &mut value) };
-            if status == sys::Status::napi_ok && !value.is_null() {
+            if status == sys::Status::napi_ok && !value.is_null() && views_whole(env, value, data) {
                 return Ok(value);
             }
         }
@@ -309,8 +389,10 @@ fn external_view(env: sys::napi_env, data: &Arc<[u8]>) -> napi::Result<sys::napi
 
     let hint = Box::into_raw(Box::new(Arc::clone(data)));
     let mut value = ptr::null_mut();
-    // SAFETY: the pointer stays valid until `release_view` drops the `Arc` in `hint`; the bytes
-    // are never written by Rust while any `Arc` is alive.
+    // SAFETY: the pointer stays valid until `release_view` drops the `Arc` in `hint`. Rust never
+    // writes the bytes while any `Arc` is alive; JavaScript can (V8 has no read-only buffers),
+    // which the package documents as forbidden. Such a write cannot break memory safety here:
+    // no length, offset or branch target is ever derived from pixel values.
     let status = unsafe {
         sys::napi_create_external_buffer(
             env,
