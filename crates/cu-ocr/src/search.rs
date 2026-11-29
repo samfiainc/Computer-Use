@@ -118,35 +118,71 @@ pub fn find_best(lines: &[TextLine], query: &str, opts: &FindOptions) -> Option<
 
 /// Every non-overlapping match in `lines`, best first (see [`find_best`] for the ranking).
 pub fn find_in_lines(lines: &[TextLine], query: &str, opts: &FindOptions) -> Vec<TextMatch> {
-    let q: Vec<char> = query.trim().chars().collect();
-    if q.is_empty() {
-        return Vec::new();
-    }
-    let fold = opts.mode != MatchMode::Exact;
-    let qf: Vec<char> = if fold { q.iter().map(|&c| lower(c)).collect() } else { q.clone() };
-    let max_d = match opts.mode {
-        MatchMode::Fuzzy => opts.max_distance.unwrap_or(((q.len() + 1) / 3).max(1)),
-        _ => 0,
-    };
-
+    let Some(q) = Query::new(query, opts) else { return Vec::new() };
     let mut out: Vec<(bool, TextMatch)> = Vec::new();
     let mut chars: Vec<(usize, char)> = Vec::new();
-    let mut folded: Vec<char> = Vec::new();
+    let mut hay: Vec<char> = Vec::new();
     for (li, line) in lines.iter().enumerate() {
-        if line.confidence < opts.min_confidence {
+        if !q.admits(line, opts) {
             continue;
-        }
-        if let Some(r) = opts.region {
-            if !line.bounds.intersects(&r) {
-                continue;
-            }
         }
         chars.clear();
         chars.extend(line.text.char_indices());
-        folded.clear();
-        folded.extend(chars.iter().map(|&(_, c)| if fold { lower(c) } else { c }));
+        hay.clear();
+        hay.extend(chars.iter().map(|&(_, c)| if q.fold { lower(c) } else { c }));
+        q.match_line(line, li, &chars, &hay, opts, &mut out);
+    }
+    rank(out)
+}
 
-        let spans = if max_d == 0 { substring_spans(&folded, &qf) } else { fuzzy_spans(&folded, &qf, max_d) };
+/// A prepared query: trimmed, folded when the mode ignores case, with its edit budget.
+pub(crate) struct Query {
+    /// The query as typed (trimmed).
+    raw: Vec<char>,
+    /// The query as compared: lower-cased unless the mode is exact.
+    pub(crate) needle: Vec<char>,
+    pub(crate) fold: bool,
+    /// Edits allowed (0 unless fuzzy).
+    pub(crate) max_distance: usize,
+}
+
+impl Query {
+    /// `None` for an empty query.
+    pub(crate) fn new(query: &str, opts: &FindOptions) -> Option<Self> {
+        let raw: Vec<char> = query.trim().chars().collect();
+        if raw.is_empty() {
+            return None;
+        }
+        let fold = opts.mode != MatchMode::Exact;
+        let needle: Vec<char> = if fold { raw.iter().map(|&c| lower(c)).collect() } else { raw.clone() };
+        let max_distance = match opts.mode {
+            MatchMode::Fuzzy => opts.max_distance.unwrap_or(((raw.len() + 1) / 3).max(1)),
+            _ => 0,
+        };
+        Some(Self { raw, needle, fold, max_distance })
+    }
+
+    /// Whether `line` passes the confidence and region filters.
+    pub(crate) fn admits(&self, line: &TextLine, opts: &FindOptions) -> bool {
+        line.confidence >= opts.min_confidence && opts.region.map_or(true, |r| line.bounds.intersects(&r))
+    }
+
+    /// Append every match in one line. `chars` are the line's `(byte offset, char)` pairs and
+    /// `hay` the same chars as compared (folded when `self.fold`).
+    pub(crate) fn match_line(
+        &self,
+        line: &TextLine,
+        line_index: usize,
+        chars: &[(usize, char)],
+        hay: &[char],
+        opts: &FindOptions,
+        out: &mut Vec<(bool, TextMatch)>,
+    ) {
+        let spans = if self.max_distance == 0 {
+            substring_spans(hay, &self.needle)
+        } else {
+            fuzzy_spans(hay, &self.needle, self.max_distance)
+        };
         for (cs, ce, distance) in spans {
             let byte = |ci: usize| chars.get(ci).map_or(line.text.len(), |&(b, _)| b);
             let (start, end) = (byte(cs), byte(ce));
@@ -155,26 +191,30 @@ pub fn find_in_lines(lines: &[TextLine], query: &str, opts: &FindOptions) -> Vec
                 continue;
             }
             let text = &line.text[start..end];
-            let case_exact = text.chars().eq(q.iter().copied());
+            let case_exact = text.chars().eq(self.raw.iter().copied());
             let bounds = span_bounds(line, start, end);
             out.push((
                 case_exact,
                 TextMatch {
                     text: text.to_string(),
                     line_text: line.text.clone(),
-                    line_index: li,
+                    line_index,
                     start,
                     end,
                     bounds,
                     click_point: bounds.center(),
                     distance,
-                    similarity: 1.0 - distance as f32 / q.len().max(1) as f32,
+                    similarity: 1.0 - distance as f32 / self.raw.len().max(1) as f32,
                     fit,
                     confidence: line.confidence,
                 },
             ));
         }
     }
+}
+
+/// Order matches best first (see [`find_best`]).
+pub(crate) fn rank(mut out: Vec<(bool, TextMatch)>) -> Vec<TextMatch> {
     out.sort_by(|(ca, a), (cb, b)| {
         a.distance
             .cmp(&b.distance)
@@ -188,7 +228,7 @@ pub fn find_in_lines(lines: &[TextLine], query: &str, opts: &FindOptions) -> Vec
 }
 
 #[inline]
-fn lower(c: char) -> char {
+pub(crate) fn lower(c: char) -> char {
     if c.is_ascii() {
         c.to_ascii_lowercase()
     } else {

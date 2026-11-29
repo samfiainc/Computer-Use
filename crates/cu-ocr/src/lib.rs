@@ -29,6 +29,7 @@
 
 mod cache;
 mod geometry;
+mod index;
 mod layout;
 mod recognizer;
 mod scale;
@@ -39,6 +40,7 @@ mod vision;
 
 pub use cache::content_hash;
 pub use geometry::{Mapper, PixelRect};
+pub use index::{Direction, Neighbor, RelativeMatch, TextIndex};
 pub use layout::{column_order, group_blocks, sort_reading_order, sort_reading_order_columns};
 pub use recognizer::VisionOcr;
 pub use scale::{downscale, scaled_size};
