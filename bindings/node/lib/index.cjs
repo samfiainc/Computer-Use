@@ -69,6 +69,11 @@ async function run(fn) {
   }
 }
 
+const normalizePermissions = (p) => ({
+  accessibility: p.accessibility,
+  screenRecording: p.screenRecording ?? null,
+});
+
 const center = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
 
 function encodeOptions(format, options) {
@@ -633,12 +638,12 @@ class Computer {
 
   // --- Permissions and daemon ----------------------------------------------------------------
 
-  permissions() {
-    return run(() => this.#n.permissions());
+  async permissions() {
+    return normalizePermissions(await run(() => this.#n.permissions()));
   }
 
   permissionsSync() {
-    return sync(() => this.#n.permissionsSync());
+    return normalizePermissions(sync(() => this.#n.permissionsSync()));
   }
 
   serve(socketPath) {
