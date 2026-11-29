@@ -120,6 +120,20 @@ pub fn unlink(name: &str) {
     }
 }
 
+/// Fail unless `fd` belongs to this user and grants nothing to group or others.
+fn check_private(fd: libc::c_int) -> io::Result<()> {
+    // SAFETY: `stat` is plain data, fully written by a successful fstat.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `fd` is open and `stat` is a valid out-pointer.
+    if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "shared-memory object is not private"));
+    }
+    Ok(())
+}
+
 /// What identifies a frame already sitting in a slot.
 #[derive(Clone, Copy, PartialEq)]
 struct SlotKey {
@@ -187,20 +201,12 @@ impl ShmRing {
             .and_then(|n| n.checked_add(data_offset))
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "shm ring too large"))?;
 
-        // Names are limited to 31 bytes on macOS. pid + clock + counter makes collisions with
-        // a live object practically impossible; O_EXCL catches the rest.
-        static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let nonce = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.subsec_nanos() as u64 ^ d.as_secs());
+        // Names are limited to 31 bytes on macOS. 64 random bits from the kernel make the name
+        // unguessable, so nobody can pre-create it to make the daemon fail or to read frames;
+        // O_EXCL makes sure the object is ours and new, and mode 0600 keeps other users out.
         let mut last_err = io::Error::from(io::ErrorKind::AlreadyExists);
         for _ in 0..8 {
-            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let name = format!(
-                "/cu-{}-{:08x}",
-                std::process::id(),
-                (nonce.wrapping_mul(0x9E37_79B9).wrapping_add(n)) as u32
-            );
+            let name = format!("/cu-{}-{:016x}", std::process::id(), crate::net::random_u64()?);
             let c_name = CString::new(name.clone()).expect("no NUL in name");
             // SAFETY: valid C string; flags and mode are plain integers.
             let fd = unsafe {
@@ -216,6 +222,12 @@ impl ShmRing {
                     continue;
                 }
                 return Err(last_err);
+            }
+            // Belt and braces: the object must be ours and private whatever the umask did.
+            if let Err(e) = check_private(fd) {
+                close(fd);
+                unlink(&name);
+                return Err(e);
             }
             // SAFETY: `fd` is the descriptor just opened.
             if unsafe { libc::ftruncate(fd, total as libc::off_t) } != 0 {
@@ -381,6 +393,15 @@ impl ShmReader {
             close(fd);
             return Err(e);
         }
+        // Only map an object that belongs to this user and that nobody else can open: a ring
+        // another user could write would let them feed us pixels.
+        if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
+            close(fd);
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("shm {name}: not a private object owned by this user"),
+            ));
+        }
         let len = stat.st_size as usize;
         if len < HEADER_LEN + SLOT_HEADER_LEN {
             close(fd);
@@ -477,7 +498,11 @@ mod tests {
     #[test]
     fn publish_and_read_back() {
         let ring = ShmRing::create(3, 64 * 1024).unwrap();
-        assert!(ring.name().len() <= 31);
+        assert!(ring.name().len() <= 31, "{}", ring.name());
+        let other = ShmRing::create(1, 4096).unwrap();
+        let suffix = |n: &str| n.rsplit('-').next().unwrap().to_string();
+        assert_ne!(suffix(ring.name()), suffix(other.name()), "names are random");
+        assert_eq!(suffix(ring.name()).len(), 16);
         let reader = ShmReader::open(ring.name()).unwrap();
         let frame = pattern(100, 50, 1);
         let p = ring.publish(&frame, 11).unwrap();
