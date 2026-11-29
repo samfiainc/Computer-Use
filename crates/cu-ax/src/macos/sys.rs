@@ -19,8 +19,8 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID, CGDisplayBounds,
-    CGGetActiveDisplayList, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
-    CGWindowListOption,
+    CGDisplayMirrorsDisplay, CGGetActiveDisplayList, CGGetOnlineDisplayList, CGMainDisplayID,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 
 use crate::value::AxValue;
@@ -411,16 +411,42 @@ pub fn value_kind(value: &CFType) -> crate::value::ValueKind {
     }
 }
 
-/// Bounds of every active display, in global points.
+/// Bounds of every display, in global points.
+///
+/// `CGGetActiveDisplayList` lists only drawable displays and reports **zero** while every display
+/// is asleep (display sleep, usually with the lock screen), so an empty active list falls back to
+/// the online displays without hardware-mirror secondaries, then to the main display. Empty only
+/// when CoreGraphics knows of no display, which callers treat as "do not cull".
 pub fn screens() -> Vec<Rect> {
+    let active = display_list(CGGetActiveDisplayList);
+    let ids = if active.is_empty() {
+        let online: Vec<u32> = display_list(CGGetOnlineDisplayList)
+            .into_iter()
+            .filter(|&id| CGDisplayMirrorsDisplay(id) == 0)
+            .collect();
+        if online.is_empty() {
+            vec![CGMainDisplayID()]
+        } else {
+            online
+        }
+    } else {
+        active
+    };
+    ids.iter().map(|&id| rect(CGDisplayBounds(id))).filter(|r| r.width > 0.0 && r.height > 0.0).collect()
+}
+
+type DisplayListFn = unsafe extern "C-unwind" fn(u32, *mut u32, *mut u32) -> objc2_core_graphics::CGError;
+
+fn display_list(list: DisplayListFn) -> Vec<u32> {
     let mut ids = [0u32; 16];
     let mut count = 0u32;
-    // SAFETY: the buffer holds 16 ids and `count` is a valid out pointer.
-    let error = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    // SAFETY: the buffer holds 16 ids and `count` is a valid out pointer; both display-list
+    // functions write at most `max_displays` ids.
+    let error = unsafe { list(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     if error.0 != 0 {
         return Vec::new();
     }
-    ids[..(count as usize).min(ids.len())].iter().map(|&id| rect(CGDisplayBounds(id))).collect()
+    ids[..(count as usize).min(ids.len())].to_vec()
 }
 
 /// What the window server knows about a window.
@@ -612,8 +638,8 @@ mod tests {
     fn window_server_queries_need_no_permission() {
         let displays = screens();
         if displays.is_empty() {
-            // No active display at all: the screens are asleep (or this is a headless session).
-            eprintln!("no active display; display checks skipped");
+            // CoreGraphics knows of no display at all: a headless session.
+            eprintln!("no display; display checks skipped");
         } else {
             assert!(displays.iter().all(|d| d.width > 0.0 && d.height > 0.0));
             assert!(displays.iter().any(|d| d.x == 0.0 && d.y == 0.0), "the main display sits at the origin");
