@@ -150,9 +150,9 @@ fn exercise(t: Trajectory, out: &Path) {
             let _ = t.tree(r);
         }
     }
-    // ENABLE:let _ = t.diff(&t, &cu_record::DiffOptions::default()).to_string();
-    // ENABLE:let _ = cu_record::Assertions::parse("at end: no errors\nafter action 0: exists AXButton")
-    // ENABLE:    .map(|a| a.evaluate(&t, Some(&t)).to_string());
+    let _ = t.diff(&t, &cu_record::DiffOptions::default()).to_string();
+    let _ = cu_record::Assertions::parse("at end: no errors\nafter action 0: exists AXButton")
+        .map(|a| a.evaluate(&t, Some(&t)).to_string());
     let _ = t.scrub(&cu_record::ScrubOptions::default(), &Sink::Memory);
     let _ = osworld::export_osworld(&t, out.join("osworld"), &osworld::OsWorldOptions::default());
     let t = Arc::new(t);
