@@ -233,6 +233,17 @@ mod daemon {
         assert!(events.contains(&InputEvent::TypeText("over the wire".into())));
         assert!(events.iter().any(|e| matches!(e, InputEvent::ElementAction { .. })));
 
+        // The daemon's kill switch stops this client and every other one.
+        mock.take_events();
+        assert!(client.abort("user took over"));
+        assert!(client.click(OK).is_err());
+        assert!(client.type_text("ignored").is_err());
+        assert!(!mock
+            .events()
+            .iter()
+            .any(|e| matches!(e, InputEvent::TypeText(_) | InputEvent::MouseDown { .. })));
+        assert!(running.handle().kill_switch_engaged());
+
         drop(client);
         running.stop().unwrap();
     }

@@ -1123,19 +1123,29 @@ impl Computer {
         self.inner.guard.as_ref().map(|g| g.abort_handle())
     }
 
-    /// Stop now: trip the kill switch (when guarded) so every further action is refused, and
-    /// release every held key and button. Returns whether a kill
-    /// switch was tripped; without a guard only the release happens.
+    /// Stop now: trip the kill switch so every further action is refused, and release every
+    /// held key and button. A guarded computer trips its own switch (which also cancels
+    /// waits); a daemon client engages the daemon's, stopping every client of that daemon.
+    /// Returns whether a kill switch was tripped; with neither, only the release happens.
     pub fn abort(&self, reason: &str) -> bool {
+        // Set by whichever kill switches are compiled in and present.
+        #[allow(unused_mut)]
+        let mut tripped = false;
         #[cfg(feature = "safety")]
         if let Some(guard) = &self.inner.guard {
             guard.abort_handle().abort(reason);
             guard.release_held_input();
-            return true;
+            tripped = true;
         }
-        let _ = reason;
-        let _ = self.inner.backend.input.release_all();
-        false
+        #[cfg(all(feature = "daemon", unix))]
+        if let Some(client) = &self.inner.client {
+            tripped |= client.set_kill_switch(true, Some(reason)).is_ok();
+        }
+        if !tripped {
+            let _ = reason;
+            let _ = self.inner.backend.input.release_all();
+        }
+        tripped
     }
 }
 
