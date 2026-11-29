@@ -134,6 +134,24 @@ mod imp {
         Ok(permissions::attribution().explain(p))
     }
 
+    #[cfg(unix)]
+    pub fn host_daemon(
+        config: cu_daemon::ServerConfig,
+        policy: Option<cu_safety::Policy>,
+        dry_run: bool,
+    ) -> Result<(super::DaemonHost, cu_daemon::Server)> {
+        let mut builder = computer_use::Computer::builder();
+        if let Some(policy) = policy {
+            builder = builder.policy(policy).confirm_with(crate::cmd::policy::TtyConfirmer);
+        }
+        if dry_run {
+            builder = builder.dry_run(true);
+        }
+        let computer = builder.build()?;
+        let server = computer.daemon_server(config)?;
+        Ok((super::DaemonHost(Box::new(computer)), server))
+    }
+
     pub fn background_input(
         target: &crate::ctx::Background,
     ) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
@@ -187,6 +205,15 @@ mod imp {
         thin()
     }
 
+    #[cfg(unix)]
+    pub fn host_daemon(
+        _config: cu_daemon::ServerConfig,
+        _policy: Option<cu_safety::Policy>,
+        _dry_run: bool,
+    ) -> Result<(super::DaemonHost, cu_daemon::Server)> {
+        thin()
+    }
+
     pub fn background_input(
         _target: &crate::ctx::Background,
     ) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
@@ -235,4 +262,21 @@ pub fn explain(p: Permission) -> Result<String> {
 /// window-targeted mode).
 pub fn background_input(target: &crate::ctx::Background) -> Result<std::sync::Arc<dyn cu_core::InputDriver>> {
     imp::background_input(target)
+}
+
+/// Keeps what feeds a hosted daemon its change notifications alive; drop it after the server
+/// has stopped.
+pub struct DaemonHost(#[allow(dead_code)] Box<dyn std::any::Any>);
+
+/// Bind a daemon on the real machine through the facade (`Computer::daemon_server`): the
+/// capture stream, the accessibility observer and the app monitor drive
+/// `ServerHandle::notify`, so subscribers hear of changes as they happen. `policy` and
+/// `dry_run` wrap the served backend in the safety guard, as `--policy` / `--dry-run` do.
+#[cfg(unix)]
+pub fn host_daemon(
+    config: cu_daemon::ServerConfig,
+    policy: Option<cu_safety::Policy>,
+    dry_run: bool,
+) -> Result<(DaemonHost, cu_daemon::Server)> {
+    imp::host_daemon(config, policy, dry_run)
 }

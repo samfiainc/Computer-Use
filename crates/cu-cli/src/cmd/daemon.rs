@@ -93,26 +93,44 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let config = server_config(ctx, p)?;
     // The daemon owns the machine; it never forwards to another daemon.
     ctx.g.daemon = crate::args::DaemonMode::Never;
-    let backend = ctx.backend()?;
-    let server = cu_daemon::Server::bind(backend.clone(), config)?;
+    let events = !p.has("no-events");
+    // On the real machine the facade hosts the daemon, so the capture stream, the
+    // accessibility observer and the app monitor push changes to subscribers. The mock (and
+    // `--no-events`) take the plain route.
+    let hosted = if events && !ctx.g.mock && cfg!(feature = "system") {
+        let policy = match &ctx.g.policy {
+            Some(spec) => Some(crate::cmd::policy::load(spec)?),
+            // A dry run without a policy checks nothing but performs nothing either.
+            None if ctx.g.dry_run => Some(cu_safety::Policy::permissive()),
+            None => None,
+        };
+        Some(crate::system::host_daemon(config.clone(), policy, ctx.g.dry_run)?)
+    } else {
+        None
+    };
+    let (server, how, _host) = match hosted {
+        Some((host, server)) => (server, "system, change events pushed", Some(host)),
+        None => {
+            let backend = ctx.backend()?;
+            let server = cu_daemon::Server::bind(backend.clone(), config)?;
+            if events {
+                watch_changes(backend, server.handle());
+            }
+            (server, ctx.source().map_or("?", |s| s.name()), None)
+        }
+    };
     let socket = server.socket_path().to_path_buf();
-    if !p.has("no-events") {
-        watch_changes(backend, server.handle());
-    }
     if !ctx.g.quiet {
-        eprintln!(
-            "cu daemon {} listening on {} ({})",
-            env!("CARGO_PKG_VERSION"),
-            socket.display(),
-            ctx.source().map_or("?", |s| s.name())
-        );
+        eprintln!("cu daemon {} listening on {} ({how})", env!("CARGO_PKG_VERSION"), socket.display());
     }
     server.run()?;
     Ok(Out::new(json!({ "socket": socket, "stopped": true }), ""))
 }
 
 /// Push app and focus changes to the daemon's subscribers through [`ServerHandle::notify`], so
-/// they hear about them within one tick instead of at their own next poll.
+/// they hear about them within one tick instead of at their own next poll. This is the route
+/// for backends without notifications of their own (the mock); on the real machine the facade
+/// wires the real sources instead (see `run`).
 ///
 /// The changes are found by polling the backend the daemon serves (cu-wait's
 /// `PollingSource`: frontmost app and the set of running apps, two cheap calls per tick), and
