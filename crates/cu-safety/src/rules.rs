@@ -672,12 +672,13 @@ impl CompiledPolicy {
             return Decision::Allow;
         }
         let forms = chord_forms(chord);
-        match self.denied_chords.iter().find(|d| d.matches(&forms)) {
-            Some(denied) if denied.is(chord) => {
-                Decision::Deny(format!("key chord {} is denied", denied.label))
-            }
-            Some(denied) => Decision::Deny(format!("key chord {chord} is denied (matches {})", denied.label)),
-            None => Decision::Allow,
+        let Some(first) = self.denied_chords.iter().find(|d| d.matches(&forms)) else {
+            return Decision::Allow;
+        };
+        // Name the entry that is exactly this chord when there is one.
+        match self.denied_chords.iter().find(|d| d.is(chord)) {
+            Some(exact) => Decision::Deny(format!("key chord {} is denied", exact.label)),
+            None => Decision::Deny(format!("key chord {chord} is denied (matches {})", first.label)),
         }
     }
 
@@ -1093,7 +1094,9 @@ mod tests {
             assert_eq!(outcome(&d), *want, "key_down {text}: {d:?}");
         }
         let d = default.check_static(&Op::Key { chord: chord("cmd+shift+q") });
-        assert_eq!(d.reason(), Some("key chord shift+cmd+q is denied (matches cmd+q)"));
+        assert_eq!(d.reason(), Some("key chord shift+cmd+q (log out) is denied"));
+        let d = default.check_static(&Op::Key { chord: chord("cmd+alt+q") });
+        assert_eq!(d.reason(), Some("key chord alt+cmd+q is denied (matches cmd+q)"));
     }
 
     #[test]

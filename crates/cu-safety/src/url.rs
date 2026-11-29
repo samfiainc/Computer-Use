@@ -161,7 +161,7 @@ fn canonical_host(host: &str, v6: bool) -> Result<(Cow<'_, str>, bool), &'static
             return Err("malformed URL: illegal character in host");
         }
     }
-    idn |= host.split('.').any(|label| label.len() >= 4 && label[..4].eq_ignore_ascii_case("xn--"));
+    idn |= host.split('.').any(|label| label.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("xn--")));
     let host = if host.bytes().any(|b| b.is_ascii_uppercase()) || idn {
         Cow::Owned(host.chars().flat_map(char::to_lowercase).collect())
     } else {
