@@ -44,11 +44,33 @@ mod macos {
             eprintln!("{test}: skipped (Screen Recording permission not granted to this process)");
             return None;
         }
+        if let Some(why) = screen_unavailable() {
+            eprintln!("{test}: skipped ({why})");
+            return None;
+        }
         let main = ScreenCapturer::new().displays().ok()?.into_iter().find(|d| d.is_main);
         if main.is_none() {
             eprintln!("{test}: skipped (no display)");
         }
         main
+    }
+
+    /// Why nothing live can be captured right now, if so: while the screen is locked or the
+    /// main display sleeps, ScreenCaptureKit offers no displays at all (measured on macOS 26).
+    fn screen_unavailable() -> Option<&'static str> {
+        use objc2_core_foundation::{CFBoolean, CFString, CFType};
+        use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID, CGSessionCopyCurrentDictionary};
+        if CGDisplayIsAsleep(CGMainDisplayID()) {
+            return Some("the main display is asleep");
+        }
+        let session = CGSessionCopyCurrentDictionary()?;
+        // SAFETY: the session dictionary has CFString keys; the value is type-checked.
+        let session = unsafe { session.cast_unchecked::<CFString, CFType>() };
+        let locked = session
+            .get(&CFString::from_static_str("CGSSessionScreenIsLocked"))
+            .and_then(|v| v.downcast_ref::<CFBoolean>().map(|b| b.as_bool()))
+            .unwrap_or(false);
+        locked.then_some("the screen is locked")
     }
 
     /// A default capturer and the main display for a live test.
