@@ -28,6 +28,44 @@ reflected the action is a failure, not a fast success (research doc §3.1, §8.3
 |---|---|---|
 | [`results/2026-11-29-mac17-9-macos26.6/`](results/2026-11-29-mac17-9-macos26.6/REPORT.md) | non-live suite: encoders, observation, selectors, input planning, daemon / MCP round trips, process spawn, cold starts, read-only OS queries, Vision OCR on a synthetic frame, spawn-floor and `osascript` baselines | measured on a **heavily loaded** shared machine (see the report header); capture, AX and live numbers pending |
 
+### Headline numbers from the first run (2026-11-29, non-live, loaded machine)
+
+Apple M5 Pro, macOS 26.6, bare metal, release build. The 1-minute load average was 25.6 on
+15 logical CPUs when the run started (about twenty agents were compiling on the same machine),
+so medians are pessimistic and tails are inflated. No Screen Recording or Accessibility
+permission. Medians, warm unless stated:
+
+| what | tier | p50 | notes |
+|---|---|---:|---|
+| cursor position read | T0 | 104 ns | live OS, read-only |
+| frontmost app | T0 | 1.46 µs | live OS, read-only |
+| running apps (16) / window list (58) | T0 | 195 µs / 622 µs | live OS, read-only |
+| `is_trusted` / uncached Screen Recording preflight | T0 | 458 ns / 12.0 ms | the preflight is the OS's cost; `cu-apps` caches it |
+| plan a click / ⌘⇧A / 100 ASCII chars (events built, not posted) | T0 | 18 ns / 50 ns / 224 ns | `cu-input` + `NullSink` |
+| 2560×1600 BGRA → JPEG q80 at the Claude size → base64 | T0 | 5.0 ms | synthetic desktop, 285 KiB of base64 |
+| 2560×1600 BGRA → JPEG q80 ≤1280 px → base64 | T0 | 1.6 ms | 269 KiB |
+| 2560×1600 BGRA → PNG native → base64 | T0 | 2.3 ms | 2.6 MiB |
+| 5120×2880 BGRA → JPEG q80 at the Claude size → base64 | T0 | 4.7 ms | 300 KiB |
+| observe + outline render, Finder fixture | T0 | 206 µs | 1,302 estimated tokens vs 31,353 for the raw tree as JSON |
+| selector `button` on the Finder tree / `button:enabled` on a 10k-node tree | T0 | 7.6 µs / 210 µs | parse included |
+| Vision OCR, fast / accurate, full 2560×1600 frame | T0 | 116 ms / 632 ms | synthetic frame, no capture involved |
+| Vision OCR, fast, 800×600 px region | T0 | 40 ms | |
+| daemon round trip: ping / mock click / 10-click batch | T1 | 8.3 µs / 8.4 µs / 12.9 µs | separate process, Unix socket |
+| daemon: mock 2560×1600 frame via shared memory | T1 | 730 µs | |
+| MCP stdio round trip: ping / mock click | T1 | 9.1 µs / 17.1 µs | separate process, JSON-RPC over pipes |
+| MCP `screenshot` of the mock frame (JPEG, 1280 px) | T1 | 7.0 ms | 152 KiB response |
+| construct `system_backend()` in a fresh process | cold | 29 ms | |
+| whole process per call: no-op / cursor / window list | T2 | 6.8 ms / 35 ms / 53 ms | `cu-bench __once` standing in for the `cu` CLI |
+| `/usr/bin/true` / `osascript -e 'return 0'` | T2 | 1.9 ms / 63 ms | baseline floors, same machine and session |
+
+Not yet measured (need permissions or live input): every capture number, every AX number,
+every input→effect latency and stale rate, and every competitor tool except the two floors
+above (none of cliclick, Peekaboo, cua-driver, pyautogui, mss, Hammerspoon is installed here,
+and `screencapture` needs Screen Recording). The exact commands are at the end of the report.
+Finding for `cu-capture`: without Screen Recording, `ScreenCapture::displays()` returns an
+empty list instead of the displays (or `PermissionDenied`); the suite counts that as a failure,
+so the C1 rows are empty.
+
 Each directory holds `env.json` (machine, OS, load, permissions, git SHA), `samples/*.jsonl`
 (every sample, one JSON object per line), `summary.json`, `REPORT.md` and a self-contained
 `report.html` (open it locally; no scripts, no network).
