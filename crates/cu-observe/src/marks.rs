@@ -181,7 +181,7 @@ pub fn extract(root: &Element, options: &MarkOptions) -> Vec<Mark> {
 pub fn extract_into(root: &Element, options: &MarkOptions, out: &mut Vec<Mark>) {
     out.clear();
     let mut node = 0usize;
-    let cx = Ctx { clip: options.viewport, in_control: false, in_row: false, parent: Kind::Other };
+    let cx = Ctx { clip: options.viewport, in_control: false, in_row: false, parent: Kind::Other, depth: 0 };
     walk(root, options, cx, &mut node, out);
     for (i, m) in out.iter_mut().enumerate() {
         m.index = options.first_index.saturating_add(i as u32);
@@ -194,6 +194,7 @@ struct Ctx {
     in_control: bool,
     in_row: bool,
     parent: Kind,
+    depth: usize,
 }
 
 fn walk(e: &Element, o: &MarkOptions, cx: Ctx, node: &mut usize, out: &mut Vec<Mark>) {
@@ -234,8 +235,15 @@ fn walk(e: &Element, o: &MarkOptions, cx: Ctx, node: &mut usize, out: &mut Vec<M
         in_control: cx.in_control || strong,
         in_row: cx.in_row || kind == Kind::Row,
         parent: kind,
+        depth: cx.depth + 1,
     };
     for c in &e.children {
+        if child_cx.depth > crate::prune::MAX_DEPTH {
+            // Too deep to walk recursively (see `prune::MAX_DEPTH`): skip it, but keep node
+            // numbers equal to pre-order positions in the tree.
+            *node += crate::prune::count(c);
+            continue;
+        }
         walk(c, o, child_cx, node, out);
     }
 }

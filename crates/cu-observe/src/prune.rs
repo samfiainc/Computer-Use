@@ -70,7 +70,8 @@ pub struct PruneOptions {
     pub text_limit: Option<usize>,
     /// Cap on labels built by merging text.
     pub max_label_len: usize,
-    /// Nodes deeper than this are dropped (guards against pathological trees).
+    /// Nodes deeper than this are dropped (guards against pathological trees). Clamped to
+    /// [`MAX_DEPTH`]: pruning and the walkers after it recurse once per level.
     pub max_depth: usize,
     /// Where content is scrolled out of view, leave a one-line summary (see [`HINT_ROLE`]):
     /// `rows 40–60 of 10,000 · scroll up for 39 more, down for 9,940 more`.
@@ -104,7 +105,7 @@ impl PruneOptions {
             sort_reading_order: true,
             text_limit: Some(200),
             max_label_len: 160,
-            max_depth: 512,
+            max_depth: MAX_DEPTH,
             scroll_hints: true,
         };
         match profile {
@@ -152,6 +153,13 @@ pub struct PruneStats {
     pub too_deep: usize,
 }
 
+/// The deepest level (below the root) pruning ever keeps, whatever
+/// [`PruneOptions::max_depth`] says. Accessibility trees come from other applications and can
+/// be arbitrarily deep; the pruner and the mark and affordance walkers recurse once per level,
+/// and at this depth they stay well inside a 2 MiB thread stack even in debug builds. Real
+/// interfaces rarely nest more than ~150 levels before pruning flattens their wrappers.
+pub const MAX_DEPTH: usize = 256;
+
 /// Role of the synthetic leaf pruning leaves where content is scrolled out of view. Its `title`
 /// is a one-line summary such as `rows 40–60 of 10,000 · scroll up for 39 more, down for 9,940
 /// more`; its `value` holds the same facts as `before,visible,after` for programs. Renderers
@@ -193,7 +201,33 @@ pub fn prune_report(root: &Element, options: &PruneOptions) -> Pruned {
 /// the result instead of copied, which makes pruning allocation-free for everything it keeps.
 /// This is what [`crate::observe()`] uses on the tree the backend hands it.
 pub fn prune_owned(mut root: Element, options: &PruneOptions) -> Pruned {
+    // What pruning does not move out is dropped with `root`; cut what lies below the depth
+    // limit first, without recursion, so neither pruning nor that drop recurses past it.
+    cut_below(&mut root, MAX_DEPTH);
     run::<Owned>(&mut root, options)
+}
+
+/// Remove everything more than `max` levels below `root`, without recursion (dropping a deep
+/// subtree through `Element`'s derived `Drop` recurses once per level).
+pub(crate) fn cut_below(root: &mut Element, max: usize) {
+    let mut stack = vec![root.children.iter_mut()];
+    while let Some(level) = stack.last_mut() {
+        let Some(child) = level.next() else {
+            stack.pop();
+            continue;
+        };
+        if child.children.is_empty() {
+            continue;
+        }
+        if stack.len() >= max {
+            let mut doomed = std::mem::take(&mut child.children);
+            while let Some(mut e) = doomed.pop() {
+                doomed.append(&mut e.children);
+            }
+        } else {
+            stack.push(child.children.iter_mut());
+        }
+    }
 }
 
 fn run<S: Source>(root: S::El<'_>, options: &PruneOptions) -> Pruned {
@@ -229,9 +263,15 @@ fn run<S: Source>(root: S::El<'_>, options: &PruneOptions) -> Pruned {
     Pruned { root, stats: p.stats, opaque: p.opaque }
 }
 
-/// Subtree size, without the heap-allocated stack of [`Element::iter`].
-fn count(e: &Element) -> usize {
-    1 + e.children.iter().map(count).sum::<usize>()
+/// Subtree size, without recursion (input trees can be arbitrarily deep).
+pub(crate) fn count(e: &Element) -> usize {
+    let mut n = 0;
+    let mut stack = vec![e];
+    while let Some(e) = stack.pop() {
+        n += 1;
+        stack.extend(e.children.iter());
+    }
+    n
 }
 
 /// Prune a [`Tree`], keeping its metadata.
@@ -353,7 +393,7 @@ impl Pruner<'_> {
     /// Push the pruned form of `e` (zero, one or several elements) onto `out`. Returns whether
     /// anything pushed is, or contains, an interactive element.
     fn walk<S: Source>(&mut self, mut e: S::El<'_>, cx: Ctx, out: &mut Vec<Element>) -> bool {
-        if cx.depth > self.o.max_depth {
+        if cx.depth > self.o.max_depth.min(MAX_DEPTH) {
             self.stats.too_deep += 1;
             return false;
         }
