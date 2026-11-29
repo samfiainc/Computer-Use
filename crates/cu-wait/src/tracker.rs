@@ -92,6 +92,10 @@ pub struct SettleTracker {
     /// Cells with at least one hit, in first-hit order.
     touched: Vec<u32>,
     noisy: Vec<bool>,
+    /// Cells that meet the noise criteria (whether or not noise is currently suppressed).
+    qualified: Vec<bool>,
+    candidates: usize,
+    any_noisy: bool,
     first_change: Option<Duration>,
     last_change: Option<Duration>,
     last_observed: Duration,
@@ -125,6 +129,9 @@ impl SettleTracker {
             last: vec![Duration::ZERO; n],
             touched: Vec::new(),
             noisy: vec![false; n],
+            qualified: vec![false; n],
+            candidates: 0,
+            any_noisy: false,
             first_change: None,
             last_change: None,
             last_observed: start,
@@ -154,7 +161,7 @@ impl SettleTracker {
         if in_area <= self.ignore_area {
             return false;
         }
-        let mut hit: Vec<u32> = Vec::new();
+        let mut any_hit = false;
         for rect in &delta.rects {
             let Some((c0, c1, r0, r1)) = self.cells(rect) else { continue };
             for row in r0..r1 {
@@ -170,32 +177,48 @@ impl SettleTracker {
                     }
                     self.hits[i] = self.hits[i].saturating_add(1);
                     self.last[i] = at;
-                    hit.push(i as u32);
+                    any_hit = true;
+                    // Qualifying as noise is permanent: hits and span only grow.
+                    if let (false, Some(noise)) = (self.qualified[i], &self.noise) {
+                        if self.hits[i] >= noise.min_repeats
+                            && at.saturating_sub(self.first[i]) >= noise.min_span
+                        {
+                            self.qualified[i] = true;
+                            self.candidates += 1;
+                        }
+                    }
                 }
             }
         }
-        self.reclassify();
-        hit.iter().any(|&i| !self.noisy[i as usize])
-    }
-
-    /// Decide which touched cells are noise and recompute the change times from the rest.
-    /// Classification is retroactive: once a cell is noise, none of its history counts.
-    fn reclassify(&mut self) {
-        if let Some(noise) = self.noise {
-            let qualifies = |i: usize| {
-                self.hits[i] >= noise.min_repeats
-                    && self.last[i].saturating_sub(self.first[i]) >= noise.min_span
-            };
-            let candidates = self.touched.iter().filter(|&&i| qualifies(i as usize)).count();
-            let allowed = candidates as f64 <= noise.max_fraction * (self.cols * self.rows) as f64;
-            for k in 0..self.touched.len() {
-                let i = self.touched[k] as usize;
-                self.noisy[i] = allowed && qualifies(i);
+        if !any_hit {
+            return false;
+        }
+        let allowed = self.candidates > 0
+            && self.noise.is_some_and(|noise| {
+                self.candidates as f64 <= noise.max_fraction * (self.cols * self.rows) as f64
+            });
+        if !allowed && !self.any_noisy {
+            // The common case: nothing is or was noise, so every hit is significant.
+            self.first_change.get_or_insert(at);
+            self.last_change = Some(at);
+            return true;
+        }
+        // Classification is retroactive: once a cell is noise, none of its history counts,
+        // so the change times are recomputed from the cells that are left.
+        let (mut first, mut last, mut significant_hit) = (None::<Duration>, None::<Duration>, false);
+        for &i in &self.touched {
+            let i = i as usize;
+            self.noisy[i] = allowed && self.qualified[i];
+            if !self.noisy[i] {
+                first = Some(first.map_or(self.first[i], |f| f.min(self.first[i])));
+                last = Some(last.map_or(self.last[i], |l| l.max(self.last[i])));
+                significant_hit |= self.last[i] == at;
             }
         }
-        let significant = || self.touched.iter().map(|&i| i as usize).filter(|&i| !self.noisy[i]);
-        self.first_change = significant().map(|i| self.first[i]).min();
-        self.last_change = significant().map(|i| self.last[i]).max();
+        self.any_noisy = allowed;
+        self.first_change = first;
+        self.last_change = last;
+        significant_hit
     }
 
     /// Whether `delta` touches anything that is not noise (and is large enough to count),
