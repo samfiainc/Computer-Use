@@ -197,20 +197,26 @@ impl From<ParseError> for cu_core::Error {
     }
 }
 
-/// Levenshtein distance over characters.
+/// Edit distance over characters, counting a swap of two adjacent characters as one edit
+/// (optimal string alignment) — transpositions are the most common typo.
 pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
-            let cost = prev + usize::from(ca != cb);
-            prev = row[j + 1];
-            row[j + 1] = cost.min(prev + 1).min(row[j] + 1);
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let width = b.len() + 1;
+    // Three rolling rows: two back, previous, current.
+    let mut rows = [vec![0usize; width], (0..width).collect::<Vec<_>>(), vec![0usize; width]];
+    for i in 1..=a.len() {
+        rows[2][0] = i;
+        for j in 1..=b.len() {
+            let substitution = rows[1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = substitution.min(rows[1][j] + 1).min(rows[2][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(rows[0][j - 2] + 1);
+            }
+            rows[2][j] = best;
         }
+        rows.rotate_left(1);
     }
-    row[b.len()]
+    rows[1][b.len()]
 }
 
 /// The candidate closest to `name`, if it is close enough to be a plausible typo.
@@ -222,4 +228,40 @@ pub(crate) fn closest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a s
         .filter(|&(d, _)| d <= limit)
         .min_by_key(|&(d, _)| d)
         .map(|(_, c)| c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distances() {
+        for (a, b, d) in [
+            ("", "", 0),
+            ("abc", "", 3),
+            ("", "abc", 3),
+            ("save", "save", 0),
+            ("save", "safe", 1),
+            ("save", "saves", 1),
+            ("titel", "title", 1),
+            ("enabeld", "enabled", 1),
+            ("kitten", "sitting", 3),
+            ("ab", "ba", 1),
+            ("abc", "cab", 2),
+            ("é", "e", 1),
+        ] {
+            assert_eq!(edit_distance(a, b), d, "{a} / {b}");
+            assert_eq!(edit_distance(b, a), d, "{b} / {a}");
+        }
+    }
+
+    #[test]
+    fn closest_respects_the_typo_budget() {
+        let names = ["enabled", "disabled", "first", "last", "has", "not"];
+        assert_eq!(closest("enabeld", names), Some("enabled"));
+        assert_eq!(closest("frist", names), Some("first"));
+        assert_eq!(closest("hsa", names), Some("has"));
+        assert_eq!(closest("zzzzzz", names), None);
+        assert_eq!(closest("x", names), None);
+    }
 }

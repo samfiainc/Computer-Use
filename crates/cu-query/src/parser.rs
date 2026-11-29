@@ -284,6 +284,9 @@ impl<'s> Parser<'s> {
         if self.depth > MAX_DEPTH {
             return Err(self.err(open, format!("selector nesting is deeper than {MAX_DEPTH} levels"), None));
         }
+        if matches!(self.peek().tok, Tok::Eof) {
+            return Err(self.err(open, "unclosed `(`", Some(&format!("add an argument and `)` to finish `:{name}(`"))));
+        }
         if matches!(self.peek().tok, Tok::RParen) {
             return Err(self.err(
                 Span::new(open.start, self.peek().span.end),

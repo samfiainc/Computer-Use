@@ -315,7 +315,9 @@ mod tests {
     fn word_scores_are_ordered() {
         assert_eq!(word_similarity("save", "save"), 1.0);
         assert!(word_similarity("sav", "save") > word_similarity("ave", "save"));
-        assert!(word_similarity("svae", "save") == 0.0);
+        // A transposition is a single typo; two unrelated letters are not.
+        assert!(word_similarity("svae", "save") > 0.0);
+        assert_eq!(word_similarity("sxye", "save"), 0.0);
         assert!(word_similarity("setings", "settings") > 0.0);
         assert_eq!(word_similarity("x", "xylophone"), 0.0);
         assert_eq!(word_similarity("open", "close"), 0.0);
