@@ -280,8 +280,8 @@ export class Screenshot {
    * A copy of this screenshot with a set-of-marks overlay: an outline and a numbered tag per
    * mark, so a model can say "click 12" about the picture. Pass an {@link Observation} (or an
    * {@link ObserverTurn}) to draw its marks, or your own `{ rect, label }` boxes in global
-   * points. Marks outside the frame are clipped away; this screenshot is not modified. Runs
-   * off the event loop.
+   * points. Outlines are clipped to the frame; this screenshot is not modified. Runs off the
+   * event loop.
    * @throws {InvalidArgumentError} on malformed marks or style, or an empty frame.
    */
   annotate(marks: Observation | ObserverTurn | readonly AnnotationMark[], style?: AnnotateStyle & CallOptions, options?: CallOptions): Promise<Screenshot>;
