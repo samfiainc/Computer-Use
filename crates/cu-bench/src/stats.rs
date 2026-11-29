@@ -55,6 +55,83 @@ impl Rng {
             items.swap(i, j);
         }
     }
+
+    /// A uniform float in `[0, 1)` with 53 bits of precision.
+    #[inline]
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+
+    /// A standard normal deviate (Box-Muller; one of the pair is discarded so the stream
+    /// stays a pure function of the seed and the call count).
+    pub fn normal(&mut self) -> f64 {
+        // 1 - unit() is in (0, 1], so the logarithm is finite.
+        let u1 = 1.0 - self.unit();
+        let u2 = self.unit();
+        (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    }
+
+    /// A log-normal deviate with the given **median** and log-space standard deviation
+    /// `sigma` (0 returns the median exactly). Used for jittered UI response times, whose
+    /// distributions are right-skewed.
+    pub fn lognormal(&mut self, median: f64, sigma: f64) -> f64 {
+        if sigma <= 0.0 {
+            return median;
+        }
+        median * (sigma * self.normal()).exp()
+    }
+}
+
+/// Wilson score interval for a binomial proportion: `successes` out of `n` at normal quantile
+/// `z` (1.96 for 95%). Unlike the normal approximation it stays inside `[0, 1]` and is
+/// informative at 0 or `n` successes, which is exactly where stale rates usually sit.
+/// Returns `None` for `n == 0`.
+pub fn wilson_interval(successes: usize, n: usize, z: f64) -> Option<Interval> {
+    if n == 0 {
+        return None;
+    }
+    let (k, n) = (successes.min(n) as f64, n as f64);
+    let p = k / n;
+    let z2 = z * z;
+    let denom = 1.0 + z2 / n;
+    let centre = (p + z2 / (2.0 * n)) / denom;
+    let half = z * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt() / denom;
+    // At the boundaries the bound is exactly 0 or 1; avoid rounding residue there.
+    let lo = if k == 0.0 { 0.0 } else { (centre - half).max(0.0) };
+    let hi = if k == n { 1.0 } else { (centre + half).min(1.0) };
+    Some(Interval { lo, hi })
+}
+
+/// Arithmetic mean; `NaN` for empty input.
+pub fn mean(data: &[f64]) -> f64 {
+    if data.is_empty() {
+        f64::NAN
+    } else {
+        data.iter().sum::<f64>() / data.len() as f64
+    }
+}
+
+/// Indices of a deterministic, order-preserving subsample of `k` out of `n` items (all of
+/// them when `k >= n`), chosen by a seeded selection sample (Knuth's algorithm S). Every
+/// item has the same `k / n` chance of being kept, so quantiles of the subsample are unbiased
+/// estimates of the full sample's.
+pub fn subsample_indices(n: usize, k: usize, seed: u64) -> Vec<usize> {
+    if k >= n {
+        return (0..n).collect();
+    }
+    let mut rng = Rng::new(seed);
+    let mut out = Vec::with_capacity(k);
+    for i in 0..n {
+        let remaining = n - i;
+        let needed = k - out.len();
+        if needed == 0 {
+            break;
+        }
+        if rng.below(remaining) < needed {
+            out.push(i);
+        }
+    }
+    out
 }
 
 /// The `q`-quantile (`0.0..=1.0`) of already **sorted** data, linearly interpolated.
@@ -384,6 +461,67 @@ mod tests {
         assert!(mw.p < 0.1);
         assert!((normal_sf(0.0) - 0.5).abs() < 1e-7);
         assert!((normal_sf(1.959_964) - 0.025).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wilson_matches_reference_values() {
+        // Reference: 10 of 100 at 95% → [0.0552, 0.1744] (Wilson 1927; R prop.test without
+        // continuity correction).
+        let w = wilson_interval(10, 100, 1.959_964).unwrap();
+        assert!((w.lo - 0.0552).abs() < 1e-3 && (w.hi - 0.1744).abs() < 1e-3, "{w:?}");
+        // Zero successes still gives an informative upper bound (~3.7/n for large n).
+        let z = wilson_interval(0, 1000, 1.959_964).unwrap();
+        assert_eq!(z.lo, 0.0);
+        assert!(z.hi > 0.003 && z.hi < 0.004, "{z:?}");
+        let all = wilson_interval(50, 50, 1.959_964).unwrap();
+        assert_eq!(all.hi, 1.0);
+        assert!(all.lo > 0.92 && all.lo < 0.94, "{all:?}");
+        assert!(wilson_interval(0, 0, 1.96).is_none());
+        // More successes than trials are clamped rather than producing nonsense.
+        assert_eq!(wilson_interval(7, 5, 1.96), wilson_interval(5, 5, 1.96));
+    }
+
+    #[test]
+    fn normal_and_lognormal_have_the_right_shape() {
+        let mut r = Rng::new(11);
+        let xs: Vec<f64> = (0..200_000).map(|_| r.normal()).collect();
+        let m = mean(&xs);
+        let var = xs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / xs.len() as f64;
+        assert!(m.abs() < 0.01, "mean {m}");
+        assert!((var - 1.0).abs() < 0.02, "var {var}");
+        let mut ln: Vec<f64> = (0..100_001).map(|_| r.lognormal(120.0, 0.3)).collect();
+        ln.sort_by(f64::total_cmp);
+        let med = quantile_sorted(&ln, 0.5);
+        assert!((med - 120.0).abs() < 1.5, "median {med}");
+        // p84 ≈ median · e^σ for a log-normal.
+        let p84 = quantile_sorted(&ln, 0.841_344_7);
+        assert!((p84 / 120.0 - 0.3f64.exp()).abs() < 0.02, "p84 {p84}");
+        assert!(ln[0] > 0.0);
+        assert_eq!(Rng::new(1).lognormal(5.0, 0.0), 5.0);
+        let u: Vec<f64> = (0..10_000).map(|_| r.unit()).collect();
+        assert!(u.iter().all(|&x| (0.0..1.0).contains(&x)));
+        assert!(mean(&[]).is_nan());
+    }
+
+    #[test]
+    fn subsample_is_uniform_ordered_and_deterministic() {
+        let idx = subsample_indices(10_000, 1000, 3);
+        assert_eq!(idx.len(), 1000);
+        assert!(idx.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(idx, subsample_indices(10_000, 1000, 3));
+        assert_ne!(idx, subsample_indices(10_000, 1000, 4));
+        // Roughly uniform: each tenth of the range holds about a tenth of the picks.
+        for d in 0..10 {
+            let c = idx.iter().filter(|&&i| i / 1000 == d).count();
+            assert!((60..=140).contains(&c), "decile {d}: {c}");
+        }
+        assert_eq!(subsample_indices(5, 10, 1), vec![0, 1, 2, 3, 4]);
+        assert!(subsample_indices(5, 0, 1).is_empty());
+        // Quantiles of the subsample track the full data.
+        let data: Vec<f64> = (0..10_000).map(|i| ((i * 7919) % 10_000) as f64).collect();
+        let mut sub: Vec<f64> = idx.iter().map(|&i| data[i]).collect();
+        sub.sort_by(f64::total_cmp);
+        assert!((quantile_sorted(&sub, 0.5) - 5000.0).abs() < 400.0);
     }
 
     #[test]
