@@ -57,6 +57,11 @@
 //! `AXButton`, `[identifier="save"]`, `AXTextField[title="Name", value~="Sam"]`. Attributes are
 //! `role`, `subrole`, `title`, `description`, `identifier`, `value`, and `label` (title, then
 //! description, then value); `=` is equality and `~=` is "contains".
+//!
+//! This is not cu-query's selector language, though it looks like a subset of it: here `~=` is
+//! a *case-sensitive* "contains" (cu-query's `~=` ignores case; its case-sensitive contains is
+//! `*=`), roles are compared exactly (`AXButton`, no aliases), and several attributes share one
+//! bracket. The meaning is part of the stored assertion format and does not change.
 
 use std::fmt;
 
