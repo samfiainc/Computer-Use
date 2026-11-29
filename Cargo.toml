@@ -6,14 +6,50 @@ exclude = ["bindings", "testapp"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+# Verified by the `msrv` CI job (`cargo check --workspace --all-targets --locked`). The floor
+# is set by dependencies in Cargo.lock, not by this code: proptest 1.12 needs 1.88 (tests),
+# jpeg-encoder 0.7.1 needs 1.87 and criterion 0.8 needs 1.86 (benches). See docs/ci-status.md.
+rust-version = "1.88"
 repository = "https://github.com/samfiainc/Computer-Use"
 
 [workspace.dependencies]
+# Shared by every crate.
 cu-core = { path = "crates/cu-core", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+
+# Sibling crates, for `cu-image = { workspace = true, optional = true }` and the like. Every
+# crate that depends on a sibling already asks for exactly this path and version. cu-bench,
+# cu-cli and cu-ffi are leaves nobody depends on, so they are not listed.
+computer-use = { path = "crates/computer-use", version = "0.1.0" }
+cu-agent = { path = "crates/cu-agent", version = "0.1.0" }
+cu-apps = { path = "crates/cu-apps", version = "0.1.0" }
+cu-ax = { path = "crates/cu-ax", version = "0.1.0" }
+cu-capture = { path = "crates/cu-capture", version = "0.1.0" }
+cu-daemon = { path = "crates/cu-daemon", version = "0.1.0" }
+cu-image = { path = "crates/cu-image", version = "0.1.0" }
+cu-input = { path = "crates/cu-input", version = "0.1.0" }
+cu-mcp = { path = "crates/cu-mcp", version = "0.1.0" }
+cu-observe = { path = "crates/cu-observe", version = "0.1.0" }
+cu-ocr = { path = "crates/cu-ocr", version = "0.1.0" }
+cu-query = { path = "crates/cu-query", version = "0.1.0" }
+cu-record = { path = "crates/cu-record", version = "0.1.0" }
+cu-safety = { path = "crates/cu-safety", version = "0.1.0" }
+cu-wait = { path = "crates/cu-wait", version = "0.1.0" }
+
+# Third-party dependencies declared by more than one crate where every user asks for the same
+# version requirement. Features are left to the member (`features = [...]` adds to these).
+# Not listed because the users disagree: criterion (0.5 in most crates, 0.8 in five) and the
+# objc2 framework crates ("0.3" in some, "0.3.2" in others). docs/ci-status.md has the list
+# of crates that could adopt each entry.
+block2 = "0.6"
+jpeg-encoder = "0.7"
+libc = "0.2"
+objc2 = "0.6"
+png = "0.18"
+proptest = { version = "1", default-features = false, features = ["std"] }
+xxhash-rust = "0.8"
 
 [profile.release]
 opt-level = 3
