@@ -5,7 +5,7 @@
 use cu_core::{Element, Rect, Tree};
 use cu_observe::observe::Parts;
 use cu_observe::prune::{prune, PruneOptions, MAX_DEPTH};
-use cu_observe::{marks, Format, ObserveOptions, Observation, Observer, RenderOptions};
+use cu_observe::{marks, Format, Observation, ObserveOptions, Observer, RenderOptions};
 
 /// `depth` nested labelled groups (pruning cannot flatten them) around a button.
 fn chain(depth: usize) -> Element {
