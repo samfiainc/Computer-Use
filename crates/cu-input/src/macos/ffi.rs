@@ -1,5 +1,5 @@
 //! Raw bindings for the few C APIs the objc2 crates do not cover (Carbon text input sources,
-//! `UCKeyTranslate`, `AXIsProcessTrusted`). Everything here is `unsafe`; the safe wrappers live
+//! `UCKeyTranslate`, `AXIsProcessTrusted`, libdispatch, `NSApp`). Everything here is `unsafe`; the safe wrappers live
 //! in the sibling modules.
 
 use std::ffi::c_void;
@@ -39,6 +39,19 @@ extern "C" {
         actual_string_length: *mut usize,
         unicode_string: *mut u16,
     ) -> i32;
+}
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {
+    /// The shared `NSApplication`, or nil if this process never created one.
+    pub static NSApp: *const c_void;
+}
+
+extern "C" {
+    /// `dispatch_get_main_queue()` is `&_dispatch_main_q`.
+    pub static _dispatch_main_q: c_void;
+    pub fn dispatch_async_f(queue: *const c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
+    pub fn pthread_main_np() -> i32;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

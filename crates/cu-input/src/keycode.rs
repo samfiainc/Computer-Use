@@ -405,22 +405,23 @@ pub fn key_target(key: Key) -> Result<KeyTarget> {
     })
 }
 
-/// Flags the system itself attaches to events for `code` on real hardware (and that
-/// `CGEventCreateKeyboardEvent` sets): Fn + NumericPad on arrows, Fn on F-keys and the
-/// navigation block, NumericPad on keypad keys.
+/// Flags the system itself attaches to events for `code` (exactly what
+/// `CGEventCreateKeyboardEvent` sets, verified against CoreGraphics for every keycode): Fn +
+/// NumericPad on arrows; Fn on F1–F19, the navigation block and keypad Clear; Help + Fn on
+/// Help; NumericPad on the other keypad keys.
 pub const fn implicit_flags(code: u16) -> Flags {
     match code {
         kvk::LEFT_ARROW | kvk::RIGHT_ARROW | kvk::UP_ARROW | kvk::DOWN_ARROW => {
             Flags(Flags::NUMERIC_PAD.0 | Flags::SECONDARY_FN.0)
         }
+        kvk::HELP => Flags(Flags::HELP.0 | Flags::SECONDARY_FN.0),
         kvk::F1 | kvk::F2 | kvk::F3 | kvk::F4 | kvk::F5 | kvk::F6 | kvk::F7 | kvk::F8 | kvk::F9
         | kvk::F10 | kvk::F11 | kvk::F12 | kvk::F13 | kvk::F14 | kvk::F15 | kvk::F16 | kvk::F17
-        | kvk::F18 | kvk::F19 | kvk::F20 | kvk::HOME | kvk::END | kvk::PAGE_UP | kvk::PAGE_DOWN
-        | kvk::FORWARD_DELETE | kvk::HELP => Flags::SECONDARY_FN,
+        | kvk::F18 | kvk::F19 | kvk::HOME | kvk::END | kvk::PAGE_UP | kvk::PAGE_DOWN
+        | kvk::FORWARD_DELETE | kvk::KEYPAD_CLEAR => Flags::SECONDARY_FN,
         kvk::KEYPAD_DECIMAL
         | kvk::KEYPAD_MULTIPLY
         | kvk::KEYPAD_PLUS
-        | kvk::KEYPAD_CLEAR
         | kvk::KEYPAD_DIVIDE
         | kvk::KEYPAD_ENTER
         | kvk::KEYPAD_MINUS
@@ -441,7 +442,7 @@ pub const fn implicit_flags(code: u16) -> Flags {
 
 /// True for keypad keycodes; layout reverse maps prefer main-block keys over these.
 pub const fn is_keypad(code: u16) -> bool {
-    implicit_flags(code).0 == Flags::NUMERIC_PAD.0
+    implicit_flags(code).0 == Flags::NUMERIC_PAD.0 || code == kvk::KEYPAD_CLEAR
 }
 
 /// The US ANSI layout: `(char, keycode, needs_shift)`. Used by test sinks and as documentation;
@@ -594,7 +595,9 @@ mod tests {
         ];
         for (i, code) in expected.into_iter().enumerate() {
             assert_eq!(key_target(Key::F(i as u8 + 1)).unwrap(), KeyTarget::Code(code));
-            assert_eq!(implicit_flags(code), Flags::SECONDARY_FN);
+            // CoreGraphics marks F1–F19 with Fn but not F20.
+            let expected = if i < 19 { Flags::SECONDARY_FN } else { Flags::NONE };
+            assert_eq!(implicit_flags(code), expected, "F{}", i + 1);
         }
         for n in 21..=24 {
             assert!(matches!(key_target(Key::F(n)), Err(Error::Unsupported(_))));

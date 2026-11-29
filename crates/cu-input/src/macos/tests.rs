@@ -1,0 +1,322 @@
+//! Construction-only tests: build real `CGEvent`s and read their fields back. Nothing here
+//! posts an event. The single live test is `#[ignore]`d and additionally gated on
+//! `CU_LIVE_TESTS=1`.
+
+use cu_core::Point;
+use objc2_core_graphics::{CGEvent, CGEventField};
+
+use super::*;
+use crate::event::{EventType, KeyEvent, MouseEvent, ScrollEvent, UnicodeChunk};
+use crate::keycode::{implicit_flags, kvk, us_ansi_lookup, Modifier, US_ANSI};
+
+fn sink() -> CgSink {
+    CgSink::new(PostOptions::default()).expect("event source")
+}
+
+/// A sink whose source has a private state table, so CoreGraphics' own flags are not mixed
+/// with whatever modifiers the person at this Mac is physically holding.
+fn private_sink() -> CgSink {
+    CgSink::new(PostOptions { source: SourceState::Private, ..PostOptions::default() }).expect("event source")
+}
+
+fn int(e: &CGEvent, f: CGEventField) -> i64 {
+    CGEvent::integer_value_field(Some(e), f)
+}
+
+fn unicode_of(e: &CGEvent) -> String {
+    let mut buf = [0u16; 64];
+    let mut len = 0;
+    // SAFETY: buffer and length pointers are valid for the sizes given.
+    unsafe { CGEvent::keyboard_get_unicode_string(Some(e), buf.len() as _, &mut len, buf.as_mut_ptr()) };
+    String::from_utf16_lossy(&buf[..len as usize])
+}
+
+const SHIFT_L: Flags = Flags(Flags::SHIFT.0 | Flags::DEVICE_LSHIFT.0);
+
+#[test]
+fn mouse_events_round_trip() {
+    let s = sink();
+    for (kind, button, click) in [
+        (EventType::LeftMouseDown, 0, 2),
+        (EventType::RightMouseUp, 1, 1),
+        (EventType::OtherMouseDown, 2, 1),
+        (EventType::OtherMouseDragged, 4, 1),
+        (EventType::MouseMoved, 0, 0),
+    ] {
+        let ev = SynthEvent::Mouse(MouseEvent { kind, at: Point::new(123.5, -40.25), button, click_state: click, flags: SHIFT_L });
+        let e = s.construct(&ev).unwrap();
+        assert_eq!(CGEvent::r#type(Some(&e)).0, kind.raw());
+        let loc = CGEvent::location(Some(&e));
+        assert_eq!((loc.x, loc.y), (123.5, -40.25), "global top-left points pass through unchanged");
+        assert_eq!(int(&e, CGEventField::MouseEventClickState), click);
+        assert_eq!(int(&e, CGEventField::MouseEventButtonNumber), i64::from(button));
+        assert_eq!(CGEvent::flags(Some(&e)).0 & Flags::MANAGED.0, SHIFT_L.0);
+        assert_eq!(int(&e, CGEventField::EventSourceUserData), SYNTHETIC_USER_DATA);
+    }
+}
+
+#[test]
+fn keyboard_events_round_trip() {
+    // The HID-state source would mix in modifiers physically held right now; ours replace them.
+    let s = sink();
+    let down = s
+        .construct(&SynthEvent::Key(KeyEvent {
+            kind: EventType::KeyDown,
+            keycode: kvk::ANSI_C,
+            down: true,
+            flags: Flags(Flags::COMMAND.0 | Flags::DEVICE_LCMD.0),
+            unicode: None,
+        }))
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&down)).0, EventType::KeyDown.raw());
+    assert_eq!(int(&down, CGEventField::KeyboardEventKeycode), i64::from(kvk::ANSI_C));
+    assert_eq!(CGEvent::flags(Some(&down)).0 & Flags::MANAGED.0, Flags::COMMAND.0 | Flags::DEVICE_LCMD.0);
+    assert_eq!(int(&down, CGEventField::EventSourceUserData), SYNTHETIC_USER_DATA);
+
+    let up = s
+        .construct(&SynthEvent::Key(KeyEvent {
+            kind: EventType::KeyUp,
+            keycode: kvk::RETURN,
+            down: false,
+            flags: Flags::NONE,
+            unicode: None,
+        }))
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&up)).0, EventType::KeyUp.raw());
+    assert_eq!(CGEvent::flags(Some(&up)).0 & Flags::MANAGED.0, 0, "no stale modifier bits");
+}
+
+#[test]
+fn unicode_payload_round_trips() {
+    let s = sink();
+    for text in ["a", "é", "👋🏽", "hello wörld 你好!!", "👨‍👩‍👧‍👦"] {
+        let chunk = UnicodeChunk::new(text).unwrap();
+        let e = s
+            .construct(&SynthEvent::Key(KeyEvent {
+                kind: EventType::KeyDown,
+                keycode: crate::keycode::UNICODE_KEYCODE,
+                down: true,
+                flags: Flags::NONE,
+                unicode: Some(chunk),
+            }))
+            .unwrap();
+        assert_eq!(unicode_of(&e), text);
+    }
+}
+
+#[test]
+fn modifier_keys_become_flags_changed_with_matching_device_bits() {
+    let s = private_sink();
+    for code in [
+        kvk::COMMAND,
+        kvk::RIGHT_COMMAND,
+        kvk::SHIFT,
+        kvk::RIGHT_SHIFT,
+        kvk::OPTION,
+        kvk::RIGHT_OPTION,
+        kvk::CONTROL,
+        kvk::RIGHT_CONTROL,
+        kvk::FUNCTION,
+    ] {
+        // What CoreGraphics itself produces for this key...
+        let raw = CGEvent::new_keyboard_event(Some(&s.source.0), code, true).unwrap();
+        assert_eq!(CGEvent::r#type(Some(&raw)).0, EventType::FlagsChanged.raw(), "{code:#x}");
+        let cg_bits = CGEvent::flags(Some(&raw)).0 & Flags::MANAGED.0;
+        // ...matches our model of it.
+        assert_eq!(cg_bits, Modifier::flags_for_keycode(code).0, "keycode {code:#x}");
+        let ours = s
+            .construct(&SynthEvent::Key(KeyEvent {
+                kind: EventType::FlagsChanged,
+                keycode: code,
+                down: true,
+                flags: Modifier::flags_for_keycode(code),
+                unicode: None,
+            }))
+            .unwrap();
+        assert_eq!(CGEvent::r#type(Some(&ours)).0, EventType::FlagsChanged.raw());
+        assert_eq!(CGEvent::flags(Some(&ours)).0 & Flags::MANAGED.0, cg_bits);
+    }
+}
+
+#[test]
+fn implicit_flags_match_what_coregraphics_sets() {
+    let s = private_sink();
+    let class = Flags::NUMERIC_PAD.0 | Flags::SECONDARY_FN.0 | Flags::HELP.0;
+    for code in 0u16..0x80 {
+        if Modifier::from_keycode(code).is_some() || code == kvk::CAPS_LOCK {
+            continue;
+        }
+        let raw = CGEvent::new_keyboard_event(Some(&s.source.0), code, true).unwrap();
+        let cg = CGEvent::flags(Some(&raw)).0 & class;
+        assert_eq!(implicit_flags(code).0, cg, "keycode {code:#x}");
+    }
+}
+
+#[test]
+fn caps_lock_is_flags_changed_in_coregraphics_too() {
+    let s = sink();
+    let raw = CGEvent::new_keyboard_event(Some(&s.source.0), kvk::CAPS_LOCK, true).unwrap();
+    assert_eq!(CGEvent::r#type(Some(&raw)).0, EventType::FlagsChanged.raw());
+}
+
+#[test]
+fn scroll_events_are_pixel_precise_and_momentum_free() {
+    let s = sink();
+    let e = s
+        .construct(&SynthEvent::Scroll(ScrollEvent {
+            at: Some(Point::new(50.0, 60.0)),
+            wheel_y: -37,
+            wheel_x: 5,
+            flags: Flags::NONE,
+        }))
+        .unwrap();
+    assert_eq!(CGEvent::r#type(Some(&e)).0, EventType::ScrollWheel.raw());
+    assert_eq!(int(&e, CGEventField::ScrollWheelEventPointDeltaAxis1), -37);
+    assert_eq!(int(&e, CGEventField::ScrollWheelEventPointDeltaAxis2), 5);
+    assert_eq!(int(&e, CGEventField::ScrollWheelEventIsContinuous), 1);
+    assert_eq!(int(&e, CGEventField::ScrollWheelEventMomentumPhase), 0);
+    assert_eq!(int(&e, CGEventField::ScrollWheelEventScrollPhase), 0);
+    let loc = CGEvent::location(Some(&e));
+    assert_eq!((loc.x, loc.y), (50.0, 60.0));
+}
+
+#[test]
+fn media_events_are_system_defined_aux_buttons() {
+    let s = sink();
+    for down in [true, false] {
+        let m = MediaEvent { key: crate::keycode::nx::PLAY, down };
+        let e = s.construct(&SynthEvent::Media(m)).unwrap();
+        assert_eq!(CGEvent::r#type(Some(&e)).0, EventType::SystemDefined.raw());
+        let ns = NSEvent::eventWithCGEvent(&e).expect("NSEvent from CGEvent");
+        assert_eq!(ns.r#type(), NSEventType::SystemDefined);
+        assert_eq!(ns.subtype().0, 8);
+        assert_eq!(ns.data1() as i64, m.data1());
+        assert_eq!(int(&e, CGEventField::EventSourceUserData), SYNTHETIC_USER_DATA);
+    }
+}
+
+#[test]
+fn media_events_construct_off_the_main_thread() {
+    std::thread::spawn(|| {
+        let s = sink();
+        s.construct(&SynthEvent::Media(MediaEvent { key: 0, down: true })).unwrap();
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn cursor_position_is_readable() {
+    let p = sink().cursor_position().unwrap();
+    assert!(p.x.is_finite() && p.y.is_finite());
+}
+
+#[test]
+fn access_check_is_clean_either_way() {
+    // Read-only; never prompts. This terminal may or may not have the permission.
+    match check_access() {
+        Ok(()) => assert!(has_post_access()),
+        Err(e) => {
+            assert!(matches!(e, Error::PermissionDenied(Permission::Accessibility)));
+            assert!(sink().check_access().is_err());
+        }
+    }
+}
+
+#[test]
+fn post_target_round_trips() {
+    let s = sink();
+    for t in [PostTarget::Hid, PostTarget::Session, PostTarget::AnnotatedSession, PostTarget::Pid(0), PostTarget::Pid(4242)] {
+        s.set_target(t);
+        assert_eq!(s.target(), t);
+    }
+}
+
+#[test]
+fn system_layout_reverse_map() {
+    let s = sink();
+    // Holds on every layout: lowercase letters that exist are reachable without Option.
+    let a = s.layout_lookup('a');
+    if let Some(ks) = a {
+        assert!(!ks.mods.has(Modifier::Alt));
+    }
+    // Control characters and function-key private-use chars are never mapped.
+    assert_eq!(s.layout_lookup('\u{1b}'), None);
+    assert_eq!(s.layout_lookup('\u{F700}'), None);
+    // Lookups are cached: a second lookup returns the same answer.
+    assert_eq!(s.layout_lookup('a'), a);
+    s.invalidate_layout_cache();
+    assert_eq!(s.layout_lookup('a'), a);
+
+    // On a US layout (this development machine), the TIS map equals the static ANSI table.
+    let looks_us = [('a', kvk::ANSI_A), ('q', kvk::ANSI_Q), ('z', kvk::ANSI_Z), ('y', kvk::ANSI_Y), (';', kvk::ANSI_SEMICOLON)]
+        .iter()
+        .all(|&(c, code)| s.layout_lookup(c).map(|k| k.code) == Some(code));
+    if looks_us {
+        for &(c, ..) in US_ANSI {
+            assert_eq!(s.layout_lookup(c), us_ansi_lookup(c), "{c:?}");
+        }
+        // Option-layer characters resolve too, preferring the main block over the keypad.
+        assert!(s.layout_lookup('å').is_some_and(|k| k.mods.has(Modifier::Alt)));
+        assert!(s.layout_lookup('*').is_some_and(|k| k.code == kvk::ANSI_8));
+    }
+}
+
+#[test]
+fn layout_lookup_works_off_the_main_thread() {
+    let s = std::sync::Arc::new(sink());
+    let main = s.layout_lookup('a');
+    let s2 = s.clone();
+    let bg = std::thread::spawn(move || {
+        s2.invalidate_layout_cache();
+        s2.layout_lookup('a')
+    })
+    .join()
+    .unwrap();
+    assert_eq!(main, bg);
+}
+
+/// HIToolbox aborts the process on concurrent TIS calls; many sinks on many threads must be
+/// safe, including while keyboard events (which consult the layout) are being built.
+#[test]
+fn concurrent_layout_lookups_and_key_construction_do_not_abort() {
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let s = sink();
+                for n in 0..200 {
+                    if n % 50 == 0 {
+                        s.invalidate_layout_cache();
+                    }
+                    let _ = s.layout_lookup(if i % 2 == 0 { 'a' } else { '?' });
+                    let ev = SynthEvent::Key(KeyEvent {
+                        kind: EventType::KeyDown,
+                        keycode: (n % 50) as u16,
+                        down: true,
+                        flags: Flags::NONE,
+                        unicode: None,
+                    });
+                    s.construct(&ev).unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+}
+
+/// Posts one real mouse-move event to where the cursor already is. Never run by default.
+#[test]
+#[ignore = "posts a real input event; run only with CU_LIVE_TESTS=1 on a machine you own"]
+fn live_noop_mouse_move() {
+    if std::env::var("CU_LIVE_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    use cu_core::InputDriver;
+    let input = crate::SystemInput::new().unwrap();
+    let here = input.cursor_position().unwrap();
+    input.mouse_move(here).unwrap();
+    let after = input.cursor_position().unwrap();
+    assert!((after.x - here.x).abs() < 1.0 && (after.y - here.y).abs() < 1.0);
+}

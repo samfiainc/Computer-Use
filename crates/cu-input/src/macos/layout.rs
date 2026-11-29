@@ -2,20 +2,43 @@
 //! cached and rebuilt when the layout changes.
 //!
 //! Checking for a change costs one `TISCopyCurrentKeyboardLayoutInputSource` call (~1–2 µs);
-//! a rebuild translates every main-block and keypad key in four modifier states (~50 µs).
-//! These TIS calls were verified to work off the main thread on macOS 26.
+//! a rebuild translates every main-block and keypad key in four modifier states.
+//!
+//! # Threading
+//!
+//! HIToolbox **aborts the process** if TIS/TSM functions run on two threads at once, and in
+//! apps with an `NSApplication` it requires the main thread (AppKit itself calls TSM there).
+//! So every TIS call in this crate holds one process-wide lock, and when the host is a UI app
+//! and we are off the main thread, the refresh is hopped to the main queue (bounded wait, then
+//! fall back to the last known map — or, with none, to Unicode events for characters).
 
-use std::sync::{Mutex, MutexGuard};
+use std::ffi::c_void;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use super::ffi;
 use crate::keycode::{is_keypad, kvk, KeyStroke, ModMask, Modifier};
 use crate::layout::CharMap;
 
+/// Serializes every TIS/TSM call made by this crate, across all sinks.
+static TIS_LOCK: Mutex<()> = Mutex::new(());
+
+/// How long a background thread in a UI app trusts the cached map before asking the main
+/// thread to re-check the layout.
+const UI_RECHECK: Duration = Duration::from_millis(250);
+
+/// How long a background thread in a UI app waits for the main thread to refresh.
+const UI_WAIT: Duration = Duration::from_millis(50);
+
+fn tis_lock() -> MutexGuard<'static, ()> {
+    TIS_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// An owned (+1) `TISInputSourceRef`, released on drop.
 struct Source(ffi::CFTypeRef);
 
 // SAFETY: CoreFoundation retain/release is thread-safe, and the source is only used for
-// identity comparison and read-only property access while the cache lock is held.
+// identity comparison and property reads, always under `TIS_LOCK`.
 unsafe impl Send for Source {}
 
 impl Drop for Source {
@@ -26,13 +49,15 @@ impl Drop for Source {
 }
 
 impl Source {
+    /// Caller must hold `TIS_LOCK`.
     fn current() -> Option<Source> {
         // SAFETY: plain C call; returns +1 or null.
         let ptr = unsafe { ffi::TISCopyCurrentKeyboardLayoutInputSource() };
         (!ptr.is_null()).then_some(Source(ptr))
     }
 
-    /// The `UCKeyboardLayout` bytes, borrowed from the source (valid while it lives).
+    /// The `UCKeyboardLayout` bytes, borrowed from the source (valid while it lives). Caller
+    /// must hold `TIS_LOCK`.
     fn layout_data(&self) -> Option<&[u8]> {
         // SAFETY: `self.0` is a live input source; the property getter follows the Get rule
         // (borrowed), and the CFData stays alive as long as the source does.
@@ -55,33 +80,121 @@ struct Cached {
     map: CharMap,
 }
 
+#[derive(Default)]
+struct CacheState {
+    cached: Option<Cached>,
+    checked_at: Option<Instant>,
+    generation: u64,
+    refresh_pending: bool,
+}
+
+impl CacheState {
+    /// Re-check the current layout and rebuild the map if it changed. Caller must hold
+    /// `TIS_LOCK` and be allowed to call TIS on this thread.
+    fn refresh(&mut self) {
+        self.checked_at = Some(Instant::now());
+        let Some(current) = Source::current() else {
+            self.cached = None;
+            return;
+        };
+        let data = current.layout_data().map_or(0, |d| d.as_ptr() as usize);
+        let fresh = matches!(&self.cached, Some(c) if c.source.0 == current.0 && c.data == data);
+        if !fresh {
+            let map = current.layout_data().map(build_map).unwrap_or_default();
+            self.cached = Some(Cached { source: current, data, map });
+        }
+    }
+
+    fn get(&self, c: char) -> Option<KeyStroke> {
+        self.cached.as_ref().and_then(|cached| cached.map.get(c))
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<CacheState>,
+    refreshed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, CacheState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn on_main_thread() -> bool {
+    // SAFETY: plain C call.
+    unsafe { ffi::pthread_main_np() != 0 }
+}
+
+/// True when this process has an `NSApplication` (AppKit then owns TSM on the main thread).
+fn is_ui_app() -> bool {
+    // SAFETY: `NSApp` is a pointer-sized global AppKit writes once at startup; a racy read can
+    // at worst see null just before the app object is created.
+    unsafe { !std::ptr::read_volatile(std::ptr::addr_of!(ffi::NSApp)).is_null() }
+}
+
+extern "C" fn refresh_on_main(ctx: *mut c_void) {
+    // SAFETY: `ctx` came from `Arc::into_raw` in `lookup_via_main`; we take that reference back.
+    let shared = unsafe { Arc::from_raw(ctx as *const Shared) };
+    {
+        let _tis = tis_lock();
+        let mut st = shared.lock();
+        st.refresh();
+        st.generation = st.generation.wrapping_add(1);
+        st.refresh_pending = false;
+    }
+    shared.refreshed.notify_all();
+}
+
 /// Thread-safe, self-invalidating reverse map of the current layout.
 #[derive(Default)]
 pub(crate) struct SystemLayout {
-    cache: Mutex<Option<Cached>>,
+    shared: Arc<Shared>,
 }
 
 impl SystemLayout {
-    fn lock(&self) -> MutexGuard<'_, Option<Cached>> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
     /// The keystroke producing `c` on the current layout.
     pub(crate) fn lookup(&self, c: char) -> Option<KeyStroke> {
-        let mut cache = self.lock();
-        let current = Source::current()?;
-        let data = current.layout_data().map_or(0, |d| d.as_ptr() as usize);
-        let fresh = matches!(&*cache, Some(cached) if cached.source.0 == current.0 && cached.data == data);
-        if !fresh {
-            let map = current.layout_data().map(build_map).unwrap_or_default();
-            *cache = Some(Cached { source: current, data, map });
+        if is_ui_app() && !on_main_thread() {
+            return self.lookup_via_main(c);
         }
-        cache.as_ref().and_then(|cached| cached.map.get(c))
+        let _tis = tis_lock();
+        let mut st = self.shared.lock();
+        st.refresh();
+        st.get(c)
+    }
+
+    fn lookup_via_main(&self, c: char) -> Option<KeyStroke> {
+        let mut st = self.shared.lock();
+        if st.cached.is_some() && st.checked_at.is_some_and(|t| t.elapsed() < UI_RECHECK) {
+            return st.get(c);
+        }
+        if st.refresh_pending {
+            // The main thread has not serviced the last request yet; don't queue another or
+            // block again.
+            return st.get(c);
+        }
+        st.refresh_pending = true;
+        let generation = st.generation;
+        let ctx = Arc::into_raw(self.shared.clone()) as *mut c_void;
+        // SAFETY: `_dispatch_main_q` is the main queue object; `refresh_on_main` takes
+        // ownership of `ctx` exactly once.
+        unsafe { ffi::dispatch_async_f(std::ptr::addr_of!(ffi::_dispatch_main_q).cast(), ctx, refresh_on_main) };
+        let (st, _) = self
+            .shared
+            .refreshed
+            .wait_timeout_while(st, UI_WAIT, |s| s.generation == generation)
+            .unwrap_or_else(|e| e.into_inner());
+        st.get(c)
     }
 
     /// Drop the cached map; the next lookup rebuilds it.
     pub(crate) fn invalidate(&self) {
-        *self.lock() = None;
+        let _tis = tis_lock();
+        let mut st = self.shared.lock();
+        st.cached = None;
+        st.checked_at = None;
     }
 }
 
