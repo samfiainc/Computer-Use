@@ -118,6 +118,12 @@ def test_wait_for_conditions(computer):
     assert app.value["pid"] == 4242
     assert computer.wait_for({"type": "text", "text": "ok", "region": (0, 0, 1280, 800)},
                              timeout=0.5).value["text"] == "OK"
+    with pytest.raises(cu.TimedOutError):  # rectangle tuples work in conditions too
+        computer.wait_for({"type": "screen_change", "region": [0, 0, 64, 64], "masks": [(0, 0, 8, 8)]},
+                          timeout=0.02, poll=0.001)
+    with pytest.raises(cu.TimedOutError):
+        computer.step(settle=False, wait=0.02,
+                      wait_for={"type": "screen_change", "region": (0, 0, 64, 64)})
     gone = computer.wait_for({"type": "element", "selector": "slider", "state": "gone"}, timeout=0.5)
     assert gone.value is None
     delay = computer.wait_for({"type": "delay", "ms": 20})

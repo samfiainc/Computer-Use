@@ -69,9 +69,13 @@ async def _run(executor: Optional[Executor], func: Callable[..., Any], args: tup
     token = None
     if _is_cancellable(func):
         outer = kwargs.get("cancel")
-        # A child token: cancelling the task must not mark a token the caller may reuse.
-        token = outer.child() if outer is not None else CancelToken()
-        kwargs = {**kwargs, "cancel": token}
+        if outer is None:
+            token = CancelToken()
+        elif isinstance(outer, CancelToken):
+            # A child token: cancelling the task must not mark a token the caller may reuse.
+            token = outer.child()
+        if token is not None:  # (anything else is left for the call to reject)
+            kwargs = {**kwargs, "cancel": token}
     future = asyncio.get_running_loop().run_in_executor(
         executor, functools.partial(func, *args, **kwargs))
     try:
@@ -141,6 +145,7 @@ class AsyncComputer:
         """Wrap ``computer`` (default: this Mac). ``executor`` replaces the private
         single-thread FIFO; ordering is only guaranteed with a single-thread executor."""
         self._computer = Computer() if computer is None else computer
+        self._closed = False
         self._owns_executor = executor is None
         self._executor: Executor = executor if executor is not None else ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="computer-use")
@@ -219,8 +224,9 @@ class AsyncComputer:
     async def aclose(self) -> None:
         """Release held keys and buttons, then stop the worker thread (calls still queued are
         dropped). Idempotent."""
-        if self._owns_executor and getattr(self._executor, "_shutdown", False):
+        if self._closed:
             return
+        self._closed = True
         try:
             await _run(self._executor, self._computer.release_all, (), {})
         finally:

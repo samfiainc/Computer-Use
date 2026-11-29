@@ -214,6 +214,8 @@ def test_exceptions_are_the_toolkit_exceptions():
                 await computer.subscribe("focus")
             with pytest.raises(ZeroDivisionError):
                 await computer.run(lambda: 1 / 0)
+            with pytest.raises(TypeError):
+                await computer.wait_for({"type": "delay", "ms": 1}, cancel="not a token")
             computer.mock_controls.set_trusted(False)
             with pytest.raises(PermissionError):
                 await computer.tree()

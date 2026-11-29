@@ -47,7 +47,7 @@ fn rect_object(value: &mut Value) {
     }
 }
 
-/// Settle options: `region` and `masks` may use rectangle tuples.
+/// Settle options and wait conditions: `region` and `masks` may use rectangle tuples.
 fn settle_options(mut value: Value) -> Value {
     if let Value::Object(map) = &mut value {
         if let Some(region) = map.get_mut("region") {
@@ -157,12 +157,7 @@ impl Computer {
         options: Option<&Bound<'py, PyAny>>,
         cancel: Token<'_, 'py>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let mut condition = json_from(condition)?;
-        if let Value::Object(map) = &mut condition {
-            if let Some(region) = map.get_mut("region") {
-                rect_object(region);
-            }
-        }
+        let condition = settle_options(json_from(condition)?);
         self.wait_value(py, condition, wait_options(options, timeout, poll)?, cancel)
     }
 
@@ -288,7 +283,7 @@ impl Computer {
                 let mut map = Map::new();
                 map.insert("actions".into(), actions_value(&actions_from(actions)?)?);
                 set(&mut map, "settle", settle.map(json_from).transpose()?.map(settle_options));
-                set(&mut map, "wait_for", wait_for.map(json_from).transpose()?);
+                set(&mut map, "wait_for", wait_for.map(json_from).transpose()?.map(settle_options));
                 // `wait` is a dict of wait options, or just the timeout in seconds.
                 let wait = match wait.filter(|w| !w.is_none()) {
                     Some(w)
