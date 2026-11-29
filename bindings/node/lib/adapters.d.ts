@@ -7,7 +7,7 @@
  * Retina scaling) and maps coordinates back to global points.
  */
 
-import type { Computer, Fit, FitPreset, ObserveOptions } from './index';
+import type { CallOptions, Computer, Fit, FitPreset, ObserveOptions } from './index';
 
 interface AdapterOptions {
   /** Screenshot size limits. The default suits the provider's standard vision tier. */
@@ -79,15 +79,19 @@ export class AnthropicComputerAdapter {
   /**
    * Run one computer `tool_use` block. Action failures do not reject: they come back as a
    * result with `is_error: true` so the model can react.
+   * An aborted `signal` does reject, with the signal's reason; see {@link CallOptions}.
    * @throws {InvalidArgumentError} when the block is not a computer tool call.
    */
-  execute(block: AnthropicToolUse): Promise<AnthropicToolResult>;
+  execute(block: AnthropicToolUse, options?: CallOptions): Promise<AnthropicToolResult>;
   /**
    * Run the computer blocks of one assistant turn in order. After a failure, the remaining
    * blocks are answered with {@link ANTHROPIC_NOT_EXECUTED}. With `attachScreenshot`, a batch
    * that succeeds without ending in an image gets a fresh screenshot on its last result.
    */
-  executeAll(blocks: readonly AnthropicToolUse[], options?: { attachScreenshot?: boolean }): Promise<AnthropicToolResult[]>;
+  executeAll(
+    blocks: readonly AnthropicToolUse[],
+    options?: { attachScreenshot?: boolean } & CallOptions,
+  ): Promise<AnthropicToolResult[]>;
 }
 
 /**
@@ -99,6 +103,7 @@ export function executeAnthropicToolCall(
   computer: Computer,
   block: AnthropicToolUse,
   options?: AnthropicAdapterOptions,
+  call?: CallOptions,
 ): Promise<AnthropicToolResult>;
 
 /** Execute a turn's computer `tool_use` blocks in order, with the API's batch semantics. */
@@ -106,6 +111,7 @@ export function executeAnthropicToolCalls(
   computer: Computer,
   blocks: readonly AnthropicToolUse[],
   options?: AnthropicAdapterOptions & { attachScreenshot?: boolean },
+  call?: CallOptions,
 ): Promise<AnthropicToolResult[]>;
 
 // --- OpenAI --------------------------------------------------------------------------------------
@@ -173,8 +179,9 @@ export class OpenAIComputerAdapter {
    * failed action stops the batch but does not reject; it is reported on `.error`.
    * @throws {BlockedError} when pending safety checks are not acknowledged.
    * @throws {InvalidArgumentError} when the item is not a `computer_call`.
+   * Rejects with the signal's reason when `options.signal` aborts; no output is produced then.
    */
-  execute(call: OpenAIComputerCall): Promise<OpenAIComputerCallOutput>;
+  execute(call: OpenAIComputerCall, options?: CallOptions): Promise<OpenAIComputerCallOutput>;
 }
 
 /** Execute an OpenAI `computer_call` item and return its `computer_call_output`. */
@@ -182,6 +189,7 @@ export function executeOpenAIComputerCall(
   computer: Computer,
   call: OpenAIComputerCall,
   options?: OpenAIAdapterOptions,
+  callOptions?: CallOptions,
 ): Promise<OpenAIComputerCallOutput>;
 
 /**
@@ -263,8 +271,10 @@ export interface AiSdkToolOptions<S = Readonly<Record<string, unknown>>> extends
  * const computer = tool(aiSdkComputerTool(Computer.system(), { jsonSchema }));
  * ```
  *
- * `execute` never throws: failures come back as `{ ok: false, error }` and reach the model as
- * an `error-text` result.
+ * `execute` does not reject for failed actions: they come back as `{ ok: false, error }` and
+ * reach the model as an `error-text` result. The one rejection is an abort: the AI SDK passes
+ * `{ abortSignal }` as the second argument (`{ signal }` works too), and an aborted call
+ * rejects with the signal's reason.
  */
 export function aiSdkComputerTool<S = Readonly<Record<string, unknown>>>(
   computer: Computer,
@@ -272,6 +282,9 @@ export function aiSdkComputerTool<S = Readonly<Record<string, unknown>>>(
 ): {
   description: string;
   inputSchema: S;
-  execute(input: ComputerToolInput, options?: unknown): Promise<ComputerToolOutput>;
+  execute(
+    input: ComputerToolInput,
+    options?: { abortSignal?: AbortSignal; signal?: AbortSignal; [key: string]: unknown },
+  ): Promise<ComputerToolOutput>;
   toModelOutput(arg: { output: ComputerToolOutput } | ComputerToolOutput): AiSdkToolResultOutput;
 };

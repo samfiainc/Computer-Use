@@ -8,7 +8,15 @@
 const { fitSize, resolveFit } = require('./fit.cjs');
 const { ComputerUseError, BlockedError, InvalidArgumentError, NotFoundError } = require('./errors.cjs');
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { abortReason, signalOf, sleep } = require('./abort.cjs');
+
+/** `{ signal }` for a computer call, or undefined when the adapter call has no signal. */
+const callOptions = (signal) => (signal === undefined ? undefined : { signal });
+
+/** Reject with the signal's reason once it has aborted; adapters check this between steps. */
+function checkAborted(signal) {
+  if (signal !== undefined && signal.aborted) throw abortReason(signal);
+}
 
 const invalid = (message) => new InvalidArgumentError(`invalid argument: ${message}`);
 
@@ -38,22 +46,25 @@ class ScreenSpace {
   }
 
   /** Capture the main display, shrink it to the budget, and remember its geometry. */
-  async capture() {
-    const shot = await this.computer.screenshot();
-    const image = await shot.encode({ fit: this.fit });
+  async capture(signal) {
+    const shot = await this.computer.screenshot(callOptions(signal));
+    const image = await shot.encode({ fit: this.fit, signal });
     this.geometry = { bounds: shot.bounds, width: image.width, height: image.height };
     return { data: image.data.toString('base64'), mediaType: image.mimeType, width: image.width, height: image.height };
   }
 
   /** Capture a region given in image pixels (`[x0, y0, x1, y1]`) without touching the mapping. */
-  async captureRegion(region) {
+  async captureRegion(region, signal) {
     if (!Array.isArray(region) || region.length !== 4 || !region.every(Number.isFinite)) {
       throw invalid('region must be [x0, y0, x1, y1]');
     }
     const a = await this.toPoint([Math.min(region[0], region[2]), Math.min(region[1], region[3])]);
     const b = await this.toPoint([Math.max(region[0], region[2]), Math.max(region[1], region[3])]);
-    const shot = await this.computer.screenshot({ region: { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y } });
-    const image = await shot.encode({ fit: this.fit });
+    const shot = await this.computer.screenshot({
+      region: { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y },
+      signal,
+    });
+    const image = await shot.encode({ fit: this.fit, signal });
     return { data: image.data.toString('base64'), mediaType: image.mimeType, width: image.width, height: image.height };
   }
 
@@ -95,13 +106,17 @@ class ScreenSpace {
   }
 }
 
-/** Hold keys down around `fn`, releasing them (in reverse) even when it throws. */
-async function withHeld(computer, keys, fn) {
+/**
+ * Hold keys down around `fn`, releasing them (in reverse) even when it throws or `signal`
+ * aborts. The releases never carry the signal: an aborted call must not leave keys held. A
+ * key-down that was aborted may still have happened, so it is released as well.
+ */
+async function withHeld(computer, keys, fn, signal) {
   const held = [];
   try {
     for (const key of keys) {
-      await computer.keyDown(key);
       held.push(key);
+      await computer.keyDown(key, callOptions(signal));
     }
     return await fn();
   } finally {
@@ -162,11 +177,15 @@ class AnthropicComputerAdapter {
   }
 
   /** Run one `tool_use` block and return its `tool_result`. Failures become `is_error` results. */
-  async execute(block) {
+  async execute(block, options) {
+    const signal = signalOf(options);
     const { toolset, action } = this.#identify(block);
+    checkAborted(signal);
     try {
-      return this.#result(block, toolset, await this.#run(action, block.input ?? {}));
+      return this.#result(block, toolset, await this.#run(action, block.input ?? {}, signal));
     } catch (error) {
+      // An abort is the caller's doing, not something to report to the model.
+      checkAborted(signal);
       return this.#result(block, toolset, errorText(error), true);
     }
   }
@@ -178,6 +197,7 @@ class AnthropicComputerAdapter {
    * screenshot appended to its last result.
    */
   async executeAll(blocks, options = {}) {
+    const signal = signalOf(options);
     const results = [];
     let failed = false;
     for (const block of blocks) {
@@ -185,13 +205,13 @@ class AnthropicComputerAdapter {
         results.push(this.#result(block, this.#identify(block).toolset, ANTHROPIC_NOT_EXECUTED, true));
         continue;
       }
-      const result = await this.execute(block);
+      const result = await this.execute(block, callOptions(signal));
       failed = result.is_error === true;
       results.push(result);
     }
     const last = results[results.length - 1];
     if (options.attachScreenshot && last && !failed && typeof last.content === 'string') {
-      last.content = [{ type: 'text', text: last.content }, anthropicImage(await this.screen.capture())];
+      last.content = [{ type: 'text', text: last.content }, anthropicImage(await this.screen.capture(signal))];
     }
     return results;
   }
@@ -213,41 +233,47 @@ class AnthropicComputerAdapter {
     return result;
   }
 
-  async #run(action, input) {
+  async #run(action, input, signal) {
     const { computer, screen, options } = this;
+    const call = callOptions(signal);
     const at = async (name = 'coordinate') => (input[name] == null ? undefined : screen.toPoint(input[name], name));
     const modifiers = splitKeys(input.text);
     if (action in CLICKS) {
       const [button, count] = CLICKS[action];
       const p = await at();
-      await computer.click(p?.x, p?.y, { button, count, modifiers: modifiers.length ? modifiers : undefined });
+      await computer.click(p?.x, p?.y, { button, count, modifiers: modifiers.length ? modifiers : undefined, signal });
       return 'OK';
     }
     switch (action) {
       case 'screenshot':
-        return [anthropicImage(await screen.capture())];
+        return [anthropicImage(await screen.capture(signal))];
       case 'zoom':
-        return [anthropicImage(await screen.captureRegion(input.region))];
+        return [anthropicImage(await screen.captureRegion(input.region, signal))];
       case 'mouse_move': {
         const p = await screen.toPoint(input.coordinate);
-        await computer.move(p.x, p.y);
+        await computer.move(p.x, p.y, call);
         return 'OK';
       }
       case 'left_click_drag': {
         const from = await screen.toPoint(input.start_coordinate, 'start_coordinate');
         const to = await screen.toPoint(input.coordinate);
         const path = interpolate(from, to, Math.max(1, options.dragSteps));
-        await withHeld(computer, modifiers, () => computer.drag(path, { durationMs: options.dragDurationMs }));
+        await withHeld(
+          computer,
+          modifiers,
+          () => computer.drag(path, { durationMs: options.dragDurationMs, signal }),
+          signal,
+        );
         return 'OK';
       }
       case 'left_mouse_down':
-        await computer.mouseDown();
+        await computer.mouseDown(call);
         return 'OK';
       case 'left_mouse_up':
-        await computer.mouseUp();
+        await computer.mouseUp(call);
         return 'OK';
       case 'cursor_position': {
-        const p = await screen.toImage(await computer.cursorPosition());
+        const p = await screen.toImage(await computer.cursorPosition(call));
         return `X=${Math.round(p.x)}, Y=${Math.round(p.y)}`;
       }
       case 'scroll': {
@@ -257,27 +283,28 @@ class AnthropicComputerAdapter {
         ];
         if (!delta || !Number.isFinite(amount)) throw invalid('scroll needs scroll_direction and a numeric scroll_amount');
         const p = await at();
-        await withHeld(computer, modifiers, () => computer.scroll(delta[0], delta[1], p));
+        await withHeld(computer, modifiers, () => computer.scroll(delta[0], delta[1], p, call), signal);
         return 'OK';
       }
       case 'type':
         if (typeof input.text !== 'string') throw invalid('type needs text');
-        await computer.type(input.text);
+        await computer.type(input.text, call);
         return 'OK';
       case 'key': {
         const combos = String(input.text ?? '').split(/\s+/).filter(Boolean);
         if (!combos.length) throw invalid('key needs text');
         const repeat = Math.min(Math.max(Math.trunc(input.repeat ?? 1), 1), 100);
-        for (let i = 0; i < repeat; i++) for (const combo of combos) await computer.key(combo);
+        for (let i = 0; i < repeat; i++) for (const combo of combos) await computer.key(combo, call);
         return 'OK';
       }
       case 'hold_key': {
         if (!modifiers.length) throw invalid('hold_key needs text');
-        await withHeld(computer, modifiers, () => sleep(seconds(input.duration)));
+        const ms = seconds(input.duration);
+        await withHeld(computer, modifiers, () => sleep(ms, signal), signal);
         return 'OK';
       }
       case 'wait':
-        await sleep(seconds(input.duration));
+        await sleep(seconds(input.duration), signal);
         return 'OK';
       default:
         throw invalid(`unknown computer action ${JSON.stringify(action)}`);
@@ -330,10 +357,12 @@ class OpenAIComputerAdapter {
    * batch stops, the screenshot is still returned, and the failure is exposed as a
    * non-enumerable `error` property (see `openAIInputItems`).
    */
-  async execute(call) {
+  async execute(call, options) {
+    const signal = signalOf(options);
     if (!call || call.type !== 'computer_call' || typeof call.call_id !== 'string') {
       throw invalid('expected a computer_call output item');
     }
+    checkAborted(signal);
     const pending = call.pending_safety_checks ?? [];
     if (pending.length) {
       const acknowledge = this.options.acknowledgeSafetyChecks;
@@ -348,11 +377,15 @@ class OpenAIComputerAdapter {
     const actions = Array.isArray(call.actions) ? call.actions : call.action ? [call.action] : [];
     let failure;
     try {
-      for (const action of actions) await this.#run(action);
+      for (const action of actions) {
+        checkAborted(signal);
+        await this.#run(action, signal);
+      }
     } catch (error) {
       failure = error;
     }
-    const image = await this.screen.capture();
+    checkAborted(signal);
+    const image = await this.screen.capture(signal);
     const output = {
       type: 'computer_call_output',
       call_id: call.call_id,
@@ -367,8 +400,9 @@ class OpenAIComputerAdapter {
     return output;
   }
 
-  async #run(action) {
+  async #run(action, signal) {
     const { computer, screen, options } = this;
+    const call = callOptions(signal);
     if (!action || typeof action.type !== 'string') throw invalid('computer action needs a type');
     const held = (action.keys ?? []).map(openaiKey);
     const at = () => screen.toPoint([action.x, action.y], 'x/y');
@@ -377,41 +411,41 @@ class OpenAIComputerAdapter {
         const button = OPENAI_BUTTONS[action.button ?? 'left'];
         if (!button) throw invalid(`unknown button ${JSON.stringify(action.button)}`);
         const p = await at();
-        return computer.click(p.x, p.y, { button, modifiers: held.length ? held : undefined });
+        return computer.click(p.x, p.y, { button, modifiers: held.length ? held : undefined, signal });
       }
       case 'double_click': {
         const p = await at();
-        return computer.doubleClick(p.x, p.y, { modifiers: held.length ? held : undefined });
+        return computer.doubleClick(p.x, p.y, { modifiers: held.length ? held : undefined, signal });
       }
       case 'move': {
         const p = await at();
-        return withHeld(computer, held, () => computer.move(p.x, p.y));
+        return withHeld(computer, held, () => computer.move(p.x, p.y, call), signal);
       }
       case 'drag': {
         if (!Array.isArray(action.path) || action.path.length < 2) throw invalid('drag needs a path of two or more points');
         const path = [];
         for (const point of action.path) path.push(await screen.toPoint(point, 'path point'));
-        return withHeld(computer, held, () => computer.drag(path, { durationMs: options.dragDurationMs }));
+        return withHeld(computer, held, () => computer.drag(path, { durationMs: options.dragDurationMs, signal }), signal);
       }
       case 'scroll': {
         const p = await at();
         const d = await screen.toPointDelta(action.scroll_x ?? 0, action.scroll_y ?? 0);
-        return withHeld(computer, held, () => computer.scroll(d.dx, d.dy, p));
+        return withHeld(computer, held, () => computer.scroll(d.dx, d.dy, p, call), signal);
       }
       case 'keypress': {
         const keys = (action.keys ?? []).map(openaiKey);
         if (!keys.length) throw invalid('keypress needs keys');
         const modifiers = keys.filter((k) => MODIFIER_KEYS.has(k));
         const others = keys.filter((k) => !MODIFIER_KEYS.has(k));
-        if (!others.length) return computer.key(keys.join('+'));
-        for (const key of others) await computer.key([...modifiers, key].join('+'));
+        if (!others.length) return computer.key(keys.join('+'), call);
+        for (const key of others) await computer.key([...modifiers, key].join('+'), call);
         return undefined;
       }
       case 'type':
         if (typeof action.text !== 'string') throw invalid('type needs text');
-        return computer.type(action.text);
+        return computer.type(action.text, call);
       case 'wait':
-        return sleep(options.waitMs);
+        return sleep(options.waitMs, signal);
       case 'screenshot':
         return undefined; // every output carries one
       default:
@@ -474,55 +508,56 @@ function aiSdkComputerTool(computer, options = {}) {
   const screen = new ScreenSpace(computer, options.fit ?? ANTHROPIC_FIT);
   const imagePart = options.imagePartType ?? 'file-data';
 
-  async function run(input) {
+  async function run(input, signal) {
+    const call = callOptions(signal);
     const point = () => screen.toPoint([input.x, input.y], 'x/y');
     const optionalPoint = () => (input.x == null || input.y == null ? undefined : point());
     switch (input.action) {
       case 'screenshot':
-        return { ok: true, image: await screen.capture() };
+        return { ok: true, image: await screen.capture(signal) };
       case 'observe':
-        return { ok: true, text: (await computer.observe(options.observe)).text };
+        return { ok: true, text: (await computer.observe({ ...options.observe, signal })).text };
       case 'click':
       case 'double_click':
       case 'right_click': {
         const p = await optionalPoint();
         const method = { click: 'click', double_click: 'doubleClick', right_click: 'rightClick' }[input.action];
-        await computer[method](p?.x, p?.y);
+        await computer[method](p?.x, p?.y, call);
         return { ok: true };
       }
       case 'move': {
         const p = await point();
-        await computer.move(p.x, p.y);
+        await computer.move(p.x, p.y, call);
         return { ok: true };
       }
       case 'drag': {
         const from = await point();
         const to = await screen.toPoint([input.to_x, input.to_y], 'to_x/to_y');
-        await computer.drag(interpolate(from, to, 8), { durationMs: options.dragDurationMs ?? 200 });
+        await computer.drag(interpolate(from, to, 8), { durationMs: options.dragDurationMs ?? 200, signal });
         return { ok: true };
       }
       case 'scroll': {
         const d = await screen.toPointDelta(input.dx ?? 0, input.dy ?? 0);
-        await computer.scroll(d.dx, d.dy, await optionalPoint());
+        await computer.scroll(d.dx, d.dy, await optionalPoint(), call);
         return { ok: true };
       }
       case 'type':
         if (typeof input.text !== 'string') throw invalid('type needs text');
-        await computer.type(input.text);
+        await computer.type(input.text, call);
         return { ok: true };
       case 'key':
         if (typeof input.keys !== 'string') throw invalid('key needs keys');
-        await computer.key(input.keys);
+        await computer.key(input.keys, call);
         return { ok: true };
       case 'click_mark':
-        await computer.clickMark(input.mark);
+        await computer.clickMark(input.mark, call);
         return { ok: true };
       case 'cursor_position': {
-        const p = await screen.toImage(await computer.cursorPosition());
+        const p = await screen.toImage(await computer.cursorPosition(call));
         return { ok: true, text: `x=${Math.round(p.x)}, y=${Math.round(p.y)}` };
       }
       case 'wait':
-        await sleep(Math.min(Math.max(input.ms ?? 1000, 0), 10_000));
+        await sleep(Math.min(Math.max(input.ms ?? 1000, 0), 10_000), signal);
         return { ok: true };
       default:
         throw invalid(`unknown action ${JSON.stringify(input.action)}`);
@@ -532,11 +567,18 @@ function aiSdkComputerTool(computer, options = {}) {
   return {
     description: options.description ?? AI_SDK_DESCRIPTION,
     inputSchema: options.jsonSchema ? options.jsonSchema(COMPUTER_TOOL_INPUT_SCHEMA) : COMPUTER_TOOL_INPUT_SCHEMA,
-    /** Never throws: failures come back as `{ ok: false, error }` so the model can react. */
-    async execute(input) {
+    /**
+     * Failures come back as `{ ok: false, error }` so the model can react. The only rejection
+     * is an abort: the AI SDK passes `{ abortSignal }` as the second argument (`{ signal }` is
+     * accepted too), and an aborted call rejects with the signal's reason.
+     */
+    async execute(input, callInfo) {
+      const signal = signalOf({ signal: callInfo?.abortSignal ?? callInfo?.signal });
+      checkAborted(signal);
       try {
-        return await run(input ?? {});
+        return await run(input ?? {}, signal);
       } catch (error) {
+        checkAborted(signal);
         return { ok: false, error: { code: error?.code ?? 'other', message: errorText(error) } };
       }
     },
@@ -577,18 +619,19 @@ function adapterFor(kind, Adapter, computer, options) {
 }
 
 /** Execute one Anthropic `tool_use` block (toolset member or legacy `computer`) into a `tool_result`. */
-function executeAnthropicToolCall(computer, block, options) {
-  return adapterFor('anthropic', AnthropicComputerAdapter, computer, options).execute(block);
+function executeAnthropicToolCall(computer, block, options, call) {
+  return adapterFor('anthropic', AnthropicComputerAdapter, computer, options).execute(block, call);
 }
 
 /** Execute a turn's computer `tool_use` blocks in order with the API's batch semantics. */
-function executeAnthropicToolCalls(computer, blocks, options) {
-  return adapterFor('anthropic', AnthropicComputerAdapter, computer, options).executeAll(blocks, options);
+function executeAnthropicToolCalls(computer, blocks, options, call) {
+  const adapter = adapterFor('anthropic', AnthropicComputerAdapter, computer, options);
+  return adapter.executeAll(blocks, call ? { ...options, signal: call.signal } : options);
 }
 
 /** Execute an OpenAI `computer_call` item into a `computer_call_output`. */
-function executeOpenAIComputerCall(computer, call, options) {
-  return adapterFor('openai', OpenAIComputerAdapter, computer, options).execute(call);
+function executeOpenAIComputerCall(computer, call, options, callOptions) {
+  return adapterFor('openai', OpenAIComputerAdapter, computer, options).execute(call, callOptions);
 }
 
 module.exports = {

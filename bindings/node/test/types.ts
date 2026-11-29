@@ -3,6 +3,7 @@ import {
   AmbiguousError,
   Computer,
   ComputerUseError,
+  InternalError,
   PermissionDeniedError,
   aiSdkComputerTool,
   executeAnthropicToolCall,
@@ -10,6 +11,7 @@ import {
   fitSize,
   openAIInputItems,
   type Action,
+  type CanonicalMockEvent,
   type Mark,
   type UIElement,
 } from 'computer-use-native';
@@ -91,6 +93,47 @@ async function main(): Promise<void> {
   const wrapped: { wrapped: unknown } = tool.inputSchema;
   void wrapped;
   void tool.toModelOutput({ output: await tool.execute({ action: 'screenshot' }) });
+
+  // Cancellation: a trailing argument or a member of the options bag, on every async call.
+  const { signal } = new AbortController();
+  await computer.screenshot({ signal });
+  await computer.click(1, 2, { signal });
+  await computer.click({ x: 1, y: 2 }, { button: 'left', signal });
+  await computer.move(1, 2, { signal });
+  await computer.scroll(0, 1, undefined, { signal });
+  await computer.type('x', { signal });
+  await computer.key('a', { signal });
+  await computer.perform(action, { signal });
+  await computer.press(one, 'AXPress', { signal });
+  await computer.press(one, { signal });
+  await computer.tree({ maxDepth: 3, signal });
+  await computer.observe({ signal });
+  await computer.find('button', { signal });
+  await computer.apps({ signal });
+  await computer.ocr(shot, { signal });
+  await shot.png({ signal });
+  await shot.jpeg(80, { signal });
+  await one.click({ signal });
+  await one.refresh({ signal });
+  await observation.click(1, { signal });
+  await adapter.execute({ type: 'tool_use', id: 't', name: 'screenshot', toolset_name: 'computer', input: {} }, { signal });
+  await adapter.executeAll([], { attachScreenshot: true, signal });
+  await executeOpenAIComputerCall(computer, { type: 'computer_call', call_id: 'c', actions: [] }, undefined, { signal });
+  await tool.execute({ action: 'screenshot' }, { abortSignal: signal, toolCallId: 'x' });
+  // @ts-expect-error a signal must be an AbortSignal
+  await computer.type('x', { signal: 'no' });
+
+  // Mock controls.
+  const canonical: CanonicalMockEvent[] = computer.mock?.canonicalEvents({ take: true }) ?? [];
+  for (const event of canonical) {
+    if (event.event === 'mouse_down') void event.data.click_count;
+    if (event.event === 'type_text') void event.data.toUpperCase();
+  }
+  computer.mock?.clearEvents();
+  const releases: number | undefined = computer.mock?.releaseAllCount();
+  void releases;
+  const internal: 'internal' = InternalError.code;
+  void internal;
 
   const size: { width: number; height: number } = fitSize(2560, 1600, 2, 'points');
   void size;
