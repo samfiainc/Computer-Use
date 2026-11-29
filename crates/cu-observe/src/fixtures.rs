@@ -836,8 +836,9 @@ pub fn electron() -> Scenario {
             20.0,
         )]),
     ]);
-    // An embedded whiteboard canvas with no accessible content.
-    let canvas = group(wx + 900.0, wy + 470.0, 360.0, 160.0);
+    // An embedded whiteboard canvas (in the sidebar, under the channels) with no accessible
+    // content.
+    let canvas = group(wx + 10.0, wy + 400.0, 240.0, 160.0);
     let composer =
         wrap(
             2,
@@ -890,7 +891,7 @@ pub fn electron() -> Scenario {
         "chatter",
         vec![menu_bar(&["Apple", "Chatter", "File", "Edit", "View", "Window", "Help"]), win],
     );
-    let canvas_y = wy + 470.0;
+    let canvas_y = wy + 400.0;
     Scenario {
         name: "electron",
         display: DISPLAY,
@@ -911,12 +912,12 @@ pub fn electron() -> Scenario {
             // Inside an unlabelled button: becomes its label.
             ocr("Huddle", wx + 1070.0, wy + 16.0, 50.0, 18.0, 0.93),
             // Canvas content the tree doesn't expose.
-            ocr("Q3 Roadmap", wx + 920.0, canvas_y + 10.0, 120.0, 22.0, 0.97),
-            ocr("Launch", wx + 920.0, canvas_y + 60.0, 60.0, 18.0, 0.94),
-            ocr("Beta", wx + 1060.0, canvas_y + 60.0, 40.0, 18.0, 0.91),
-            ocr("GA", wx + 1180.0, canvas_y + 60.0, 24.0, 18.0, 0.9),
+            ocr("Q3 Roadmap", wx + 20.0, canvas_y + 10.0, 120.0, 22.0, 0.97),
+            ocr("Launch", wx + 20.0, canvas_y + 60.0, 60.0, 18.0, 0.94),
+            ocr("Beta", wx + 100.0, canvas_y + 60.0, 40.0, 18.0, 0.91),
+            ocr("GA", wx + 180.0, canvas_y + 60.0, 24.0, 18.0, 0.9),
             // Noise.
-            ocr("~", wx + 1000.0, canvas_y + 120.0, 8.0, 8.0, 0.2),
+            ocr("~", wx + 100.0, canvas_y + 120.0, 8.0, 8.0, 0.2),
         ],
     }
 }

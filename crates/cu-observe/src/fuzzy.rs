@@ -18,12 +18,18 @@ pub fn normalize(s: &str) -> String {
     out
 }
 
+/// Sorted character bigrams of each word (single-character words count as one gram), so grams
+/// never span a word boundary.
 fn bigrams(s: &str) -> Vec<(char, char)> {
-    let chars: Vec<char> = s.chars().filter(|c| *c != ' ').collect();
-    if chars.len() == 1 {
-        return vec![(chars[0], '\0')];
+    let mut v = Vec::with_capacity(s.len());
+    for word in s.split(' ') {
+        let chars: Vec<char> = word.chars().collect();
+        match chars.len() {
+            0 => {}
+            1 => v.push((chars[0], '\0')),
+            _ => v.extend(chars.windows(2).map(|w| (w[0], w[1]))),
+        }
     }
-    let mut v: Vec<(char, char)> = chars.windows(2).map(|w| (w[0], w[1])).collect();
     v.sort_unstable();
     v
 }

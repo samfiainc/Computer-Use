@@ -321,7 +321,8 @@ impl Pruner<'_> {
             return;
         }
         let absorbs = interactive || matches!(kind, Kind::Row | Kind::Heading);
-        if let Some(label) = name(node).map(str::to_owned) {
+        // A window's title bar isn't its content: a heading repeating the title stays.
+        if let Some(label) = name(node).filter(|_| !kind.is_surface()).map(str::to_owned) {
             // Children that only repeat the label carry nothing.
             let before = kids.len();
             kids.retain(|k| !(is_leaf_text(k) && k.label().is_some_and(|t| label_repeats(&label, t))));
