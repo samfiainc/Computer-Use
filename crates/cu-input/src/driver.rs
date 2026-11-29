@@ -1,6 +1,8 @@
 //! [`Driver`]: plans `cu_core::InputDriver` requests as Quartz events and hands them to an
 //! [`EventSink`], tracking every held button and key so nothing is ever left stuck.
 
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -30,9 +32,16 @@ const MAX_BUTTON: u8 = 31;
 ///   released before the error is returned.
 /// * Held buttons and keys are tracked; see [`Driver::held`] and [`Driver::release_all`].
 ///   Dropping the driver releases anything still held.
+/// * A panic inside a sink mid-sequence rolls the operation back exactly like an error before
+///   the panic resumes (with `panic = "abort"` there is nothing left to release).
+/// * [`Driver::release_all`] (also reachable as [`InputDriver::release_all`]) interrupts an
+///   operation running on another thread: that operation stops before its next press, move or
+///   text event, rolls back with [`Error::Cancelled`], and then everything is released.
 pub struct Driver<S: EventSink> {
     sink: S,
     state: Mutex<State>,
+    /// Bumped by `release_all`; an operation that started under an older value is cancelled.
+    cancel_gen: AtomicU64,
 }
 
 /// What is currently held down through this driver.
@@ -85,6 +94,10 @@ struct State {
     keys: Vec<HeldKey>,
     next_id: u32,
     scroll: ScrollAccumulator,
+    /// Where the last mouse event went. Button releases go here (rather than to the live
+    /// cursor) so a release lands where its press did — also for background targets, whose
+    /// events never move the real cursor.
+    last_mouse: Option<Point>,
 }
 
 impl State {
@@ -163,12 +176,26 @@ fn check_point(p: Point) -> Result<()> {
 struct Ctx<'a, S: EventSink> {
     sink: &'a S,
     st: &'a mut State,
+    cancel: &'a AtomicU64,
+    /// The cancel generation this operation started under.
+    generation: u64,
 }
 
 impl<S: EventSink> Ctx<'_, S> {
     #[inline]
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) != self.generation
+    }
+
+    #[inline]
     fn post(&mut self, event: SynthEvent) -> Result<()> {
+        if !event.is_release() && self.cancelled() {
+            return Err(Error::Cancelled("input released by release_all".into()));
+        }
         self.sink.post(&event)?;
+        if let Some(p) = event.location() {
+            self.st.last_mouse = Some(p);
+        }
         if let SynthEvent::Mouse(m) = event {
             match m.kind {
                 EventType::LeftMouseDown | EventType::RightMouseDown | EventType::OtherMouseDown => {
@@ -185,30 +212,41 @@ impl<S: EventSink> Ctx<'_, S> {
 
     #[inline]
     fn sleep(&self, d: Duration) {
-        if !d.is_zero() {
+        if !d.is_zero() && !self.cancelled() {
             self.sink.sleep(d);
         }
     }
 
-    /// Run `f`; if it fails, release everything it pressed (keys and buttons) before
-    /// returning the error.
+    /// Run `f`; if it fails or panics, release everything it pressed (keys and buttons) before
+    /// returning the error or resuming the panic.
     fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> Result<R>) -> Result<R> {
         let mark = self.st.next_id;
         let buttons_before = self.st.buttons;
-        let result = f(self);
-        if result.is_err() {
-            let ids: Vec<u32> = self
-                .st
-                .keys
-                .iter()
-                .rev()
-                .filter(|k| k.id.wrapping_sub(mark) < u32::MAX / 2)
-                .map(|k| k.id)
-                .collect();
-            self.release_ids(&ids);
-            self.release_buttons(self.st.buttons & !buttons_before);
+        match panic::catch_unwind(AssertUnwindSafe(|| f(self))) {
+            Ok(Ok(r)) => Ok(r),
+            Ok(Err(e)) => {
+                self.rollback(mark, buttons_before);
+                Err(e)
+            }
+            Err(payload) => {
+                self.rollback(mark, buttons_before);
+                panic::resume_unwind(payload)
+            }
         }
-        result
+    }
+
+    /// Release every key pressed since id `mark` and every button not held at `buttons_before`.
+    fn rollback(&mut self, mark: u32, buttons_before: u32) {
+        let ids: Vec<u32> = self
+            .st
+            .keys
+            .iter()
+            .rev()
+            .filter(|k| k.id.wrapping_sub(mark) < u32::MAX / 2)
+            .map(|k| k.id)
+            .collect();
+        self.release_ids(&ids);
+        self.release_buttons(self.st.buttons & !buttons_before);
     }
 
     /// Best-effort release of the given held entries, each attempted once.
@@ -224,10 +262,17 @@ impl<S: EventSink> Ctx<'_, S> {
         first_err
     }
 
-    /// Best-effort release of every button in `mask`, at the current cursor position.
+    /// Best-effort release of every button in `mask`, where the last mouse event went (else
+    /// at the cursor).
     fn release_buttons(&mut self, mask: u32) -> Option<Error> {
+        if mask == 0 {
+            return None;
+        }
         let mut first_err = None;
-        let at = self.sink.cursor_position().unwrap_or(Point::ZERO);
+        let at = match self.st.last_mouse {
+            Some(p) => p,
+            None => self.sink.cursor_position().unwrap_or(Point::ZERO),
+        };
         let flags = self.st.modifier_flags();
         for b in 0..=u32::from(MAX_BUTTON) {
             if mask & (1 << b) != 0 {
@@ -658,7 +703,11 @@ impl<S: EventSink> Ctx<'_, S> {
 impl<S: EventSink> Driver<S> {
     /// A driver delivering to `sink`.
     pub fn with_sink(sink: S, config: InputConfig) -> Self {
-        Self { sink, state: Mutex::new(State { cfg: config, ..State::default() }) }
+        Self {
+            sink,
+            state: Mutex::new(State { cfg: config, ..State::default() }),
+            cancel_gen: AtomicU64::new(0),
+        }
     }
 
     /// The sink events are delivered to.
@@ -674,7 +723,10 @@ impl<S: EventSink> Driver<S> {
     fn op<R>(&self, f: impl FnOnce(&mut Ctx<'_, S>) -> Result<R>) -> Result<R> {
         self.sink.check_access()?;
         let mut st = self.lock();
-        let mut cx = Ctx { sink: &self.sink, st: &mut st };
+        // Read the generation under the lock: a release_all that queued behind us bumps it
+        // before taking the lock, so only operations it raced with see the old value.
+        let generation = self.cancel_gen.load(Ordering::Relaxed);
+        let mut cx = Ctx { sink: &self.sink, st: &mut st, cancel: &self.cancel_gen, generation };
         cx.transaction(f)
     }
 
@@ -714,9 +766,14 @@ impl<S: EventSink> Driver<S> {
     /// Release every held key (most recent first, modifiers after the keys they modify) and
     /// mouse button, and forget fractional scroll. Each release is attempted even if an earlier
     /// one fails; the first error is returned and anything that failed stays tracked.
+    ///
+    /// Safe to call from any thread at any time, including while another thread is in the
+    /// middle of an operation: that operation is cancelled first (see [`Driver`]).
     pub fn release_all(&self) -> Result<()> {
+        self.cancel_gen.fetch_add(1, Ordering::Relaxed);
         let mut st = self.lock();
-        let mut cx = Ctx { sink: &self.sink, st: &mut st };
+        let generation = self.cancel_gen.load(Ordering::Relaxed);
+        let mut cx = Ctx { sink: &self.sink, st: &mut st, cancel: &self.cancel_gen, generation };
         let ids: Vec<u32> = cx.st.keys.iter().rev().map(|k| k.id).collect();
         let key_err = cx.release_ids(&ids);
         let button_err = cx.release_buttons(cx.st.buttons);
@@ -755,6 +812,12 @@ impl<S: EventSink> std::fmt::Debug for Driver<S> {
 impl<S: EventSink> InputDriver for Driver<S> {
     fn cursor_position(&self) -> Result<Point> {
         self.sink.cursor_position()
+    }
+
+    /// Same as [`Driver::release_all`]: interrupts any in-flight operation, then releases
+    /// every held key, modifier, media key and button.
+    fn release_all(&self) -> Result<()> {
+        Driver::release_all(self)
     }
 
     /// While a button is held this sends drag events, as real hardware does.

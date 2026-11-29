@@ -924,3 +924,123 @@ fn driver_is_send_sync_and_usable_as_trait_object() {
     let d: std::sync::Arc<dyn InputDriver> = std::sync::Arc::new(driver());
     d.mouse_move(p(1.0, 1.0)).unwrap();
 }
+
+// ---- stuck-input safety: trait release_all, cancellation, panics ---------------------------
+
+/// Wraps a [`RecordingSink`]: really sleeps (so another thread can interleave) and can be told
+/// to panic on the `n`th post.
+struct HarshSink {
+    inner: RecordingSink,
+    panic_at: std::sync::atomic::AtomicUsize,
+    posts: std::sync::atomic::AtomicUsize,
+    real_sleep: bool,
+}
+
+impl HarshSink {
+    fn new(real_sleep: bool) -> Self {
+        Self {
+            inner: RecordingSink::new(),
+            panic_at: std::sync::atomic::AtomicUsize::new(usize::MAX),
+            posts: std::sync::atomic::AtomicUsize::new(0),
+            real_sleep,
+        }
+    }
+}
+
+impl EventSink for HarshSink {
+    fn post(&self, event: &SynthEvent) -> cu_core::Result<()> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let n = self.posts.fetch_add(1, SeqCst);
+        if n == self.panic_at.load(SeqCst) {
+            panic!("sink exploded on post {n}");
+        }
+        self.inner.post(event)
+    }
+    fn sleep(&self, duration: Duration) {
+        if self.real_sleep {
+            std::thread::sleep(duration);
+        }
+        self.inner.sleep(duration);
+    }
+    fn cursor_position(&self) -> cu_core::Result<Point> {
+        self.inner.cursor_position()
+    }
+    fn layout_lookup(&self, c: char) -> Option<crate::keycode::KeyStroke> {
+        self.inner.layout_lookup(c)
+    }
+}
+
+#[test]
+fn trait_object_release_all_releases_held_input() {
+    let d = driver();
+    d.key_down(Key::Shift, Modifiers::NONE).unwrap();
+    d.mouse_down(p(3.0, 4.0), MouseButton::Right, 1, Modifiers::NONE).unwrap();
+    d.sink().take();
+    let as_trait: &dyn InputDriver = &d;
+    as_trait.release_all().unwrap();
+    assert_eq!(shown(&d), ["FlagsChanged^0x38", "RightMouseUp@3,4 b1 c1"]);
+    assert!(d.held().is_empty());
+}
+
+#[test]
+fn button_release_goes_where_the_press_went_not_to_the_live_cursor() {
+    let d = driver();
+    d.mouse_down(p(5.0, 6.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
+    // Something else moved the real cursor (or this is a background target that never moved it).
+    d.sink().set_cursor(p(500.0, 500.0));
+    d.sink().take();
+    d.release_all().unwrap();
+    assert_eq!(shown(&d), ["LeftMouseUp@5,6 b0 c1"]);
+}
+
+#[test]
+fn panic_in_sink_mid_chord_rolls_back_then_resumes_the_panic() {
+    let sink = std::sync::Arc::new(HarshSink::new(false));
+    let d = Driver::with_sink(sink.clone(), InputConfig { timing: Timing::ZERO, ..InputConfig::default() });
+    // cmd+shift+a: posts 0 = cmd down, 1 = shift down, 2 = 'a' down (explodes).
+    sink.panic_at.store(2, std::sync::atomic::Ordering::SeqCst);
+    let r = std::panic::catch_unwind(AssertUnwindSafe(|| d.key_chord(chord("cmd+shift+a"))));
+    assert!(r.is_err(), "the panic propagates");
+    let ev: Vec<String> = sink.inner.take_events().iter().map(show).collect();
+    assert_eq!(ev, ["FlagsChanged v0x38", "FlagsChanged v0x37", "FlagsChanged^0x37", "FlagsChanged^0x38"]);
+    assert!(d.held().is_empty(), "nothing is left held after a panic");
+    // The driver is still usable afterwards (the poisoned lock is recovered).
+    d.key_chord(chord("b")).unwrap();
+}
+
+#[test]
+fn release_all_from_another_thread_cancels_a_long_operation() {
+    let sink = std::sync::Arc::new(HarshSink::new(true));
+    let mut cfg = InputConfig { timing: Timing::ZERO, ..InputConfig::default() };
+    cfg.timing.type_delay = Duration::from_millis(5);
+    cfg.text.chunk_units = 1;
+    let d = std::sync::Arc::new(Driver::with_sink(sink.clone(), cfg));
+    let text = "x".repeat(400); // ~2 s at 5 ms per event
+    let typer = {
+        let d = d.clone();
+        std::thread::spawn(move || d.type_text(&text))
+    };
+    std::thread::sleep(Duration::from_millis(40));
+    let started = std::time::Instant::now();
+    d.release_all().unwrap();
+    assert!(started.elapsed() < Duration::from_millis(500), "release_all does not wait for the whole text");
+    let result = typer.join().unwrap();
+    assert!(matches!(result, Err(Error::Cancelled(_))), "{result:?}");
+    let events = sink.inner.events();
+    assert!(events.len() < 800, "typing stopped early ({} events)", events.len());
+    assert!(d.held().is_empty());
+    // Every key-down has its key-up.
+    let downs = events.iter().filter(|e| matches!(e, SynthEvent::Key(k) if k.down)).count();
+    let ups = events.iter().filter(|e| matches!(e, SynthEvent::Key(k) if !k.down)).count();
+    assert_eq!(downs, ups);
+    // Later operations are not affected by the cancellation.
+    d.type_text("ok").unwrap();
+}
+
+#[test]
+fn operations_after_release_all_run_normally() {
+    let d = driver();
+    d.release_all().unwrap();
+    d.click(p(1.0, 1.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
+    assert_eq!(shown(&d).len(), 3);
+}

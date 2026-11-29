@@ -91,6 +91,10 @@ impl Flags {
     /// navigation block.
     pub const SECONDARY_FN: Flags = Flags(0x0080_0000);
     pub const NON_COALESCED: Flags = Flags(0x0000_0100);
+    /// **Not a CoreGraphics flag.** A marker on a [`KeyEvent`] saying "this key-down is an
+    /// auto-repeat": the system sink sets `kCGKeyboardEventAutorepeat = 1` and never writes this
+    /// bit into the event's flags (it lies outside every bit CoreGraphics defines).
+    pub const AUTOREPEAT: Flags = Flags(1 << 63);
 
     /// Left Control (`NX_DEVICELCTLKEYMASK`).
     pub const DEVICE_LCTL: Flags = Flags(0x0000_0001);
@@ -160,7 +164,8 @@ impl Not for Flags {
 
 impl fmt::Debug for Flags {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const NAMES: [(Flags, &str); 9] = [
+        const NAMES: [(Flags, &str); 10] = [
+            (Flags::AUTOREPEAT, "autorepeat"),
             (Flags::ALPHA_SHIFT, "caps"),
             (Flags::SHIFT, "shift"),
             (Flags::CONTROL, "ctrl"),
@@ -357,6 +362,29 @@ impl SynthEvent {
             SynthEvent::Key(k) => k.kind,
             SynthEvent::Scroll(_) => EventType::ScrollWheel,
             SynthEvent::Media(_) => EventType::SystemDefined,
+        }
+    }
+
+    /// True for events that let go of something: mouse-up, key-up, a modifier or toggle
+    /// release, a media-key release. Releases are never refused — not by cancellation, not by
+    /// background-target checks — so held input can always be undone.
+    pub fn is_release(&self) -> bool {
+        match self {
+            SynthEvent::Mouse(m) => {
+                matches!(m.kind, EventType::LeftMouseUp | EventType::RightMouseUp | EventType::OtherMouseUp)
+            }
+            SynthEvent::Key(k) => !k.down,
+            SynthEvent::Scroll(_) => false,
+            SynthEvent::Media(m) => !m.down,
+        }
+    }
+
+    /// The pointer location the event carries, if it is a mouse event or a located scroll.
+    pub fn location(&self) -> Option<Point> {
+        match self {
+            SynthEvent::Mouse(m) => Some(m.at),
+            SynthEvent::Scroll(s) => s.at,
+            _ => None,
         }
     }
 }
