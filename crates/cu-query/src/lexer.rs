@@ -156,8 +156,11 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, ParseError> {
                         end += 1;
                     }
                 }
-                let Ok(n) = src[i..end].parse::<f64>() else {
-                    return Err(error(src, Span::new(i, end), "malformed number", None));
+                let n = match src[i..end].parse::<f64>() {
+                    Ok(n) if n.is_finite() => n,
+                    // Overflowing literals would print as `inf`, which does not parse back.
+                    Ok(_) => return Err(error(src, Span::new(i, end), "number is too large", None)),
+                    Err(_) => return Err(error(src, Span::new(i, end), "malformed number", None)),
                 };
                 // Allow a CSS-style unit: `:near(sel, 50px)`.
                 if src[end..].starts_with("px") && !src[end + 2..].starts_with(is_ident_continue) {
