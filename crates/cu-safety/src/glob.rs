@@ -40,12 +40,18 @@ enum Shape {
     General,
 }
 
+/// Case-fold one character: its (first) Unicode lowercase character, with final sigma `ς`
+/// folded to `σ` so a title spelled "οδος" still meets a pattern written "ΟΔΟΣ" — the same
+/// folding cu-query's `~=` and cu-wait's `ContainsIgnoreCase` use.
 #[inline]
 fn fold(c: char) -> char {
     if c.is_ascii() {
         c.to_ascii_lowercase()
     } else {
-        c.to_lowercase().next().unwrap_or(c)
+        match c.to_lowercase().next().unwrap_or(c) {
+            'ς' => 'σ',
+            l => l,
+        }
     }
 }
 
@@ -385,6 +391,20 @@ mod tests {
         // Exactly filling the inline buffer works; one byte more spills to the heap.
         assert!(matches!(Folded::new(&"A".repeat(INLINE)), Folded::Inline { len: INLINE, .. }));
         assert!(matches!(Folded::new(&"A".repeat(INLINE + 1)), Folded::Heap(_)));
+    }
+
+    #[test]
+    fn final_sigma_cannot_dodge_a_pattern() {
+        for pattern in ["ΤΡΑΠΕΖΑ ΟΔΟΣ", "*οδοσ*", "τραπεζα οδος"] {
+            let p = Pattern::substring(pattern);
+            for title in ["Τράπεζα ΟΔΟΣ", "ΤΡΑΠΕΖΑ ΟΔΟΣ — login", "τραπεζα οδος", "ΤΡΑΠΕΖΑ οδοσ"]
+            {
+                if title.contains('ά') {
+                    continue; // accents are not folded by globs
+                }
+                assert!(p.matches(title), "{pattern:?} vs {title:?}");
+            }
+        }
     }
 
     #[test]
