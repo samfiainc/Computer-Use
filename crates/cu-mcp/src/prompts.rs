@@ -1,0 +1,69 @@
+//! Two small prompt templates that teach a model how to drive this server efficiently.
+
+use serde_json::{json, Value};
+
+use crate::config::ToolProfile;
+use crate::engine::Engine;
+use crate::jsonrpc::RpcError;
+
+pub fn list(engine: &Engine) -> Value {
+    let mut prompts = vec![json!({
+        "name": "operate_computer",
+        "title": "Operate the computer",
+        "description": "Carry out a task on this Mac using the computer-use tools, efficiently.",
+        "arguments": [{ "name": "task", "description": "What to accomplish.", "required": true }]
+    })];
+    if engine.tool("screenshot").is_some() || engine.tool("computer").is_some() {
+        prompts.push(json!({
+            "name": "describe_screen",
+            "title": "Describe the screen",
+            "description": "Take a screenshot and describe what is on screen.",
+            "arguments": []
+        }));
+    }
+    json!({ "prompts": prompts })
+}
+
+fn operate_text(engine: &Engine, task: &str) -> String {
+    if engine.config.profile == ToolProfile::Computer {
+        return format!(
+            "Task: {task}\n\nUse the `computer` tool. Start with action \"screenshot\"; coordinates are pixels of \
+             the latest screenshot. After each meaningful action, take a screenshot to confirm the result before \
+             moving on. Prefer keyboard shortcuts where they are reliable."
+        );
+    }
+    format!(
+        "Task: {task}\n\n\
+         How to work efficiently:\n\
+         1. Orient: get_ui_tree (cheap, exact) for native apps; screenshot when you need to see visual layout, \
+         web content, or images. find_text locates text anywhere on screen.\n\
+         2. Act on elements when you can: click/press_element/set_value/focus_element with an `element` index \
+         from get_ui_tree or find_elements is more reliable than pixel coordinates.\n\
+         3. Batch: when you know the next few steps, send them in one `batch` call; it returns a single \
+         screenshot at the end. Every round trip costs seconds.\n\
+         4. Coordinates are pixels of the most recent screenshot; take a new one after the UI changes.\n\
+         5. Use `wait` with text or element conditions instead of fixed sleeps when something is loading.\n\
+         6. Verify the outcome before reporting success."
+    )
+}
+
+pub fn get(engine: &Engine, name: &str, arguments: Option<&Value>) -> Result<Value, RpcError> {
+    let arg = |k: &str| arguments.and_then(|a| a.get(k)).and_then(Value::as_str);
+    let (description, text) = match name {
+        "operate_computer" => {
+            let task = arg("task").ok_or_else(|| RpcError::invalid_params("missing required argument: task"))?;
+            ("Operate the computer", operate_text(engine, task))
+        }
+        "describe_screen" if engine.tool("screenshot").is_some() || engine.tool("computer").is_some() => (
+            "Describe the screen",
+            "Take a screenshot and describe what is on screen: the frontmost app and window, the main content, \
+             and any dialogs, alerts or focused fields."
+                .to_string(),
+        ),
+        other => return Err(RpcError::invalid_params(format!("unknown prompt: {other}"))),
+    };
+    Ok(json!({
+        "description": description,
+        "messages": [{ "role": "user", "content": { "type": "text", "text": text } }]
+    }))
+}

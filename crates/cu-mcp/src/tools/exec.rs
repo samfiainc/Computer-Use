@@ -1,0 +1,873 @@
+//! Tool handlers.
+
+use std::time::{Duration, Instant};
+
+use cu_core::{
+    Action, CaptureOptions, CaptureTarget, DisplayId, Key, KeyChord, Modifiers, MouseButton, Point, Rect, TreeOptions,
+    TreeTarget, WindowId,
+};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use super::{text_block, ElementRef, ToolError, ToolOutput, BATCHABLE};
+use crate::coords::Mapping;
+use crate::engine::{Ctx, Engine, Shot};
+use crate::image::ImageFormat;
+use crate::log::LogLevel;
+use crate::tree::{self, Query};
+
+/// Points scrolled per wheel notch.
+pub const NOTCH_POINTS: f64 = 40.0;
+/// Maximum steps in one `batch`.
+pub const MAX_BATCH: usize = 50;
+/// Polling interval for conditional waits.
+const POLL: Duration = Duration::from_millis(150);
+
+type R = Result<ToolOutput, ToolError>;
+
+/// Run a tool. Returns `None` when the request was cancelled (no response must be sent).
+/// Input-producing tools hold the engine's action lock for their whole duration.
+pub(crate) fn call(engine: &Engine, name: &str, args: Option<&Value>, ctx: &Ctx<'_>) -> Option<ToolOutput> {
+    let empty = Value::Object(Map::new());
+    let args = match args {
+        None | Some(Value::Null) => &empty,
+        Some(a) => a,
+    };
+    let read_only = engine.tool(name).map_or(true, |t| t.annotations.read_only);
+    let _guard = (!read_only).then(|| engine.lock_actions());
+    let started = Instant::now();
+    let result = run(engine, name, args, ctx);
+    engine.logger.log(
+        LogLevel::Debug,
+        "tool",
+        json!({ "tool": name, "us": started.elapsed().as_micros() as u64, "ok": matches!(&result, Ok(o) if !o.is_error) }),
+    );
+    match result {
+        Ok(out) => Some(out),
+        Err(ToolError::Cancelled) => None,
+        Err(e) => Some(ToolOutput::error(e.message())),
+    }
+}
+
+fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
+    ctx.check_cancelled()?;
+    match name {
+        "screenshot" => screenshot(engine, parse(args)?),
+        "click" => click(engine, parse(args)?),
+        "move_mouse" => move_mouse(engine, parse(args)?),
+        "drag" => drag(engine, parse(args)?),
+        "scroll" => scroll(engine, parse(args)?),
+        "type_text" => type_text(engine, parse(args)?),
+        "press_key" => press_key(engine, parse(args)?, ctx),
+        "get_ui_tree" => get_ui_tree(engine, parse(args)?),
+        "find_elements" => find_elements(engine, parse(args)?),
+        "press_element" => press_element(engine, parse(args)?),
+        "set_value" => set_value(engine, parse(args)?),
+        "focus_element" => focus_element(engine, parse(args)?),
+        "list_apps" => list_apps(engine, parse(args)?),
+        "list_windows" => list_windows(engine, parse(args)?),
+        "launch_app" => launch_app(engine, parse(args)?),
+        "activate_app" => activate_app(engine, parse(args)?),
+        "focus_window" => focus_window(engine, parse(args)?),
+        "open_url" => open_url(engine, parse(args)?),
+        "find_text" => find_text(engine, parse(args)?),
+        "wait" => wait(engine, parse(args)?, ctx),
+        "batch" => batch(engine, parse(args)?, ctx),
+        "computer" => super::computer::run(engine, parse(args)?, ctx),
+        other => Err(ToolError::Invalid(format!("unknown tool {other:?}"))),
+    }
+}
+
+pub(super) fn parse<T: DeserializeOwned>(v: &Value) -> Result<T, ToolError> {
+    T::deserialize(v).map_err(|e| ToolError::Invalid(format!("invalid arguments: {e}")))
+}
+
+/// Format a coordinate compactly: integers without decimals, otherwise one decimal.
+pub(super) fn num(v: f64) -> String {
+    if (v - v.round()).abs() < 0.05 {
+        format!("{}", v.round() as i64)
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argument types
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RectArg {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl RectArg {
+    fn rect(self) -> Result<Rect, ToolError> {
+        if self.width <= 0.0 || self.height <= 0.0 || ![self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) {
+            return Err(ToolError::Invalid("region needs finite x/y and positive width/height".into()));
+        }
+        Ok(Rect::new(self.x, self.y, self.width, self.height))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Button {
+    #[default]
+    Left,
+    Right,
+    Middle,
+}
+
+impl From<Button> for MouseButton {
+    fn from(b: Button) -> Self {
+        match b {
+            Button::Left => MouseButton::Left,
+            Button::Right => MouseButton::Right,
+            Button::Middle => MouseButton::Middle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Modifier {
+    #[serde(alias = "command", alias = "super", alias = "meta")]
+    Cmd,
+    Shift,
+    #[serde(alias = "option", alias = "opt")]
+    Alt,
+    #[serde(alias = "control")]
+    Ctrl,
+    Fn,
+}
+
+pub(super) fn modifiers(list: &[Modifier]) -> Modifiers {
+    list.iter().fold(Modifiers::NONE, |m, k| {
+        m.union(match k {
+            Modifier::Cmd => Modifiers::CMD,
+            Modifier::Shift => Modifiers::SHIFT,
+            Modifier::Alt => Modifiers::ALT,
+            Modifier::Ctrl => Modifiers::CTRL,
+            Modifier::Fn => Modifiers { function: true, ..Modifiers::NONE },
+        })
+    })
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Direction {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+impl Direction {
+    /// Scroll delta in points for `notches` (positive dy reveals content further down).
+    pub(super) fn delta(self, notches: f64) -> (f64, f64) {
+        let d = notches * NOTCH_POINTS;
+        match self {
+            Direction::Up => (0.0, -d),
+            Direction::Down => (0.0, d),
+            Direction::Left => (-d, 0.0),
+            Direction::Right => (d, 0.0),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenshotArgs {
+    window_id: Option<u32>,
+    display_id: Option<u32>,
+    region: Option<RectArg>,
+    max_dimension: Option<u32>,
+    format: Option<ImageFormat>,
+    quality: Option<u8>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClickArgs {
+    x: Option<f64>,
+    y: Option<f64>,
+    element: Option<ElementRef>,
+    screenshot_id: Option<u64>,
+    #[serde(default)]
+    button: Button,
+    count: Option<u8>,
+    #[serde(default)]
+    modifiers: Vec<Modifier>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointArgs {
+    x: Option<f64>,
+    y: Option<f64>,
+    element: Option<ElementRef>,
+    screenshot_id: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DragArgs {
+    from: [f64; 2],
+    to: [f64; 2],
+    #[serde(default)]
+    button: Button,
+    duration_ms: Option<u32>,
+    screenshot_id: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScrollArgs {
+    x: Option<f64>,
+    y: Option<f64>,
+    element: Option<ElementRef>,
+    screenshot_id: Option<u64>,
+    direction: Direction,
+    amount: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TypeArgs {
+    text: String,
+    #[serde(default)]
+    submit: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeyArgs {
+    key: String,
+    repeat: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeArgs {
+    pid: Option<i32>,
+    window_id: Option<u32>,
+    max_depth: Option<u32>,
+    max_nodes: Option<u32>,
+    #[serde(default)]
+    include_offscreen: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FindArgs {
+    text: Option<String>,
+    role: Option<String>,
+    pid: Option<i32>,
+    window_id: Option<u32>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PressArgs {
+    element: ElementRef,
+    action: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetValueArgs {
+    element: ElementRef,
+    value: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ElementArgs {
+    element: ElementRef,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListWindowsArgs {
+    pid: Option<i32>,
+    #[serde(default)]
+    include_offscreen: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaunchArgs {
+    app: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActivateArgs {
+    pid: Option<i32>,
+    app: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FocusWindowArgs {
+    window_id: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpenArgs {
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FindTextArgs {
+    text: Option<String>,
+    window_id: Option<u32>,
+    region: Option<RectArg>,
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitArgs {
+    ms: Option<u32>,
+    text: Option<String>,
+    element_text: Option<String>,
+    element_role: Option<String>,
+    #[serde(default)]
+    gone: bool,
+    timeout_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Observe {
+    #[default]
+    Screenshot,
+    UiTree,
+    None,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchArgs {
+    actions: Vec<Value>,
+    #[serde(default)]
+    observe: Observe,
+    stop_on_error: Option<bool>,
+    #[serde(default)]
+    pause_ms: u32,
+    max_dimension: Option<u32>,
+    format: Option<ImageFormat>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared helpers
+
+/// Resolve x/y (in the active coordinate space) or an element to a global point, plus a short
+/// description for the result text. `None` means "where the pointer is".
+fn target(
+    engine: &Engine,
+    x: Option<f64>,
+    y: Option<f64>,
+    element: Option<&ElementRef>,
+    screenshot_id: Option<u64>,
+) -> Result<Option<(Point, String)>, ToolError> {
+    match (x, y, element) {
+        (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
+            Err(ToolError::Invalid("give either x/y or element, not both".into()))
+        }
+        (None, None, Some(el)) => {
+            let (id, p) = engine.element_center(el)?;
+            Ok(Some((p, format!("element {id}"))))
+        }
+        (Some(x), Some(y), None) => {
+            let m = engine.mapping(screenshot_id)?;
+            let p = engine.to_point(&m, x, y)?;
+            Ok(Some((p, format!("({}, {})", num(x), num(y)))))
+        }
+        (None, None, None) => Ok(None),
+        _ => Err(ToolError::Invalid("x and y must be given together".into())),
+    }
+}
+
+/// Map a model-space rectangle to global points.
+fn region_to_points(engine: &Engine, r: RectArg) -> Result<Rect, ToolError> {
+    let m = engine.mapping(None)?;
+    Ok(m.rect_to_points(&r.rect()?))
+}
+
+/// The image + metadata result for a screenshot.
+pub(super) fn screenshot_output(engine: &Engine, shot: &Shot) -> ToolOutput {
+    let m = &shot.mapping;
+    let b = shot.frame_bounds;
+    let note = if engine.config.coordinates == crate::config::CoordinateSpace::Points {
+        "coordinates for other tools are global screen points: point = bounds.origin + pixel * points_per_pixel".to_string()
+    } else {
+        format!("x/y you pass to other tools are pixels of this {}x{} image", m.width, m.height)
+    };
+    let structured = json!({
+        "screenshot_id": m.id,
+        "width": m.width,
+        "height": m.height,
+        "format": shot.image.format.as_str(),
+        "bounds": { "x": b.x, "y": b.y, "width": b.width, "height": b.height },
+        "points_per_pixel": (m.sx() * 1e4).round() / 1e4,
+        "note": note,
+    });
+    let image = json!({
+        "type": "image",
+        "data": crate::base64::encode(&shot.image.data),
+        "mimeType": shot.image.format.mime_type(),
+    });
+    ToolOutput { content: vec![image, text_block(structured.to_string())], structured: Some(structured), is_error: false }
+}
+
+fn capture_target(engine: &Engine, window_id: Option<u32>, display_id: Option<u32>, region: Option<RectArg>) -> Result<CaptureTarget, ToolError> {
+    match (window_id, display_id, region) {
+        (None, None, None) => Ok(CaptureTarget::MainDisplay),
+        (Some(w), None, None) => Ok(CaptureTarget::Window(WindowId(w))),
+        (None, Some(d), None) => Ok(CaptureTarget::Display(DisplayId(d))),
+        (None, None, Some(r)) => Ok(CaptureTarget::Region(region_to_points(engine, r)?)),
+        _ => Err(ToolError::Invalid("give at most one of window_id, display_id, region".into())),
+    }
+}
+
+/// Normalize an accessibility action name: `press` → `AXPress`, `show_menu` → `AXShowMenu`.
+pub(super) fn ax_action(name: &str) -> String {
+    let name = name.trim();
+    if name.starts_with("AX") {
+        return name.to_string();
+    }
+    let mut out = String::from("AX");
+    for word in name.split(|c: char| c == '_' || c == '-' || c == ' ').filter(|w| !w.is_empty()) {
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            out.extend(first.to_uppercase());
+            out.push_str(&chars.as_str().to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+fn tree_target(pid: Option<i32>, window_id: Option<u32>) -> Result<TreeTarget, ToolError> {
+    match (pid, window_id) {
+        (None, None) => Ok(TreeTarget::FocusedApp),
+        (Some(p), None) => Ok(TreeTarget::App(p)),
+        (None, Some(w)) => Ok(TreeTarget::Window(WindowId(w))),
+        _ => Err(ToolError::Invalid("give pid or window_id, not both".into())),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+
+fn screenshot(engine: &Engine, a: ScreenshotArgs) -> R {
+    let target = capture_target(engine, a.window_id, a.display_id, a.region)?;
+    let shot = engine.screenshot(target, a.max_dimension, a.format, a.quality, true)?;
+    Ok(screenshot_output(engine, &shot))
+}
+
+fn click(engine: &Engine, a: ClickArgs) -> R {
+    let count = a.count.unwrap_or(1);
+    if !(1..=3).contains(&count) {
+        return Err(ToolError::Invalid("count must be 1, 2 or 3".into()));
+    }
+    let t = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?;
+    let action = Action::Click {
+        at: t.as_ref().map(|(p, _)| *p),
+        button: a.button.into(),
+        count,
+        modifiers: modifiers(&a.modifiers),
+    };
+    engine.backend.perform(&action)?;
+    let verb = match (count, a.button) {
+        (1, Button::Left) => "clicked",
+        (2, _) => "double-clicked",
+        (3, _) => "triple-clicked",
+        (_, Button::Right) => "right-clicked",
+        _ => "middle-clicked",
+    };
+    Ok(ToolOutput::text(match t {
+        Some((p, d)) => format!("{verb} {d} = ({}, {}) pt", num(p.x), num(p.y)),
+        None => format!("{verb} at the pointer"),
+    }))
+}
+
+fn move_mouse(engine: &Engine, a: PointArgs) -> R {
+    let (p, d) = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?
+        .ok_or_else(|| ToolError::Invalid("give x/y or element".into()))?;
+    engine.backend.perform(&Action::MouseMove { to: p })?;
+    Ok(ToolOutput::text(format!("pointer moved to {d}")))
+}
+
+fn drag(engine: &Engine, a: DragArgs) -> R {
+    let m = engine.mapping(a.screenshot_id)?;
+    let from = engine.to_point(&m, a.from[0], a.from[1])?;
+    let to = engine.to_point(&m, a.to[0], a.to[1])?;
+    let duration_ms = a.duration_ms.unwrap_or(0).min(10_000);
+    // Intermediate points make drags register in apps that ignore a single jump.
+    let steps = 8;
+    let path: Vec<Point> = (0..=steps).map(|i| from.lerp(to, f64::from(i) / f64::from(steps))).collect();
+    engine.backend.perform(&Action::Drag { path, button: a.button.into(), duration_ms })?;
+    Ok(ToolOutput::text(format!(
+        "dragged ({}, {}) -> ({}, {})",
+        num(a.from[0]),
+        num(a.from[1]),
+        num(a.to[0]),
+        num(a.to[1])
+    )))
+}
+
+fn scroll(engine: &Engine, a: ScrollArgs) -> R {
+    let amount = a.amount.unwrap_or(3.0);
+    if !(amount > 0.0 && amount <= 100.0) {
+        return Err(ToolError::Invalid("amount must be in (0, 100]".into()));
+    }
+    let t = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?;
+    let (dx, dy) = a.direction.delta(amount);
+    engine.backend.perform(&Action::Scroll { at: t.as_ref().map(|(p, _)| *p), dx, dy })?;
+    let place = t.map(|(_, d)| format!(" at {d}")).unwrap_or_default();
+    Ok(ToolOutput::text(format!("scrolled {:?} {} notches{place}", a.direction, num(amount)).to_lowercase()))
+}
+
+fn type_text(engine: &Engine, a: TypeArgs) -> R {
+    if a.text.chars().count() > 20_000 {
+        return Err(ToolError::Invalid("text is longer than 20000 characters".into()));
+    }
+    if !a.text.is_empty() {
+        engine.backend.perform(&Action::TypeText { text: a.text.clone() })?;
+    }
+    if a.submit {
+        engine.backend.perform(&Action::key(Key::Return))?;
+    }
+    Ok(ToolOutput::text(format!(
+        "typed {} characters{}",
+        a.text.chars().count(),
+        if a.submit { " and pressed return" } else { "" }
+    )))
+}
+
+fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
+    let chord: KeyChord = a.key.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
+    let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
+    for _ in 0..repeat {
+        ctx.check_cancelled()?;
+        engine.backend.perform(&Action::Key { chord })?;
+    }
+    Ok(ToolOutput::text(if repeat == 1 { format!("pressed {chord}") } else { format!("pressed {chord} x{repeat}") }))
+}
+
+fn read_tree(engine: &Engine, target: TreeTarget, max_depth: Option<u32>, max_nodes: u32, include_offscreen: bool) -> Result<cu_core::Tree, ToolError> {
+    let opts = TreeOptions { target, max_depth, max_nodes: Some(max_nodes), visible_only: !include_offscreen, timeout_ms: 3000 };
+    Ok(engine.backend.accessibility.tree(&opts)?)
+}
+
+fn get_ui_tree(engine: &Engine, a: TreeArgs) -> R {
+    let target = tree_target(a.pid, a.window_id)?;
+    let t = read_tree(engine, target, a.max_depth, a.max_nodes.unwrap_or(engine.config.tree_max_nodes).clamp(1, 5000), a.include_offscreen)?;
+    let m = engine.mapping(None)?;
+    let (text, table) = tree::render(&t, &m, &engine.coords_label(&m));
+    engine.state().elements = table;
+    Ok(ToolOutput::text(text))
+}
+
+fn find_elements(engine: &Engine, a: FindArgs) -> R {
+    if a.text.is_none() && a.role.is_none() {
+        return Err(ToolError::Invalid("give text and/or role".into()));
+    }
+    let target = tree_target(a.pid, a.window_id)?;
+    let t = read_tree(engine, target, None, engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000), false)?;
+    let m = engine.mapping(None)?;
+    let limit = a.limit.unwrap_or(20).clamp(1, 200);
+    let q = Query { text: a.text.as_deref(), role: a.role.as_deref() };
+    let (lines, n, table) = tree::find(&t, &q, limit, &m);
+    engine.state().elements = table;
+    if n == 0 {
+        return Ok(ToolOutput::text(format!("no elements match in {} (pid {})", t.app_name, t.pid)));
+    }
+    let shown = if n > limit { format!(" (showing {limit})") } else { String::new() };
+    Ok(ToolOutput::text(format!("{n} match{}{shown} in {}; coordinates are {}\n{lines}", if n == 1 { "" } else { "es" }, t.app_name, engine.coords_label(&m))))
+}
+
+fn press_element(engine: &Engine, a: PressArgs) -> R {
+    let (id, _) = engine.resolve_element(&a.element)?;
+    let action = ax_action(a.action.as_deref().unwrap_or("press"));
+    engine.backend.perform(&Action::Press { element: id.clone(), action: Some(action.clone()) })?;
+    Ok(ToolOutput::text(format!("performed {action} on {id}")))
+}
+
+fn set_value(engine: &Engine, a: SetValueArgs) -> R {
+    let (id, _) = engine.resolve_element(&a.element)?;
+    engine.backend.perform(&Action::SetValue { element: id.clone(), value: a.value })?;
+    Ok(ToolOutput::text(format!("set value of {id}")))
+}
+
+fn focus_element(engine: &Engine, a: ElementArgs) -> R {
+    let (id, _) = engine.resolve_element(&a.element)?;
+    engine.backend.perform(&Action::Focus { element: id.clone() })?;
+    Ok(ToolOutput::text(format!("focused {id}")))
+}
+
+fn list_apps(engine: &Engine, _: NoArgs) -> R {
+    let apps = engine.backend.apps.running_apps()?;
+    let apps: Vec<Value> = apps
+        .iter()
+        .map(|a| {
+            let mut v = json!({ "pid": a.pid, "name": a.name, "active": a.active });
+            if let Some(b) = &a.bundle_id {
+                v["bundle_id"] = b.as_str().into();
+            }
+            if a.hidden {
+                v["hidden"] = true.into();
+            }
+            v
+        })
+        .collect();
+    Ok(ToolOutput::json(json!({ "apps": apps })))
+}
+
+fn rect_json(m: &Mapping, r: &Rect) -> Value {
+    let p = m.rect_to_pixels(r);
+    json!({ "x": p.x.round(), "y": p.y.round(), "width": p.width.round(), "height": p.height.round() })
+}
+
+fn list_windows(engine: &Engine, a: ListWindowsArgs) -> R {
+    let m = engine.mapping(None)?;
+    let windows: Vec<Value> = engine
+        .backend
+        .apps
+        .windows()?
+        .iter()
+        .filter(|w| a.pid.map_or(true, |p| w.pid == p) && (a.include_offscreen || w.on_screen))
+        .map(|w| {
+            json!({ "id": w.id.0, "pid": w.pid, "app": w.app_name, "title": w.title, "bounds": rect_json(&m, &w.bounds), "on_screen": w.on_screen })
+        })
+        .collect();
+    Ok(ToolOutput::json(json!({ "windows": windows, "coordinates": engine.coords_label(&m) })))
+}
+
+fn launch_app(engine: &Engine, a: LaunchArgs) -> R {
+    let pid = engine.backend.apps.launch(a.app.trim())?;
+    Ok(ToolOutput::json(json!({ "pid": pid })))
+}
+
+fn activate_app(engine: &Engine, a: ActivateArgs) -> R {
+    let pid = match (a.pid, a.app) {
+        (Some(p), None) => p,
+        (None, Some(name)) => {
+            let n = name.trim().to_lowercase();
+            engine
+                .backend
+                .apps
+                .running_apps()?
+                .into_iter()
+                .find(|x| x.name.to_lowercase() == n || x.bundle_id.as_deref().is_some_and(|b| b.to_lowercase() == n))
+                .map(|x| x.pid)
+                .ok_or_else(|| ToolError::Invalid(format!("no running app named {name:?}; use launch_app or list_apps")))?
+        }
+        _ => return Err(ToolError::Invalid("give exactly one of pid or app".into())),
+    };
+    engine.backend.apps.activate(pid)?;
+    Ok(ToolOutput::text(format!("activated pid {pid}")))
+}
+
+fn focus_window(engine: &Engine, a: FocusWindowArgs) -> R {
+    engine.backend.apps.focus_window(WindowId(a.window_id))?;
+    Ok(ToolOutput::text(format!("focused window {}", a.window_id)))
+}
+
+fn open_url(engine: &Engine, a: OpenArgs) -> R {
+    let url = a.url.trim();
+    if url.is_empty() || url.contains(['\n', '\r', '\0']) {
+        return Err(ToolError::Invalid("url must be a single non-empty line".into()));
+    }
+    engine.backend.apps.open(url)?;
+    Ok(ToolOutput::text(format!("opened {url}")))
+}
+
+fn find_text(engine: &Engine, a: FindTextArgs) -> R {
+    let target = capture_target(engine, a.window_id, None, a.region)?;
+    let frame = engine.backend.screen.capture(&CaptureOptions::target(target))?;
+    let regions = engine.backend.recognize_text(&frame)?;
+    let m = engine.mapping(None)?;
+    let needle = a.text.as_deref().map(str::to_lowercase);
+    let limit = a.limit.unwrap_or(50).clamp(1, 500);
+    let matches: Vec<Value> = regions
+        .iter()
+        .filter(|r| needle.as_ref().map_or(true, |n| r.text.to_lowercase().contains(n.as_str())))
+        .take(limit)
+        .map(|r| {
+            let b = m.rect_to_pixels(&r.bounds);
+            json!({
+                "text": r.text,
+                "x": b.x.round(), "y": b.y.round(), "width": b.width.round(), "height": b.height.round(),
+                "center": [b.center().x.round(), b.center().y.round()],
+                "confidence": (f64::from(r.confidence) * 100.0).round() / 100.0,
+            })
+        })
+        .collect();
+    Ok(ToolOutput::json(json!({ "matches": matches, "coordinates": engine.coords_label(&m) })))
+}
+
+fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
+    let max = engine.config.max_wait_ms;
+    let has_element = a.element_text.is_some() || a.element_role.is_some();
+    if a.text.is_none() && !has_element {
+        let ms = a.ms.ok_or_else(|| ToolError::Invalid("give ms, text, or element_text/element_role".into()))?.min(max);
+        if !ctx.cancel.sleep(Duration::from_millis(u64::from(ms))) {
+            return Err(ToolError::Cancelled);
+        }
+        return Ok(ToolOutput::text(format!("waited {ms} ms")));
+    }
+    let timeout = Duration::from_millis(u64::from(a.timeout_ms.unwrap_or(10_000).min(max)));
+    let started = Instant::now();
+    let query = Query { text: a.element_text.as_deref(), role: a.element_role.as_deref() };
+    let present = || -> Result<bool, ToolError> {
+        if let Some(text) = &a.text {
+            let frame = engine.backend.screen.capture(&CaptureOptions::default())?;
+            let n = text.to_lowercase();
+            if !engine.backend.recognize_text(&frame)?.iter().any(|r| r.text.to_lowercase().contains(&n)) {
+                return Ok(false);
+            }
+        }
+        if has_element {
+            let t = read_tree(engine, TreeTarget::FocusedApp, None, engine.config.tree_max_nodes.saturating_mul(5), false)?;
+            if !t.root.iter().any(|(e, _)| query.matches(e)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let what = match (&a.text, has_element) {
+        (Some(t), false) => format!("text {t:?}"),
+        (None, true) => "element".to_string(),
+        _ => "text and element".to_string(),
+    };
+    loop {
+        ctx.check_cancelled()?;
+        if present()? != a.gone {
+            let ms = started.elapsed().as_millis();
+            return Ok(ToolOutput::text(format!("{what} {} after {ms} ms", if a.gone { "gone" } else { "found" })));
+        }
+        let elapsed = started.elapsed();
+        if elapsed >= timeout {
+            return Ok(ToolOutput::error(format!(
+                "timed out after {} ms waiting for {what} to {}",
+                timeout.as_millis(),
+                if a.gone { "disappear" } else { "appear" }
+            )));
+        }
+        ctx.progress(elapsed.as_millis() as f64, Some(timeout.as_millis() as f64), "waiting");
+        if !ctx.cancel.sleep(POLL.min(timeout - elapsed)) {
+            return Err(ToolError::Cancelled);
+        }
+    }
+}
+
+fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
+    let n = a.actions.len();
+    if n == 0 || n > MAX_BATCH {
+        return Err(ToolError::Invalid(format!("actions must have 1 to {MAX_BATCH} steps")));
+    }
+    let stop_on_error = a.stop_on_error.unwrap_or(true);
+    let pause = Duration::from_millis(u64::from(a.pause_ms.min(5000)));
+    let mut summary = String::new();
+    let mut failed = false;
+    for (i, step) in a.actions.iter().enumerate() {
+        ctx.check_cancelled()?;
+        let (name, line, ok) = match step {
+            Value::Object(obj) => {
+                let mut args = obj.clone();
+                match args.remove("tool") {
+                    Some(Value::String(name)) if !BATCHABLE.contains(&name.as_str()) => {
+                        let line = format!("ERROR: {name:?} cannot run inside batch");
+                        (name, line, false)
+                    }
+                    Some(Value::String(name)) if engine.tool(&name).is_none() => {
+                        let line = format!("ERROR: tool {name:?} is not enabled on this server");
+                        (name, line, false)
+                    }
+                    Some(Value::String(name)) => {
+                        ctx.progress(i as f64, Some(n as f64 + 1.0), &format!("step {}/{n}: {name}", i + 1));
+                        match run(engine, &name, &Value::Object(args), ctx) {
+                            Ok(out) => {
+                                let text = out.content.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" ");
+                                let ok = !out.is_error;
+                                (name, if ok { text } else { format!("ERROR: {text}") }, ok)
+                            }
+                            Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
+                            Err(e) => (name, format!("ERROR: {}", e.message()), false),
+                        }
+                    }
+                    _ => ("?".to_string(), "ERROR: step needs a string \"tool\" field".to_string(), false),
+                }
+            }
+            _ => ("?".to_string(), "ERROR: each step must be an object".to_string(), false),
+        };
+        ctx.log(LogLevel::Info, json!({ "step": i + 1, "tool": name, "ok": ok }));
+        summary.push_str(&format!("{}. {name}: {}\n", i + 1, line.trim_end()));
+        if !ok {
+            failed = true;
+            if stop_on_error {
+                if i + 1 < n {
+                    summary.push_str(&format!("stopped; {} remaining step(s) skipped\n", n - i - 1));
+                }
+                break;
+            }
+        }
+        if i + 1 < n && !pause.is_zero() && !ctx.cancel.sleep(pause) {
+            return Err(ToolError::Cancelled);
+        }
+    }
+    ctx.check_cancelled()?;
+    ctx.progress(n as f64, Some(n as f64 + 1.0), "observing");
+    let mut content = Vec::new();
+    match a.observe {
+        Observe::None => {}
+        Observe::Screenshot => match engine.screenshot(CaptureTarget::MainDisplay, a.max_dimension, a.format, None, true) {
+            Ok(shot) => {
+                let out = screenshot_output(engine, &shot);
+                summary.push_str(&format!(
+                    "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
+                    shot.mapping.id, shot.mapping.width, shot.mapping.height
+                ));
+                content.extend(out.content.into_iter().take(1));
+            }
+            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
+        },
+        Observe::UiTree => match get_ui_tree(engine, TreeArgs { pid: None, window_id: None, max_depth: None, max_nodes: None, include_offscreen: false }) {
+            Ok(out) => content.extend(out.content),
+            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
+        },
+    }
+    content.insert(0, text_block(summary));
+    Ok(ToolOutput { content, structured: None, is_error: failed })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers() {
+        assert_eq!(ax_action("press"), "AXPress");
+        assert_eq!(ax_action("show_menu"), "AXShowMenu");
+        assert_eq!(ax_action("AXRaise"), "AXRaise");
+        assert_eq!(num(3.0), "3");
+        assert_eq!(num(3.25), "3.2");
+        assert_eq!(Direction::Down.delta(2.0), (0.0, 80.0));
+        let m = modifiers(&[Modifier::Cmd, Modifier::Shift]);
+        assert!(m.cmd && m.shift && !m.alt);
+    }
+}
