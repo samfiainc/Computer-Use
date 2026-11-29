@@ -142,7 +142,8 @@ if [ "$whole" -eq 1 ] && [ "$rust_only" -eq 0 ]; then
     step node-install in_dir bindings/node npm ci --ignore-scripts
     step node-build in_dir bindings/node npm run build
     step node-generated git diff --exit-code -- bindings/node/Cargo.lock bindings/node/lib/native.d.ts
-    step node-test in_dir bindings/node npm test
+    # Named by glob rather than `npm test` (`node --test test/`), which Node 22 rejects.
+    step node-test in_dir bindings/node node --test "test/*.test.mjs" "test/*.test.cjs"
     step node-typecheck in_dir bindings/node npm run typecheck
   else
     skip node "npm is not installed"
