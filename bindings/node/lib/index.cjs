@@ -635,11 +635,14 @@ class Subscription {
       const weak = new WeakRef(nativeSubscription);
       const onabort = () => subscriptionFinish(state, weak.deref(), { error: abortReason(signal) });
       signal.addEventListener('abort', onabort, { once: true });
+      // Nothing reachable from `state` may point back at this object (see above), so the
+      // registration is cancelled through a token of its own.
+      const registration = {};
       state.cleanup = () => {
         signal.removeEventListener('abort', onabort);
-        SUBSCRIPTION_SIGNALS.unregister(this);
+        SUBSCRIPTION_SIGNALS.unregister(registration);
       };
-      SUBSCRIPTION_SIGNALS.register(this, { signal, onabort }, this);
+      SUBSCRIPTION_SIGNALS.register(this, { signal, onabort }, registration);
     }
   }
 

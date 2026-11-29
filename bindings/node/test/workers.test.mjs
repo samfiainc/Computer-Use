@@ -1,7 +1,9 @@
 // The addon loaded in several threads at once: every environment gets its own classes, the
 // view table stays consistent across them, and tearing a worker down mid-flight is harmless.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -170,4 +172,86 @@ test('terminating a worker with native tasks in flight does not disturb the proc
     ['round 0', 'round 1', 'round 2'],
   );
   assert.ok((await (await computer.screenshot()).png({ maxDimension: 64 })).length > 0);
+});
+
+// A worker that uses the waiting calls, an observer, annotated frames and a subscription, and
+// is terminated with all of them in flight.
+const BRIDGE_WORKER = `
+const { parentPort, workerData } = require('node:worker_threads');
+const { Computer } = require(workerData.root);
+const native = require(workerData.root + '/lib/native.cjs');
+(async () => {
+  const own = native.NativeComputer.mock();
+  own._mockSetFrame(96, 64, 0);                      // an allocation only this thread exports
+  const computer = new Computer(own);
+  const shot = await computer.screenshot();
+  const observer = computer.observer({ ocr: 'off', screenshot: true });
+  const turn = await observer.observe();
+  const marked = await shot.annotate(turn);
+  const quick = { quietMs: 1, maxWaitMs: 100, reactionWindowMs: 0, pollMs: 1 };
+  const step = await computer.step([{ type: 'type_text', text: 'w' }], { settle: quick, observe: true, observer });
+  globalThis.keep = [shot.pixels, marked.pixels, step.screenshot.pixels, turn.observation.screenshot.pixels, observer];
+  const daemon = computer.serve(workerData.socket);
+  const remote = Computer.connect(daemon.socketPath);
+  const subscription = remote.subscribe(['focus', 'kill_switch']);
+  const first = await subscription.next();
+  globalThis.keep.push(daemon, remote, subscription);
+  // All of this is in flight when the thread is terminated.
+  subscription.next().catch(() => {});
+  remote.subscribe(['kill_switch']).next().catch(() => {});
+  for (let i = 0; i < 6; i++) computer.waitFor({ type: 'delay', ms: 300 }).catch(() => {});
+  for (let i = 0; i < 6; i++) computer.step([{ type: 'wait', ms: 150 }], { settle: false, observe: true, observer }).catch(() => {});
+  for (let i = 0; i < 6; i++) computer.settle({ quietMs: 200, maxWaitMs: 300 }).catch(() => {});
+  for (let i = 0; i < 6; i++) shot.annotate(turn).then((s) => s.pixels).catch(() => {});
+  parentPort.postMessage({
+    views: native._testViewCount(),
+    hash: marked.contentHashSync(),
+    plain: shot.contentHashSync(),
+    event: first.value.event,
+    shared: step.screenshot.pixels === shot.pixels && turn.observation.screenshot.pixels === shot.pixels,
+    turn: step.observation.turn,
+  });
+  setInterval(() => {}, 1000);
+})();
+`;
+
+test('a worker using waits, observers, annotated frames and subscriptions can be terminated mid-flight', async (t) => {
+  const threadCount = () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const computer = Computer.mock();
+  await settle();
+  const baseline = native._testViewCount();
+  const threads = threadCount();
+  for (let round = 0; round < 3; round++) {
+    const socket = path.join(os.tmpdir(), `cu-node-worker-${process.pid}-${round}.sock`);
+    const worker = new Worker(BRIDGE_WORKER, { eval: true, workerData: { root, socket } });
+    t.after(() => worker.terminate());
+    worker.on('error', () => {});
+    const report = await new Promise((resolve, reject) => {
+      worker.once('message', resolve);
+      worker.once('error', reject);
+    });
+    assert.equal(report.event, 'focus_changed');
+    assert.equal(report.turn, 2);
+    assert.equal(report.shared, true, 'frames of one allocation share one view inside the worker');
+    assert.notEqual(report.hash, report.plain);
+    // The worker's screen and its annotated copy: one view each (annotations still in flight may add theirs).
+    assert.ok(report.views >= baseline + 2, `${report.views} views, ${baseline} before`);
+    await worker.terminate();
+    // This thread is undisturbed, and the pool the abandoned calls occupy still serves it.
+    assert.equal((await computer.tree()).pid, 4242);
+    assert.equal((await computer.waitFor({ type: 'element', selector: 'button' }, { timeoutMs: 2000 })).value.id, 'mock:ok');
+    const marked = await (await computer.screenshot()).annotate(await computer.observe({ ocr: 'off' }));
+    assert.equal(marked.contentHashSync(), 'a99eddb4602d9c57');
+    await computer.type(`round ${round}`);
+  }
+  await sleep(400); // let the abandoned waits drain
+  await settle();
+  assert.equal(native._testViewCount(), baseline, 'every view the terminated workers held is gone');
+  for (let i = 0; i < 100 && threadCount() > threads; i++) await sleep(20);
+  assert.ok(threadCount() <= threads, `${threadCount()} threads after, ${threads} before: subscription and daemon threads ended`);
+  assert.deepEqual(
+    computer.mock.events().map((e) => e.text),
+    ['round 0', 'round 1', 'round 2'],
+  );
 });

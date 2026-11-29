@@ -1083,9 +1083,10 @@ export class Daemon {
   /** Shut down gracefully; resolves once the daemon has stopped. Safe to call twice. */
   stop(options?: CallOptions): Promise<void>;
   /**
-   * Engage or release the kill switch: while engaged, every request that would change the
-   * machine fails with {@link BlockedError}, and `kill_switch` subscribers are told. Wire it
-   * to a hotkey or a stop button. Does nothing once the daemon has stopped.
+   * Engage or release the kill switch: while engaged, the daemon refuses every request that
+   * would change the machine (its clients see a {@link CancelledError}, "kill switch
+   * engaged"), and `kill_switch` subscribers are told. Wire it to a hotkey or a stop button.
+   * Does nothing once the daemon has stopped.
    */
   setKillSwitch(engaged: boolean, reason?: string): void;
   /**
