@@ -357,9 +357,31 @@ pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, d
     let hc = Coeffs::new(src.width, dw, filter);
     let vc = Coeffs::new(src.height, dh, filter);
     let row_bytes = dw * 4;
-    for_bands(dst, row_bytes, src.pixels().max(dw * dh), |y0, band| {
+    if dh <= src.height {
+        // Shrinking vertically: blend source rows first (the vertical pass handles 16 bytes
+        // per instruction straight from the frame), then run the costlier horizontal pass
+        // once per *output* row instead of once per source row.
+        for_bands(dst, row_bytes, src.pixels(), |y0, band| {
+            let mut blended = vec![0u8; src.width * 4];
+            let mut window: Vec<&[u8]> = Vec::with_capacity(vc.taps);
+            for (i, out) in band.chunks_exact_mut(row_bytes).enumerate() {
+                let (start, w) = vc.window(y0 + i);
+                window.clear();
+                window.extend((0..vc.taps).map(|k| src.row(start + k)));
+                if dw == src.width {
+                    vpass(&window, w, out);
+                } else {
+                    vpass(&window, w, &mut blended);
+                    hpass(&blended, out, &hc);
+                }
+            }
+        });
+        return;
+    }
+    for_bands(dst, row_bytes, dw * dh, |y0, band| {
         let rows = band.len() / row_bytes;
-        // Horizontally filter just the source rows this band needs, then blend them vertically.
+        // Enlarging vertically: horizontally filter just the source rows this band needs,
+        // then blend them.
         let first = vc.starts[y0] as usize;
         let last = vc.starts[y0 + rows - 1] as usize + vc.taps;
         let mut tmp = vec![0u8; (last - first) * row_bytes];
@@ -691,26 +713,41 @@ mod tests {
     }
 
     #[test]
-    fn parallel_bands_match_a_single_band() {
-        // Large enough to split into bands; compare against row-by-row reference.
+    fn parallel_bands_match_a_row_by_row_reference() {
+        // Large enough to split into bands. Downscaling blends rows first, then filters
+        // horizontally; upscaling does it the other way round.
         let f = frame_from(900, 700, 0, noise);
         for filter in [Filter::Bilinear, Filter::CatmullRom] {
             let r = resize(&f, 411, 333, filter).unwrap();
             let hc = Coeffs::new(900, 411, filter);
             let vc = Coeffs::new(700, 333, filter);
-            let tmp: Vec<Vec<u8>> = (0..700)
+            for y in [0usize, 1, 150, 332] {
+                let (start, w) = vc.window(y);
+                let rows: Vec<&[u8]> = (0..vc.taps).map(|k| f.row((start + k) as u32)).collect();
+                let mut blended = vec![0u8; 900 * 4];
+                vpass_scalar(&rows, w, &mut blended, 0);
+                let mut want = vec![0u8; 411 * 4];
+                hpass_scalar(&blended, &mut want, &hc);
+                assert_eq!(r.row(y as u32), &want[..], "{filter:?} down row {y}");
+            }
+
+            let small = frame_from(300, 200, 8, noise);
+            let r = resize(&small, 700, 610, filter).unwrap();
+            let hc = Coeffs::new(300, 700, filter);
+            let vc = Coeffs::new(200, 610, filter);
+            let tmp: Vec<Vec<u8>> = (0..200)
                 .map(|y| {
-                    let mut o = vec![0u8; 411 * 4];
-                    hpass_scalar(f.row(y), &mut o, &hc);
+                    let mut o = vec![0u8; 700 * 4];
+                    hpass_scalar(small.row(y), &mut o, &hc);
                     o
                 })
                 .collect();
-            for y in [0usize, 1, 150, 332] {
+            for y in [0usize, 1, 305, 609] {
                 let (start, w) = vc.window(y);
                 let rows: Vec<&[u8]> = (0..vc.taps).map(|k| tmp[start + k].as_slice()).collect();
-                let mut want = vec![0u8; 411 * 4];
+                let mut want = vec![0u8; 700 * 4];
                 vpass_scalar(&rows, w, &mut want, 0);
-                assert_eq!(r.row(y as u32), &want[..], "{filter:?} row {y}");
+                assert_eq!(r.row(y as u32), &want[..], "{filter:?} up row {y}");
             }
         }
         let big = frame_from(1024, 600, 0, noise);

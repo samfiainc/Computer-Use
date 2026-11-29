@@ -11,7 +11,7 @@ use cu_core::{Error, Result};
 use flate2::{Compress, Compression, FlushCompress, Status};
 use rayon::prelude::*;
 
-use super::{PngFilter, PngOptions};
+use super::{turbo, PngCompression, PngFilter, PngOptions};
 use crate::convert::{convert_row, Layout};
 use crate::util::{set_len, View};
 
@@ -157,7 +157,15 @@ impl Strip {
     }
 
     /// Deflate `raw` into `out` as a raw segment: sync-flushed unless it is the last one.
-    fn deflate(&mut self, level: u8, last: bool) {
+    fn deflate(&mut self, compression: PngCompression, last: bool) {
+        let level = match compression {
+            PngCompression::Fastest => {
+                turbo::compress(&self.raw, &mut self.out, last);
+                return self.checksum();
+            }
+            PngCompression::Stored => 0,
+            PngCompression::Level(l) => l.clamp(1, 9),
+        };
         let c = match &mut self.compress {
             Some((l, c)) if *l == level => {
                 c.reset();
@@ -185,6 +193,10 @@ impl Strip {
                 }
             }
         }
+        self.checksum();
+    }
+
+    fn checksum(&mut self) {
         let mut adler = simd_adler32::Adler32::new();
         adler.write(&self.raw);
         self.adler = adler.finish();
@@ -213,7 +225,6 @@ pub(crate) fn encode(view: View<'_>, options: &PngOptions, keep_alpha: bool, par
         return Err(Error::InvalidArgument("cannot encode an empty image".into()));
     }
     let layout = if keep_alpha { Layout::Rgba } else { Layout::Rgb };
-    let level = options.level.min(9);
     let line = view.width * layout.bytes() + 1;
     let n = if parallel { (line * view.height / STRIP_BYTES).clamp(1, rayon::current_num_threads() * 4).min(view.height) } else { 1 };
     let rows_per = view.height.div_ceil(n);
@@ -226,7 +237,7 @@ pub(crate) fn encode(view: View<'_>, options: &PngOptions, keep_alpha: bool, par
         let (y0, y1) = (i * rows_per, ((i + 1) * rows_per).min(view.height));
         s.error = None;
         s.fill(view, y0, y1, layout, options.filter);
-        s.deflate(level, i == n - 1);
+        s.deflate(options.compression, i == n - 1);
     };
     if n > 1 {
         strips.par_iter_mut().enumerate().for_each(work);

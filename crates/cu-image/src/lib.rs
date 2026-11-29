@@ -30,6 +30,6 @@ mod util;
 
 pub use annotate::{Canvas, Color, Mark, MarkStyle};
 pub use diff::{DiffOptions, FrameDiff, SettleDetector, SettleOptions};
-pub use encode::{encode, EncodeOptions, Encoded, Encoder, Format, JpegOptions, PngFilter, PngOptions};
+pub use encode::{encode, EncodeOptions, Encoded, Encoder, Format, JpegOptions, PngCompression, PngFilter, PngOptions};
 pub use scale::{Filter, Fit, Scaled};
 pub use util::{crop, crop_pixels, PixelRect};

@@ -11,7 +11,7 @@ use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Through
 use cu_core::{Frame, PixelFormat, Rect};
 use cu_image::annotate::{numbered_marks, Canvas, MarkStyle};
 use cu_image::diff::{self, DiffOptions};
-use cu_image::encode::{EncodeOptions, Encoder, PngFilter, PngOptions};
+use cu_image::encode::{EncodeOptions, Encoder, PngCompression, PngFilter, PngOptions};
 use cu_image::scale::{self, Filter, Fit};
 use cu_image::{base64, convert, synth, PixelRect};
 
@@ -80,15 +80,16 @@ fn bench_scale(c: &mut Criterion) {
 fn bench_encode(c: &mut Criterion) {
     let mut g = group(c, "encode");
     let serial = |o: EncodeOptions| EncodeOptions { parallel: false, ..o };
-    let png = |level, filter| EncodeOptions { png: PngOptions { level, filter }, ..EncodeOptions::png() };
+    let png = |compression, filter| EncodeOptions { png: PngOptions { compression, filter }, ..EncodeOptions::png() };
     for (size, frame) in frames() {
         g.throughput(Throughput::Elements(frame.width as u64 * frame.height as u64));
         let cases = [
             ("png", EncodeOptions::png()),
             ("png_1thread", serial(EncodeOptions::png())),
-            ("png_nofilter", png(1, PngFilter::None)),
-            ("png_level6", png(6, PngFilter::Up)),
-            ("png_stored", png(0, PngFilter::None)),
+            ("png_zlib1", png(PngCompression::Level(1), PngFilter::Up)),
+            ("png_zlib1_1thread", serial(png(PngCompression::Level(1), PngFilter::Up))),
+            ("png_zlib6", png(PngCompression::Level(6), PngFilter::Up)),
+            ("png_stored", png(PngCompression::Stored, PngFilter::None)),
             ("jpeg_q80", EncodeOptions::jpeg(80)),
             ("jpeg_q80_1thread", serial(EncodeOptions::jpeg(80))),
             ("qoi", EncodeOptions::qoi()),

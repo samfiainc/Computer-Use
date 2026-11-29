@@ -26,6 +26,7 @@
 mod jpeg;
 mod png;
 pub(crate) mod qoi;
+mod turbo;
 
 use cu_core::{Error, Frame, Point, Rect, Result};
 
@@ -83,19 +84,29 @@ pub enum PngFilter {
     Adaptive,
 }
 
-/// PNG settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PngOptions {
-    /// Deflate level 0..=9. 1 (the default) is the speed sweet spot; 0 stores uncompressed;
-    /// 6+ buys a few percent for several times the CPU.
-    pub level: u8,
-    pub filter: PngFilter,
+/// How hard the PNG encoder works on the (filtered) scanlines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PngCompression {
+    /// No compression at all: the file is slightly larger than the raw pixels. Only useful
+    /// when the bytes never leave the machine.
+    Stored,
+    /// The default. A deflate encoder specialised for filtered scanlines: zero runs plus a
+    /// Huffman code fitted to each strip, with no match search. Several times faster than
+    /// zlib level 1 and, on screen content with the `Up` filter, about the same size. It
+    /// relies on the filter to expose redundancy, so do not pair it with [`PngFilter::None`].
+    #[default]
+    Fastest,
+    /// Standard zlib deflate at level 1..=9 (values outside that range are clamped). Level 1
+    /// is a reasonable "smaller but slower"; 6 and above cost many times the CPU for a few
+    /// percent.
+    Level(u8),
 }
 
-impl Default for PngOptions {
-    fn default() -> Self {
-        Self { level: 1, filter: PngFilter::Up }
-    }
+/// PNG settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct PngOptions {
+    pub compression: PngCompression,
+    pub filter: PngFilter,
 }
 
 /// JPEG settings.

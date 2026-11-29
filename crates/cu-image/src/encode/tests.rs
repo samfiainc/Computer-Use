@@ -81,14 +81,15 @@ fn png_round_trips_across_options() {
             let f = test_frame(w, h, pad, format, w + h);
             for filter in filters {
                 for keep_alpha in [false, true] {
-                    for (level, parallel) in [(0, true), (1, true), (1, false), (6, true)] {
-                        let opts = EncodeOptions { png: PngOptions { level, filter }, keep_alpha, parallel, ..EncodeOptions::png() };
+                    use PngCompression::*;
+                    for (compression, parallel) in [(Stored, true), (Fastest, true), (Fastest, false), (Level(1), true), (Level(1), false), (Level(6), true)] {
+                        let opts = EncodeOptions { png: PngOptions { compression, filter }, keep_alpha, parallel, ..EncodeOptions::png() };
                         let bytes = encode(&f, &opts).unwrap();
                         let raw = validate_png(&bytes);
                         assert_eq!(raw.len(), h as usize * (1 + w as usize * if keep_alpha { 4 } else { 3 }));
                         let back = decode(&bytes).unwrap();
                         assert_eq!((back.width, back.height), (w, h));
-                        assert_eq!(&back.data[..], &rgba_of(&f, keep_alpha)[..], "{format:?} {w}x{h} {filter:?} a={keep_alpha} l={level} p={parallel}");
+                        assert_eq!(&back.data[..], &rgba_of(&f, keep_alpha)[..], "{format:?} {w}x{h} {filter:?} a={keep_alpha} c={compression:?} p={parallel}");
                     }
                 }
             }
@@ -101,16 +102,18 @@ fn png_strips_stitch_into_one_valid_stream() {
     // Big enough for many strips; rows not divisible by the strip count.
     let f = test_frame(1201, 1103, 8, PixelFormat::Bgra8, 3);
     let mut sizes = Vec::new();
-    for filter in [PngFilter::None, PngFilter::Up, PngFilter::Paeth, PngFilter::Adaptive] {
-        let opts = EncodeOptions { png: PngOptions { level: 1, filter }, ..EncodeOptions::png() };
-        let par = encode(&f, &opts).unwrap();
-        let ser = encode(&f, &EncodeOptions { parallel: false, ..opts }).unwrap();
-        // Same scanlines either way, bit for bit.
-        assert_eq!(validate_png(&par), validate_png(&ser), "{filter:?}");
-        assert_eq!(&decode(&par).unwrap().data[..], &rgba_of(&f, false)[..], "{filter:?}");
-        // Restarting the window per strip costs little.
-        assert!((par.len() as f64) < ser.len() as f64 * 1.05, "{filter:?}: {} vs {}", par.len(), ser.len());
-        sizes.push(par.len());
+    for compression in [PngCompression::Fastest, PngCompression::Level(1)] {
+        for filter in [PngFilter::None, PngFilter::Up, PngFilter::Paeth, PngFilter::Adaptive] {
+            let opts = EncodeOptions { png: PngOptions { compression, filter }, ..EncodeOptions::png() };
+            let par = encode(&f, &opts).unwrap();
+            let ser = encode(&f, &EncodeOptions { parallel: false, ..opts }).unwrap();
+            // Same scanlines either way, bit for bit.
+            assert_eq!(validate_png(&par), validate_png(&ser), "{compression:?} {filter:?}");
+            assert_eq!(&decode(&par).unwrap().data[..], &rgba_of(&f, false)[..], "{compression:?} {filter:?}");
+            // Restarting per strip costs little.
+            assert!((par.len() as f64) < ser.len() as f64 * 1.05, "{compression:?} {filter:?}: {} vs {}", par.len(), ser.len());
+            sizes.push(par.len());
+        }
     }
     assert!(sizes.iter().all(|&s| s < 1201 * 1103 * 3));
 }
@@ -118,11 +121,14 @@ fn png_strips_stitch_into_one_valid_stream() {
 #[test]
 fn png_compresses_ui_content_and_levels_trade_size() {
     let f = synth::desktop(1280, 800);
-    let size = |level| encode(&f, &EncodeOptions { png: PngOptions { level, ..Default::default() }, ..EncodeOptions::png() }).unwrap().len();
-    let (stored, fast, best) = (size(0), size(1), size(9));
-    assert!(stored > 1280 * 800 * 3, "level 0 stores");
-    assert!(fast < stored / 3, "level 1 should compress a desktop well: {fast} vs {stored}");
-    assert!(best <= fast);
+    let size = |compression| encode(&f, &EncodeOptions { png: PngOptions { compression, ..Default::default() }, ..EncodeOptions::png() }).unwrap().len();
+    let (stored, fastest, fast, best) =
+        (size(PngCompression::Stored), size(PngCompression::Fastest), size(PngCompression::Level(1)), size(PngCompression::Level(9)));
+    assert!(stored > 1280 * 800 * 3, "stored must not compress");
+    assert!(fastest < stored / 3, "the default should compress a desktop well: {fastest} vs {stored}");
+    assert!(fast < stored / 3 && best <= fast);
+    // The specialised encoder is in the same league as zlib level 1.
+    assert!((fastest as f64) < fast as f64 * 1.25, "fastest {fastest} vs zlib-1 {fast}");
     let bytes = encode(&f, &EncodeOptions::png()).unwrap();
     assert_eq!(&decode_as(&bytes, PixelFormat::Bgra8).unwrap().data[..], &f.data[..]);
 }
@@ -294,7 +300,7 @@ fn golden_png_decodes_to_known_pixels() {
     assert_eq!(bgra.rgba(0, 0), [255, 0, 0, 255]);
     assert_eq!(&bgra.data[..4], &[0, 0, 255, 255]);
     // And our encoder's unfiltered output for the same pixels carries the same scanlines.
-    let none = PngOptions { level: 1, filter: PngFilter::None };
+    let none = PngOptions { compression: PngCompression::Level(1), filter: PngFilter::None };
     let ours = encode(&f, &EncodeOptions { png: none, ..EncodeOptions::png() }).unwrap();
     assert_eq!(validate_png(&ours), validate_png(&PNG));
 }
@@ -337,7 +343,7 @@ fn encoder_reuse_gives_the_same_bytes_as_fresh_encodes() {
     ];
     let options = [
         EncodeOptions::png(),
-        EncodeOptions { png: PngOptions { level: 3, filter: PngFilter::Paeth }, keep_alpha: true, ..EncodeOptions::png() },
+        EncodeOptions { png: PngOptions { compression: PngCompression::Level(3), filter: PngFilter::Paeth }, keep_alpha: true, ..EncodeOptions::png() },
         EncodeOptions::jpeg(70),
         EncodeOptions::qoi(),
         EncodeOptions::png().with_fit(Fit::max_dimension(300)),
@@ -404,8 +410,11 @@ proptest! {
         }
         let want = rgba_of(&f, keep_alpha);
         let filter = [PngFilter::None, PngFilter::Sub, PngFilter::Up, PngFilter::Average, PngFilter::Paeth, PngFilter::Adaptive][filter];
-        let png = encode(&f, &EncodeOptions { png: PngOptions { level: 1, filter }, keep_alpha, ..EncodeOptions::png() }).unwrap();
-        prop_assert_eq!(&decode(&png).unwrap().data[..], &want[..]);
+        for compression in [PngCompression::Fastest, PngCompression::Level(1)] {
+            let png = encode(&f, &EncodeOptions { png: PngOptions { compression, filter }, keep_alpha, ..EncodeOptions::png() }).unwrap();
+            prop_assert_eq!(&decode(&png).unwrap().data[..], &want[..]);
+            prop_assert_eq!(validate_png(&png).len(), h as usize * (1 + w as usize * if keep_alpha { 4 } else { 3 }));
+        }
         let q = encode(&f, &EncodeOptions { keep_alpha, ..EncodeOptions::qoi() }).unwrap();
         prop_assert_eq!(&decode(&q).unwrap().data[..], &want[..]);
     }
