@@ -1,0 +1,44 @@
+name: Dependency audit
+
+on:
+  schedule:
+    # Mondays 06:17 UTC; off the hour to avoid the scheduler rush.
+    - cron: "17 6 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - deny.toml
+      - .github/workflows/audit.yml
+  workflow_dispatch:
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deny:
+    name: cargo-deny (${{ matrix.checks }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Advisories are separate so a newly published advisory does not hide a bans or
+        # sources failure. `licenses` is not checked until the project has chosen a licence;
+        # see the note in deny.toml.
+        checks:
+          - advisories
+          - bans sources
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+          arguments: --all-features

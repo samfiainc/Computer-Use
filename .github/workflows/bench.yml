@@ -1,0 +1,82 @@
+name: Benchmarks
+
+# Manual only. Hosted runners are shared, virtualised and have no Screen Recording or
+# Accessibility grant, so these numbers are for spotting regressions between two runs on the
+# same image, not for quoting. Benches that need a permission are expected to skip.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Crate to benchmark (e.g. cu-image). Empty runs every bench in the workspace.
+        required: false
+        default: ""
+        type: string
+      filter:
+        description: Benchmark name filter passed to the harness. Empty runs everything.
+        required: false
+        default: ""
+        type: string
+      runner:
+        description: Runner image
+        required: false
+        default: macos-26
+        type: choice
+        options: [macos-26, macos-15]
+
+concurrency:
+  group: bench-${{ github.ref }}-${{ inputs.runner }}-${{ inputs.package }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  bench:
+    name: bench (${{ inputs.package || 'workspace' }}, ${{ inputs.runner }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: bench
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run benchmarks
+        # Inputs go through the environment, never into the script text.
+        env:
+          BENCH_PACKAGE: ${{ inputs.package }}
+          BENCH_FILTER: ${{ inputs.filter }}
+        run: |
+          if [ -n "${CU_LIVE_TESTS:-}" ]; then
+            echo "::error::CU_LIVE_TESTS is set; live benches must not run on hosted runners"
+            exit 1
+          fi
+          if [ -n "$BENCH_PACKAGE" ]; then
+            set -- -p "$BENCH_PACKAGE"
+          else
+            set -- --workspace
+          fi
+          if [ -n "$BENCH_FILTER" ]; then
+            set -- "$@" -- "$BENCH_FILTER"
+          fi
+          cargo bench "$@" 2>&1 | tee bench-output.txt
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ inputs.runner }}-${{ github.sha }}
+          path: |
+            bench-output.txt
+            target/criterion
+          if-no-files-found: ignore
+          retention-days: 30

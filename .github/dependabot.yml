@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned actions in .github/workflows current. Cargo dependencies are not
+# listed here on purpose: the scheduled cargo-deny audit reports advisories, and version bumps
+# are made deliberately while the crates are still taking shape.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
