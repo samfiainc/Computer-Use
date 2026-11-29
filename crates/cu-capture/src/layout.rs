@@ -56,8 +56,7 @@ pub fn display_for_region(displays: &[DisplayInfo], region: Rect) -> Option<(usi
             None => true,
             Some((best_index, best_overlap)) => {
                 let (area, best_area) = (overlap.area(), best_overlap.area());
-                area > best_area
-                    || (area == best_area && display.is_main && !displays[*best_index].is_main)
+                area > best_area || (area == best_area && display.is_main && !displays[*best_index].is_main)
             }
         };
         if better {

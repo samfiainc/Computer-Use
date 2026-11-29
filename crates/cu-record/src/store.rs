@@ -338,9 +338,8 @@ fn read_dir(root: &Path, events_path: &Path, codecs: &Codecs) -> Result<RawTraje
             events.push((lineno, line.clone()));
         }
     }
-    let header = header.ok_or_else(|| {
-        RecordError::NotATrajectory(format!("{} is empty", events_path.display()))
-    })?;
+    let header =
+        header.ok_or_else(|| RecordError::NotATrajectory(format!("{} is empty", events_path.display())))?;
     let blobs = Arc::new(DirBlobs::index(root, codecs)?);
     Ok(RawTrajectory { header, events, blobs, recovery })
 }
@@ -363,10 +362,9 @@ impl DirBlobs {
             };
             for entry in entries {
                 let path = entry?.path();
-                let (Some(stem), Some(ext)) = (
-                    path.file_stem().and_then(|s| s.to_str()),
-                    path.extension().and_then(|s| s.to_str()),
-                ) else {
+                let (Some(stem), Some(ext)) =
+                    (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|s| s.to_str()))
+                else {
                     continue;
                 };
                 if let Ok(hash) = stem.parse::<ContentHash>() {
@@ -378,7 +376,8 @@ impl DirBlobs {
         };
         scan(&root.join("frames"), &mut |hash, ext, path| {
             if ext != "tmp" {
-                let codec = codecs.by_extension(ext).map_or_else(|| ext.to_string(), |c| c.name().to_string());
+                let codec =
+                    codecs.by_extension(ext).map_or_else(|| ext.to_string(), |c| c.name().to_string());
                 frames.insert(hash, (path, codec));
             }
         })?;

@@ -27,7 +27,9 @@ pub fn actions_match(a: &Action, b: &Action, tol: f64) -> bool {
             Click { at: a2, button: b2, count: c2, modifiers: m2 },
         ) => b1 == b2 && c1 == c2 && m1 == m2 && near_opt(*a1, *a2, tol),
         (MouseDown { at: a1, button: b1 }, MouseDown { at: a2, button: b2 })
-        | (MouseUp { at: a1, button: b1 }, MouseUp { at: a2, button: b2 }) => b1 == b2 && near_opt(*a1, *a2, tol),
+        | (MouseUp { at: a1, button: b1 }, MouseUp { at: a2, button: b2 }) => {
+            b1 == b2 && near_opt(*a1, *a2, tol)
+        }
         (Drag { path: p1, button: b1, .. }, Drag { path: p2, button: b2, .. }) => {
             b1 == b2 && p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| near(*x, *y, tol))
         }
@@ -68,16 +70,33 @@ mod tests {
 
     #[test]
     fn lenient_equivalences() {
-        let rec = Call::Click { at: Point::new(10.0, 10.0), button: MouseButton::Left, count: 1, modifiers: Modifiers::NONE };
+        let rec = Call::Click {
+            at: Point::new(10.0, 10.0),
+            button: MouseButton::Left,
+            count: 1,
+            modifiers: Modifiers::NONE,
+        };
         let got = Call::Perform { action: Action::click(Point::new(12.0, 11.0)) };
         assert!(calls_match_lenient(&rec, &got, 3.0));
         assert!(!calls_match_lenient(&rec, &got, 1.0));
-        assert!(!calls_match_lenient(&rec, &Call::Perform { action: Action::double_click(Point::new(10.0, 10.0)) }, 3.0));
+        assert!(!calls_match_lenient(
+            &rec,
+            &Call::Perform { action: Action::double_click(Point::new(10.0, 10.0)) },
+            3.0
+        ));
         let press = Call::PerformAction { id: ElementId::new("a"), action: "AXPress".into() };
         let got = Call::Perform { action: Action::Press { element: ElementId::new("a"), action: None } };
         assert!(calls_match_lenient(&press, &got, 0.0));
-        assert!(calls_match_lenient(&Call::Launch { app: "X".into() }, &Call::Launch { app: "X".into() }, 0.0));
-        assert!(!calls_match_lenient(&Call::TypeText { text: "a".into() }, &Call::TypeText { text: "b".into() }, 9.0));
+        assert!(calls_match_lenient(
+            &Call::Launch { app: "X".into() },
+            &Call::Launch { app: "X".into() },
+            0.0
+        ));
+        assert!(!calls_match_lenient(
+            &Call::TypeText { text: "a".into() },
+            &Call::TypeText { text: "b".into() },
+            9.0
+        ));
         assert!(actions_match(&Action::Wait { ms: 1 }, &Action::Wait { ms: 500 }, 0.0));
     }
 }

@@ -30,7 +30,10 @@ pub(crate) fn platform() -> MacPlatform {
 
 /// Run a ScreenCaptureKit one-shot, falling back to a CoreGraphics capture when ScreenCaptureKit
 /// is too old or fails for a reason other than "not allowed" / "no such thing".
-fn with_fallback(via_sck: impl FnOnce() -> Result<Frame>, via_cg: impl FnOnce() -> Result<Frame>) -> Result<Frame> {
+fn with_fallback(
+    via_sck: impl FnOnce() -> Result<Frame>,
+    via_cg: impl FnOnce() -> Result<Frame>,
+) -> Result<Frame> {
     let sck_result = if sck::has_screenshot_manager() {
         via_sck()
     } else {

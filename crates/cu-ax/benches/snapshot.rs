@@ -72,7 +72,8 @@ mod mac {
         };
         let fixture = super::support::Fixture::build(mtm, LABELS);
         let me = std::process::id() as Pid;
-        let everything = TreeOptions { target: TreeTarget::App(me), visible_only: false, ..Default::default() };
+        let everything =
+            TreeOptions { target: TreeTarget::App(me), visible_only: false, ..Default::default() };
         let visible = TreeOptions { target: TreeTarget::App(me), ..Default::default() };
 
         let mut group = c.benchmark_group("inprocess");
@@ -97,14 +98,19 @@ mod mac {
             max_depth: Some(0),
             ..everything
         };
-        assert_eq!(backend.tree(&window).expect("window target").root.title.as_deref(), Some(super::support::TITLE));
+        assert_eq!(
+            backend.tree(&window).expect("window target").root.title.as_deref(),
+            Some(super::support::TITLE)
+        );
         group.bench_function("resolve_window_target", |b| b.iter(|| backend.tree(&window).unwrap().pid));
         let sample = backend.tree(&everything).unwrap();
         let button = sample.root.find(|e| e.role == "AXButton").and_then(|e| e.id.clone()).expect("button");
         group.bench_function("element_by_id", |b| b.iter(|| backend.element(&button).unwrap().enabled));
 
-        let cached =
-            AxBackend::with_config(AxConfig { cache_max_age: Some(Duration::from_secs(3600)), ..Default::default() });
+        let cached = AxBackend::with_config(AxConfig {
+            cache_max_age: Some(Duration::from_secs(3600)),
+            ..Default::default()
+        });
         cached.tree_shared(&everything).unwrap();
         super::support::pump(0.2);
         cached.tree_shared(&everything).unwrap();
@@ -143,7 +149,8 @@ mod mac {
                 });
             }
             let serial = AxBackend::with_config(AxConfig { threads: 1, ..Default::default() });
-            let no_actions = AxBackend::with_config(AxConfig { actions: ActionMode::None, ..Default::default() });
+            let no_actions =
+                AxBackend::with_config(AxConfig { actions: ActionMode::None, ..Default::default() });
             let options = TreeOptions { target, visible_only: false, ..Default::default() };
             group.bench_function(format!("{name}_everything_1_thread"), |b| {
                 b.iter(|| serial.tree(&options).map(|t| t.pid).unwrap_or_default());

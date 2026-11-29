@@ -8,8 +8,9 @@ use cu_core::{Error, Frame, PixelFormat, Rect, Result};
 use objc2_core_foundation::{CFDictionary, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     kCGColorSpaceSRGB, kCGWindowBounds, CGBitmapContextCreate, CGBitmapInfo, CGColorSpace, CGContext,
-    CGDataProvider, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality, CGRectMakeWithDictionaryRepresentation,
-    CGRectNull, CGWindowID, CGWindowImageOption, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGDataProvider, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo, CGInterpolationQuality,
+    CGRectMakeWithDictionaryRepresentation, CGRectNull, CGWindowID, CGWindowImageOption,
+    CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 
 use crate::pixels;
@@ -200,18 +201,24 @@ mod tests {
     fn other_layouts_are_redrawn_top_row_first() {
         let image = make_image(9, 5, 0, false);
         assert!(!is_native_bgra(&image));
-        let frame = image_to_frame(&image, 9, 5, Rect::new(0.0, 0.0, 9.0, 5.0), PixelFormat::Bgra8, 1).unwrap();
+        let frame =
+            image_to_frame(&image, 9, 5, Rect::new(0.0, 0.0, 9.0, 5.0), PixelFormat::Bgra8, 1).unwrap();
         for (x, y) in [(0u32, 0u32), (8, 0), (0, 4), (8, 4), (3, 2)] {
             let [r, g, b, a] = frame.rgba(x, y);
             let close = |got: u8, want: u32| (i32::from(got) - want as i32).abs() <= 2;
-            assert!(close(r, x * 8) && close(g, y * 8) && close(b, 100) && a == 255, "({x},{y}) = {:?}", [r, g, b, a]);
+            assert!(
+                close(r, x * 8) && close(g, y * 8) && close(b, 100) && a == 255,
+                "({x},{y}) = {:?}",
+                [r, g, b, a]
+            );
         }
     }
 
     #[test]
     fn a_different_size_is_scaled_by_coregraphics() {
         let image = make_image(16, 8, 0, true);
-        let frame = image_to_frame(&image, 8, 4, Rect::new(0.0, 0.0, 16.0, 8.0), PixelFormat::Bgra8, 1).unwrap();
+        let frame =
+            image_to_frame(&image, 8, 4, Rect::new(0.0, 0.0, 16.0, 8.0), PixelFormat::Bgra8, 1).unwrap();
         assert_eq!((frame.width, frame.height, frame.stride), (8, 4, 32));
         assert_eq!(frame.scale_x(), 0.5);
         // Gradient direction survives: red grows with x, green with y.
@@ -235,9 +242,12 @@ mod tests {
         (0..list.count())
             .filter_map(|i| unsafe {
                 let info = list.value_at_index(i).cast::<CFDictionary>().as_ref()?;
-                let number = info.value(kCGWindowNumber as *const _ as *const c_void).cast::<CFNumber>().as_ref()?;
+                let number =
+                    info.value(kCGWindowNumber as *const _ as *const c_void).cast::<CFNumber>().as_ref()?;
                 let mut id = 0i64;
-                number.value(CFNumberType::SInt64Type, (&mut id as *mut i64).cast()).then_some(id as CGWindowID)
+                number
+                    .value(CFNumberType::SInt64Type, (&mut id as *mut i64).cast())
+                    .then_some(id as CGWindowID)
             })
             .collect()
     }

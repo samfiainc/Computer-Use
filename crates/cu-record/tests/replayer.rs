@@ -7,7 +7,8 @@ use common::{record, small_frames_mock};
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{Action, Element, ElementId, Point, Rect, Tree, TreeOptions};
 use cu_record::{
-    OnMismatch, RecordOptions, RecordingBackend, Replayer, ReplayerOptions, Sink, StepStatus, Trajectory, Verify,
+    OnMismatch, RecordOptions, RecordingBackend, Replayer, ReplayerOptions, Sink, StepStatus, Trajectory,
+    Verify,
 };
 
 fn fast() -> ReplayerOptions {
@@ -60,7 +61,9 @@ fn re_resolves_stale_element_ids() {
             (ElementId::new("mock:ok"), ElementId::new("live:ok"))
         ]
     );
-    assert!(target.events().contains(&InputEvent::ElementAction { id: ElementId::new("live:ok"), action: "AXPress".into() }));
+    assert!(target
+        .events()
+        .contains(&InputEvent::ElementAction { id: ElementId::new("live:ok"), action: "AXPress".into() }));
 
     // Without re-resolution the stale id fails and stops the run.
     let target2 = small_frames_mock();
@@ -70,7 +73,9 @@ fn re_resolves_stale_element_ids() {
     let mut r = Replayer::new(t, ReplayerOptions { re_resolve: false, ..fast() });
     let run = r.run(&target2.backend());
     assert!(!run.completed);
-    assert!(matches!(&run.outcomes.last().unwrap().status, StepStatus::Failed(e) if e.code == "stale_element"));
+    assert!(
+        matches!(&run.outcomes.last().unwrap().status, StepStatus::Failed(e) if e.code == "stale_element")
+    );
 }
 
 #[test]
@@ -105,7 +110,8 @@ fn verification_gates_steps() {
     let opts = RecordOptions { frames_before_actions: true, ..Default::default() };
     let (_, t) = record(Sink::Memory, opts);
     let t = Arc::new(t.unwrap());
-    let verify = Verify { timeout: Duration::from_millis(50), poll: Duration::from_millis(10), ..Default::default() };
+    let verify =
+        Verify { timeout: Duration::from_millis(50), poll: Duration::from_millis(10), ..Default::default() };
 
     // Matching screen and tree: passes on the first attempt.
     let target = small_frames_mock();
@@ -117,7 +123,14 @@ fn verification_gates_steps() {
 
     // A different screen: verification fails, nothing is executed.
     let other = MockComputer::new();
-    other.set_frame(cu_core::Frame::new(320, 200, 1280, cu_core::PixelFormat::Bgra8, MockComputer::DISPLAY, vec![0u8; 320 * 200 * 4]));
+    other.set_frame(cu_core::Frame::new(
+        320,
+        200,
+        1280,
+        cu_core::PixelFormat::Bgra8,
+        MockComputer::DISPLAY,
+        vec![0u8; 320 * 200 * 4],
+    ));
     let mut r = Replayer::new(t.clone(), ReplayerOptions { verify: Some(verify.clone()), ..fast() });
     let run = r.run(&other.backend());
     assert!(!run.completed);
@@ -127,10 +140,16 @@ fn verification_gates_steps() {
     assert!(other.events().is_empty());
 
     // Warn mode executes anyway.
-    let mut r = Replayer::new(t, ReplayerOptions { verify: Some(Verify { on_mismatch: OnMismatch::Warn, ..verify }), ..fast() });
+    let mut r = Replayer::new(
+        t,
+        ReplayerOptions { verify: Some(Verify { on_mismatch: OnMismatch::Warn, ..verify }), ..fast() },
+    );
     let run = r.run(&other.backend());
     assert!(run.completed);
-    assert!(run.outcomes.iter().all(|o| o.verify.as_ref().is_some_and(|v| !v.passed) || !matches!(o.status, StepStatus::Ok)));
+    assert!(run
+        .outcomes
+        .iter()
+        .all(|o| o.verify.as_ref().is_some_and(|v| !v.passed) || !matches!(o.status, StepStatus::Ok)));
 }
 
 #[test]

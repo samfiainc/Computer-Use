@@ -235,7 +235,13 @@ fn access_check_is_clean_either_way() {
 #[test]
 fn post_target_round_trips() {
     let s = sink();
-    for t in [PostTarget::Hid, PostTarget::Session, PostTarget::AnnotatedSession, PostTarget::Pid(0), PostTarget::Pid(4242)] {
+    for t in [
+        PostTarget::Hid,
+        PostTarget::Session,
+        PostTarget::AnnotatedSession,
+        PostTarget::Pid(0),
+        PostTarget::Pid(4242),
+    ] {
         s.set_target(t);
         assert_eq!(s.target(), t);
     }
@@ -258,9 +264,15 @@ fn system_layout_reverse_map() {
     assert_eq!(s.layout_lookup('a'), a);
 
     // On a US layout (this development machine), the TIS map equals the static ANSI table.
-    let looks_us = [('a', kvk::ANSI_A), ('q', kvk::ANSI_Q), ('z', kvk::ANSI_Z), ('y', kvk::ANSI_Y), (';', kvk::ANSI_SEMICOLON)]
-        .iter()
-        .all(|&(c, code)| s.layout_lookup(c).map(|k| k.code) == Some(code));
+    let looks_us = [
+        ('a', kvk::ANSI_A),
+        ('q', kvk::ANSI_Q),
+        ('z', kvk::ANSI_Z),
+        ('y', kvk::ANSI_Y),
+        (';', kvk::ANSI_SEMICOLON),
+    ]
+    .iter()
+    .all(|&(c, code)| s.layout_lookup(c).map(|k| k.code) == Some(code));
     if looks_us {
         for &(c, ..) in US_ANSI {
             assert_eq!(s.layout_lookup(c), us_ansi_lookup(c), "{c:?}");

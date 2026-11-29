@@ -78,10 +78,18 @@ impl PermissionStatus {
 /// The System Settings URL for a permission's pane.
 pub fn settings_url(permission: Permission) -> &'static str {
     match permission {
-        Permission::ScreenRecording => "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-        Permission::Accessibility => "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        Permission::InputMonitoring => "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent",
-        Permission::Automation => "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation",
+        Permission::ScreenRecording => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+        Permission::Accessibility => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        }
+        Permission::InputMonitoring => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
+        }
+        Permission::Automation => {
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
+        }
     }
 }
 
@@ -176,7 +184,9 @@ pub fn status() -> PermissionStatus {
         let listen = s.spawn(|| check(Permission::InputMonitoring));
         let post = s.spawn(check_post_events);
         let accessibility = check(Permission::Accessibility);
-        let join = |h: std::thread::ScopedJoinHandle<'_, PermissionState>| h.join().unwrap_or(PermissionState::Unknown);
+        let join = |h: std::thread::ScopedJoinHandle<'_, PermissionState>| {
+            h.join().unwrap_or(PermissionState::Unknown)
+        };
         PermissionStatus {
             screen_recording: join(screen),
             accessibility,
@@ -318,8 +328,14 @@ mod tests {
 
     #[test]
     fn settings_urls_are_privacy_panes() {
-        for p in [Permission::ScreenRecording, Permission::Accessibility, Permission::InputMonitoring, Permission::Automation] {
-            assert!(settings_url(p).starts_with("x-apple.systempreferences:com.apple.preference.security?Privacy_"));
+        for p in [
+            Permission::ScreenRecording,
+            Permission::Accessibility,
+            Permission::InputMonitoring,
+            Permission::Automation,
+        ] {
+            assert!(settings_url(p)
+                .starts_with("x-apple.systempreferences:com.apple.preference.security?Privacy_"));
         }
     }
 

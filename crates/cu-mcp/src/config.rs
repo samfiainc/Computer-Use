@@ -105,7 +105,9 @@ impl Config {
 
     /// Apply `CU_MCP_*` overrides from an arbitrary lookup (testable without touching the env).
     pub fn with_vars(mut self, get: impl Fn(&str) -> Option<String>) -> Self {
-        let list = |s: String| s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>();
+        let list = |s: String| {
+            s.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>()
+        };
         if let Some(p) = get("CU_MCP_PROFILE") {
             self.profile = match p.trim() {
                 "computer" => ToolProfile::Computer,
@@ -132,10 +134,12 @@ impl Config {
             self.jpeg_quality = q.clamp(1, 100);
         }
         if let Some(c) = get("CU_MCP_COORDINATES") {
-            self.coordinates = if c.trim() == "points" { CoordinateSpace::Points } else { CoordinateSpace::Screenshot };
+            self.coordinates =
+                if c.trim() == "points" { CoordinateSpace::Points } else { CoordinateSpace::Screenshot };
         }
         if let Some(l) = get("CU_MCP_LOG") {
-            self.log_level = if l.trim() == "off" { None } else { LogLevel::parse(l.trim()).or(self.log_level) };
+            self.log_level =
+                if l.trim() == "off" { None } else { LogLevel::parse(l.trim()).or(self.log_level) };
         }
         self
     }
@@ -147,8 +151,14 @@ mod tests {
 
     #[test]
     fn env_overrides_and_json() {
-        let vars = [("CU_MCP_PROFILE", "both"), ("CU_MCP_READ_ONLY", "1"), ("CU_MCP_DENY", "click, drag"), ("CU_MCP_LOG", "off")];
-        let c = Config::default().with_vars(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
+        let vars = [
+            ("CU_MCP_PROFILE", "both"),
+            ("CU_MCP_READ_ONLY", "1"),
+            ("CU_MCP_DENY", "click, drag"),
+            ("CU_MCP_LOG", "off"),
+        ];
+        let c =
+            Config::default().with_vars(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
         assert_eq!(c.profile, ToolProfile::Both);
         assert!(c.read_only);
         assert_eq!(c.deny, ["click", "drag"]);

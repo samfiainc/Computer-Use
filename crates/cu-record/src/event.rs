@@ -9,8 +9,8 @@
 
 use cu_core::{
     Action, AppInfo, Backend, CaptureOptions, DisplayInfo, Element, ElementId, Error, Key, KeyChord,
-    Modifiers, MouseButton, Permission, Pid, PixelFormat, Point, Rect, TextRegion, TreeOptions,
-    WindowId, WindowInfo,
+    Modifiers, MouseButton, Permission, Pid, PixelFormat, Point, Rect, TextRegion, TreeOptions, WindowId,
+    WindowInfo,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -103,10 +103,9 @@ impl Event {
                     Some(Value::String(k)) if !EventKind::KNOWN.contains(&k.as_str()) => k.clone(),
                     _ => return Err(err),
                 };
-                let (Some(seq), Some(t_us)) = (
-                    m.remove("seq").and_then(|v| v.as_u64()),
-                    m.remove("t_us").and_then(|v| v.as_u64()),
-                ) else {
+                let (Some(seq), Some(t_us)) =
+                    (m.remove("seq").and_then(|v| v.as_u64()), m.remove("t_us").and_then(|v| v.as_u64()))
+                else {
                     return Err(err);
                 };
                 Ok(Event { seq, t_us, kind: EventKind::Unknown { kind, raw: m } })
@@ -170,7 +169,16 @@ pub enum EventKind {
 
 impl EventKind {
     const KNOWN: &'static [&'static str] = &[
-        "call", "frame", "context", "note", "reasoning", "step_begin", "step_end", "error", "dropped", "end",
+        "call",
+        "frame",
+        "context",
+        "note",
+        "reasoning",
+        "step_begin",
+        "step_end",
+        "error",
+        "dropped",
+        "end",
     ];
 
     /// The wire tag.
@@ -299,10 +307,9 @@ impl From<&Error> for ErrorInfo {
             | Error::StaleElement(m)
             | Error::Blocked(m)
             | Error::Other(m) => m.clone(),
-            Error::PermissionDenied(p) => serde_json::to_value(p)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
-                .unwrap_or_default(),
+            Error::PermissionDenied(p) => {
+                serde_json::to_value(p).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+            }
             Error::Platform { code, message } => format!("{code}: {message}"),
             Error::Timeout(_, m) => m.clone(),
             other => other.to_string(),
@@ -380,42 +387,110 @@ pub enum Ret {
 pub enum Call {
     // ScreenCapture
     Displays,
-    Capture { options: CaptureOptions },
+    Capture {
+        options: CaptureOptions,
+    },
     // InputDriver
     CursorPosition,
-    MouseMove { to: Point },
-    MouseDown { at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers },
-    MouseUp { at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers },
-    MouseDragTo { to: Point, button: MouseButton },
-    Scroll { at: Option<Point>, dx: f64, dy: f64 },
-    KeyDown { key: Key, modifiers: Modifiers },
-    KeyUp { key: Key, modifiers: Modifiers },
-    TypeText { text: String },
-    Click { at: Point, button: MouseButton, count: u8, modifiers: Modifiers },
-    KeyChord { chord: KeyChord },
-    Drag { path: Vec<Point>, button: MouseButton, duration_ms: u64 },
+    MouseMove {
+        to: Point,
+    },
+    MouseDown {
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    },
+    MouseUp {
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    },
+    MouseDragTo {
+        to: Point,
+        button: MouseButton,
+    },
+    Scroll {
+        at: Option<Point>,
+        dx: f64,
+        dy: f64,
+    },
+    KeyDown {
+        key: Key,
+        modifiers: Modifiers,
+    },
+    KeyUp {
+        key: Key,
+        modifiers: Modifiers,
+    },
+    TypeText {
+        text: String,
+    },
+    Click {
+        at: Point,
+        button: MouseButton,
+        count: u8,
+        modifiers: Modifiers,
+    },
+    KeyChord {
+        chord: KeyChord,
+    },
+    Drag {
+        path: Vec<Point>,
+        button: MouseButton,
+        duration_ms: u64,
+    },
     /// `InputDriver::perform` (pointer / keyboard actions).
-    Perform { action: Action },
+    Perform {
+        action: Action,
+    },
     // Accessibility
     IsTrusted,
-    Tree { options: TreeOptions },
-    ElementAt { point: Point },
+    Tree {
+        options: TreeOptions,
+    },
+    ElementAt {
+        point: Point,
+    },
     FocusedElement,
-    Element { id: ElementId },
-    PerformAction { id: ElementId, action: String },
-    SetValue { id: ElementId, value: String },
-    Focus { id: ElementId },
+    Element {
+        id: ElementId,
+    },
+    PerformAction {
+        id: ElementId,
+        action: String,
+    },
+    SetValue {
+        id: ElementId,
+        value: String,
+    },
+    Focus {
+        id: ElementId,
+    },
     // AppControl
     RunningApps,
     FrontmostApp,
     Windows,
-    Launch { app: String },
-    Activate { pid: Pid },
-    Quit { pid: Pid },
-    FocusWindow { id: WindowId },
-    Open { target: String },
+    Launch {
+        app: String,
+    },
+    Activate {
+        pid: Pid,
+    },
+    Quit {
+        pid: Pid,
+    },
+    FocusWindow {
+        id: WindowId,
+    },
+    Open {
+        target: String,
+    },
     // TextRecognizer
-    Recognize { frame: FrameRef },
+    Recognize {
+        frame: FrameRef,
+    },
 }
 
 impl Call {

@@ -260,7 +260,10 @@ mod neon {
                 let o0 = vreinterpretq_u8_u32(vuzp2q_u32(a, b));
                 let e1 = vreinterpretq_u8_u32(vuzp1q_u32(c, d));
                 let o1 = vreinterpretq_u8_u32(vuzp2q_u32(c, d));
-                let lo = vaddq_u16(vaddl_u8(vget_low_u8(e0), vget_low_u8(o0)), vaddl_u8(vget_low_u8(e1), vget_low_u8(o1)));
+                let lo = vaddq_u16(
+                    vaddl_u8(vget_low_u8(e0), vget_low_u8(o0)),
+                    vaddl_u8(vget_low_u8(e1), vget_low_u8(o1)),
+                );
                 let hi = vaddq_u16(vaddl_high_u8(e0, o0), vaddl_high_u8(e1, o1));
                 let out = vcombine_u8(vrshrn_n_u16::<2>(lo), vrshrn_n_u16::<2>(hi));
                 vst1q_u8(dst.as_mut_ptr().add(i * 4), out);
@@ -331,7 +334,14 @@ fn box2_into(src: View<'_>, dst: &mut [u8]) {
 /// Resample `src` into a tightly packed `dw` × `dh` buffer of the same pixel format.
 /// `scratch` is working memory for [`Filter::Auto`]'s pre-halving; pass a long-lived buffer
 /// to avoid reallocating it.
-pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, dst: &mut [u8], scratch: &mut Vec<u8>) {
+pub(crate) fn resize_view(
+    src: View<'_>,
+    dw: usize,
+    dh: usize,
+    filter: Filter,
+    dst: &mut [u8],
+    scratch: &mut Vec<u8>,
+) {
     assert!(src.width > 0 && src.height > 0 && dw > 0 && dh > 0);
     assert_eq!(dst.len(), dw * dh * 4);
     if dw == src.width && dh == src.height {
@@ -399,7 +409,14 @@ pub(crate) fn resize_view(src: View<'_>, dw: usize, dh: usize, filter: Filter, d
 }
 
 /// Like [`resize_view`] but sizing (and reusing) `out`.
-pub(crate) fn resize_view_into(src: View<'_>, dw: usize, dh: usize, filter: Filter, out: &mut Vec<u8>, scratch: &mut Vec<u8>) {
+pub(crate) fn resize_view_into(
+    src: View<'_>,
+    dw: usize,
+    dh: usize,
+    filter: Filter,
+    out: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+) {
     set_len(out, dw * dh * 4);
     resize_view(src, dw, dh, filter, out, scratch);
 }
@@ -432,13 +449,19 @@ pub fn resize(frame: &Frame, width: u32, height: u32, filter: Filter) -> Result<
 pub fn downscale_2x(frame: &Frame) -> Result<Frame> {
     let (w, h) = (frame.width / 2, frame.height / 2);
     if w == 0 || h == 0 {
-        return Err(Error::InvalidArgument(format!("{}x{} is too small to halve", frame.width, frame.height)));
+        return Err(Error::InvalidArgument(format!(
+            "{}x{} is too small to halve",
+            frame.width, frame.height
+        )));
     }
     let data = arc_bytes(w as usize * h as usize * 4, |dst| box2_into(View::of(frame), dst));
     Ok(scaled_frame(frame, w, h, data))
 }
 
 /// Size limits to shrink a frame to. Unset limits do not apply; a frame is never enlarged.
+///
+/// The provider presets ([`Fit::CLAUDE`] and friends) encode limits published at the time of
+/// writing. Providers change them; check current documentation before relying on one.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Fit {
     /// Neither dimension may exceed this many pixels.
@@ -462,7 +485,8 @@ impl Fit {
     pub const CLAUDE: Fit = Fit { max_long_edge: Some(1568), max_pixels: Some(1_150_000), ..Fit::NONE };
 
     /// The high-resolution budget of newer Claude models: long edge ≤ 2576 px, ≤ 3.75 megapixels.
-    pub const CLAUDE_HIGH_RES: Fit = Fit { max_long_edge: Some(2576), max_pixels: Some(3_750_000), ..Fit::NONE };
+    pub const CLAUDE_HIGH_RES: Fit =
+        Fit { max_long_edge: Some(2576), max_pixels: Some(3_750_000), ..Fit::NONE };
 
     /// OpenAI "high detail" vision: short side ≤ 768 px, long side ≤ 2048 px.
     pub const OPENAI_HIGH: Fit = Fit { max_long_edge: Some(2048), max_short_edge: Some(768), ..Fit::NONE };
@@ -570,7 +594,8 @@ impl Scaled {
 /// clone with scale factors of 1.
 pub fn fit(frame: &Frame, limits: &Fit, filter: Filter) -> Result<Scaled> {
     let (w, h) = limits.size_for(frame);
-    let scaled = if (w, h) == (frame.width, frame.height) { frame.clone() } else { resize(frame, w, h, filter)? };
+    let scaled =
+        if (w, h) == (frame.width, frame.height) { frame.clone() } else { resize(frame, w, h, filter)? };
     Ok(Scaled {
         scale_x: if frame.width > 0 { w as f64 / frame.width as f64 } else { 1.0 },
         scale_y: if frame.height > 0 { h as f64 / frame.height as f64 } else { 1.0 },
@@ -604,7 +629,14 @@ mod tests {
                 data[i..i + 4].copy_from_slice(&f(x, y));
             }
         }
-        Frame::new(w, h, stride, PixelFormat::Bgra8, Rect::new(10.0, 20.0, w as f64 / 2.0, h as f64 / 2.0), data)
+        Frame::new(
+            w,
+            h,
+            stride,
+            PixelFormat::Bgra8,
+            Rect::new(10.0, 20.0, w as f64 / 2.0, h as f64 / 2.0),
+            data,
+        )
     }
 
     fn noise(x: u32, y: u32) -> [u8; 4] {
@@ -612,12 +644,15 @@ mod tests {
         [(v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, 255]
     }
 
-    const FILTERS: [Filter; 5] = [Filter::Auto, Filter::Box, Filter::Bilinear, Filter::CatmullRom, Filter::Lanczos3];
+    const FILTERS: [Filter; 5] =
+        [Filter::Auto, Filter::Box, Filter::Bilinear, Filter::CatmullRom, Filter::Lanczos3];
 
     #[test]
     fn coefficients_sum_to_one_and_stay_in_bounds() {
         for filter in FILTERS {
-            for (src, dst) in [(1, 1), (2, 1), (3, 2), (10, 3), (100, 37), (37, 100), (5120, 1568), (7, 7), (1, 5)] {
+            for (src, dst) in
+                [(1, 1), (2, 1), (3, 2), (10, 3), (100, 37), (37, 100), (5120, 1568), (7, 7), (1, 5)]
+            {
                 let c = Coeffs::new(src, dst, filter);
                 assert_eq!(c.starts.len(), dst);
                 for i in 0..dst {
@@ -815,7 +850,8 @@ mod tests {
         assert_eq!(Fit::max_dimension(10).size(0, 5, 1.0), (0, 5));
         // Portrait: the long edge is the height.
         assert_eq!(Fit::max_dimension(100).size(50, 400, 1.0), (13, 100));
-        for (w, h) in [(2560u32, 1600u32), (5120, 2880), (3024, 1964), (1000, 3000), (1151, 1000), (1, 4000)] {
+        for (w, h) in [(2560u32, 1600u32), (5120, 2880), (3024, 1964), (1000, 3000), (1151, 1000), (1, 4000)]
+        {
             for limits in [Fit::CLAUDE, Fit::CLAUDE_HIGH_RES, Fit::megapixels(0.5)] {
                 let (ow, oh) = limits.size(w, h, 2.0);
                 assert!(ow >= 1 && oh >= 1 && ow <= w && oh <= h);
@@ -824,7 +860,10 @@ mod tests {
                     assert!(ow.max(oh) <= m);
                 }
                 // Aspect ratio survives to within a pixel.
-                assert!((ow as f64 / oh as f64 - w as f64 / h as f64).abs() * (oh as f64) <= 1.0 + w as f64 / h as f64);
+                assert!(
+                    (ow as f64 / oh as f64 - w as f64 / h as f64).abs() * (oh as f64)
+                        <= 1.0 + w as f64 / h as f64
+                );
             }
         }
     }

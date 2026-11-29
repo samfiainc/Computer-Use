@@ -118,7 +118,9 @@ fn key_from_osworld(name: &str) -> Option<Key> {
         "shiftleft" | "shiftright" => Key::Shift,
         "\n" | "\r" => Key::Return,
         "\t" => Key::Tab,
-        s if s.len() == 4 && s.starts_with("num") && s.as_bytes()[3].is_ascii_digit() => Key::Char(s.as_bytes()[3] as char),
+        s if s.len() == 4 && s.starts_with("num") && s.as_bytes()[3].is_ascii_digit() => {
+            Key::Char(s.as_bytes()[3] as char)
+        }
         // Single characters keep their case ("A" is a valid OSWorld key).
         _ => name.parse::<Key>().ok()?,
     })
@@ -219,7 +221,10 @@ impl Conv<'_> {
                 }
                 let k = self.o.points_per_scroll_click.max(f64::MIN_POSITIVE);
                 // OSWorld: positive dy scrolls up (vscroll); here positive dy reveals content below.
-                v.push(Self::step("SCROLL", json!({ "dx": (dx / k).round() as i64, "dy": (-dy / k).round() as i64 })));
+                v.push(Self::step(
+                    "SCROLL",
+                    json!({ "dx": (dx / k).round() as i64, "dy": (-dy / k).round() as i64 }),
+                ));
             }
             Action::TypeText { text } => v.push(Self::step("TYPING", json!({ "text": text }))),
             Action::Key { chord } => {
@@ -237,7 +242,10 @@ impl Conv<'_> {
             Action::Wait { .. } => v.push(Self::step("WAIT", json!({}))),
             Action::Press { .. } | Action::Focus { .. } => {
                 let c = element_center?;
-                v.push(Self::step("CLICK", json!({ "button": "left", "x": self.px(c.x), "y": self.px(c.y) })));
+                v.push(Self::step(
+                    "CLICK",
+                    json!({ "button": "left", "x": self.px(c.x), "y": self.px(c.y) }),
+                ));
             }
             _ => return None,
         }
@@ -270,7 +278,12 @@ impl Conv<'_> {
             let n = name.and_then(Value::as_str).ok_or("missing key")?;
             key_from_osworld(n).ok_or_else(|| format!("unknown key {n:?}"))
         };
-        let click = |b: MouseButton, count: u8| Action::Click { at: self.pt(p), button: b, count, modifiers: Modifiers::NONE };
+        let click = |b: MouseButton, count: u8| Action::Click {
+            at: self.pt(p),
+            button: b,
+            count,
+            modifiers: Modifiers::NONE,
+        };
         Ok(match t {
             "MOVE_TO" => vec![Action::MouseMove { to: self.pt(p).ok_or("MOVE_TO needs x and y")? }],
             "CLICK" => {
@@ -284,7 +297,10 @@ impl Conv<'_> {
             // pyautogui.dragTo: press at the cursor, move, release.
             "DRAG_TO" => vec![
                 Action::MouseDown { at: None, button: MouseButton::Left },
-                Action::MouseUp { at: Some(self.pt(p).ok_or("DRAG_TO needs x and y")?), button: MouseButton::Left },
+                Action::MouseUp {
+                    at: Some(self.pt(p).ok_or("DRAG_TO needs x and y")?),
+                    button: MouseButton::Left,
+                },
             ],
             "SCROLL" => {
                 let k = self.o.points_per_scroll_click;
@@ -292,13 +308,16 @@ impl Conv<'_> {
                 let dy = p.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
                 vec![Action::Scroll { at: None, dx: dx * k, dy: -dy * k }]
             }
-            "TYPING" => vec![Action::TypeText { text: p.get("text").and_then(Value::as_str).ok_or("TYPING needs text")?.into() }],
+            "TYPING" => vec![Action::TypeText {
+                text: p.get("text").and_then(Value::as_str).ok_or("TYPING needs text")?.into(),
+            }],
             "PRESS" => vec![Action::Key { chord: key(p.get("key"))?.into() }],
             "KEY_DOWN" => vec![Action::KeyDown { key: key(p.get("key"))? }],
             "KEY_UP" => vec![Action::KeyUp { key: key(p.get("key"))? }],
             "HOTKEY" => {
                 let keys = p.get("keys").and_then(Value::as_array).ok_or("HOTKEY needs keys")?;
-                let mut keys: Vec<Key> = keys.iter().map(|k| key(Some(k))).collect::<std::result::Result<_, _>>()?;
+                let mut keys: Vec<Key> =
+                    keys.iter().map(|k| key(Some(k))).collect::<std::result::Result<_, _>>()?;
                 let last = keys.pop().ok_or("HOTKEY with no keys")?;
                 let mut m = Modifiers::NONE;
                 for k in keys {
@@ -368,7 +387,11 @@ pub(crate) fn parse_osworld_timestamp(s: &str) -> Option<u64> {
 }
 
 /// Write `dir/traj.jsonl` (and screenshots) in OSWorld's result layout.
-pub fn export_osworld(traj: &Trajectory, dir: impl AsRef<Path>, opts: &OsWorldOptions) -> Result<OsWorldExport> {
+pub fn export_osworld(
+    traj: &Trajectory,
+    dir: impl AsRef<Path>,
+    opts: &OsWorldOptions,
+) -> Result<OsWorldExport> {
     let dir = dir.as_ref();
     std::fs::create_dir_all(dir)?;
     let conv = Conv { o: opts };
@@ -443,7 +466,10 @@ pub fn export_osworld(traj: &Trajectory, dir: impl AsRef<Path>, opts: &OsWorldOp
                     if let (true, Some(f)) = (j + 1 == k, shot) {
                         if let Ok(frame) = traj.frame(f) {
                             let name = format!("step_{}_{ts}.png", out.steps);
-                            std::fs::write(dir.join(&name), encode_png_rgba(frame.width, frame.height, &frame.to_rgba()))?;
+                            std::fs::write(
+                                dir.join(&name),
+                                encode_png_rgba(frame.width, frame.height, &frame.to_rgba()),
+                            )?;
                             line["screenshot_file"] = json!(name);
                             out.screenshots += 1;
                         }
@@ -480,8 +506,10 @@ pub fn import_osworld(path: impl AsRef<Path>, opts: &OsWorldOptions) -> Result<T
             instruction = Some(i.to_string());
         }
     }
-    let stamps: Vec<Option<u64>> =
-        rows.iter().map(|r| r.get("action_timestamp").and_then(Value::as_str).and_then(parse_osworld_timestamp)).collect();
+    let stamps: Vec<Option<u64>> = rows
+        .iter()
+        .map(|r| r.get("action_timestamp").and_then(Value::as_str).and_then(parse_osworld_timestamp))
+        .collect();
     let t0 = stamps.iter().flatten().min().copied().unwrap_or(0);
     let mut header = Header::new("qoi");
     header.created_unix_ms = t0 / 1000;
@@ -513,12 +541,26 @@ pub fn import_osworld(path: impl AsRef<Path>, opts: &OsWorldOptions) -> Result<T
         match actions {
             Ok(actions) => {
                 for a in actions {
-                    w.push(t, EventKind::Call(CallRecord { id, call: Call::Perform { action: a }, dur_us: 0, result: Outcome::Ok(Ret::Unit) }))?;
+                    w.push(
+                        t,
+                        EventKind::Call(CallRecord {
+                            id,
+                            call: Call::Perform { action: a },
+                            dur_us: 0,
+                            result: Outcome::Ok(Ret::Unit),
+                        }),
+                    )?;
                     id += 1;
                 }
             }
             Err(e) => {
-                w.push(t, EventKind::Note { text: format!("unconverted action {action}: {e}"), tag: Some("osworld".into()) })?;
+                w.push(
+                    t,
+                    EventKind::Note {
+                        text: format!("unconverted action {action}: {e}"),
+                        tag: Some("osworld".into()),
+                    },
+                )?;
             }
         }
         let terminal = match &action {
@@ -538,7 +580,14 @@ pub fn import_osworld(path: impl AsRef<Path>, opts: &OsWorldOptions) -> Result<T
             w.push(t, EventKind::Note { text: reward.to_string(), tag: Some("reward".into()) })?;
         }
         let done = row.get("done").and_then(Value::as_bool).unwrap_or(false);
-        w.push(t, EventKind::StepEnd { step, success: terminal.map(|s| s == "DONE"), note: done.then(|| "done".into()) })?;
+        w.push(
+            t,
+            EventKind::StepEnd {
+                step,
+                success: terminal.map(|s| s == "DONE"),
+                note: done.then(|| "done".into()),
+            },
+        )?;
     }
     w.finish(last_t)?.ok_or_else(|| RecordError::Corrupt("memory sink returned no trajectory".into()))
 }
@@ -563,7 +612,16 @@ mod tests {
 
     #[test]
     fn key_names() {
-        for k in [Key::Return, Key::Delete, Key::ForwardDelete, Key::PageDown, Key::Command, Key::F(5), Key::Char('a'), Key::Space] {
+        for k in [
+            Key::Return,
+            Key::Delete,
+            Key::ForwardDelete,
+            Key::PageDown,
+            Key::Command,
+            Key::F(5),
+            Key::Char('a'),
+            Key::Space,
+        ] {
             let name = osworld_key(k).unwrap();
             assert_eq!(key_from_osworld(&name), Some(k), "{name:?}");
         }

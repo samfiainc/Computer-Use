@@ -10,13 +10,22 @@ pub enum AxValue {
     Float(f64),
     Bool(bool),
     /// `AXValue` wrapping a `CGPoint`.
-    Point { x: f64, y: f64 },
+    Point {
+        x: f64,
+        y: f64,
+    },
     /// `AXValue` wrapping a `CGSize`.
-    Size { width: f64, height: f64 },
+    Size {
+        width: f64,
+        height: f64,
+    },
     /// `AXValue` wrapping a `CGRect`.
     Rect(Rect),
     /// `AXValue` wrapping a `CFRange`.
-    Range { location: i64, length: i64 },
+    Range {
+        location: i64,
+        length: i64,
+    },
     Url(String),
     List(Vec<AxValue>),
 }
@@ -32,7 +41,11 @@ pub fn format_number(v: f64) -> String {
     }
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".to_owned() } else { s.to_owned() }
+    if s == "-0" {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
 }
 
 impl AxValue {
@@ -158,7 +171,9 @@ pub fn parse_for_kind(kind: ValueKind, input: &str) -> Result<TypedValue> {
         }
         ValueKind::Float => match t.parse::<f64>() {
             Ok(f) if f.is_finite() => Ok(TypedValue::Float(f)),
-            _ => parse_bool(t).map(|b| TypedValue::Float(f64::from(u8::from(b)))).ok_or_else(|| bad("numeric")),
+            _ => {
+                parse_bool(t).map(|b| TypedValue::Float(f64::from(u8::from(b)))).ok_or_else(|| bad("numeric"))
+            }
         },
     }
 }
@@ -191,7 +206,8 @@ mod tests {
         assert_eq!(AxValue::Rect(Rect::new(1.0, 2.0, 3.0, 4.5)).into_string(), "(1, 2, 3, 4.5)");
         assert_eq!(AxValue::Range { location: 3, length: 0 }.into_string(), "3+0");
         assert_eq!(
-            AxValue::List(vec![AxValue::Int(1), AxValue::String("a".into()), AxValue::List(vec![])]).into_string(),
+            AxValue::List(vec![AxValue::Int(1), AxValue::String("a".into()), AxValue::List(vec![])])
+                .into_string(),
             "[1, a, []]"
         );
     }
@@ -228,7 +244,9 @@ mod tests {
         assert_eq!(parse_for_kind(K::Float, "off").unwrap(), T::Float(0.0));
         assert_eq!(parse_for_kind(K::Bool, "Yes").unwrap(), T::Bool(true));
         assert_eq!(parse_for_kind(K::Bool, "0").unwrap(), T::Bool(false));
-        for (k, s) in [(K::Int, "abc"), (K::Float, "nan"), (K::Float, "inf"), (K::Bool, "maybe"), (K::Int, "")] {
+        for (k, s) in
+            [(K::Int, "abc"), (K::Float, "nan"), (K::Float, "inf"), (K::Bool, "maybe"), (K::Int, "")]
+        {
             assert!(matches!(parse_for_kind(k, s), Err(Error::InvalidArgument(_))), "{k:?} {s:?}");
         }
     }

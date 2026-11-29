@@ -5,7 +5,9 @@
 use std::time::{Duration, Instant};
 
 use cu_capture::{has_permission, CaptureConfig, ScreenCapturer};
-use cu_core::{CaptureOptions, CaptureTarget, DisplayId, Error, Permission, PixelFormat, Rect, ScreenCapture, WindowId};
+use cu_core::{
+    CaptureOptions, CaptureTarget, DisplayId, Error, Permission, PixelFormat, Rect, ScreenCapture, WindowId,
+};
 
 fn cached(target: CaptureTarget) -> CaptureOptions {
     CaptureOptions { target, max_age_ms: 100, ..CaptureOptions::default() }

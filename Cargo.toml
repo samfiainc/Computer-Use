@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = ["bindings", "testapp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,7 +10,7 @@ rust-version = "1.80"
 repository = "https://github.com/samfiainc/Computer-Use"
 
 [workspace.dependencies]
-cu-core = { path = "crates/cu-core" }
+cu-core = { path = "crates/cu-core", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

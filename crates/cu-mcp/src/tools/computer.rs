@@ -14,8 +14,23 @@ use crate::config::Config;
 use crate::engine::{Ctx, Engine};
 
 pub const ACTIONS: [&str; 17] = [
-    "screenshot", "zoom", "cursor_position", "mouse_move", "left_click", "right_click", "middle_click", "double_click",
-    "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up", "scroll", "key", "hold_key", "type", "wait",
+    "screenshot",
+    "zoom",
+    "cursor_position",
+    "mouse_move",
+    "left_click",
+    "right_click",
+    "middle_click",
+    "double_click",
+    "triple_click",
+    "left_click_drag",
+    "left_mouse_down",
+    "left_mouse_up",
+    "scroll",
+    "key",
+    "hold_key",
+    "type",
+    "wait",
 ];
 
 pub fn definition(config: &Config) -> ToolDef {
@@ -78,16 +93,26 @@ fn held_modifiers(text: Option<&str>) -> Result<Modifiers, ToolError> {
         Key::Alt => Modifiers::ALT,
         Key::Control => Modifiers::CTRL,
         Key::Function => Modifiers { function: true, ..Modifiers::NONE },
-        other => return Err(ToolError::Invalid(format!("{other} is not a modifier; text must name modifiers to hold"))),
+        other => {
+            return Err(ToolError::Invalid(format!(
+                "{other} is not a modifier; text must name modifiers to hold"
+            )))
+        }
     };
     Ok(chord.modifiers.union(key_as_mod))
 }
 
 fn modifier_keys(m: Modifiers) -> Vec<Key> {
-    [(m.cmd, Key::Command), (m.shift, Key::Shift), (m.alt, Key::Alt), (m.ctrl, Key::Control), (m.function, Key::Function)]
-        .into_iter()
-        .filter_map(|(on, k)| on.then_some(k))
-        .collect()
+    [
+        (m.cmd, Key::Command),
+        (m.shift, Key::Shift),
+        (m.alt, Key::Alt),
+        (m.ctrl, Key::Control),
+        (m.function, Key::Function),
+    ]
+    .into_iter()
+    .filter_map(|(on, k)| on.then_some(k))
+    .collect()
 }
 
 fn duration(engine: &Engine, seconds: Option<f64>, default: f64) -> Result<Duration, ToolError> {
@@ -121,7 +146,8 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             Ok(screenshot_output(engine, &shot))
         }
         "zoom" => {
-            let [x0, y0, x1, y1] = a.region.ok_or_else(|| ToolError::Invalid("zoom requires region [x0, y0, x1, y1]".into()))?;
+            let [x0, y0, x1, y1] =
+                a.region.ok_or_else(|| ToolError::Invalid("zoom requires region [x0, y0, x1, y1]".into()))?;
             if x1 <= x0 || y1 <= y0 {
                 return Err(ToolError::Invalid("region must have x1 > x0 and y1 > y0".into()));
             }
@@ -164,7 +190,12 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
                 _ => (MouseButton::Left, 1),
             };
             let at = point(a.coordinate)?;
-            input.perform(&Action::Click { at, button, count, modifiers: held_modifiers(a.text.as_deref())? })?;
+            input.perform(&Action::Click {
+                at,
+                button,
+                count,
+                modifiers: held_modifiers(a.text.as_deref())?,
+            })?;
             ok(format!("{} done", a.action))
         }
         "left_click_drag" => {
@@ -183,7 +214,9 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             ok("mouse up".into())
         }
         "scroll" => {
-            let dir = a.scroll_direction.ok_or_else(|| ToolError::Invalid("scroll requires scroll_direction".into()))?;
+            let dir = a
+                .scroll_direction
+                .ok_or_else(|| ToolError::Invalid("scroll requires scroll_direction".into()))?;
             let amount = a.scroll_amount.unwrap_or(3.0);
             if !(amount > 0.0 && amount <= 100.0) {
                 return Err(ToolError::Invalid("scroll_amount must be in 1..=100".into()));
@@ -216,7 +249,8 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             ok("pressed".into())
         }
         "hold_key" => {
-            let chord: KeyChord = text()?.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
+            let chord: KeyChord =
+                text()?.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
             let hold = duration(engine, a.duration, 0.5)?;
             input.input.key_down(chord.key, chord.modifiers)?;
             let completed = ctx.cancel.sleep(hold);
@@ -238,7 +272,10 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             }
             ok(format!("waited {:.2}s", d.as_secs_f64()))
         }
-        other => Err(ToolError::Invalid(format!("unknown action {other:?}; expected one of {}", ACTIONS.join(", ")))),
+        other => Err(ToolError::Invalid(format!(
+            "unknown action {other:?}; expected one of {}",
+            ACTIONS.join(", ")
+        ))),
     }
 }
 

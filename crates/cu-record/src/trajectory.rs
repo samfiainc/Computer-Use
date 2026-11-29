@@ -11,7 +11,8 @@ use cu_core::{Frame, Tree};
 use crate::codec::Codecs;
 use crate::error::{RecordError, Result};
 use crate::event::{
-    CallRecord, EndSummary, Event, EventKind, FrameRef, Header, Ret, TreeRef, Call, FORMAT_NAME, FORMAT_VERSION,
+    Call, CallRecord, EndSummary, Event, EventKind, FrameRef, Header, Ret, TreeRef, FORMAT_NAME,
+    FORMAT_VERSION,
 };
 use crate::hash::ContentHash;
 use crate::store::{read_path, BlobSource, MemData, RawTrajectory, Recovery, Sink};
@@ -168,12 +169,7 @@ impl Trajectory {
 
     /// Time from the start to the end of the last event (including the last call's duration).
     pub fn duration(&self) -> Duration {
-        let end = self
-            .events
-            .iter()
-            .map(|e| e.t_us + e.as_call().map_or(0, |c| c.dur_us))
-            .max()
-            .unwrap_or(0);
+        let end = self.events.iter().map(|e| e.t_us + e.as_call().map_or(0, |c| c.dur_us)).max().unwrap_or(0);
         Duration::from_micros(end)
     }
 
@@ -228,12 +224,20 @@ impl Trajectory {
     /// Write this trajectory to `sink`, copying only the blobs its events reference (encoded
     /// bytes are copied as-is, never re-encoded). Returns the copy for [`Sink::Memory`].
     pub fn save(&self, sink: &Sink) -> Result<Option<Trajectory>> {
-        let mut w = TrajectoryWriter::with_encoder(sink, self.header.clone(), self.codecs.get(&self.header.encoder).cloned().unwrap_or_else(|_| Arc::new(crate::codec::QoiEncoder)))?;
+        let mut w = TrajectoryWriter::with_encoder(
+            sink,
+            self.header.clone(),
+            self.codecs
+                .get(&self.header.encoder)
+                .cloned()
+                .unwrap_or_else(|_| Arc::new(crate::codec::QoiEncoder)),
+        )?;
         for ev in &self.events {
             let (frames, trees) = refs(ev);
             for hash in frames.into_iter().filter_map(|f| f.hash) {
                 if let Ok((codec, bytes)) = self.frame_blob(&hash) {
-                    let ext = self.codecs.get(&codec).map(|c| c.extension().to_string()).unwrap_or(codec.clone());
+                    let ext =
+                        self.codecs.get(&codec).map(|c| c.extension().to_string()).unwrap_or(codec.clone());
                     w.copy_frame_blob(hash, &codec, &ext, &bytes)?;
                 }
             }
@@ -296,9 +300,10 @@ impl Trajectory {
                 self.events.iter().filter(|e| r.contains(&Duration::from_micros(e.t_us))).collect()
             }
             TrimRange::Steps(r) => {
-                let start = self.events.iter().position(
-                    |e| matches!(e.kind, EventKind::StepBegin { step, .. } if step == *r.start()),
-                );
+                let start = self
+                    .events
+                    .iter()
+                    .position(|e| matches!(e.kind, EventKind::StepBegin { step, .. } if step == *r.start()));
                 let end = self.events.iter().rposition(|e| match e.kind {
                     EventKind::StepEnd { step, .. } => step == *r.end(),
                     EventKind::StepBegin { step, .. } => step == *r.end(),

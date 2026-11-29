@@ -108,10 +108,16 @@ impl MockComputer {
                 bounds: Rect::new(330.0, 408.0, 20.0, 14.0),
                 confidence: 1.0,
             }],
-            frame: Self::test_pattern(2560, 1600, Self::DISPLAY),
+            frame: Self::default_frame(),
             trusted: true,
         };
         Self { state: Arc::new(Mutex::new(state)), sequence: Arc::new(AtomicU64::new(0)) }
+    }
+
+    /// The default 2560x1600 screen contents, painted once per process and shared.
+    fn default_frame() -> Frame {
+        static FRAME: std::sync::OnceLock<Frame> = std::sync::OnceLock::new();
+        FRAME.get_or_init(|| Self::test_pattern(2560, 1600, Self::DISPLAY)).clone()
     }
 
     /// A deterministic BGRA gradient, useful for encoder and diff tests.
@@ -241,7 +247,13 @@ impl InputDriver for MockComputer {
         Ok(())
     }
 
-    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> Result<()> {
+    fn mouse_down(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> Result<()> {
         self.record(InputEvent::MouseDown { at, button, click_count, modifiers });
         Ok(())
     }
@@ -421,9 +433,7 @@ mod tests {
         let backend = mock.backend();
         backend.perform(&Action::double_click(Point::new(5.0, 6.0))).unwrap();
         backend.perform(&Action::key("cmd+a".parse::<crate::KeyChord>().unwrap())).unwrap();
-        backend
-            .perform(&Action::Press { element: ElementId::new("mock:ok"), action: None })
-            .unwrap();
+        backend.perform(&Action::Press { element: ElementId::new("mock:ok"), action: None }).unwrap();
         backend
             .perform(&Action::SetValue { element: ElementId::new("mock:field"), value: "Sam".into() })
             .unwrap();
@@ -431,7 +441,10 @@ mod tests {
         assert_eq!(events.len(), 1 + 4 + 2 + 1 + 1);
         assert_eq!(events[0], InputEvent::MouseMove(Point::new(5.0, 6.0)));
         assert!(matches!(events[3], InputEvent::MouseDown { click_count: 2, .. }));
-        assert_eq!(backend.accessibility.element(&ElementId::new("mock:field")).unwrap().value.as_deref(), Some("Sam"));
+        assert_eq!(
+            backend.accessibility.element(&ElementId::new("mock:field")).unwrap().value.as_deref(),
+            Some("Sam")
+        );
         assert!(matches!(
             backend.perform(&Action::Press { element: ElementId::new("nope"), action: None }),
             Err(Error::StaleElement(_))

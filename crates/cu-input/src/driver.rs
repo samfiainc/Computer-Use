@@ -7,7 +7,9 @@ use std::time::Duration;
 use cu_core::{Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Point, Result};
 
 use crate::config::InputConfig;
-use crate::event::{EventType, Flags, KeyEvent, MediaEvent, MouseEvent, ScrollEvent, SynthEvent, UnicodeChunk};
+use crate::event::{
+    EventType, Flags, KeyEvent, MediaEvent, MouseEvent, ScrollEvent, SynthEvent, UnicodeChunk,
+};
 use crate::keycode::{implicit_flags, key_target, kvk, KeyTarget, ModMask, Modifier, UNICODE_KEYCODE};
 use crate::motion::{eased_path, resample, Motion};
 use crate::scroll::{self, ScrollAccumulator};
@@ -54,7 +56,9 @@ impl HeldInputs {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum HeldKind {
-    Key { unicode: Option<UnicodeChunk> },
+    Key {
+        unicode: Option<UnicodeChunk>,
+    },
     /// A modifier key, tracked as part of the modifier state.
     Modifier,
     /// A key that toggles state via `FlagsChanged` (Caps Lock).
@@ -227,7 +231,14 @@ impl<S: EventSink> Ctx<'_, S> {
         let flags = self.st.modifier_flags();
         for b in 0..=u32::from(MAX_BUTTON) {
             if mask & (1 << b) != 0 {
-                let ev = MouseEvent { kind: EventType::mouse_up(b), at, button: b, click_state: 1, flags, delta: (0.0, 0.0) };
+                let ev = MouseEvent {
+                    kind: EventType::mouse_up(b),
+                    at,
+                    button: b,
+                    click_state: 1,
+                    flags,
+                    delta: (0.0, 0.0),
+                };
                 if let Err(e) = self.post(SynthEvent::Mouse(ev)) {
                     first_err.get_or_insert(e);
                 }
@@ -238,12 +249,27 @@ impl<S: EventSink> Ctx<'_, S> {
 
     // ---- mouse -------------------------------------------------------------------------------
 
-    fn post_mouse(&mut self, kind: EventType, at: Point, button: u32, click_state: i64, flags: Flags) -> Result<()> {
+    fn post_mouse(
+        &mut self,
+        kind: EventType,
+        at: Point,
+        button: u32,
+        click_state: i64,
+        flags: Flags,
+    ) -> Result<()> {
         self.post(SynthEvent::Mouse(MouseEvent { kind, at, button, click_state, flags, delta: (0.0, 0.0) }))
     }
 
     /// A move or drag from `from` to `to`, carrying the relative motion.
-    fn post_motion(&mut self, kind: EventType, from: Point, to: Point, button: u32, click_state: i64, flags: Flags) -> Result<()> {
+    fn post_motion(
+        &mut self,
+        kind: EventType,
+        from: Point,
+        to: Point,
+        button: u32,
+        click_state: i64,
+        flags: Flags,
+    ) -> Result<()> {
         let delta = (to.x - from.x, to.y - from.y);
         self.post(SynthEvent::Mouse(MouseEvent { kind, at: to, button, click_state, flags, delta }))
     }
@@ -311,7 +337,8 @@ impl<S: EventSink> Ctx<'_, S> {
     }
 
     fn drag(&mut self, path: &[Point], button: u32, duration: Duration) -> Result<()> {
-        let (&first, rest) = path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
+        let (&first, rest) =
+            path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
         let last = *path.last().unwrap_or(&first);
         let t = self.st.cfg.timing;
         self.move_pointer(first)?;
@@ -380,7 +407,13 @@ impl<S: EventSink> Ctx<'_, S> {
     fn press_modifier(&mut self, m: Modifier, owner: u32) -> Result<()> {
         let code = m.keycode();
         let flags = self.st.modifier_flags() | Modifier::flags_for_keycode(code);
-        self.post(SynthEvent::Key(KeyEvent { kind: EventType::FlagsChanged, keycode: code, down: true, flags, unicode: None }))?;
+        self.post(SynthEvent::Key(KeyEvent {
+            kind: EventType::FlagsChanged,
+            keycode: code,
+            down: true,
+            flags,
+            unicode: None,
+        }))?;
         let id = self.st.alloc_id();
         self.push(id, None, code, HeldKind::Modifier, Some(owner));
         self.sleep(self.st.cfg.timing.modifier_delay);
@@ -495,11 +528,12 @@ impl<S: EventSink> Ctx<'_, S> {
         // Prefer the entry this key pressed, so the release matches the press even if the
         // layout changed in between; for modifier keys, accept an implicitly held one too.
         let idx = self.st.keys.iter().rposition(|k| k.key == Some(key)).or_else(|| match key_target(key) {
-            Ok(KeyTarget::Code(code)) if Modifier::from_keycode(code).is_some() => self
-                .st
-                .keys
-                .iter()
-                .rposition(|k| k.kind == HeldKind::Modifier && Modifier::from_keycode(k.code) == Modifier::from_keycode(code)),
+            Ok(KeyTarget::Code(code)) if Modifier::from_keycode(code).is_some() => {
+                self.st.keys.iter().rposition(|k| {
+                    k.kind == HeldKind::Modifier
+                        && Modifier::from_keycode(k.code) == Modifier::from_keycode(code)
+                })
+            }
             _ => None,
         });
         if let Some(idx) = idx {
@@ -508,8 +542,16 @@ impl<S: EventSink> Ctx<'_, S> {
         // Not tracked (e.g. pressed before this driver existed): send a bare release.
         let extra = mods.minus(self.st.mods()).flags();
         let event = match self.resolve(key)? {
-            Resolved::Code { code, .. } if Modifier::from_keycode(code).is_some() || code == kvk::CAPS_LOCK => {
-                KeyEvent { kind: EventType::FlagsChanged, keycode: code, down: false, flags: self.st.modifier_flags() | extra, unicode: None }
+            Resolved::Code { code, .. }
+                if Modifier::from_keycode(code).is_some() || code == kvk::CAPS_LOCK =>
+            {
+                KeyEvent {
+                    kind: EventType::FlagsChanged,
+                    keycode: code,
+                    down: false,
+                    flags: self.st.modifier_flags() | extra,
+                    unicode: None,
+                }
             }
             Resolved::Code { code, .. } => KeyEvent {
                 kind: EventType::KeyUp,
@@ -538,18 +580,36 @@ impl<S: EventSink> Ctx<'_, S> {
     }
 
     /// Press and release one key with an optional Unicode payload and extra modifier keys.
-    fn tap(&mut self, code: u16, needs: ModMask, extra_flags: Flags, unicode: Option<UnicodeChunk>) -> Result<()> {
+    fn tap(
+        &mut self,
+        code: u16,
+        needs: ModMask,
+        extra_flags: Flags,
+        unicode: Option<UnicodeChunk>,
+    ) -> Result<()> {
         let id = self.st.alloc_id();
         self.press_modifiers(needs, id)?;
         let flags = self.st.modifier_flags() | implicit_flags(code) | extra_flags;
-        self.post(SynthEvent::Key(KeyEvent { kind: EventType::KeyDown, keycode: code, down: true, flags, unicode }))?;
+        self.post(SynthEvent::Key(KeyEvent {
+            kind: EventType::KeyDown,
+            keycode: code,
+            down: true,
+            flags,
+            unicode,
+        }))?;
         self.push(id, None, code, HeldKind::Key { unicode }, None);
         let idx = self.st.keys.len() - 1;
         if extra_flags.is_empty() {
             return self.release_entry(idx);
         }
         // Flags-only modifiers (layout-keycode typing) must be on the release too.
-        self.post(SynthEvent::Key(KeyEvent { kind: EventType::KeyUp, keycode: code, down: false, flags, unicode }))?;
+        self.post(SynthEvent::Key(KeyEvent {
+            kind: EventType::KeyUp,
+            keycode: code,
+            down: false,
+            flags,
+            unicode,
+        }))?;
         self.st.keys.remove(idx);
         self.release_owned(id)
     }
@@ -575,7 +635,12 @@ impl<S: EventSink> Ctx<'_, S> {
                         None
                     };
                     match stroke {
-                        Some(ks) => self.tap(ks.code, ModMask::NONE, ks.mods.minus(self.st.mods()).flags(), Some(chunk))?,
+                        Some(ks) => self.tap(
+                            ks.code,
+                            ModMask::NONE,
+                            ks.mods.minus(self.st.mods()).flags(),
+                            Some(chunk),
+                        )?,
                         None => self.tap(UNICODE_KEYCODE, ModMask::NONE, Flags::NONE, Some(chunk))?,
                     }
                 }
@@ -630,7 +695,10 @@ impl<S: EventSink> Driver<S> {
     pub fn held(&self) -> HeldInputs {
         let st = self.lock();
         let mut held = HeldInputs {
-            buttons: (0..=u32::from(MAX_BUTTON)).filter(|b| st.buttons & (1 << b) != 0).map(mouse_button).collect(),
+            buttons: (0..=u32::from(MAX_BUTTON))
+                .filter(|b| st.buttons & (1 << b) != 0)
+                .map(mouse_button)
+                .collect(),
             modifiers: st.mods().to_modifiers(),
             ..HeldInputs::default()
         };
@@ -695,7 +763,13 @@ impl<S: EventSink> InputDriver for Driver<S> {
         self.op(|cx| cx.move_pointer(to))
     }
 
-    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> Result<()> {
+    fn mouse_down(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> Result<()> {
         check_point(at)?;
         let b = cg_button(button)?;
         self.op(|cx| cx.button(true, at, b, click_count, modifiers.into()))

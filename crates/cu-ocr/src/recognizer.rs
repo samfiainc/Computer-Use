@@ -120,7 +120,9 @@ impl VisionOcr {
         let start = Instant::now();
         let area = match opts.region {
             Some(r) => region_to_pixels(frame.bounds, frame.width, frame.height, r),
-            None => (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height)),
+            None => {
+                (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height))
+            }
         };
         let lines = match area {
             Some(area) => self.run_area(frame, area, opts)?,
@@ -143,7 +145,9 @@ impl VisionOcr {
     ) -> Result<OcrResult> {
         let start = Instant::now();
         if previous.frame_bounds != frame.bounds {
-            return Err(Error::InvalidArgument("previous result is for a frame with different bounds".into()));
+            return Err(Error::InvalidArgument(
+                "previous result is for a frame with different bounds".into(),
+            ));
         }
         let scope = opts.region.and_then(|r| r.intersection(&frame.bounds)).unwrap_or(frame.bounds);
         // Text flows horizontally: give each dirty rect some slack left and right (relative to
@@ -162,11 +166,17 @@ impl VisionOcr {
         for round in 0..3 {
             let crops: Vec<PixelRect> = regions
                 .iter()
-                .map(|r| region_to_pixels(frame.bounds, frame.width, frame.height, *r).unwrap_or(PixelRect::new(0, 0, 0, 0)))
+                .map(|r| {
+                    region_to_pixels(frame.bounds, frame.width, frame.height, *r)
+                        .unwrap_or(PixelRect::new(0, 0, 0, 0))
+                })
                 .collect();
             let per_region = self.run_each(frame, &crops, opts)?;
-            let grown: Vec<Rect> =
-                regions.iter().zip(&per_region).map(|(r, lines)| grow_for_cut_lines(*r, lines, scope)).collect();
+            let grown: Vec<Rect> = regions
+                .iter()
+                .zip(&per_region)
+                .map(|(r, lines)| grow_for_cut_lines(*r, lines, scope))
+                .collect();
             if round == 2 || grown == regions {
                 fresh = per_region.into_iter().flatten().collect();
                 break;
@@ -180,7 +190,12 @@ impl VisionOcr {
     /// Like [`recognize_with`](Self::recognize_with), but when the cache holds a result for an
     /// earlier frame of the same geometry and options, only the `dirty` rectangles are
     /// re-recognised and merged into it. Falls back to a full pass otherwise.
-    pub fn recognize_dirty(&self, frame: &Frame, dirty: &[Rect], opts: &OcrOptions) -> Result<Arc<OcrResult>> {
+    pub fn recognize_dirty(
+        &self,
+        frame: &Frame,
+        dirty: &[Rect],
+        opts: &OcrOptions,
+    ) -> Result<Arc<OcrResult>> {
         let fp = opts.fingerprint();
         let key = FrameKey::of(frame);
         let (hit, base) = {
@@ -257,7 +272,9 @@ impl VisionOcr {
     fn area(frame: &Frame, region: Option<Rect>) -> Option<PixelRect> {
         match region {
             Some(r) => region_to_pixels(frame.bounds, frame.width, frame.height, r),
-            None => (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height)),
+            None => {
+                (frame.width > 0 && frame.height > 0).then(|| PixelRect::new(0, 0, frame.width, frame.height))
+            }
         }
     }
 
@@ -275,7 +292,8 @@ impl VisionOcr {
                     .iter()
                     .map(|(b, _)| PixelRect::new(area.x + b.x, area.y + b.y, b.width, b.height))
                     .collect();
-                let cores: Vec<(u32, u32)> = bands.iter().map(|(_, c)| (area.y + c.0, area.y + c.1)).collect();
+                let cores: Vec<(u32, u32)> =
+                    bands.iter().map(|(_, c)| (area.y + c.0, area.y + c.1)).collect();
                 self.run_crops(frame, &crops, opts, Some(&cores))
             }
             _ => self.run_crops(frame, &[area], opts, None),

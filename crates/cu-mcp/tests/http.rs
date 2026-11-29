@@ -23,7 +23,8 @@ impl Resp {
     }
 
     fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap_or_else(|e| panic!("bad JSON ({e}): {}", String::from_utf8_lossy(&self.body)))
+        serde_json::from_slice(&self.body)
+            .unwrap_or_else(|e| panic!("bad JSON ({e}): {}", String::from_utf8_lossy(&self.body)))
     }
 
     /// Parse an SSE body into its `data:` payloads.
@@ -39,7 +40,8 @@ impl Resp {
 fn read_resp(r: &mut BufReader<TcpStream>) -> Resp {
     let mut line = String::new();
     r.read_line(&mut line).unwrap();
-    let status: u16 = line.split(' ').nth(1).unwrap_or_else(|| panic!("bad status line {line:?}")).parse().unwrap();
+    let status: u16 =
+        line.split(' ').nth(1).unwrap_or_else(|| panic!("bad status line {line:?}")).parse().unwrap();
     let mut headers = Vec::new();
     loop {
         line.clear();
@@ -74,7 +76,8 @@ impl Http {
     fn start(config: HttpConfig) -> Self {
         let mock = MockComputer::new();
         let server = Server::new(mock.backend(), quiet());
-        let handle = server.serve_http(HttpConfig { addr: "127.0.0.1:0".parse().unwrap(), ..config }).unwrap();
+        let handle =
+            server.serve_http(HttpConfig { addr: "127.0.0.1:0".parse().unwrap(), ..config }).unwrap();
         Self { addr: handle.local_addr(), handle: Some(handle), mock }
     }
 
@@ -105,14 +108,16 @@ impl Http {
 
     /// POST a JSON-RPC message with JSON content type and the standard Accept header.
     fn post(&self, extra: &[(&str, &str)], body: &Value) -> Resp {
-        let mut h = vec![("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")];
+        let mut h =
+            vec![("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")];
         h.extend_from_slice(extra);
         self.raw("POST", "/mcp", &h, &body.to_string())
     }
 
     /// A modern request with correct headers.
     fn modern(&self, id: i64, method: &str, params: Value, name: Option<&str>) -> Resp {
-        let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": with_meta(params, json!({})) });
+        let body =
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": with_meta(params, json!({})) });
         let mut h = vec![("MCP-Protocol-Version", MODERN), ("Mcp-Method", method)];
         if let Some(n) = name {
             h.push(("Mcp-Name", n));
@@ -143,7 +148,12 @@ fn modern_requests_with_headers() {
     assert_eq!(v["result"]["resultType"], "complete");
     assert!(v["result"]["tools"].as_array().unwrap().len() > 10);
 
-    let r = h.modern(2, "tools/call", json!({ "name": "click", "arguments": { "x": 10, "y": 10 } }), Some("click"));
+    let r = h.modern(
+        2,
+        "tools/call",
+        json!({ "name": "click", "arguments": { "x": 10, "y": 10 } }),
+        Some("click"),
+    );
     assert_eq!(r.status, 200);
     assert_eq!(r.json()["result"]["isError"], false);
     assert_eq!(h.mock.events().len(), 3);
@@ -195,7 +205,11 @@ fn header_validation() {
 fn version_and_method_errors_map_to_http_status() {
     let h = Http::start(HttpConfig::default());
     // Unsupported version.
-    let body = rpc(1, "tools/list", json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {} } }));
+    let body = rpc(
+        1,
+        "tools/list",
+        json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": "1900-01-01", "io.modelcontextprotocol/clientCapabilities": {} } }),
+    );
     let r = h.post(&[("MCP-Protocol-Version", "1900-01-01"), ("Mcp-Method", "tools/list")], &body);
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"]["code"], -32022);
@@ -204,7 +218,10 @@ fn version_and_method_errors_map_to_http_status() {
     assert_eq!(r.status, 404);
     assert_eq!(r.json()["error"]["code"], -32601);
     // Modern header but no _meta: missing required fields.
-    let r = h.post(&[("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/list")], &rpc(3, "tools/list", json!({})));
+    let r = h.post(
+        &[("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/list")],
+        &rpc(3, "tools/list", json!({})),
+    );
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"]["code"], -32602);
     // Unknown header version without _meta.
@@ -231,7 +248,10 @@ fn legacy_clients_are_served_statelessly() {
     assert_eq!(r.status, 202);
     assert!(r.body.is_empty());
     // Version from the header.
-    let r = h.post(&[("MCP-Protocol-Version", "2025-06-18"), ("Mcp-Session-Id", "whatever")], &rpc(2, "tools/list", json!({})));
+    let r = h.post(
+        &[("MCP-Protocol-Version", "2025-06-18"), ("Mcp-Session-Id", "whatever")],
+        &rpc(2, "tools/list", json!({})),
+    );
     let tools = r.json()["result"]["tools"].clone();
     assert!(tools[0].get("outputSchema").is_some());
     assert!(r.json()["result"].get("resultType").is_none());
@@ -253,14 +273,25 @@ fn http_methods_and_paths() {
     assert_eq!(h.raw("DELETE", "/mcp", &[], "").status, 405);
     assert_eq!(h.raw("POST", "/other", &[("Content-Type", "application/json")], "{}").status, 404);
     assert_eq!(h.raw("POST", "/mcp", &[("Content-Type", "text/plain")], "{}").status, 415);
-    assert_eq!(h.raw("POST", "/mcp", &[("Content-Type", "application/json"), ("Accept", "text/html")], "{}").status, 406);
-    let r = h.raw("POST", "/mcp?x=1", &[("Content-Type", "application/json")], &rpc(1, "initialize", json!({ "protocolVersion": "2025-03-26" })).to_string());
+    assert_eq!(
+        h.raw("POST", "/mcp", &[("Content-Type", "application/json"), ("Accept", "text/html")], "{}").status,
+        406
+    );
+    let r = h.raw(
+        "POST",
+        "/mcp?x=1",
+        &[("Content-Type", "application/json")],
+        &rpc(1, "initialize", json!({ "protocolVersion": "2025-03-26" })).to_string(),
+    );
     assert_eq!(r.status, 200);
 }
 
 #[test]
 fn origin_host_and_cors() {
-    let h = Http::start(HttpConfig { allowed_origins: vec!["https://inspector.example".into()], ..HttpConfig::default() });
+    let h = Http::start(HttpConfig {
+        allowed_origins: vec!["https://inspector.example".into()],
+        ..HttpConfig::default()
+    });
     let ping = rpc(1, "initialize", json!({ "protocolVersion": "2025-03-26" }));
     let r = h.post(&[("Origin", "https://evil.example")], &ping);
     assert_eq!(r.status, 403);
@@ -273,7 +304,12 @@ fn origin_host_and_cors() {
     // DNS rebinding: a foreign Host header is refused even without an Origin.
     assert_eq!(h.post(&[("Host", "attacker.example:8765")], &ping).status, 403);
     assert_eq!(h.post(&[("Host", "localhost:8765")], &ping).status, 200);
-    let r = h.raw("OPTIONS", "/mcp", &[("Origin", "http://127.0.0.1:3000"), ("Access-Control-Request-Method", "POST")], "");
+    let r = h.raw(
+        "OPTIONS",
+        "/mcp",
+        &[("Origin", "http://127.0.0.1:3000"), ("Access-Control-Request-Method", "POST")],
+        "",
+    );
     assert_eq!(r.status, 204);
     assert!(r.header("access-control-allow-headers").unwrap().contains("Mcp-Method"));
 }
@@ -297,13 +333,18 @@ fn sse_stream_carries_progress_then_response() {
         json!({ "progressToken": 9 }),
     );
     let body = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params });
-    let r = h.post(&[("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/call"), ("Mcp-Name", "batch")], &body);
+    let r = h.post(
+        &[("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/call"), ("Mcp-Name", "batch")],
+        &body,
+    );
     assert_eq!(r.status, 200);
     assert_eq!(r.header("content-type"), Some("text/event-stream"));
     assert_eq!(r.header("x-accel-buffering"), Some("no"));
     let events = r.events();
     assert!(events.len() >= 3, "{events:?}");
-    assert!(events[..events.len() - 1].iter().all(|e| e["method"] == "notifications/progress" && e["params"]["progressToken"] == 9));
+    assert!(events[..events.len() - 1]
+        .iter()
+        .all(|e| e["method"] == "notifications/progress" && e["params"]["progressToken"] == 9));
     let last = events.last().unwrap();
     assert_eq!(last["id"], 7);
     assert_eq!(last["result"]["isError"], false);
@@ -319,7 +360,12 @@ fn keep_alive_reuses_the_connection() {
             &mut c,
             "POST",
             "/mcp",
-            &[("Content-Type", "application/json"), ("Accept", "application/json"), ("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/list")],
+            &[
+                ("Content-Type", "application/json"),
+                ("Accept", "application/json"),
+                ("MCP-Protocol-Version", MODERN),
+                ("Mcp-Method", "tools/list"),
+            ],
             &body,
         );
         let r = read_resp(&mut c);
@@ -359,7 +405,13 @@ fn disconnect_cancels_the_running_tool() {
         &mut c,
         "POST",
         "/mcp",
-        &[("Content-Type", "application/json"), ("Accept", "application/json"), ("MCP-Protocol-Version", MODERN), ("Mcp-Method", "tools/call"), ("Mcp-Name", "batch")],
+        &[
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json"),
+            ("MCP-Protocol-Version", MODERN),
+            ("Mcp-Method", "tools/call"),
+            ("Mcp-Name", "batch"),
+        ],
         &body,
     );
     std::thread::sleep(Duration::from_millis(150));
@@ -375,6 +427,8 @@ fn disconnect_cancels_the_running_tool() {
 #[test]
 fn refuses_remote_bind_without_opt_in() {
     let server = Server::new(MockComputer::new().backend(), quiet());
-    let err = server.serve_http(HttpConfig { addr: "0.0.0.0:0".parse().unwrap(), ..HttpConfig::default() }).unwrap_err();
+    let err = server
+        .serve_http(HttpConfig { addr: "0.0.0.0:0".parse().unwrap(), ..HttpConfig::default() })
+        .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
 }

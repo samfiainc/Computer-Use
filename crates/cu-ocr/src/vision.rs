@@ -45,7 +45,10 @@ unsafe extern "C-unwind" fn release_frame_data(info: *mut c_void, _data: NonNull
 /// image keeps the buffer alive through its own `Arc` clone.
 pub(crate) fn cg_image(frame: &Frame, crop: PixelRect) -> Result<CFRetained<CGImage>> {
     if crop.is_empty() || crop.x + crop.width > frame.width || crop.y + crop.height > frame.height {
-        return Err(Error::InvalidArgument(format!("crop {crop:?} outside {}x{} frame", frame.width, frame.height)));
+        return Err(Error::InvalidArgument(format!(
+            "crop {crop:?} outside {}x{} frame",
+            frame.width, frame.height
+        )));
     }
     let bpp = frame.format.bytes_per_pixel();
     let offset = crop.y as usize * frame.stride + crop.x as usize * bpp;
@@ -97,8 +100,9 @@ pub(crate) fn cg_image(frame: &Frame, crop: PixelRect) -> Result<CFRetained<CGIm
 fn perform(image: &CGImage, requests: &[&VNRequest]) -> Result<()> {
     let options = NSDictionary::new();
     // SAFETY: an empty options dictionary is valid for any image handler.
-    let handler =
-        unsafe { VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), image, &options) };
+    let handler = unsafe {
+        VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), image, &options)
+    };
     let array = NSArray::from_slice(requests);
     handler.performRequests_error(&array).map_err(|e| ns_error(&e))
 }
@@ -136,7 +140,8 @@ impl TextRequest {
         r.setUsesLanguageCorrection(opts.language_correction);
         let langs: Vec<Retained<NSString>> = opts.languages.iter().map(|l| NSString::from_str(l)).collect();
         r.setRecognitionLanguages(&NSArray::from_retained_slice(&langs));
-        let words: Vec<Retained<NSString>> = opts.custom_words.iter().map(|w| NSString::from_str(w)).collect();
+        let words: Vec<Retained<NSString>> =
+            opts.custom_words.iter().map(|w| NSString::from_str(w)).collect();
         r.setCustomWords(&NSArray::from_retained_slice(&words));
         // `automaticallyDetectsLanguage` only exists on macOS 13+.
         if r.respondsToSelector(sel!(setAutomaticallyDetectsLanguage:)) {
@@ -152,7 +157,8 @@ pub(crate) fn supported_languages(level: RecognitionLevel) -> Result<Vec<String>
         let mut req = TextRequest::new();
         req.configure(&OcrOptions { level, ..OcrOptions::default() }, 0);
         // SAFETY: plain query on a configured request; errors are returned, not thrown.
-        let langs = unsafe { req.request.supportedRecognitionLanguagesAndReturnError() }.map_err(|e| ns_error(&e))?;
+        let langs =
+            unsafe { req.request.supportedRecognitionLanguagesAndReturnError() }.map_err(|e| ns_error(&e))?;
         Ok(langs.iter().map(|l| l.to_string()).collect())
     })
 }
@@ -265,7 +271,13 @@ fn measure_words(best: &VNRecognizedText, line: &mut TextLine, mapper: &Mapper) 
         let range = NSRange::new(offsets[s], offsets[e] - offsets[s]);
         let Some(bb) = range_box(best, range) else { return };
         let r = mapper.normalized_to_points(bb.origin.x, bb.origin.y, bb.size.width, bb.size.height);
-        measured.push(TextWord { text: line.text[s..e].to_string(), bounds: r, start: s, end: e, measured: true });
+        measured.push(TextWord {
+            text: line.text[s..e].to_string(),
+            bounds: r,
+            start: s,
+            end: e,
+            measured: true,
+        });
     }
     // Some revisions answer every range with the whole line box; that is no better than the
     // interpolated boxes we already have.

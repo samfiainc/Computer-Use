@@ -18,10 +18,20 @@
 //! let _p = shot.info.to_point(10.0, 10.0);
 //! ```
 //!
-//! Format guide (numbers in `BENCHMARKS.md`): **PNG** is lossless and universally accepted;
-//! **JPEG** is several times smaller and what you want for model input unless pixel-exactness
-//! matters; **QOI** is the cheapest lossless option when both ends are yours; lossless
-//! **WebP** is the smallest but far slower.
+//! Format guide (numbers in `BENCHMARKS.md`):
+//!
+//! * **PNG** — lossless, accepted everywhere, and with the default settings a few
+//!   milliseconds for a full Retina frame. Use [`PngCompression::Level`]`(3)` for a file
+//!   about a quarter smaller at roughly three times the CPU.
+//! * **JPEG** — three to four times smaller than PNG and just as fast; the right choice for
+//!   model input unless pixel-exactness matters.
+//! * **QOI** — lossless, same speed and size class as the PNG here; pick it when the
+//!   receiver wants a trivial decoder.
+//! * **WebP** (lossless) — the smallest lossless output, single-threaded and several times
+//!   slower.
+//!
+//! PNG, JPEG and QOI are encoded in parallel strips on the rayon pool; set
+//! [`EncodeOptions::parallel`] to `false` to stay on the calling thread.
 
 mod jpeg;
 mod png;
@@ -171,7 +181,11 @@ impl EncodeOptions {
 
     /// JPEG at `quality` (1..=100) with 4:2:0 chroma.
     pub fn jpeg(quality: u8) -> Self {
-        Self { format: Format::Jpeg, jpeg: JpegOptions { quality, ..JpegOptions::default() }, ..Self::default() }
+        Self {
+            format: Format::Jpeg,
+            jpeg: JpegOptions { quality, ..JpegOptions::default() },
+            ..Self::default()
+        }
     }
 
     /// QOI: lossless, larger than PNG, cheapest to produce.
@@ -268,8 +282,11 @@ fn encode_webp(view: View<'_>, keep_alpha: bool, packed: &mut Vec<u8>, out: &mut
     if view.width == 0 || view.height == 0 {
         return Err(Error::InvalidArgument("cannot encode an empty image".into()));
     }
-    let (layout, color) =
-        if keep_alpha { (Layout::Rgba, image_webp::ColorType::Rgba8) } else { (Layout::Rgb, image_webp::ColorType::Rgb8) };
+    let (layout, color) = if keep_alpha {
+        (Layout::Rgba, image_webp::ColorType::Rgba8)
+    } else {
+        (Layout::Rgb, image_webp::ColorType::Rgb8)
+    };
     crate::util::set_len(packed, view.pixels() * layout.bytes());
     convert_view(view, layout, packed);
     out.clear();
@@ -292,13 +309,31 @@ impl Encoder {
         let view = if (w, h) == (frame.width, frame.height) {
             source
         } else {
-            resize_view_into(source, w as usize, h as usize, options.filter, &mut self.scaled, &mut self.packed);
+            resize_view_into(
+                source,
+                w as usize,
+                h as usize,
+                options.filter,
+                &mut self.scaled,
+                &mut self.packed,
+            );
             View::tight(&self.scaled, w as usize, h as usize, frame.format)
         };
         match options.format {
-            Format::Png => png::encode(view, &options.png, options.keep_alpha, options.parallel, &mut self.png, &mut self.out)?,
-            Format::Jpeg => jpeg::encode(view, &options.jpeg, options.parallel, &mut self.jpeg, &mut self.out)?,
-            Format::Qoi => qoi::encode(view, options.keep_alpha, options.parallel, &mut self.qoi, &mut self.out)?,
+            Format::Png => png::encode(
+                view,
+                &options.png,
+                options.keep_alpha,
+                options.parallel,
+                &mut self.png,
+                &mut self.out,
+            )?,
+            Format::Jpeg => {
+                jpeg::encode(view, &options.jpeg, options.parallel, &mut self.jpeg, &mut self.out)?
+            }
+            Format::Qoi => {
+                qoi::encode(view, options.keep_alpha, options.parallel, &mut self.qoi, &mut self.out)?
+            }
             Format::WebP => encode_webp(view, options.keep_alpha, &mut self.packed, &mut self.out)?,
         }
         Ok(EncodeInfo {

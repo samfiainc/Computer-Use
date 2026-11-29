@@ -6,8 +6,8 @@ use common::{record, scratch, small_frames_mock};
 use cu_core::mock::MockComputer;
 use cu_core::{Action, ElementId, Key, KeyChord, Modifiers, MouseButton, Point};
 use cu_record::{
-    Call, CallRecord, EventKind, Header, Outcome, RecordOptions, ReportOptions, Ret, Script, ScriptOptions, Sink,
-    Trajectory, TrajectoryWriter,
+    Call, CallRecord, EventKind, Header, Outcome, RecordOptions, ReportOptions, Ret, Script, ScriptOptions,
+    Sink, Trajectory, TrajectoryWriter,
 };
 
 mod golden {
@@ -35,21 +35,50 @@ fn fixed() -> Trajectory {
     call(&mut w, (&mut t, &mut id), Call::Launch { app: "MockApp".into() }, true);
     call(&mut w, (&mut t, &mut id), Call::Perform { action: Action::click(Point::new(400.0, 352.5)) }, true);
     call(&mut w, (&mut t, &mut id), Call::TypeText { text: "Hello \"world\"\n".into() }, true);
-    call(&mut w, (&mut t, &mut id), Call::KeyChord { chord: "cmd+shift+plus".parse::<KeyChord>().unwrap() }, true);
-    call(&mut w, (&mut t, &mut id), Call::Open { target: "https://example.com".into() }, false);
-    w.push(t + 10, EventKind::Reasoning { text: "Confirm the dialog.".into() }).unwrap();
-    call(&mut w, (&mut t, &mut id), Call::PerformAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }, true);
     call(
         &mut w,
         (&mut t, &mut id),
-        Call::Click { at: Point::new(10.0, 20.0), button: MouseButton::Right, count: 2, modifiers: Modifiers::CMD },
+        Call::KeyChord { chord: "cmd+shift+plus".parse::<KeyChord>().unwrap() },
         true,
     );
-    call(&mut w, (&mut t, &mut id), Call::Drag { path: vec![Point::new(1.0, 1.0), Point::new(5.0, 9.0)], button: MouseButton::Left, duration_ms: 0 }, true);
+    call(&mut w, (&mut t, &mut id), Call::Open { target: "https://example.com".into() }, false);
+    w.push(t + 10, EventKind::Reasoning { text: "Confirm the dialog.".into() }).unwrap();
+    call(
+        &mut w,
+        (&mut t, &mut id),
+        Call::PerformAction { id: ElementId::new("mock:ok"), action: "AXPress".into() },
+        true,
+    );
+    call(
+        &mut w,
+        (&mut t, &mut id),
+        Call::Click {
+            at: Point::new(10.0, 20.0),
+            button: MouseButton::Right,
+            count: 2,
+            modifiers: Modifiers::CMD,
+        },
+        true,
+    );
+    call(
+        &mut w,
+        (&mut t, &mut id),
+        Call::Drag {
+            path: vec![Point::new(1.0, 1.0), Point::new(5.0, 9.0)],
+            button: MouseButton::Left,
+            duration_ms: 0,
+        },
+        true,
+    );
     call(&mut w, (&mut t, &mut id), Call::Scroll { at: None, dx: 0.0, dy: -3.5 }, true);
     call(&mut w, (&mut t, &mut id), Call::KeyDown { key: Key::Shift, modifiers: Modifiers::NONE }, true);
     call(&mut w, (&mut t, &mut id), Call::KeyUp { key: Key::Shift, modifiers: Modifiers::NONE }, true);
-    call(&mut w, (&mut t, &mut id), Call::SetValue { id: ElementId::new("mock:field"), value: "Sam".into() }, true);
+    call(
+        &mut w,
+        (&mut t, &mut id),
+        Call::SetValue { id: ElementId::new("mock:field"), value: "Sam".into() },
+        true,
+    );
     call(&mut w, (&mut t, &mut id), Call::Perform { action: Action::Wait { ms: 0 } }, true);
     w.push(t + 1, EventKind::StepEnd { step: 0, success: Some(true), note: None }).unwrap();
     w.finish(t + 2).unwrap().unwrap()
@@ -106,7 +135,8 @@ fn markdown_and_html_reports() {
     assert_eq!(html.matches("data:image/png;base64,").count(), 1);
     assert!(html.contains("prefers-color-scheme:dark"));
     // Without thumbnails, no images.
-    let plain = t.to_markdown(&ReportOptions { thumbnails: false, include_observations: true, ..Default::default() });
+    let plain =
+        t.to_markdown(&ReportOptions { thumbnails: false, include_observations: true, ..Default::default() });
     assert!(!plain.contains("!["));
     assert!(plain.contains("**capture MainDisplay**"));
 }
@@ -127,7 +157,8 @@ fn json_script_round_trip_and_run() {
     assert_eq!(target.events(), original.events());
     // Errors report the failing step.
     let mut bad = back.clone();
-    bad.steps[0].op = cu_record::ScriptOp::Action(Action::Press { element: ElementId::new("nope"), action: None });
+    bad.steps[0].op =
+        cu_record::ScriptOp::Action(Action::Press { element: ElementId::new("nope"), action: None });
     assert_eq!(bad.run(&target.backend(), 0.0).unwrap_err().0, 0);
 }
 

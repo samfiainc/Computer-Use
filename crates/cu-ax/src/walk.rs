@@ -406,8 +406,11 @@ mod tests {
 
     /// A tree with `fanout` children per node down to `depth` levels below the root.
     fn bushy(depth: u32, fanout: usize, name: String) -> Node {
-        let kids =
-            if depth == 0 { vec![] } else { (0..fanout).map(|i| bushy(depth - 1, fanout, format!("{name}.{i}"))).collect() };
+        let kids = if depth == 0 {
+            vec![]
+        } else {
+            (0..fanout).map(|i| bushy(depth - 1, fanout, format!("{name}.{i}"))).collect()
+        };
         node("AXGroup", name, kids)
     }
 
@@ -464,12 +467,14 @@ mod tests {
             assert!(w.root.children.iter().all(|c| c.children.is_empty()));
             assert_eq!(fake.fetches.load(Ordering::Relaxed), 3, "deeper elements are never read");
 
-            let w = walk(&Fake::default(), tree, &WalkParams { max_depth: Some(0), ..params(threads) }).unwrap();
+            let w =
+                walk(&Fake::default(), tree, &WalkParams { max_depth: Some(0), ..params(threads) }).unwrap();
             assert!(w.truncated);
             assert_eq!(w.nodes, 1);
 
             // A limit at or below the real depth truncates nothing.
-            let w = walk(&Fake::default(), tree, &WalkParams { max_depth: Some(3), ..params(threads) }).unwrap();
+            let w =
+                walk(&Fake::default(), tree, &WalkParams { max_depth: Some(3), ..params(threads) }).unwrap();
             assert!(!w.truncated);
             assert_eq!(w.nodes, 15);
         }
@@ -494,7 +499,8 @@ mod tests {
                 assert_eq!(w.nodes, max as usize);
                 assert_eq!(w.root.count(), max as usize);
             }
-            let w = walk(&Fake::default(), tree, &WalkParams { max_nodes: Some(40), ..params(threads) }).unwrap();
+            let w =
+                walk(&Fake::default(), tree, &WalkParams { max_nodes: Some(40), ..params(threads) }).unwrap();
             assert!(!w.truncated);
             assert_eq!(w.nodes, 40);
         }
@@ -556,9 +562,12 @@ mod tests {
                         node("AXGroup", "frameless", vec![]),
                     ],
                 ),
-                framed("AXWindow", "offscreen-window", Rect::new(2000.0, 0.0, 100.0, 100.0), vec![
-                    node("AXButton", "never-read-2", vec![]),
-                ]),
+                framed(
+                    "AXWindow",
+                    "offscreen-window",
+                    Rect::new(2000.0, 0.0, 100.0, 100.0),
+                    vec![node("AXButton", "never-read-2", vec![])],
+                ),
                 Node { hidden: true, ..framed("AXWindow", "minimised", window, vec![]) },
             ],
         ));
@@ -583,7 +592,10 @@ mod tests {
             "app",
             vec![
                 node("AXButton", "a", vec![]),
-                Node { fail: Some(|| Error::StaleElement("gone".into())), ..node("AXButton", "dead", vec![]) },
+                Node {
+                    fail: Some(|| Error::StaleElement("gone".into())),
+                    ..node("AXButton", "dead", vec![])
+                },
                 Node {
                     fail: Some(|| Error::Timeout(Duration::ZERO, "busy".into())),
                     ..node("AXButton", "slow", vec![])
@@ -603,7 +615,10 @@ mod tests {
 
     #[test]
     fn root_and_permission_failures_are_errors() {
-        let dead = leak(Node { fail: Some(|| Error::StaleElement("gone".into())), ..node("AXApplication", "x", vec![]) });
+        let dead = leak(Node {
+            fail: Some(|| Error::StaleElement("gone".into())),
+            ..node("AXApplication", "x", vec![])
+        });
         assert!(matches!(walk(&Fake::default(), dead, &params(4)), Err(Error::StaleElement(_))));
 
         let denied = leak(node(
@@ -619,7 +634,8 @@ mod tests {
 
     #[test]
     fn wide_and_deep_shapes() {
-        let wide = leak(node("AXList", "root", (0..5000).map(|i| node("AXRow", i.to_string(), vec![])).collect()));
+        let wide =
+            leak(node("AXList", "root", (0..5000).map(|i| node("AXRow", i.to_string(), vec![])).collect()));
         let w = walk(&Fake::default(), wide, &params(4)).unwrap();
         assert_eq!(w.nodes, 5001);
         assert_eq!(w.root.children[4999].title.as_deref(), Some("4999"));

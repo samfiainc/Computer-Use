@@ -122,14 +122,27 @@ impl Server {
             ));
         }
         if !loopback && config.bearer_token.is_none() {
-            self.engine.logger.log(LogLevel::Warning, "http_unauthenticated_remote", json!({ "addr": config.addr.to_string() }));
+            self.engine.logger.log(
+                LogLevel::Warning,
+                "http_unauthenticated_remote",
+                json!({ "addr": config.addr.to_string() }),
+            );
         }
         let listener = TcpListener::bind(config.addr)?;
         let addr = listener.local_addr()?;
-        self.engine.logger.log(LogLevel::Info, "listening", json!({ "transport": "http", "url": format!("http://{addr}{}", config.path) }));
+        self.engine.logger.log(
+            LogLevel::Info,
+            "listening",
+            json!({ "transport": "http", "url": format!("http://{addr}{}", config.path) }),
+        );
         let stop = Arc::new(AtomicBool::new(false));
-        let shared =
-            Arc::new(Shared { server: self.clone(), config, loopback, inflight: Arc::default(), pool: Mutex::new(Pool::new()) });
+        let shared = Arc::new(Shared {
+            server: self.clone(),
+            config,
+            loopback,
+            inflight: Arc::default(),
+            pool: Mutex::new(Pool::new()),
+        });
         let stop2 = stop.clone();
         let thread = std::thread::Builder::new().name("cu-mcp-http".into()).spawn(move || {
             for conn in listener.incoming() {
@@ -229,8 +242,10 @@ fn read_request(r: &mut impl BufRead, max_body: usize) -> Result<Request, ReadEr
     if get("transfer-encoding").is_some_and(|te| te.to_ascii_lowercase().contains("chunked")) {
         loop {
             read_line(r, &mut line, &mut unlimited)?;
-            let size_str = std::str::from_utf8(&line).unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
-            let size = usize::from_str_radix(&size_str, 16).map_err(|_| ReadError::Bad(400, "bad chunk size"))?;
+            let size_str =
+                std::str::from_utf8(&line).unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
+            let size =
+                usize::from_str_radix(&size_str, 16).map_err(|_| ReadError::Bad(400, "bad chunk size"))?;
             if size == 0 {
                 // Trailers until a blank line.
                 loop {
@@ -281,7 +296,13 @@ fn reason(status: u16) -> &'static str {
 
 type Writer = Arc<Mutex<TcpStream>>;
 
-fn write_response(w: &Writer, status: u16, headers: &[(&str, String)], body: &[u8], keep_alive: bool) -> io::Result<()> {
+fn write_response(
+    w: &Writer,
+    status: u16,
+    headers: &[(&str, String)],
+    body: &[u8],
+    keep_alive: bool,
+) -> io::Result<()> {
     let mut head = format!("HTTP/1.1 {status} {}\r\nContent-Length: {}\r\n", reason(status), body.len());
     head.push_str(if keep_alive { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" });
     for (k, v) in headers {
@@ -298,7 +319,13 @@ fn write_response(w: &Writer, status: u16, headers: &[(&str, String)], body: &[u
     s.flush()
 }
 
-fn json_response(w: &Writer, status: u16, cors: &[(&str, String)], v: &Value, keep_alive: bool) -> io::Result<()> {
+fn json_response(
+    w: &Writer,
+    status: u16,
+    cors: &[(&str, String)],
+    v: &Value,
+    keep_alive: bool,
+) -> io::Result<()> {
     let mut headers = vec![("Content-Type", "application/json".to_string())];
     headers.extend(cors.iter().cloned());
     write_response(w, status, &headers, &serde_json::to_vec(v).unwrap_or_default(), keep_alive)
@@ -319,14 +346,22 @@ fn authority_host(authority: &str) -> &str {
     if authority.starts_with('[') {
         return authority.split(']').next().map(|h| &h[1..]).unwrap_or(authority);
     }
-    authority.rsplit_once(':').map_or(authority, |(h, port)| if port.chars().all(|c| c.is_ascii_digit()) { h } else { authority })
+    authority.rsplit_once(':').map_or(authority, |(h, port)| {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            h
+        } else {
+            authority
+        }
+    })
 }
 
 fn origin_allowed(shared: &Shared, origin: &str) -> bool {
     if shared.config.allowed_origins.iter().any(|o| o == origin) {
         return true;
     }
-    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
+    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else {
+        return false;
+    };
     shared.loopback && is_local_host(authority_host(rest))
 }
 
@@ -345,7 +380,13 @@ fn serve_connection(shared: &Shared, stream: TcpStream) -> io::Result<()> {
             Ok(r) => r,
             Err(ReadError::Closed) => break,
             Err(ReadError::Bad(status, msg)) => {
-                let _ = write_response(&writer, status, &[("Content-Type", "text/plain".into())], msg.as_bytes(), false);
+                let _ = write_response(
+                    &writer,
+                    status,
+                    &[("Content-Type", "text/plain".into())],
+                    msg.as_bytes(),
+                    false,
+                );
                 break;
             }
         };
@@ -359,7 +400,13 @@ fn serve_connection(shared: &Shared, stream: TcpStream) -> io::Result<()> {
 }
 
 /// Returns whether the connection may be reused.
-fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing_buffered: bool) -> io::Result<bool> {
+fn handle(
+    shared: &Shared,
+    req: &Request,
+    w: &Writer,
+    probe: &TcpStream,
+    nothing_buffered: bool,
+) -> io::Result<bool> {
     let ka = req.keep_alive;
     if req.path != shared.config.path {
         write_response(w, 404, &[("Content-Type", "text/plain".into())], b"not found", ka)?;
@@ -368,14 +415,26 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
     let origin = req.header("origin");
     if let Some(o) = origin {
         if !origin_allowed(shared, o) {
-            json_response(w, 403, &[], &rpc_error(INVALID_REQUEST, format!("origin not allowed: {o}")), false)?;
+            json_response(
+                w,
+                403,
+                &[],
+                &rpc_error(INVALID_REQUEST, format!("origin not allowed: {o}")),
+                false,
+            )?;
             return Ok(false);
         }
     }
     if shared.loopback && !shared.config.allow_remote {
         let host_ok = req.header("host").is_some_and(|h| is_local_host(authority_host(h)));
         if !host_ok {
-            json_response(w, 403, &[], &rpc_error(INVALID_REQUEST, "Host header must name localhost"), false)?;
+            json_response(
+                w,
+                403,
+                &[],
+                &rpc_error(INVALID_REQUEST, "Host header must name localhost"),
+                false,
+            )?;
             return Ok(false);
         }
     }
@@ -396,12 +455,15 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
         return Ok(ka);
     }
     if let Some(token) = &shared.config.bearer_token {
-        let given = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")));
+        let given = req
+            .header("authorization")
+            .and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")));
         if !given.is_some_and(|g| constant_time_eq(g.trim().as_bytes(), token.as_bytes())) {
             let mut h = cors.clone();
             h.push(("WWW-Authenticate", "Bearer realm=\"cu-mcp\"".into()));
             h.push(("Content-Type", "application/json".into()));
-            let body = serde_json::to_vec(&rpc_error(INVALID_REQUEST, "missing or invalid bearer token")).unwrap_or_default();
+            let body = serde_json::to_vec(&rpc_error(INVALID_REQUEST, "missing or invalid bearer token"))
+                .unwrap_or_default();
             write_response(w, 401, &h, &body, ka)?;
             return Ok(ka);
         }
@@ -414,14 +476,27 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
     }
     let ctype = req.header("content-type").unwrap_or("");
     if !ctype.to_ascii_lowercase().starts_with("application/json") {
-        json_response(w, 415, &cors, &rpc_error(INVALID_REQUEST, "Content-Type must be application/json"), ka)?;
+        json_response(
+            w,
+            415,
+            &cors,
+            &rpc_error(INVALID_REQUEST, "Content-Type must be application/json"),
+            ka,
+        )?;
         return Ok(ka);
     }
     let accept = req.header("accept").map(str::to_ascii_lowercase);
     let accepts_sse = accept.as_deref().is_some_and(|a| a.contains("text/event-stream"));
-    let accepts_json = accept.as_deref().map_or(true, |a| a.contains("application/json") || a.contains("*/*"));
+    let accepts_json =
+        accept.as_deref().map_or(true, |a| a.contains("application/json") || a.contains("*/*"));
     if !accepts_sse && !accepts_json {
-        json_response(w, 406, &cors, &rpc_error(INVALID_REQUEST, "Accept must include application/json or text/event-stream"), ka)?;
+        json_response(
+            w,
+            406,
+            &cors,
+            &rpc_error(INVALID_REQUEST, "Accept must include application/json or text/event-stream"),
+            ka,
+        )?;
         return Ok(ka);
     }
     match decode(&req.body) {
@@ -430,7 +505,9 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
         Inbound::Notification { method, params } => {
             if method == "notifications/cancelled" {
                 if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {
-                    if let Some(t) = shared.inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&jsonrpc::id_key(id)) {
+                    if let Some(t) =
+                        shared.inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&jsonrpc::id_key(id))
+                    {
                         t.cancel();
                     }
                 }
@@ -443,9 +520,14 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
             let replies: Vec<Value> = items
                 .into_iter()
                 .filter_map(|item| match classify(item) {
-                    Inbound::Request { id, method, params } => {
-                        shared.server.handle_request(&id, &method, params.as_ref(), &session, &CancelToken::new(), &|_| {})
-                    }
+                    Inbound::Request { id, method, params } => shared.server.handle_request(
+                        &id,
+                        &method,
+                        params.as_ref(),
+                        &session,
+                        &CancelToken::new(),
+                        &|_| {},
+                    ),
                     Inbound::Reply(v) => Some(v),
                     _ => None,
                 })
@@ -456,9 +538,19 @@ fn handle(shared: &Shared, req: &Request, w: &Writer, probe: &TcpStream, nothing
                 json_response(w, 200, &cors, &Value::Array(replies), ka).map(|_| ka)
             }
         }
-        Inbound::Request { id, method, params } => {
-            serve_rpc(shared, req, w, probe, &cors, id, method, params, accepts_sse, accepts_json, nothing_buffered)
-        }
+        Inbound::Request { id, method, params } => serve_rpc(
+            shared,
+            req,
+            w,
+            probe,
+            &cors,
+            id,
+            method,
+            params,
+            accepts_sse,
+            accepts_json,
+            nothing_buffered,
+        ),
     }
 }
 
@@ -480,18 +572,27 @@ fn decode_header_value(v: &str) -> Option<String> {
 }
 
 /// Validate the 2026-07-28 request headers against the body.
-fn check_modern_headers(req: &Request, method: &str, params: Option<&Value>, meta_version: &str) -> Result<(), RpcError> {
+fn check_modern_headers(
+    req: &Request,
+    method: &str,
+    params: Option<&Value>,
+    meta_version: &str,
+) -> Result<(), RpcError> {
     let mismatch = |m: String| Err(RpcError::new(HEADER_MISMATCH, format!("Header mismatch: {m}")));
     match req.header("mcp-protocol-version") {
         None => return mismatch("missing MCP-Protocol-Version header".into()),
         Some(h) if h != meta_version => {
-            return mismatch(format!("MCP-Protocol-Version header '{h}' does not match body value '{meta_version}'"))
+            return mismatch(format!(
+                "MCP-Protocol-Version header '{h}' does not match body value '{meta_version}'"
+            ))
         }
         _ => {}
     }
     match req.header("mcp-method") {
         None => return mismatch("missing Mcp-Method header".into()),
-        Some(h) if h != method => return mismatch(format!("Mcp-Method header '{h}' does not match body value '{method}'")),
+        Some(h) if h != method => {
+            return mismatch(format!("Mcp-Method header '{h}' does not match body value '{method}'"))
+        }
         _ => {}
     }
     let name_field = match method {
@@ -504,7 +605,9 @@ fn check_modern_headers(req: &Request, method: &str, params: Option<&Value>, met
         match req.header("mcp-name").map(decode_header_value) {
             None => return mismatch("missing Mcp-Name header".into()),
             Some(None) => return mismatch("Mcp-Name header has an invalid base64 value".into()),
-            Some(Some(h)) if h != body => return mismatch(format!("Mcp-Name header '{h}' does not match body value '{body}'")),
+            Some(Some(h)) if h != body => {
+                return mismatch(format!("Mcp-Name header '{h}' does not match body value '{body}'"))
+            }
             _ => {}
         }
     }
@@ -561,7 +664,11 @@ fn serve_rpc(
             Some(s) => s,
             None => {
                 let h = req.header("mcp-protocol-version").unwrap_or_default();
-                let e = if Version::parse(h).is_some() { protocol::missing_version() } else { protocol::unsupported_version(h) };
+                let e = if Version::parse(h).is_some() {
+                    protocol::missing_version()
+                } else {
+                    protocol::unsupported_version(h)
+                };
                 json_response(w, 400, cors, &jsonrpc::error_response(&id, &e), ka)?;
                 return Ok(ka);
             }
@@ -671,6 +778,10 @@ mod tests {
         assert!(!is_local_host("evil.example") && !is_local_host("localhost.evil.example"));
         assert_eq!(decode_header_value("=?base64?SGVsbG8sIOS4lueVjA==?=").unwrap(), "Hello, 世界");
         assert_eq!(decode_header_value("click").unwrap(), "click");
-        assert!(constant_time_eq(b"abc", b"abc") && !constant_time_eq(b"abc", b"abd") && !constant_time_eq(b"a", b"ab"));
+        assert!(
+            constant_time_eq(b"abc", b"abc")
+                && !constant_time_eq(b"abc", b"abd")
+                && !constant_time_eq(b"a", b"ab")
+        );
     }
 }

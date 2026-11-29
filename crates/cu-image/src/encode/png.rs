@@ -192,7 +192,10 @@ impl Strip {
                 Ok(Status::StreamEnd) => break,
                 Ok(_) => {
                     // A sync flush is complete once all input is consumed with room to spare.
-                    if !last && c.total_in() as usize == self.raw.len() && self.out.len() < self.out.capacity() {
+                    if !last
+                        && c.total_in() as usize == self.raw.len()
+                        && self.out.len() < self.out.capacity()
+                    {
                         break;
                     }
                     self.out.reserve(self.out.capacity().max(64 * 1024));
@@ -230,7 +233,14 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc.finalize().to_be_bytes());
 }
 
-pub(crate) fn encode(view: View<'_>, options: &PngOptions, keep_alpha: bool, parallel: bool, state: &mut PngState, out: &mut Vec<u8>) -> Result<()> {
+pub(crate) fn encode(
+    view: View<'_>,
+    options: &PngOptions,
+    keep_alpha: bool,
+    parallel: bool,
+    state: &mut PngState,
+    out: &mut Vec<u8>,
+) -> Result<()> {
     if view.width == 0 || view.height == 0 {
         return Err(Error::InvalidArgument("cannot encode an empty image".into()));
     }

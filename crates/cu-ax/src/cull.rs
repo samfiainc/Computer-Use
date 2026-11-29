@@ -17,7 +17,10 @@ pub fn clips_children(role: &str) -> bool {
 /// `AXVisibleRows`). Only these are asked: every unsupported attribute in a request costs the
 /// target application time, and almost every element in a tree is something else.
 pub fn reports_visible_subset(role: &str) -> bool {
-    matches!(role, "AXTable" | "AXOutline" | "AXList" | "AXBrowser" | "AXGrid" | "AXColumn" | "AXMenu" | "AXContentList")
+    matches!(
+        role,
+        "AXTable" | "AXOutline" | "AXList" | "AXBrowser" | "AXGrid" | "AXColumn" | "AXMenu" | "AXContentList"
+    )
 }
 
 /// Whether an element with `frame` can be visible given the clip rectangle inherited from its
@@ -188,6 +191,9 @@ mod tests {
             idx(vec![("header", Some(0)), ("r1", Some(2)), ("r2", Some(3)), ("col", Some(5))])
         );
         // All rows visible: untouched.
-        assert_eq!(select_children(vec!["r0"], None, Some(vec!["r0"]), Some(vec!["r0"])), idx(vec![("r0", Some(0))]));
+        assert_eq!(
+            select_children(vec!["r0"], None, Some(vec!["r0"]), Some(vec!["r0"])),
+            idx(vec![("r0", Some(0))])
+        );
     }
 }

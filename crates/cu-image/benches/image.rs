@@ -21,7 +21,10 @@ fn frames() -> Vec<(String, Frame)> {
     SIZES.iter().map(|&(w, h)| (format!("{w}x{h}"), synth::desktop(w, h))).collect()
 }
 
-fn group<'a>(c: &'a mut Criterion, name: &str) -> criterion::BenchmarkGroup<'a, criterion::measurement::WallTime> {
+fn group<'a>(
+    c: &'a mut Criterion,
+    name: &str,
+) -> criterion::BenchmarkGroup<'a, criterion::measurement::WallTime> {
     let mut g = c.benchmark_group(name);
     g.sample_size(30).warm_up_time(Duration::from_millis(400)).measurement_time(Duration::from_millis(1800));
     g
@@ -62,7 +65,9 @@ fn bench_convert(c: &mut Criterion) {
 fn bench_scale(c: &mut Criterion) {
     let mut g = group(c, "scale");
     for (size, frame) in frames() {
-        g.bench_function(BenchmarkId::new("downscale_2x_box", &size), |b| b.iter(|| scale::downscale_2x(black_box(&frame)).unwrap()));
+        g.bench_function(BenchmarkId::new("downscale_2x_box", &size), |b| {
+            b.iter(|| scale::downscale_2x(black_box(&frame)).unwrap())
+        });
         let (w, h) = Fit::CLAUDE.size_for(&frame);
         for (name, filter) in [
             ("fit_claude/auto", Filter::Auto),
@@ -71,7 +76,9 @@ fn bench_scale(c: &mut Criterion) {
             ("fit_claude/catmull_rom", Filter::CatmullRom),
             ("fit_claude/lanczos3", Filter::Lanczos3),
         ] {
-            g.bench_function(BenchmarkId::new(name, &size), |b| b.iter(|| scale::resize(black_box(&frame), w, h, filter).unwrap()));
+            g.bench_function(BenchmarkId::new(name, &size), |b| {
+                b.iter(|| scale::resize(black_box(&frame), w, h, filter).unwrap())
+            });
         }
     }
     g.finish();
@@ -80,7 +87,10 @@ fn bench_scale(c: &mut Criterion) {
 fn bench_encode(c: &mut Criterion) {
     let mut g = group(c, "encode");
     let serial = |o: EncodeOptions| EncodeOptions { parallel: false, ..o };
-    let png = |compression, filter| EncodeOptions { png: PngOptions { compression, filter }, ..EncodeOptions::png() };
+    let png = |compression, filter| EncodeOptions {
+        png: PngOptions { compression, filter },
+        ..EncodeOptions::png()
+    };
     for (size, frame) in frames() {
         g.throughput(Throughput::Elements(frame.width as u64 * frame.height as u64));
         let cases = [
@@ -100,7 +110,9 @@ fn bench_encode(c: &mut Criterion) {
         ];
         let mut enc = Encoder::new();
         for (name, options) in cases {
-            g.bench_function(BenchmarkId::new(name, &size), |b| b.iter(|| enc.encode(black_box(&frame), &options).unwrap().bytes.len()));
+            g.bench_function(BenchmarkId::new(name, &size), |b| {
+                b.iter(|| enc.encode(black_box(&frame), &options).unwrap().bytes.len())
+            });
         }
         // What a caller without a reusable Encoder pays (fresh buffers every time).
         g.bench_function(BenchmarkId::new("png_fresh_encoder", &size), |b| {
@@ -116,7 +128,9 @@ fn bench_base64(c: &mut Criterion) {
         let png = cu_image::encode(&frame, &EncodeOptions::png()).unwrap();
         g.throughput(Throughput::Bytes(png.len() as u64));
         let mut text = String::new();
-        g.bench_function(BenchmarkId::new("encode_png_bytes", &size), |b| b.iter(|| base64::encode_into(black_box(&png), &mut text)));
+        g.bench_function(BenchmarkId::new("encode_png_bytes", &size), |b| {
+            b.iter(|| base64::encode_into(black_box(&png), &mut text))
+        });
         g.bench_function(BenchmarkId::new("data_url_png_bytes", &size), |b| {
             b.iter(|| base64::data_url_into("image/png", black_box(&png), &mut text))
         });
@@ -154,12 +168,24 @@ fn bench_diff(c: &mut Criterion) {
         let small = synth::repaint(&frame, PixelRect::new(frame.width / 3, frame.height / 3, 400, 300), 7);
         let all = synth::repaint(&frame, PixelRect::new(0, 0, frame.width, frame.height), 7);
         let opts = DiffOptions::default();
-        g.bench_function(BenchmarkId::new("frames_equal/identical", &size), |b| b.iter(|| diff::frames_equal(black_box(&frame), &same)));
-        g.bench_function(BenchmarkId::new("content_hash", &size), |b| b.iter(|| diff::content_hash(black_box(&frame))));
-        g.bench_function(BenchmarkId::new("perceptual_hash", &size), |b| b.iter(|| diff::perceptual_hash(black_box(&frame))));
-        g.bench_function(BenchmarkId::new("diff/identical", &size), |b| b.iter(|| diff::diff(black_box(&frame), &same, &opts).unwrap()));
-        g.bench_function(BenchmarkId::new("diff/400x300_changed", &size), |b| b.iter(|| diff::diff(black_box(&frame), &small, &opts).unwrap()));
-        g.bench_function(BenchmarkId::new("diff/everything_changed", &size), |b| b.iter(|| diff::diff(black_box(&frame), &all, &opts).unwrap()));
+        g.bench_function(BenchmarkId::new("frames_equal/identical", &size), |b| {
+            b.iter(|| diff::frames_equal(black_box(&frame), &same))
+        });
+        g.bench_function(BenchmarkId::new("content_hash", &size), |b| {
+            b.iter(|| diff::content_hash(black_box(&frame)))
+        });
+        g.bench_function(BenchmarkId::new("perceptual_hash", &size), |b| {
+            b.iter(|| diff::perceptual_hash(black_box(&frame)))
+        });
+        g.bench_function(BenchmarkId::new("diff/identical", &size), |b| {
+            b.iter(|| diff::diff(black_box(&frame), &same, &opts).unwrap())
+        });
+        g.bench_function(BenchmarkId::new("diff/400x300_changed", &size), |b| {
+            b.iter(|| diff::diff(black_box(&frame), &small, &opts).unwrap())
+        });
+        g.bench_function(BenchmarkId::new("diff/everything_changed", &size), |b| {
+            b.iter(|| diff::diff(black_box(&frame), &all, &opts).unwrap())
+        });
         g.bench_function(BenchmarkId::new("diff/tolerance_2_identical", &size), |b| {
             let opts = DiffOptions { tolerance: 2, ..opts };
             b.iter(|| diff::diff(black_box(&frame), &same, &opts).unwrap())
@@ -177,7 +203,12 @@ fn bench_annotate(c: &mut Criterion) {
         let rects: Vec<Rect> = (0..60)
             .map(|i| {
                 let (col, row) = ((i % 10) as f64, (i / 10) as f64);
-                Rect::new(40.0 + col * frame.bounds.width / 11.0, 60.0 + row * frame.bounds.height / 7.5, 90.0, 28.0)
+                Rect::new(
+                    40.0 + col * frame.bounds.width / 11.0,
+                    60.0 + row * frame.bounds.height / 7.5,
+                    90.0,
+                    28.0,
+                )
             })
             .collect();
         let marks = numbered_marks(&rects);
@@ -200,12 +231,26 @@ fn bench_decode(c: &mut Criterion) {
     let mut g = group(c, "decode");
     let frame = synth::desktop(2560, 1600);
     assert_eq!(frame.format, PixelFormat::Bgra8);
-    for (name, options) in [("png", EncodeOptions::png()), ("jpeg_q80", EncodeOptions::jpeg(80)), ("qoi", EncodeOptions::qoi())] {
+    for (name, options) in
+        [("png", EncodeOptions::png()), ("jpeg_q80", EncodeOptions::jpeg(80)), ("qoi", EncodeOptions::qoi())]
+    {
         let bytes = cu_image::encode(&frame, &options).unwrap();
-        g.bench_function(BenchmarkId::new(name, "2560x1600"), |b| b.iter(|| cu_image::decode::decode(black_box(&bytes)).unwrap()));
+        g.bench_function(BenchmarkId::new(name, "2560x1600"), |b| {
+            b.iter(|| cu_image::decode::decode(black_box(&bytes)).unwrap())
+        });
     }
     g.finish();
 }
 
-criterion_group!(benches, bench_convert, bench_scale, bench_encode, bench_base64, bench_pipeline, bench_diff, bench_annotate, bench_decode);
+criterion_group!(
+    benches,
+    bench_convert,
+    bench_scale,
+    bench_encode,
+    bench_base64,
+    bench_pipeline,
+    bench_diff,
+    bench_annotate,
+    bench_decode
+);
 criterion_main!(benches);

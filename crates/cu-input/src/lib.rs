@@ -62,10 +62,10 @@ pub use text::{NewlineMode, TabMode};
 
 #[cfg(target_os = "macos")]
 pub use macos::{check_access, has_post_access, request_access, CgSink, SYNTHETIC_USER_DATA};
-#[cfg(target_os = "macos")]
-pub use {objc2_core_foundation, objc2_core_graphics};
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{check_access, has_post_access, request_access, CgSink};
+#[cfg(target_os = "macos")]
+pub use {objc2_core_foundation, objc2_core_graphics};
 
 /// The platform's real input driver.
 pub type SystemInput = Driver<CgSink>;

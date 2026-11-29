@@ -22,9 +22,35 @@ const END_OF_BLOCK: usize = 256;
 
 /// Deflate length symbols: `(first length, extra bits)` for symbols 257..=285.
 const LENGTH_CODES: [(u16, u8); 29] = [
-    (3, 0), (4, 0), (5, 0), (6, 0), (7, 0), (8, 0), (9, 0), (10, 0), (11, 1), (13, 1), (15, 1), (17, 1), (19, 2),
-    (23, 2), (27, 2), (31, 2), (35, 3), (43, 3), (51, 3), (59, 3), (67, 4), (83, 4), (99, 4), (115, 4), (131, 5),
-    (163, 5), (195, 5), (227, 5), (258, 0),
+    (3, 0),
+    (4, 0),
+    (5, 0),
+    (6, 0),
+    (7, 0),
+    (8, 0),
+    (9, 0),
+    (10, 0),
+    (11, 1),
+    (13, 1),
+    (15, 1),
+    (17, 1),
+    (19, 2),
+    (23, 2),
+    (27, 2),
+    (31, 2),
+    (35, 3),
+    (43, 3),
+    (51, 3),
+    (59, 3),
+    (67, 4),
+    (83, 4),
+    (99, 4),
+    (115, 4),
+    (131, 5),
+    (163, 5),
+    (195, 5),
+    (227, 5),
+    (258, 0),
 ];
 
 /// For each match length 3..=258: `(symbol, extra bit count, extra bits value)`.
@@ -305,7 +331,12 @@ impl Sink for Writer {
     fn literals8(&mut self, bytes: &[u8; 8]) {
         for half in [[bytes[0], bytes[1], bytes[2], bytes[3]], [bytes[4], bytes[5], bytes[6], bytes[7]]] {
             let [a, b, c, d] = half.map(|b| b as usize);
-            let (la, lb, lc, ld) = (self.lengths[a] as u32, self.lengths[b] as u32, self.lengths[c] as u32, self.lengths[d] as u32);
+            let (la, lb, lc, ld) = (
+                self.lengths[a] as u32,
+                self.lengths[b] as u32,
+                self.lengths[c] as u32,
+                self.lengths[d] as u32,
+            );
             let bits = self.codes[a] as u64
                 | (self.codes[b] as u64) << la
                 | (self.codes[c] as u64) << (la + lb)
@@ -356,7 +387,15 @@ pub(crate) fn compress(input: &[u8], out: &mut Vec<u8>, last: bool) {
     // input on every call would cost more than the header and trailer put together.
     out.clear();
     out.reserve(max_compressed_len(input.len()));
-    let mut w = Writer { base: out.as_mut_ptr(), capacity: out.capacity(), pos: 0, bits: 0, count: 0, codes, lengths };
+    let mut w = Writer {
+        base: out.as_mut_ptr(),
+        capacity: out.capacity(),
+        pos: 0,
+        bits: 0,
+        count: 0,
+        codes,
+        lengths,
+    };
     // Block header: BFINAL, BTYPE = dynamic, HLIT = 286 codes, HDIST = 1 code, HCLEN = 19.
     w.put(last as u64 | 0b10 << 1, 3);
     w.put((NUM_SYMBOLS - 257) as u64, 5);
@@ -461,7 +500,8 @@ mod tests {
         }
         // Zeros at every alignment inside otherwise non-zero chunks.
         for mask in 0..=255u32 {
-            let v: Vec<u8> = (0..24).map(|i| if mask >> (i % 8) & 1 == 1 { 0 } else { i as u8 + 1 }).collect();
+            let v: Vec<u8> =
+                (0..24).map(|i| if mask >> (i % 8) & 1 == 1 { 0 } else { i as u8 + 1 }).collect();
             round_trip(&v);
         }
         // All byte values.
@@ -477,7 +517,8 @@ mod tests {
         let size = round_trip(&random);
         assert!(size < random.len() + random.len() / 100 + 200, "noise expanded to {size}");
         // Skewed residuals, like a filtered gradient.
-        let skewed: Vec<u8> = noise(1 << 18, 9).iter().map(|b| [0u8, 0, 0, 1, 255, 0, 2, 0][(b & 7) as usize]).collect();
+        let skewed: Vec<u8> =
+            noise(1 << 18, 9).iter().map(|b| [0u8, 0, 0, 1, 255, 0, 2, 0][(b & 7) as usize]).collect();
         assert!(round_trip(&skewed) < skewed.len() / 3);
     }
 
@@ -519,7 +560,8 @@ mod tests {
 
     #[test]
     fn segments_concatenate_at_sync_points() {
-        let parts: Vec<Vec<u8>> = vec![noise(5000, 1), vec![0u8; 3000], Vec::new(), noise(17, 2), vec![9u8; 40_000], vec![0u8; 1]];
+        let parts: Vec<Vec<u8>> =
+            vec![noise(5000, 1), vec![0u8; 3000], Vec::new(), noise(17, 2), vec![9u8; 40_000], vec![0u8; 1]];
         let mut segments = Vec::new();
         for (i, p) in parts.iter().enumerate() {
             let mut out = Vec::new();

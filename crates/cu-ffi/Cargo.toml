@@ -1,0 +1,11 @@
+[package]
+name = "cu-ffi"
+description = "C ABI for the computer-use toolkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true
+computer-use = { path = "../computer-use", version = "0.1.0" }

@@ -132,7 +132,10 @@ mod tests {
     use super::*;
 
     fn art(c: char) -> String {
-        glyph(c).iter().map(|r| (0..5).map(|b| if r >> (4 - b) & 1 == 1 { '#' } else { '.' }).collect::<String>() + "\n").collect()
+        glyph(c)
+            .iter()
+            .map(|r| (0..5).map(|b| if r >> (4 - b) & 1 == 1 { '#' } else { '.' }).collect::<String>() + "\n")
+            .collect()
     }
 
     #[test]

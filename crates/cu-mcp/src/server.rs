@@ -33,7 +33,10 @@ pub struct Server {
 
 impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Server").field("name", &self.engine.config.name).field("tools", &self.tool_names()).finish()
+        f.debug_struct("Server")
+            .field("name", &self.engine.config.name)
+            .field("tools", &self.tool_names())
+            .finish()
     }
 }
 
@@ -53,8 +56,15 @@ impl Session {
 
 /// A decoded inbound line.
 pub(crate) enum Inbound {
-    Request { id: Value, method: String, params: Option<Value> },
-    Notification { method: String, params: Option<Value> },
+    Request {
+        id: Value,
+        method: String,
+        params: Option<Value>,
+    },
+    Notification {
+        method: String,
+        params: Option<Value>,
+    },
     /// A JSON-RPC batch array (2025-03-26 only, accepted from any client).
     Batch(Vec<Value>),
     /// Send this error response back immediately.
@@ -64,10 +74,14 @@ pub(crate) enum Inbound {
 
 pub(crate) fn decode(bytes: &[u8]) -> Inbound {
     match serde_json::from_slice::<Value>(bytes) {
-        Err(e) => Inbound::Reply(jsonrpc::error_response(&Value::Null, &RpcError::new(PARSE_ERROR, format!("parse error: {e}")))),
-        Ok(Value::Array(items)) if items.is_empty() => {
-            Inbound::Reply(jsonrpc::error_response(&Value::Null, &RpcError::new(INVALID_REQUEST, "empty batch")))
-        }
+        Err(e) => Inbound::Reply(jsonrpc::error_response(
+            &Value::Null,
+            &RpcError::new(PARSE_ERROR, format!("parse error: {e}")),
+        )),
+        Ok(Value::Array(items)) if items.is_empty() => Inbound::Reply(jsonrpc::error_response(
+            &Value::Null,
+            &RpcError::new(INVALID_REQUEST, "empty batch"),
+        )),
         Ok(Value::Array(items)) => Inbound::Batch(items),
         Ok(v) => classify(v),
     }
@@ -167,7 +181,11 @@ impl Server {
         let log = &self.engine.logger;
         if log.enabled(LogLevel::Debug) {
             let ok = matches!(outcome, Ok(Some(_)));
-            log.log(LogLevel::Debug, "request", json!({ "method": method, "us": started.elapsed().as_micros() as u64, "ok": ok }));
+            log.log(
+                LogLevel::Debug,
+                "request",
+                json!({ "method": method, "us": started.elapsed().as_micros() as u64, "ok": ok }),
+            );
         }
         if cancel.is_cancelled() {
             log.log(LogLevel::Info, "cancelled", json!({ "method": method, "id": id }));
@@ -177,7 +195,11 @@ impl Server {
             Ok(Some(result)) => Some(jsonrpc::result_response(id, result)),
             Ok(None) => None,
             Err(e) => {
-                log.log(LogLevel::Debug, "request_error", json!({ "method": method, "code": e.code, "message": e.message }));
+                log.log(
+                    LogLevel::Debug,
+                    "request_error",
+                    json!({ "method": method, "code": e.code, "message": e.message }),
+                );
                 Some(jsonrpc::error_response(id, &e))
             }
         }
@@ -215,7 +237,9 @@ impl Server {
         let p = params.and_then(Value::as_object);
         let str_param = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_str);
         let reject_cursor = || match p.and_then(|p| p.get("cursor")) {
-            Some(c) if !c.is_null() => Err(RpcError::invalid_params("invalid cursor (this server does not paginate)")),
+            Some(c) if !c.is_null() => {
+                Err(RpcError::invalid_params("invalid cursor (this server does not paginate)"))
+            }
             _ => Ok(()),
         };
         let engine = &*self.engine;
@@ -266,7 +290,8 @@ impl Server {
                 (prompts::list(engine), Some((LIST_TTL_MS, "public")))
             }
             "prompts/get" => {
-                let name = str_param("name").ok_or_else(|| RpcError::invalid_params("missing prompt name"))?;
+                let name =
+                    str_param("name").ok_or_else(|| RpcError::invalid_params("missing prompt name"))?;
                 (prompts::get(engine, name, p.and_then(|p| p.get("arguments")))?, None)
             }
             "logging/setLevel" if !version.is_modern() => {
@@ -301,7 +326,9 @@ impl Server {
     }
 
     fn initialize(&self, params: Option<&Value>, session: &Mutex<Session>) -> Result<Value, RpcError> {
-        let p = params.and_then(Value::as_object).ok_or_else(|| RpcError::new(INVALID_PARAMS, "initialize needs params"))?;
+        let p = params
+            .and_then(Value::as_object)
+            .ok_or_else(|| RpcError::new(INVALID_PARAMS, "initialize needs params"))?;
         let requested = p.get("protocolVersion").and_then(Value::as_str);
         let version = protocol::negotiate_initialize(requested);
         session.lock().unwrap_or_else(|e| e.into_inner()).legacy = Some(version);
@@ -347,9 +374,14 @@ impl Connection {
         let forward = |v: Value| notify(v.to_string());
         let one = |inbound: Inbound| -> Option<Value> {
             match inbound {
-                Inbound::Request { id, method, params } => {
-                    self.server.handle_request(&id, &method, params.as_ref(), &self.session, &CancelToken::new(), &forward)
-                }
+                Inbound::Request { id, method, params } => self.server.handle_request(
+                    &id,
+                    &method,
+                    params.as_ref(),
+                    &self.session,
+                    &CancelToken::new(),
+                    &forward,
+                ),
                 Inbound::Notification { method, params } => {
                     self.server.handle_notification(&method, params.as_ref());
                     None

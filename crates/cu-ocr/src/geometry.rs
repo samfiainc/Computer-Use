@@ -157,7 +157,12 @@ mod tests {
     fn offset_display_and_crop() {
         // A secondary display left of and above the main one: bounds (-1440, -900, 1440, 900),
         // 1x scale. Vision saw a crop at pixel (100, 200) sized 400x100.
-        let m = Mapper::new(Rect::new(-1440.0, -900.0, 1440.0, 900.0), 1440, 900, PixelRect::new(100, 200, 400, 100));
+        let m = Mapper::new(
+            Rect::new(-1440.0, -900.0, 1440.0, 900.0),
+            1440,
+            900,
+            PixelRect::new(100, 200, 400, 100),
+        );
         // Top half of the crop, left quarter.
         approx(m.normalized_to_points(0.0, 0.5, 0.25, 0.5), Rect::new(-1340.0, -700.0, 100.0, 50.0));
         // Bottom-right corner box of the crop.
@@ -167,7 +172,12 @@ mod tests {
     #[test]
     fn retina_crop_and_anisotropic_scale() {
         // 2x frame, crop at (200, 100) px sized 1000x500 px; frame bounds start at (50, 10).
-        let m = Mapper::new(Rect::new(50.0, 10.0, 1000.0, 600.0), 2000, 1200, PixelRect::new(200, 100, 1000, 500));
+        let m = Mapper::new(
+            Rect::new(50.0, 10.0, 1000.0, 600.0),
+            2000,
+            1200,
+            PixelRect::new(200, 100, 1000, 500),
+        );
         approx(m.normalized_to_points(0.1, 0.8, 0.2, 0.2), Rect::new(50.0 + 150.0, 10.0 + 50.0, 100.0, 50.0));
         // Scale differs per axis (downscaled capture): 1000 px over 1000 pt by 300 px over 600 pt.
         let m = Mapper::new(Rect::new(0.0, 0.0, 1000.0, 600.0), 1000, 300, PixelRect::new(0, 0, 1000, 300));
@@ -185,9 +195,15 @@ mod tests {
     #[test]
     fn region_to_pixels_rounds_out_and_clamps() {
         let b = Rect::new(100.0, 50.0, 1280.0, 800.0);
-        assert_eq!(region_to_pixels(b, 2560, 1600, Rect::new(110.25, 60.0, 10.0, 5.0)), Some(PixelRect::new(20, 20, 21, 10)));
+        assert_eq!(
+            region_to_pixels(b, 2560, 1600, Rect::new(110.25, 60.0, 10.0, 5.0)),
+            Some(PixelRect::new(20, 20, 21, 10))
+        );
         // Partially outside: clamped.
-        assert_eq!(region_to_pixels(b, 2560, 1600, Rect::new(0.0, 0.0, 200.0, 100.0)), Some(PixelRect::new(0, 0, 200, 100)));
+        assert_eq!(
+            region_to_pixels(b, 2560, 1600, Rect::new(0.0, 0.0, 200.0, 100.0)),
+            Some(PixelRect::new(0, 0, 200, 100))
+        );
         assert_eq!(region_to_pixels(b, 2560, 1600, Rect::new(0.0, 0.0, 50.0, 50.0)), None);
     }
 

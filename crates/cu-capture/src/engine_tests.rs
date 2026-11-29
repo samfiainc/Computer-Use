@@ -100,7 +100,12 @@ impl Platform for Fake {
         self.0.invalidations.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn start_stream(&self, shared: &Arc<StreamShared>, _: &DisplayInfo, _: &CaptureConfig) -> Result<FakeStream> {
+    fn start_stream(
+        &self,
+        shared: &Arc<StreamShared>,
+        _: &DisplayInfo,
+        _: &CaptureConfig,
+    ) -> Result<FakeStream> {
         self.0.start_attempts.fetch_add(1, Ordering::SeqCst);
         if self.0.fail_start.load(Ordering::SeqCst) {
             return Err(Error::platform(-3802, "fake start failure"));
@@ -112,7 +117,14 @@ impl Platform for Fake {
         Ok(FakeStream { shared: shared.clone(), state: self.0.clone() })
     }
 
-    fn display_shot(&self, display: &DisplayInfo, size: (u32, u32), _: bool, _: &CaptureConfig, seq: u64) -> Result<Frame> {
+    fn display_shot(
+        &self,
+        display: &DisplayInfo,
+        size: (u32, u32),
+        _: bool,
+        _: &CaptureConfig,
+        seq: u64,
+    ) -> Result<Frame> {
         self.0.display_shots.fetch_add(1, Ordering::SeqCst);
         Ok(shot(display.bounds, size, seq))
     }
@@ -125,7 +137,15 @@ impl Platform for Fake {
         *lock(&self.0.window_scale)
     }
 
-    fn window_shot(&self, _: u32, bounds: Rect, size: (u32, u32), _: bool, _: &CaptureConfig, seq: u64) -> Result<Frame> {
+    fn window_shot(
+        &self,
+        _: u32,
+        bounds: Rect,
+        size: (u32, u32),
+        _: bool,
+        _: &CaptureConfig,
+        seq: u64,
+    ) -> Result<Frame> {
         self.0.window_shots.fetch_add(1, Ordering::SeqCst);
         Ok(shot(bounds, size, seq))
     }
@@ -573,15 +593,18 @@ fn regions_spanning_displays_are_clipped_to_the_one_they_mostly_cover() {
     assert_eq!(frame.bounds, Rect::new(90.0, 50.0, 10.0, 10.0));
     assert_eq!((frame.width, frame.height), (20, 20));
 
-    let err = engine.capture(&cached(CaptureTarget::Region(Rect::new(500.0, 500.0, 10.0, 10.0)))).unwrap_err();
+    let err =
+        engine.capture(&cached(CaptureTarget::Region(Rect::new(500.0, 500.0, 10.0, 10.0)))).unwrap_err();
     assert!(matches!(err, Error::NotFound(_)), "{err}");
 }
 
 #[test]
 fn region_max_dimension_scales_only_the_crop() {
     let (engine, state) = engine();
-    let options =
-        CaptureOptions { max_dimension: Some(10), ..cached(CaptureTarget::Region(Rect::new(0.0, 0.0, 20.0, 10.0))) };
+    let options = CaptureOptions {
+        max_dimension: Some(10),
+        ..cached(CaptureTarget::Region(Rect::new(0.0, 0.0, 20.0, 10.0)))
+    };
     let frame = engine.capture(&options).unwrap();
     assert_eq!((frame.width, frame.height), (10, 5));
     assert_eq!(frame.bounds, Rect::new(0.0, 0.0, 20.0, 10.0));

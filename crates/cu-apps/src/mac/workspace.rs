@@ -16,7 +16,10 @@ use objc2_app_kit::{
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSString, NSURL};
 
 use super::{ax, cg};
-use crate::resolve::{best_candidate, classify_app, classify_open_target, name_score, AppCandidate, AppSpec, CandidateSource, OpenTarget};
+use crate::resolve::{
+    best_candidate, classify_app, classify_open_target, name_score, AppCandidate, AppSpec, CandidateSource,
+    OpenTarget,
+};
 use crate::{AppLocation, LaunchOptions, QuitOptions, WaitFor};
 
 #[repr(C)]
@@ -309,7 +312,10 @@ fn running_match(pred: impl Fn(&NSRunningApplication) -> bool) -> Option<Retaine
 fn location_from_running(app: &NSRunningApplication) -> Option<AppLocation> {
     let path = url_path(app.bundleURL())?;
     Some(AppLocation {
-        name: app.localizedName().map(|n| n.to_string()).unwrap_or_else(|| bundle_stem(&path).unwrap_or("").to_owned()),
+        name: app
+            .localizedName()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| bundle_stem(&path).unwrap_or("").to_owned()),
         bundle_id: app.bundleIdentifier().map(|b| b.to_string()),
         pid: Some(app.processIdentifier()),
         path,
@@ -448,12 +454,16 @@ pub fn resolve(spec: &str) -> Result<AppLocation> {
 
 type Completion = std::result::Result<Option<Pid>, Error>;
 
-fn completion_block(tx: mpsc::SyncSender<Completion>) -> RcBlock<dyn Fn(*mut NSRunningApplication, *mut NSError)> {
+fn completion_block(
+    tx: mpsc::SyncSender<Completion>,
+) -> RcBlock<dyn Fn(*mut NSRunningApplication, *mut NSError)> {
     RcBlock::new(move |app: *mut NSRunningApplication, err: *mut NSError| {
         // SAFETY: AppKit passes either NULL or valid objects that live for the call.
         let result = match unsafe { (app.as_ref(), err.as_ref()) } {
             (Some(app), _) => Ok(Some(app.processIdentifier())),
-            (None, Some(err)) => Err(Error::platform(err.code() as i64, err.localizedDescription().to_string())),
+            (None, Some(err)) => {
+                Err(Error::platform(err.code() as i64, err.localizedDescription().to_string()))
+            }
             (None, None) => Ok(None),
         };
         let _ = tx.try_send(result);
@@ -489,7 +499,8 @@ fn is_ready(pid: Pid, wait: WaitFor) -> bool {
     match wait {
         WaitFor::Launched => true,
         WaitFor::FinishedLaunching => {
-            NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|a| a.isFinishedLaunching())
+            NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+                .is_some_and(|a| a.isFinishedLaunching())
                 || cg::pid_has_window(pid)
         }
         WaitFor::Window => cg::pid_has_window(pid),
@@ -534,11 +545,17 @@ pub fn launch(spec: &str, opts: &LaunchOptions) -> Result<Pid> {
     objc2::rc::autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(&loc.path));
         let block = completion_block(tx);
-        workspace().openApplicationAtURL_configuration_completionHandler(&url, &configuration(opts), Some(&block));
+        workspace().openApplicationAtURL_configuration_completionHandler(
+            &url,
+            &configuration(opts),
+            Some(&block),
+        );
     });
     let pid = match rx.recv_timeout(remaining(deadline)) {
         Ok(Ok(Some(pid))) => pid,
-        Ok(Ok(None)) => return Err(Error::other(format!("LaunchServices did not report a process for {}", loc.path))),
+        Ok(Ok(None)) => {
+            return Err(Error::other(format!("LaunchServices did not report a process for {}", loc.path)))
+        }
         Ok(Err(e)) => return Err(e),
         Err(_) => return Err(Error::Timeout(opts.timeout, format!("launching {}", loc.path))),
     };
@@ -640,7 +657,8 @@ fn target_url(target: &str) -> Result<Retained<NSURL>> {
             .ok_or_else(|| Error::InvalidArgument(format!("malformed URL {u:?}"))),
         OpenTarget::Path(p) => {
             let path = Path::new(p.as_ref());
-            let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
+            let abs =
+                if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
             if !abs.exists() {
                 return Err(Error::NotFound(format!("no such file: {}", abs.display())));
             }
@@ -669,7 +687,12 @@ pub fn open(target: &str, app: Option<&str>, timeout: Duration) -> Result<()> {
             Some(loc) => {
                 let app_url = NSURL::fileURLWithPath(&NSString::from_str(&loc.path));
                 let urls = NSArray::from_retained_slice(&[url]);
-                ws.openURLs_withApplicationAtURL_configuration_completionHandler(&urls, &app_url, &config, Some(&block));
+                ws.openURLs_withApplicationAtURL_configuration_completionHandler(
+                    &urls,
+                    &app_url,
+                    &config,
+                    Some(&block),
+                );
             }
         }
         Ok(())

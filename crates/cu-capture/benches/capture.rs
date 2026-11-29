@@ -28,7 +28,14 @@ fn meta() -> FrameMeta {
 
 fn retina_frame() -> Frame {
     let data: Vec<u8> = (0..WIDTH as usize * HEIGHT as usize * 4).map(|i| ((i * 31) >> 3) as u8).collect();
-    Frame::new(WIDTH, HEIGHT, WIDTH as usize * 4, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 1512.0, 982.0), data)
+    Frame::new(
+        WIDTH,
+        HEIGHT,
+        WIDTH as usize * 4,
+        PixelFormat::Bgra8,
+        Rect::new(0.0, 0.0, 1512.0, 982.0),
+        data,
+    )
 }
 
 fn slot(c: &mut Criterion) {
@@ -61,7 +68,8 @@ fn pixel_ops(c: &mut Criterion) {
     group.bench_function("crop_800x600", |b| b.iter(|| pixels::crop(black_box(&source), rect, bounds)));
     let (w, h) = layout::fit_within(WIDTH, HEIGHT, Some(1568));
     group.sample_size(20);
-    group.bench_function("downscale_3024_to_1568", |b| b.iter(|| pixels::downscale(black_box(&source), w, h)));
+    group
+        .bench_function("downscale_3024_to_1568", |b| b.iter(|| pixels::downscale(black_box(&source), w, h)));
     group.finish();
 }
 
@@ -80,12 +88,15 @@ fn capture(c: &mut Criterion) {
 
     // Start the streams outside the measurement.
     let scaled = CaptureOptions { max_dimension: Some(1568), ..cached };
-    let region = CaptureOptions { target: CaptureTarget::Region(Rect::new(100.0, 100.0, 400.0, 300.0)), ..cached };
+    let region =
+        CaptureOptions { target: CaptureTarget::Region(Rect::new(100.0, 100.0, 400.0, 300.0)), ..cached };
     for options in [&cached, &scaled, &region] {
         screen.capture(options).expect("warm-up capture");
     }
     group.bench_function("cached", |b| b.iter(|| screen.capture(black_box(&cached)).unwrap()));
-    group.bench_function("cached_region_400x300pt", |b| b.iter(|| screen.capture(black_box(&region)).unwrap()));
+    group.bench_function("cached_region_400x300pt", |b| {
+        b.iter(|| screen.capture(black_box(&region)).unwrap())
+    });
 
     // Alternating targets defeats the single-entry fast path: the general cached route.
     group.bench_function("cached_alternating", |b| {
@@ -99,7 +110,9 @@ fn capture(c: &mut Criterion) {
     let one_shot = ScreenCapturer::builder().streaming(false).build();
     group.bench_function("one_shot", |b| b.iter(|| one_shot.capture(black_box(&fresh)).unwrap()));
     let one_shot_scaled = CaptureOptions { max_dimension: Some(1568), ..fresh };
-    group.bench_function("one_shot_1568", |b| b.iter(|| one_shot.capture(black_box(&one_shot_scaled)).unwrap()));
+    group.bench_function("one_shot_1568", |b| {
+        b.iter(|| one_shot.capture(black_box(&one_shot_scaled)).unwrap())
+    });
     group.finish();
     eprintln!("capture stats: {:?}", screen.stats());
 }

@@ -33,8 +33,13 @@ pub enum Version {
 
 impl Version {
     /// Newest first, as advertised in `supportedVersions`.
-    pub const ALL: [Version; 5] =
-        [Version::V2026_07_28, Version::V2025_11_25, Version::V2025_06_18, Version::V2025_03_26, Version::V2024_11_05];
+    pub const ALL: [Version; 5] = [
+        Version::V2026_07_28,
+        Version::V2025_11_25,
+        Version::V2025_06_18,
+        Version::V2025_03_26,
+        Version::V2024_11_05,
+    ];
     pub const LATEST: Version = Version::V2026_07_28;
     pub const LATEST_LEGACY: Version = Version::V2025_11_25;
 
@@ -111,11 +116,16 @@ pub fn read_meta(params: Option<&Value>) -> Result<RequestMeta, RpcError> {
         return Ok(RequestMeta::default());
     };
     let mut out = RequestMeta {
-        progress_token: meta.get("progressToken").filter(|t| t.is_string() || t.is_i64() || t.is_u64()).cloned(),
+        progress_token: meta
+            .get("progressToken")
+            .filter(|t| t.is_string() || t.is_i64() || t.is_u64())
+            .cloned(),
         ..RequestMeta::default()
     };
     if let Some(v) = meta.get(META_PROTOCOL_VERSION) {
-        let s = v.as_str().ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("{META_PROTOCOL_VERSION} must be a string")))?;
+        let s = v.as_str().ok_or_else(|| {
+            RpcError::new(INVALID_PARAMS, format!("{META_PROTOCOL_VERSION} must be a string"))
+        })?;
         let version = Version::parse(s).ok_or_else(|| unsupported_version(s))?;
         if version.is_modern() && !meta.get(META_CLIENT_CAPABILITIES).is_some_and(Value::is_object) {
             return Err(RpcError::new(
@@ -127,7 +137,10 @@ pub fn read_meta(params: Option<&Value>) -> Result<RequestMeta, RpcError> {
     }
     if let Some(level) = meta.get(META_LOG_LEVEL) {
         let parsed = level.as_str().and_then(LogLevel::parse);
-        out.log_level = Some(parsed.ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("invalid {META_LOG_LEVEL}: {level}")))?);
+        out.log_level =
+            Some(parsed.ok_or_else(|| {
+                RpcError::new(INVALID_PARAMS, format!("invalid {META_LOG_LEVEL}: {level}"))
+            })?);
     }
     Ok(out)
 }

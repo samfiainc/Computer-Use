@@ -46,7 +46,8 @@ fn bench_dispatch(c: &mut Criterion) {
         })
     });
 
-    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } }).to_string();
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "_meta": meta() } })
+        .to_string();
     c.bench_function("tools_list", |b| b.iter(|| conn.handle_line(black_box(&list)).unwrap()));
 
     let mut group = c.benchmark_group("screenshot");
@@ -71,7 +72,9 @@ fn bench_encoder(c: &mut Criterion) {
         group.bench_function(name, |b| b.iter(|| DefaultEncoder.encode(black_box(&frame), &opts).unwrap()));
     }
     let mut rgb = Vec::new();
-    group.bench_function("resize_2560_to_1280", |b| b.iter(|| cu_mcp::image::resize_to_rgb(black_box(&frame), 1280, 800, &mut rgb)));
+    group.bench_function("resize_2560_to_1280", |b| {
+        b.iter(|| cu_mcp::image::resize_to_rgb(black_box(&frame), 1280, 800, &mut rgb))
+    });
     let bytes = vec![7u8; 300_000];
     group.bench_function("base64_300k", |b| b.iter(|| cu_mcp::base64::encode(black_box(&bytes))));
     group.finish();
@@ -133,7 +136,9 @@ fn bench_stdio(c: &mut Criterion) {
     let (in_tx, in_rx) = channel::<Vec<u8>>();
     let (out_tx, out_rx) = channel::<Vec<u8>>();
     let s = srv.clone();
-    let handle = std::thread::spawn(move || s.serve_io(PipeReader { rx: in_rx, buf: Vec::new(), pos: 0 }, ChanWriter(out_tx)));
+    let handle = std::thread::spawn(move || {
+        s.serve_io(PipeReader { rx: in_rx, buf: Vec::new(), pos: 0 }, ChanWriter(out_tx))
+    });
     let mut line = call_line("click", json!({ "x": 100, "y": 100 })).into_bytes();
     line.push(b'\n');
     let mut out = BufReader::new(PipeReader { rx: out_rx, buf: Vec::new(), pos: 0 });

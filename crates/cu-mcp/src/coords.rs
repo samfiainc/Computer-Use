@@ -33,8 +33,12 @@ pub struct Mapping {
 
 impl Mapping {
     /// The identity mapping (pixels are points), used in [`crate::CoordinateSpace::Points`] mode.
-    pub const IDENTITY: Mapping =
-        Mapping { id: 0, bounds: Rect::new(0.0, 0.0, 1_000_000.0, 1_000_000.0), width: 1_000_000, height: 1_000_000 };
+    pub const IDENTITY: Mapping = Mapping {
+        id: 0,
+        bounds: Rect::new(0.0, 0.0, 1_000_000.0, 1_000_000.0),
+        width: 1_000_000,
+        height: 1_000_000,
+    };
 
     /// Points per pixel horizontally.
     #[inline]
@@ -118,8 +122,14 @@ mod tests {
         // A window capture offset on a secondary display left of the main one.
         let w = Mapping { id: 2, bounds: Rect::new(-1000.0, 100.0, 500.0, 250.0), width: 1000, height: 500 };
         assert_eq!(w.to_point(10.0, 20.0), Point::new(-995.0, 110.0));
-        assert_eq!(w.rect_to_pixels(&Rect::new(-990.0, 110.0, 50.0, 25.0)), Rect::new(20.0, 20.0, 100.0, 50.0));
-        assert_eq!(w.rect_to_points(&Rect::new(20.0, 20.0, 100.0, 50.0)), Rect::new(-990.0, 110.0, 50.0, 25.0));
+        assert_eq!(
+            w.rect_to_pixels(&Rect::new(-990.0, 110.0, 50.0, 25.0)),
+            Rect::new(20.0, 20.0, 100.0, 50.0)
+        );
+        assert_eq!(
+            w.rect_to_points(&Rect::new(20.0, 20.0, 100.0, 50.0)),
+            Rect::new(-990.0, 110.0, 50.0, 25.0)
+        );
         assert!(Mapping::IDENTITY.is_identity());
         assert_eq!(Mapping::IDENTITY.to_point(3.0, 4.0), Point::new(3.0, 4.0));
     }

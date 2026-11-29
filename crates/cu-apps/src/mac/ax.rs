@@ -34,8 +34,16 @@ extern "C" {
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     static kAXTrustedCheckOptionPrompt: CFTypeRef;
     fn AXUIElementCreateApplication(pid: Pid) -> AXUIElementRef;
-    fn AXUIElementCopyAttributeValue(element: AXUIElementRef, attribute: CFTypeRef, value: *mut CFTypeRef) -> AXError;
-    fn AXUIElementSetAttributeValue(element: AXUIElementRef, attribute: CFTypeRef, value: CFTypeRef) -> AXError;
+    fn AXUIElementCopyAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFTypeRef,
+        value: *mut CFTypeRef,
+    ) -> AXError;
+    fn AXUIElementSetAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFTypeRef,
+        value: CFTypeRef,
+    ) -> AXError;
     fn AXUIElementPerformAction(element: AXUIElementRef, action: CFTypeRef) -> AXError;
     fn AXUIElementSetMessagingTimeout(element: AXUIElementRef, timeout: f32) -> AXError;
     fn AXValueCreate(value_type: u32, value: *const c_void) -> CFTypeRef;
@@ -77,7 +85,9 @@ fn ax_err(code: AXError, what: &str) -> Error {
             Error::PermissionDenied(Permission::Accessibility)
         }
         AX_ERR_INVALID_ELEMENT => Error::NotFound(format!("{what}: element no longer exists")),
-        AX_ERR_ATTR_UNSUPPORTED | AX_ERR_ACTION_UNSUPPORTED => Error::Unsupported(format!("{what}: not supported by this app")),
+        AX_ERR_ATTR_UNSUPPORTED | AX_ERR_ACTION_UNSUPPORTED => {
+            Error::Unsupported(format!("{what}: not supported by this app"))
+        }
         AX_ERR_NO_VALUE => Error::NotFound(format!("{what}: no value")),
         AX_ERR_CANNOT_COMPLETE => Error::platform(code, format!("{what}: app did not respond")),
         _ => Error::platform(code, format!("{what}: AX error")),
@@ -91,7 +101,8 @@ impl Element {
     fn application(pid: Pid) -> Result<Self> {
         // SAFETY: create-rule function; returns +1 or NULL.
         let raw = unsafe { AXUIElementCreateApplication(pid) };
-        let ptr = NonNull::new(raw as *mut CFType).ok_or_else(|| Error::NotFound(format!("process {pid}")))?;
+        let ptr =
+            NonNull::new(raw as *mut CFType).ok_or_else(|| Error::NotFound(format!("process {pid}")))?;
         // SAFETY: `ptr` is a +1 retained CFType we now own.
         let el = Element(unsafe { CFRetained::from_raw(ptr) });
         // SAFETY: valid element.
@@ -159,7 +170,8 @@ impl Element {
         let mut p = CGPoint::default();
         // SAFETY: `v` is an AXValue (or GetValue returns false for other types); `p` is a valid
         // CGPoint out-pointer.
-        let ok = unsafe { AXValueGetValue(as_ref_ptr(&*v), AX_VALUE_CGPOINT, (&mut p as *mut CGPoint).cast()) };
+        let ok =
+            unsafe { AXValueGetValue(as_ref_ptr(&*v), AX_VALUE_CGPOINT, (&mut p as *mut CGPoint).cast()) };
         (ok != 0).then_some(p)
     }
 
@@ -197,9 +209,8 @@ fn ax_value(kind: u32, data: *const c_void) -> Result<CFRetained<CFType>> {
 /// Find the AX window element for a CG window: by window id, falling back to frame (+ title).
 fn find_window(app: &Element, target: &WindowInfo) -> Result<Element> {
     let windows = app.copy("AXWindows")?;
-    let array = windows
-        .downcast_ref::<CFArray>()
-        .ok_or_else(|| Error::platform(-1, "AXWindows is not an array"))?;
+    let array =
+        windows.downcast_ref::<CFArray>().ok_or_else(|| Error::platform(-1, "AXWindows is not an array"))?;
     // SAFETY: AXWindows is an array of AXUIElements (CFTypes).
     let array = unsafe { array.cast_unchecked::<CFType>() };
     let elements: Vec<Element> = (0..array.len())

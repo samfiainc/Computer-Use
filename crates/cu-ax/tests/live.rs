@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use cu_ax::{id, ActionMode, AxBackend, AxConfig};
-use cu_core::{Accessibility, Element, ElementId, Error, Permission, Pid, Point, Tree, TreeOptions, TreeTarget};
+use cu_core::{
+    Accessibility, Element, ElementId, Error, Permission, Pid, Point, Tree, TreeOptions, TreeTarget,
+};
 
 fn backend() -> Option<AxBackend> {
     let backend = AxBackend::new();
@@ -208,7 +210,11 @@ fn thread_counts_and_action_modes_agree_on_structure() {
         let backend = AxBackend::with_config(AxConfig { threads, actions, ..Default::default() });
         let started = Instant::now();
         let tree = backend.tree(&options).unwrap();
-        eprintln!("threads={threads} actions={actions:?}: {} elements in {:?}", tree.root.count(), started.elapsed());
+        eprintln!(
+            "threads={threads} actions={actions:?}: {} elements in {:?}",
+            tree.root.count(),
+            started.elapsed()
+        );
         if actions == ActionMode::None {
             assert!(tree.root.iter().all(|(e, _)| e.actions.is_empty()));
         }
@@ -247,8 +253,10 @@ fn hit_test_and_focus_queries() {
 fn cached_snapshots_are_shared() {
     let Some(_) = backend() else { return };
     let Some(pid) = finder_pid() else { return };
-    let backend =
-        AxBackend::with_config(AxConfig { cache_max_age: Some(Duration::from_secs(5)), ..Default::default() });
+    let backend = AxBackend::with_config(AxConfig {
+        cache_max_age: Some(Duration::from_secs(5)),
+        ..Default::default()
+    });
     let options = all(TreeTarget::App(pid));
     let first = backend.tree_shared(&options).unwrap();
     let mut hits = 0;

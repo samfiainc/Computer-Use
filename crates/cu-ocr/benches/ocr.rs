@@ -20,9 +20,34 @@ mod macos {
     use crate::common::{label, Canvas, Label};
 
     const WORDS: &[&str] = &[
-        "File", "Edit", "View", "Window", "Help", "Settings", "Account", "Privacy", "Network", "Display",
-        "Battery", "Sound", "Keyboard", "General", "Updates", "Storage", "Security", "Sharing", "Users",
-        "Downloads", "Documents", "Desktop", "Recent", "Favorites", "Search", "Submit", "Cancel", "Apply",
+        "File",
+        "Edit",
+        "View",
+        "Window",
+        "Help",
+        "Settings",
+        "Account",
+        "Privacy",
+        "Network",
+        "Display",
+        "Battery",
+        "Sound",
+        "Keyboard",
+        "General",
+        "Updates",
+        "Storage",
+        "Security",
+        "Sharing",
+        "Users",
+        "Downloads",
+        "Documents",
+        "Desktop",
+        "Recent",
+        "Favorites",
+        "Search",
+        "Submit",
+        "Cancel",
+        "Apply",
     ];
 
     /// A screen-ish layout: menu bar, sidebar, title, body paragraphs, buttons. Positions in
@@ -73,7 +98,8 @@ mod macos {
         let mut g = c.benchmark_group("recognize");
         g.sample_size(15).measurement_time(Duration::from_secs(6)).warm_up_time(Duration::from_secs(2));
         for (name, frame) in &frames {
-            for (lname, level) in [("fast", RecognitionLevel::Fast), ("accurate", RecognitionLevel::Accurate)] {
+            for (lname, level) in [("fast", RecognitionLevel::Fast), ("accurate", RecognitionLevel::Accurate)]
+            {
                 let opts = OcrOptions { level, ..OcrOptions::default() };
                 let n = ocr.recognize_uncached(frame, &opts).unwrap().lines.len();
                 eprintln!("{name} {lname}: {n} lines");
@@ -119,8 +145,12 @@ mod macos {
         seq_frame.sequence = 42;
         cached.recognize_full(&seq_frame).unwrap();
         cached.recognize_full(big).unwrap();
-        g.bench_function("hit_by_sequence", |b| b.iter(|| black_box(cached.recognize_full(&seq_frame).unwrap())));
-        g.bench_function("hit_by_content_hash/2560x1600", |b| b.iter(|| black_box(cached.recognize_full(big).unwrap())));
+        g.bench_function("hit_by_sequence", |b| {
+            b.iter(|| black_box(cached.recognize_full(&seq_frame).unwrap()))
+        });
+        g.bench_function("hit_by_content_hash/2560x1600", |b| {
+            b.iter(|| black_box(cached.recognize_full(big).unwrap()))
+        });
         g.bench_function("content_hash/2560x1600", |b| b.iter(|| black_box(content_hash(big))));
         let result = cached.recognize_full(&seq_frame).unwrap();
         g.bench_function("find_fuzzy_on_result", |b| {

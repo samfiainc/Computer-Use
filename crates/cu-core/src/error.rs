@@ -45,6 +45,9 @@ pub enum Error {
     /// A safety policy refused the action.
     #[error("blocked by policy: {0}")]
     Blocked(String),
+    /// The caller cancelled the operation (kill switch, client cancel, interrupt).
+    #[error("cancelled: {0}")]
+    Cancelled(String),
     #[error("platform error {code}: {message}")]
     Platform { code: i64, message: String },
     #[error(transparent)]
@@ -72,6 +75,7 @@ impl Error {
             Error::InvalidArgument(_) => "invalid_argument",
             Error::StaleElement(_) => "stale_element",
             Error::Blocked(_) => "blocked",
+            Error::Cancelled(_) => "cancelled",
             Error::Platform { .. } => "platform",
             Error::Io(_) => "io",
             Error::Other(_) => "other",

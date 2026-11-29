@@ -78,10 +78,7 @@ impl FrameEncoder for QoiEncoder {
                         let vg_b = vb.wrapping_sub(vg);
                         if (-2..=1).contains(&vr) && (-2..=1).contains(&vg) && (-2..=1).contains(&vb) {
                             out.push(
-                                OP_DIFF
-                                    | (((vr + 2) as u8) << 4)
-                                    | (((vg + 2) as u8) << 2)
-                                    | (vb + 2) as u8,
+                                OP_DIFF | (((vr + 2) as u8) << 4) | (((vg + 2) as u8) << 2) | (vb + 2) as u8,
                             );
                         } else if (-8..=7).contains(&vg_r)
                             && (-32..=31).contains(&vg)

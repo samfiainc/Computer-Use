@@ -113,11 +113,15 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>
                 let [r, g, b, a] = px.to_le_bytes();
                 let [pr, pg, pb, pa] = prev.to_le_bytes();
                 if a == pa {
-                    let (dr, dg, db) = (r.wrapping_sub(pr) as i8, g.wrapping_sub(pg) as i8, b.wrapping_sub(pb) as i8);
+                    let (dr, dg, db) =
+                        (r.wrapping_sub(pr) as i8, g.wrapping_sub(pg) as i8, b.wrapping_sub(pb) as i8);
                     let (dr_dg, db_dg) = (dr.wrapping_sub(dg), db.wrapping_sub(dg));
                     if (-2..=1).contains(&dr) && (-2..=1).contains(&dg) && (-2..=1).contains(&db) {
                         out.push([OP_DIFF | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8]);
-                    } else if (-32..=31).contains(&dg) && (-8..=7).contains(&dr_dg) && (-8..=7).contains(&db_dg) {
+                    } else if (-32..=31).contains(&dg)
+                        && (-8..=7).contains(&dr_dg)
+                        && (-8..=7).contains(&db_dg)
+                    {
                         out.push([OP_LUMA | (dg + 32) as u8, ((dr_dg + 8) as u8) << 4 | (db_dg + 8) as u8]);
                     } else {
                         out.push([OP_RGB, r, g, b]);
@@ -144,13 +148,23 @@ pub(crate) struct QoiState {
     strips: Vec<Vec<u8>>,
 }
 
-pub(crate) fn encode(view: View<'_>, keep_alpha: bool, parallel: bool, state: &mut QoiState, out: &mut Vec<u8>) -> Result<()> {
+pub(crate) fn encode(
+    view: View<'_>,
+    keep_alpha: bool,
+    parallel: bool,
+    state: &mut QoiState,
+    out: &mut Vec<u8>,
+) -> Result<()> {
     if view.width == 0 || view.height == 0 {
         return Err(Error::InvalidArgument("cannot encode an empty image".into()));
     }
     // Strips of at least ~64k pixels: small enough to balance, large enough that the handful
     // of extra bytes at each strip start is noise.
-    let n = if parallel { (view.pixels() / 65_536).clamp(1, rayon::current_num_threads() * 4).min(view.height) } else { 1 };
+    let n = if parallel {
+        (view.pixels() / 65_536).clamp(1, rayon::current_num_threads() * 4).min(view.height)
+    } else {
+        1
+    };
     let rows_per = view.height.div_ceil(n);
     let n = view.height.div_ceil(rows_per);
     if state.strips.len() < n {
@@ -188,7 +202,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     }
     let width = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
     let height = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
-    let pixels = (width as u64).checked_mul(height as u64).filter(|&p| p > 0 && p <= 400_000_000).ok_or_else(|| bad("bad dimensions"))?;
+    let pixels = (width as u64)
+        .checked_mul(height as u64)
+        .filter(|&p| p > 0 && p <= 400_000_000)
+        .ok_or_else(|| bad("bad dimensions"))?;
     let mut out = vec![0u8; pixels as usize * 4];
     let data = &bytes[14..];
     let mut i = 0;

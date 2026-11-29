@@ -62,7 +62,12 @@ pub fn locale() -> Result<String> {
 
 /// Everything above in one call.
 pub fn system_info() -> Result<SystemInfo> {
-    Ok(SystemInfo { os_version: os_version()?, displays: displays()?, dark_mode: dark_mode()?, locale: locale()? })
+    Ok(SystemInfo {
+        os_version: os_version()?,
+        displays: displays()?,
+        dark_mode: dark_mode()?,
+        locale: locale()?,
+    })
 }
 
 /// The display containing most of `rect`, if any.
@@ -85,12 +90,18 @@ pub fn looks_fullscreen(window: &WindowInfo, displays: &[DisplayInfo]) -> bool {
 mod imp {
     use super::OsVersion;
     use cu_core::{DisplayInfo, Result};
-    use objc2_core_foundation::{kCFPreferencesAnyApplication, CFLocale, CFPreferencesCopyAppValue, CFString};
+    use objc2_core_foundation::{
+        kCFPreferencesAnyApplication, CFLocale, CFPreferencesCopyAppValue, CFString,
+    };
     use objc2_foundation::NSProcessInfo;
 
     pub fn os_version() -> Result<OsVersion> {
         let v = NSProcessInfo::processInfo().operatingSystemVersion();
-        Ok(OsVersion { major: v.majorVersion as u32, minor: v.minorVersion as u32, patch: v.patchVersion as u32 })
+        Ok(OsVersion {
+            major: v.majorVersion as u32,
+            minor: v.minorVersion as u32,
+            patch: v.patchVersion as u32,
+        })
     }
 
     pub fn displays() -> Result<Vec<DisplayInfo>> {
@@ -140,11 +151,25 @@ mod tests {
     use cu_core::{DisplayId, WindowId};
 
     fn display(id: u32, x: f64, w: f64, h: f64) -> DisplayInfo {
-        DisplayInfo { id: DisplayId(id), bounds: Rect::new(x, 0.0, w, h), scale: 2.0, is_main: id == 1, name: None }
+        DisplayInfo {
+            id: DisplayId(id),
+            bounds: Rect::new(x, 0.0, w, h),
+            scale: 2.0,
+            is_main: id == 1,
+            name: None,
+        }
     }
 
     fn window(bounds: Rect) -> WindowInfo {
-        WindowInfo { id: WindowId(1), pid: 1, app_name: "A".into(), title: String::new(), bounds, layer: 0, on_screen: true }
+        WindowInfo {
+            id: WindowId(1),
+            pid: 1,
+            app_name: "A".into(),
+            title: String::new(),
+            bounds,
+            layer: 0,
+            on_screen: true,
+        }
     }
 
     #[test]

@@ -22,7 +22,8 @@ impl Pool {
 
     pub fn execute(&self, job: impl FnOnce() + Send + 'static) {
         // Claim an idle worker; every job sent through the channel has one waiting for it.
-        let claimed = self.idle.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok();
+        let claimed =
+            self.idle.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok();
         let mut job: Job = Box::new(job);
         if claimed {
             match self.tx.send(job) {

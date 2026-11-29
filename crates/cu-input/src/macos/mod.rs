@@ -11,8 +11,8 @@ use cu_core::{Error, Permission, Point, Result};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType,
-    CGMouseButton, CGScrollEventUnit,
+    CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
+    CGEventType, CGMouseButton, CGScrollEventUnit,
 };
 use objc2_foundation::NSPoint;
 
@@ -103,7 +103,8 @@ impl CgSink {
             SourceState::CombinedSession => CGEventSourceStateID::CombinedSessionState,
             SourceState::Private => CGEventSourceStateID::Private,
         };
-        let source = CGEventSource::new(state).ok_or_else(|| Error::platform(0, "CGEventSourceCreate failed"))?;
+        let source =
+            CGEventSource::new(state).ok_or_else(|| Error::platform(0, "CGEventSourceCreate failed"))?;
         CGEventSource::set_user_data(Some(&source), SYNTHETIC_USER_DATA);
         // Don't freeze the user's real mouse/keyboard for 250 ms after each synthetic event.
         CGEventSource::set_local_events_suppression_interval(Some(&source), 0.0);
@@ -144,7 +145,11 @@ impl CgSink {
                 )
                 .ok_or_else(|| fail("CGEventCreateMouseEvent"))?;
                 CGEvent::set_integer_value_field(Some(&e), CGEventField::MouseEventClickState, m.click_state);
-                CGEvent::set_integer_value_field(Some(&e), CGEventField::MouseEventButtonNumber, i64::from(m.button));
+                CGEvent::set_integer_value_field(
+                    Some(&e),
+                    CGEventField::MouseEventButtonNumber,
+                    i64::from(m.button),
+                );
                 if m.delta != (0.0, 0.0) {
                     CGEvent::set_double_value_field(Some(&e), CGEventField::MouseEventDeltaX, m.delta.0);
                     CGEvent::set_double_value_field(Some(&e), CGEventField::MouseEventDeltaY, m.delta.1);
@@ -160,13 +165,22 @@ impl CgSink {
                 if let Some(text) = &k.unicode {
                     let units = text.units();
                     // SAFETY: `units` is a valid UTF-16 buffer of the given length.
-                    unsafe { CGEvent::keyboard_set_unicode_string(Some(&e), units.len() as _, units.as_ptr()) };
+                    unsafe {
+                        CGEvent::keyboard_set_unicode_string(Some(&e), units.len() as _, units.as_ptr())
+                    };
                 }
                 (e, k.flags)
             }
             SynthEvent::Scroll(s) => {
-                let e = CGEvent::new_scroll_wheel_event2(src, CGScrollEventUnit::Pixel, 2, s.wheel_y, s.wheel_x, 0)
-                    .ok_or_else(|| fail("CGEventCreateScrollWheelEvent2"))?;
+                let e = CGEvent::new_scroll_wheel_event2(
+                    src,
+                    CGScrollEventUnit::Pixel,
+                    2,
+                    s.wheel_y,
+                    s.wheel_x,
+                    0,
+                )
+                .ok_or_else(|| fail("CGEventCreateScrollWheelEvent2"))?;
                 if let Some(p) = s.at {
                     CGEvent::set_location(Some(&e), CGPoint { x: p.x, y: p.y });
                 }
@@ -194,7 +208,8 @@ impl CgSink {
         )
         .ok_or_else(|| Error::platform(0, "NSEvent otherEventWithType returned nil"))?;
         let cg = ns.CGEvent().ok_or_else(|| Error::platform(0, "NSEvent.CGEvent returned nil"))?;
-        let owned = CGEvent::new_copy(Some(&cg)).ok_or_else(|| Error::platform(0, "CGEventCreateCopy returned NULL"))?;
+        let owned = CGEvent::new_copy(Some(&cg))
+            .ok_or_else(|| Error::platform(0, "CGEventCreateCopy returned NULL"))?;
         CGEvent::set_source(Some(&owned), Some(&self.source.0));
         Ok(owned)
     }
@@ -206,7 +221,9 @@ impl EventSink for CgSink {
         match self.target() {
             PostTarget::Hid => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&cg)),
             PostTarget::Session => CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&cg)),
-            PostTarget::AnnotatedSession => CGEvent::post(CGEventTapLocation::AnnotatedSessionEventTap, Some(&cg)),
+            PostTarget::AnnotatedSession => {
+                CGEvent::post(CGEventTapLocation::AnnotatedSessionEventTap, Some(&cg))
+            }
             PostTarget::Pid(pid) => CGEvent::post_to_pid(pid, Some(&cg)),
         }
         Ok(())

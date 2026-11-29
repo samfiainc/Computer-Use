@@ -44,7 +44,8 @@ fn mix(mut h: u64) -> u64 {
 
 /// Hash one row with four independent multiply lanes so the CPU can overlap them.
 fn hash_row(row: &[u8], seed: u64) -> u64 {
-    const K: [u64; 4] = [0x9E37_79B1_85EB_CA87, 0xC2B2_AE3D_27D4_EB4F, 0x1656_67B1_9E37_79F9, 0x27D4_EB2F_1656_67C5];
+    const K: [u64; 4] =
+        [0x9E37_79B1_85EB_CA87, 0xC2B2_AE3D_27D4_EB4F, 0x1656_67B1_9E37_79F9, 0x27D4_EB2F_1656_67C5];
     let mut lanes = [seed ^ K[0], seed ^ K[1], seed ^ K[2], seed ^ K[3]];
     let mut chunks = row.chunks_exact(32);
     for c in &mut chunks {
@@ -82,7 +83,9 @@ pub fn content_hash(frame: &Frame) -> u64 {
     } else {
         (0..bands).map(band_hash).collect()
     };
-    let header = (frame.width as u64) << 32 | (frame.height as u64) << 1 | (frame.format == cu_core::PixelFormat::Rgba8) as u64;
+    let header = (frame.width as u64) << 32
+        | (frame.height as u64) << 1
+        | (frame.format == cu_core::PixelFormat::Rgba8) as u64;
     hashes.iter().fold(mix(header), |acc, h| mix(acc ^ h).wrapping_add(*h))
 }
 
@@ -103,9 +106,11 @@ pub fn perceptual_hash(frame: &Frame) -> u64 {
             let mut sum = 0u32;
             for sy in 0..SAMPLES {
                 // Sample centres spread evenly through the cell.
-                let y = ((cy as u64 * SAMPLES as u64 + sy as u64) * 2 + 1) * h as u64 / (8 * SAMPLES as u64 * 2);
+                let y =
+                    ((cy as u64 * SAMPLES as u64 + sy as u64) * 2 + 1) * h as u64 / (8 * SAMPLES as u64 * 2);
                 for sx in 0..SAMPLES {
-                    let x = ((cx as u64 * SAMPLES as u64 + sx as u64) * 2 + 1) * w as u64 / (9 * SAMPLES as u64 * 2);
+                    let x = ((cx as u64 * SAMPLES as u64 + sx as u64) * 2 + 1) * w as u64
+                        / (9 * SAMPLES as u64 * 2);
                     let [r, g, b, _] = frame.rgba(x as u32, y as u32);
                     sum += 77 * r as u32 + 150 * g as u32 + 29 * b as u32;
                 }
@@ -233,7 +238,14 @@ fn waste(a: &PixelRect, b: &PixelRect) -> (u64, u64) {
 }
 
 /// Turn a grid of changed tiles into merged pixel rectangles.
-fn merge_tiles(flags: &[bool], cols: usize, tile: u32, width: u32, height: u32, opts: &DiffOptions) -> Vec<PixelRect> {
+fn merge_tiles(
+    flags: &[bool],
+    cols: usize,
+    tile: u32,
+    width: u32,
+    height: u32,
+    opts: &DiffOptions,
+) -> Vec<PixelRect> {
     // 1. Horizontal runs per tile row, extended downward while the run repeats exactly.
     let mut rects: Vec<PixelRect> = Vec::new();
     let mut open: Vec<usize> = Vec::new(); // indices into `rects` still growing
@@ -349,7 +361,12 @@ pub fn diff(a: &Frame, b: &Frame, options: &DiffOptions) -> Result<FrameDiff> {
 /// screen. Returns `None` when nothing changed.
 ///
 /// Errors if the frames differ in size or format (send the whole frame in that case).
-pub fn crop_to_changes(previous: &Frame, current: &Frame, options: &DiffOptions, padding: u32) -> Result<Option<Frame>> {
+pub fn crop_to_changes(
+    previous: &Frame,
+    current: &Frame,
+    options: &DiffOptions,
+    padding: u32,
+) -> Result<Option<Frame>> {
     let d = diff(previous, current, options)?;
     match d.bounding {
         None => Ok(None),
@@ -434,7 +451,9 @@ impl SettleDetector {
             return false;
         }
         match (self.options.stable_for, self.calm_since, &self.last) {
-            (Some(need), Some(since), Some(last)) => last.captured_at.duration_since(since).is_ok_and(|d| d >= need),
+            (Some(need), Some(since), Some(last)) => {
+                last.captured_at.duration_since(since).is_ok_and(|d| d >= need)
+            }
             (Some(_), _, _) => false,
             (None, _, _) => true,
         }
@@ -462,7 +481,14 @@ mod tests {
 
     fn solid(w: u32, h: u32, pad: usize, v: u8) -> Frame {
         let stride = w as usize * 4 + pad;
-        Frame::new(w, h, stride, PixelFormat::Bgra8, Rect::new(0.0, 0.0, w as f64, h as f64), vec![v; stride * h as usize])
+        Frame::new(
+            w,
+            h,
+            stride,
+            PixelFormat::Bgra8,
+            Rect::new(0.0, 0.0, w as f64, h as f64),
+            vec![v; stride * h as usize],
+        )
     }
 
     fn with_pixel(f: &Frame, x: u32, y: u32, delta: u8) -> Frame {
@@ -576,9 +602,11 @@ mod tests {
         for (x, y) in [(0, 0), (16, 0), (32, 0), (0, 16)] {
             b = with_pixel(&b, x, y, 1);
         }
-        let loose = diff(&a, &b, &DiffOptions { tile: 16, merge_slack: 0.6, ..DiffOptions::default() }).unwrap();
+        let loose =
+            diff(&a, &b, &DiffOptions { tile: 16, merge_slack: 0.6, ..DiffOptions::default() }).unwrap();
         assert_eq!(loose.rects, vec![PixelRect::new(0, 0, 48, 32)]);
-        let tight = diff(&a, &b, &DiffOptions { tile: 16, merge_slack: 0.0, ..DiffOptions::default() }).unwrap();
+        let tight =
+            diff(&a, &b, &DiffOptions { tile: 16, merge_slack: 0.0, ..DiffOptions::default() }).unwrap();
         assert_eq!(tight.rects, vec![PixelRect::new(0, 0, 48, 16), PixelRect::new(0, 16, 16, 16)]);
     }
 
@@ -591,10 +619,18 @@ mod tests {
             b = with_pixel(&b, x, y, 1);
         }
         for max in [1usize, 3, 8, 100] {
-            let d = diff(&a, &b, &DiffOptions { tile: 16, max_rects: max, merge_slack: 0.0, ..DiffOptions::default() }).unwrap();
+            let d = diff(
+                &a,
+                &b,
+                &DiffOptions { tile: 16, max_rects: max, merge_slack: 0.0, ..DiffOptions::default() },
+            )
+            .unwrap();
             assert!(d.rects.len() <= max);
             for &(x, y) in &spots {
-                assert!(d.rects.iter().any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom()), "({x},{y}) lost at max={max}");
+                assert!(
+                    d.rects.iter().any(|r| x >= r.x && x < r.right() && y >= r.y && y < r.bottom()),
+                    "({x},{y}) lost at max={max}"
+                );
             }
         }
     }
@@ -604,15 +640,21 @@ mod tests {
         let a = solid(64, 64, 0, 100);
         let b = with_pixel(&a, 10, 10, 3);
         assert!(!diff(&a, &b, &DiffOptions::default()).unwrap().is_identical());
-        assert!(diff(&a, &b, &DiffOptions { tolerance: 3, ..DiffOptions::default() }).unwrap().is_identical());
-        assert!(!diff(&a, &b, &DiffOptions { tolerance: 2, ..DiffOptions::default() }).unwrap().is_identical());
+        assert!(diff(&a, &b, &DiffOptions { tolerance: 3, ..DiffOptions::default() })
+            .unwrap()
+            .is_identical());
+        assert!(!diff(&a, &b, &DiffOptions { tolerance: 2, ..DiffOptions::default() })
+            .unwrap()
+            .is_identical());
     }
 
     #[test]
     fn mismatched_frames_are_an_error() {
         let a = solid(8, 8, 0, 0);
         assert!(diff(&a, &solid(8, 9, 0, 0), &DiffOptions::default()).is_err());
-        assert!(diff(&a, &Frame { format: PixelFormat::Rgba8, ..a.clone() }, &DiffOptions::default()).is_err());
+        assert!(
+            diff(&a, &Frame { format: PixelFormat::Rgba8, ..a.clone() }, &DiffOptions::default()).is_err()
+        );
         assert!(crop_to_changes(&a, &solid(9, 8, 0, 0), &DiffOptions::default(), 0).is_err());
         let empty = solid(0, 0, 0, 0);
         assert!(diff(&empty, &empty, &DiffOptions::default()).unwrap().is_identical());
@@ -639,7 +681,8 @@ mod tests {
     fn settle_detector_waits_for_calm() {
         let a = solid(320, 320, 0, 0);
         let b = with_pixel(&a, 5, 5, 1);
-        let mut d = SettleDetector::new(SettleOptions { max_changed_fraction: 0.0, ..SettleOptions::default() });
+        let mut d =
+            SettleDetector::new(SettleOptions { max_changed_fraction: 0.0, ..SettleOptions::default() });
         assert!(!d.is_settled());
         let s = d.push(&a);
         assert_eq!((s.settled, s.changed_fraction, s.stable_frames), (false, 1.0, 0));
@@ -660,7 +703,8 @@ mod tests {
     fn settle_detector_tolerates_a_blinking_caret_and_honours_durations() {
         let a = solid(640, 640, 0, 0); // 400 tiles
         let caret = with_pixel(&a, 5, 5, 1);
-        let mut d = SettleDetector::new(SettleOptions { max_changed_fraction: 0.01, ..SettleOptions::default() });
+        let mut d =
+            SettleDetector::new(SettleOptions { max_changed_fraction: 0.01, ..SettleOptions::default() });
         d.push(&a);
         d.push(&caret);
         assert!(d.push(&a).settled);
@@ -677,9 +721,15 @@ mod tests {
         assert!(!d.push(&at(80)).settled);
         assert!(d.push(&at(120)).settled);
         // A change restarts the clock.
-        assert!(!d.push(&Frame { captured_at: t0 + Duration::from_millis(130), ..solid(640, 640, 0, 9) }).settled);
-        assert!(!d.push(&Frame { captured_at: t0 + Duration::from_millis(200), ..solid(640, 640, 0, 9) }).settled);
-        assert!(d.push(&Frame { captured_at: t0 + Duration::from_millis(240), ..solid(640, 640, 0, 9) }).settled);
+        assert!(
+            !d.push(&Frame { captured_at: t0 + Duration::from_millis(130), ..solid(640, 640, 0, 9) }).settled
+        );
+        assert!(
+            !d.push(&Frame { captured_at: t0 + Duration::from_millis(200), ..solid(640, 640, 0, 9) }).settled
+        );
+        assert!(
+            d.push(&Frame { captured_at: t0 + Duration::from_millis(240), ..solid(640, 640, 0, 9) }).settled
+        );
     }
 
     proptest! {

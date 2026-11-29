@@ -1,0 +1,10 @@
+[package]
+name = "computer-use"
+description = "High-level facade: one call to get a fully wired macOS computer-use backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

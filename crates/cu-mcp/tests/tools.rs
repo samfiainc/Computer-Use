@@ -26,8 +26,12 @@ fn click_events(at: Point, button: MouseButton, count: u8, modifiers: Modifiers)
 }
 
 fn decode_image(result: &Value) -> (Vec<u8>, String) {
-    let img = result["content"].as_array().unwrap().iter().find(|b| b["type"] == "image").expect("image block");
-    (cu_mcp::base64::decode(img["data"].as_str().unwrap()).unwrap(), img["mimeType"].as_str().unwrap().to_string())
+    let img =
+        result["content"].as_array().unwrap().iter().find(|b| b["type"] == "image").expect("image block");
+    (
+        cu_mcp::base64::decode(img["data"].as_str().unwrap()).unwrap(),
+        img["mimeType"].as_str().unwrap().to_string(),
+    )
 }
 
 #[test]
@@ -38,7 +42,10 @@ fn screenshot_returns_image_and_mapping() {
     assert_eq!(mime, "image/jpeg");
     assert_eq!(&bytes[..2], &[0xFF, 0xD8]);
     let s = &r["structuredContent"];
-    assert_eq!((s["screenshot_id"].as_u64(), s["width"].as_u64(), s["height"].as_u64()), (Some(1), Some(640), Some(400)));
+    assert_eq!(
+        (s["screenshot_id"].as_u64(), s["width"].as_u64(), s["height"].as_u64()),
+        (Some(1), Some(640), Some(400))
+    );
     assert_eq!(s["bounds"], json!({ "x": 0.0, "y": 0.0, "width": 1280.0, "height": 800.0 }));
     assert_eq!(s["points_per_pixel"], 2.0);
     // The text block mirrors the structured content.
@@ -64,12 +71,18 @@ fn click_maps_screenshot_pixels_to_points() {
     let mut c = client();
     // Before any screenshot, coordinates use the default screenshot size (640x400 here).
     c.ok("click", json!({ "x": 150, "y": 200 }));
-    assert_eq!(c.mock.take_events(), click_events(Point::new(300.0, 400.0), MouseButton::Left, 1, Modifiers::NONE));
+    assert_eq!(
+        c.mock.take_events(),
+        click_events(Point::new(300.0, 400.0), MouseButton::Left, 1, Modifiers::NONE)
+    );
 
     c.ok("screenshot", json!({ "max_dimension": 320 })); // #1: 320x200, 4 pt per px
     let r = c.ok("click", json!({ "x": 100, "y": 50, "button": "right" }));
     assert!(text(&r).contains("right-clicked (100, 50) = (400, 200) pt"), "{}", text(&r));
-    assert_eq!(c.mock.take_events(), click_events(Point::new(400.0, 200.0), MouseButton::Right, 1, Modifiers::NONE));
+    assert_eq!(
+        c.mock.take_events(),
+        click_events(Point::new(400.0, 200.0), MouseButton::Right, 1, Modifiers::NONE)
+    );
 
     c.ok("screenshot", json!({})); // #2: 640x400, 2 pt per px
     c.ok("click", json!({ "x": 10, "y": 20, "count": 2, "modifiers": ["cmd", "shift"] }));
@@ -84,7 +97,9 @@ fn click_maps_screenshot_pixels_to_points() {
     assert!(c.tool_error("click", json!({ "x": 700, "y": 10 })).contains("outside the 640x400 image"));
     assert!(c.tool_error("click", json!({ "x": 10 })).contains("together"));
     assert!(c.tool_error("click", json!({ "x": 1, "y": 1, "count": 4 })).contains("count"));
-    assert!(c.tool_error("click", json!({ "x": 1, "y": 1, "screenshot_id": 999 })).contains("unknown or too old"));
+    assert!(c
+        .tool_error("click", json!({ "x": 1, "y": 1, "screenshot_id": 999 }))
+        .contains("unknown or too old"));
     assert!(c.mock.events().is_empty());
 
     // No position: click where the pointer is.
@@ -98,13 +113,21 @@ fn elements_by_index_and_id() {
     let mut c = client();
     let tree = c.ok("get_ui_tree", json!({}));
     let t = text(&tree);
-    assert!(t.starts_with("MockApp (pid 4242): 4 elements; coordinates are pixels of a default 640x400 screenshot"), "{t}");
+    assert!(
+        t.starts_with(
+            "MockApp (pid 4242): 4 elements; coordinates are pixels of a default 640x400 screenshot"
+        ),
+        "{t}"
+    );
     assert!(t.contains("[4] button \"OK\" @150,200 40x15"), "{t}");
     assert!(t.contains("[3] textfield \"Name\" value=\"\""), "{t}");
 
     // Click an element: its centre (340, 415) in points.
     c.ok("click", json!({ "element": 4 }));
-    assert_eq!(c.mock.take_events(), click_events(Point::new(340.0, 415.0), MouseButton::Left, 1, Modifiers::NONE));
+    assert_eq!(
+        c.mock.take_events(),
+        click_events(Point::new(340.0, 415.0), MouseButton::Left, 1, Modifiers::NONE)
+    );
     c.ok("move_mouse", json!({ "element": "[3]" }));
     assert_eq!(c.mock.take_events(), [InputEvent::MouseMove(Point::new(400.0, 352.0))]);
     c.ok("click", json!({ "element": "mock:ok" }));
@@ -124,7 +147,9 @@ fn elements_by_index_and_id() {
     // The tree reflects the new state.
     assert!(text(&c.ok("get_ui_tree", json!({}))).contains("value=\"Sam\" @150,170 100x12 focused"));
 
-    assert!(c.tool_error("press_element", json!({ "element": 4, "action": "show_menu" })).contains("AXShowMenu"));
+    assert!(c
+        .tool_error("press_element", json!({ "element": 4, "action": "show_menu" }))
+        .contains("AXShowMenu"));
     assert!(c.tool_error("press_element", json!({ "element": 42 })).contains("unknown element index 42"));
     assert!(c.tool_error("set_value", json!({ "element": "mock:gone", "value": "x" })).contains("stale"));
     assert!(c.tool_error("click", json!({ "element": 4, "x": 1, "y": 1 })).contains("not both"));
@@ -158,7 +183,15 @@ fn pointer_keyboard_tools() {
     assert_eq!(ev[0], InputEvent::MouseMove(Point::new(20.0, 20.0)));
     assert!(matches!(ev[1], InputEvent::MouseDown { at, .. } if at == Point::new(20.0, 20.0)));
     assert_eq!(ev.iter().filter(|e| matches!(e, InputEvent::MouseDrag { .. })).count(), 8);
-    assert_eq!(ev.last(), Some(&InputEvent::MouseUp { at: Point::new(100.0, 60.0), button: MouseButton::Left, click_count: 1, modifiers: Modifiers::NONE }));
+    assert_eq!(
+        ev.last(),
+        Some(&InputEvent::MouseUp {
+            at: Point::new(100.0, 60.0),
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::NONE
+        })
+    );
     assert!(c.tool_error("drag", json!({ "from": [10, 10] })).contains("invalid arguments"));
 
     c.ok("scroll", json!({ "x": 100, "y": 100, "direction": "down", "amount": 2 }));
@@ -195,7 +228,10 @@ fn pointer_keyboard_tools() {
 fn app_and_window_tools() {
     let mut c = client();
     let apps = c.ok("list_apps", json!({}));
-    assert_eq!(apps["structuredContent"]["apps"][0], json!({ "pid": 4242, "name": "MockApp", "active": true, "bundle_id": "com.example.MockApp" }));
+    assert_eq!(
+        apps["structuredContent"]["apps"][0],
+        json!({ "pid": 4242, "name": "MockApp", "active": true, "bundle_id": "com.example.MockApp" })
+    );
 
     let w = c.ok("list_windows", json!({}));
     let win = &w["structuredContent"]["windows"][0];
@@ -263,7 +299,9 @@ fn wait_conditions() {
     assert!(text(&c.ok("wait", json!({ "element_role": "button", "element_text": "ok" }))).contains("found"));
     assert!(text(&c.ok("wait", json!({ "text": "Loading", "gone": true }))).contains("gone"));
     let started = std::time::Instant::now();
-    assert!(c.tool_error("wait", json!({ "text": "Never", "timeout_ms": 200 })).contains("timed out after 200 ms"));
+    assert!(c
+        .tool_error("wait", json!({ "text": "Never", "timeout_ms": 200 }))
+        .contains("timed out after 200 ms"));
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
     assert!(c.tool_error("wait", json!({})).contains("give ms"));
 
@@ -271,7 +309,11 @@ fn wait_conditions() {
     let mock = c.mock.clone();
     let setter = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(200));
-        mock.set_text(vec![TextRegion { text: "Done".into(), bounds: Rect::new(0.0, 0.0, 10.0, 10.0), confidence: 0.9 }]);
+        mock.set_text(vec![TextRegion {
+            text: "Done".into(),
+            bounds: Rect::new(0.0, 0.0, 10.0, 10.0),
+            confidence: 0.9,
+        }]);
     });
     assert!(text(&c.ok("wait", json!({ "text": "done", "timeout_ms": 3000 }))).contains("found"));
     setter.join().unwrap();
@@ -332,7 +374,8 @@ fn batch_errors() {
 
     // A denied tool cannot be smuggled through batch.
     let mut d = Client::with_config(Config { deny: vec!["open_url".into()], ..quiet() });
-    let msg = d.tool_error("batch", json!({ "actions": [{ "tool": "open_url", "url": "x" }], "observe": "none" }));
+    let msg =
+        d.tool_error("batch", json!({ "actions": [{ "tool": "open_url", "url": "x" }], "observe": "none" }));
     assert!(msg.contains("not enabled"));
     assert!(d.mock.events().is_empty());
 }
@@ -346,7 +389,10 @@ fn computer_tool() {
     let shot = c.ok("computer", json!({ "action": "screenshot" }));
     assert_eq!(shot["structuredContent"]["width"], 640);
     c.ok("computer", json!({ "action": "left_click", "coordinate": [100, 50], "text": "shift" }));
-    assert_eq!(c.mock.take_events(), click_events(Point::new(200.0, 100.0), MouseButton::Left, 1, Modifiers::SHIFT));
+    assert_eq!(
+        c.mock.take_events(),
+        click_events(Point::new(200.0, 100.0), MouseButton::Left, 1, Modifiers::SHIFT)
+    );
     c.ok("computer", json!({ "action": "triple_click", "coordinate": [1, 1] }));
     assert_eq!(c.mock.take_events().len(), 7);
     c.ok("computer", json!({ "action": "key", "text": "ctrl+a Delete" }));
@@ -370,7 +416,10 @@ fn computer_tool() {
             InputEvent::KeyUp { key: Key::Command, modifiers: Modifiers::NONE },
         ]
     );
-    c.ok("computer", json!({ "action": "left_click_drag", "start_coordinate": [0, 0], "coordinate": [10, 10] }));
+    c.ok(
+        "computer",
+        json!({ "action": "left_click_drag", "start_coordinate": [0, 0], "coordinate": [10, 10] }),
+    );
     let ev = c.mock.take_events();
     assert_eq!(ev[0], InputEvent::MouseMove(Point::new(0.0, 0.0)));
     assert!(matches!(ev.last(), Some(InputEvent::MouseUp { at, .. }) if *at == Point::new(20.0, 20.0)));
@@ -395,12 +444,15 @@ fn computer_tool() {
     assert!(c.tool_error("computer", json!({ "action": "fly" })).contains("unknown action"));
     assert!(c.tool_error("computer", json!({ "action": "mouse_move" })).contains("requires coordinate"));
     assert!(c.tool_error("computer", json!({ "action": "type" })).contains("requires text"));
-    assert!(c.tool_error("computer", json!({ "action": "left_click", "text": "a" })).contains("not a modifier"));
+    assert!(c
+        .tool_error("computer", json!({ "action": "left_click", "text": "a" }))
+        .contains("not a modifier"));
 }
 
 #[test]
 fn points_coordinate_space() {
-    let mut c = Client::with_config(Config { coordinates: CoordinateSpace::Points, max_dimension: 640, ..quiet() });
+    let mut c =
+        Client::with_config(Config { coordinates: CoordinateSpace::Points, max_dimension: 640, ..quiet() });
     c.ok("screenshot", json!({}));
     c.ok("click", json!({ "x": 300, "y": 400 }));
     assert_eq!(c.mock.take_events()[0], InputEvent::MouseMove(Point::new(300.0, 400.0)));

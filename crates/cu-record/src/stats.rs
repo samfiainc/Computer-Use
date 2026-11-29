@@ -158,7 +158,10 @@ impl Trajectory {
         let observations = LatencyStats::from_micros(obs.0, obs.1);
         let total = self.duration();
         Stats {
-            per_op: per_op.into_iter().map(|(k, (v, e))| (k.to_string(), LatencyStats::from_micros(v, e))).collect(),
+            per_op: per_op
+                .into_iter()
+                .map(|(k, (v, e))| (k.to_string(), LatencyStats::from_micros(v, e)))
+                .collect(),
             idle_time: total.saturating_sub(actions.total + observations.total),
             action_time: actions.total,
             observation_time: observations.total,
@@ -205,7 +208,11 @@ impl fmt::Display for Stats {
             fmt_dur(self.observation_time),
             fmt_dur(self.idle_time)
         )?;
-        writeln!(f, "{:<16} {:>6} {:>6} {:>10} {:>10} {:>10} {:>10}", "op", "count", "errors", "p50", "p90", "p99", "max")?;
+        writeln!(
+            f,
+            "{:<16} {:>6} {:>6} {:>10} {:>10} {:>10} {:>10}",
+            "op", "count", "errors", "p50", "p90", "p99", "max"
+        )?;
         for (op, s) in &self.per_op {
             writeln!(
                 f,

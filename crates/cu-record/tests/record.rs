@@ -7,7 +7,7 @@ use common::{record, scratch, session, small_frames_mock};
 use cu_core::{mock::MockComputer, Action, Frame, Point};
 use cu_record::{
     Call, EventKind, FrameEncoder, FrameReason, Outcome, RawEncoder, RawImage, RecordError, RecordOptions,
-    RecordingBackend, Ret, Sink, TreeCapture, Trajectory, TrimRange,
+    RecordingBackend, Ret, Sink, Trajectory, TreeCapture, TrimRange,
 };
 
 fn ops(t: &Trajectory) -> Vec<&'static str> {
@@ -21,8 +21,20 @@ fn records_every_trait_call() {
     assert_eq!(
         ops(&t),
         [
-            "capture", "tree", "perform", "perform", "set_value", "capture", "tree", "perform_action", "perform",
-            "capture", "recognize", "windows", "perform_action", "scroll"
+            "capture",
+            "tree",
+            "perform",
+            "perform",
+            "set_value",
+            "capture",
+            "tree",
+            "perform_action",
+            "perform",
+            "capture",
+            "recognize",
+            "windows",
+            "perform_action",
+            "scroll"
         ]
     );
     assert!(t.recovery.clean_end);
@@ -114,7 +126,9 @@ fn packed_recovers_from_truncation_and_corruption() {
                 assert!(t.events.len() >= last_len);
                 last_len = t.events.len();
             }
-            Err(RecordError::NotATrajectory(_)) => assert_eq!(last_len, 0, "header lost after events were readable"),
+            Err(RecordError::NotATrajectory(_)) => {
+                assert_eq!(last_len, 0, "header lost after events were readable")
+            }
             Err(e) => panic!("cut at {cut}: {e}"),
         }
     }
@@ -227,7 +241,8 @@ fn version_handling() {
 #[test]
 fn before_after_frames_and_sampling() {
     let mock = small_frames_mock();
-    let opts = RecordOptions { frames_before_actions: true, frames_after_actions: true, ..Default::default() };
+    let opts =
+        RecordOptions { frames_before_actions: true, frames_after_actions: true, ..Default::default() };
     let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, opts).unwrap();
     b.perform(&Action::click(Point::new(1.0, 1.0))).unwrap();
     let t = rec.finish().unwrap().trajectory.unwrap();
@@ -256,7 +271,8 @@ fn before_after_frames_and_sampling() {
     let s = t.summary();
     assert_eq!((s.frames_referenced, s.unique_frames, s.stored_frames), (5, 5, 1));
 
-    let opts = RecordOptions { max_stored_frames: Some(2), trees: TreeCapture::HashOnly, ..Default::default() };
+    let opts =
+        RecordOptions { max_stored_frames: Some(2), trees: TreeCapture::HashOnly, ..Default::default() };
     let (b, rec) = RecordingBackend::wrap(mock.backend(), Sink::Memory, opts).unwrap();
     for i in 0..5u8 {
         mock.set_frame(Frame::new(2, 2, 8, cu_core::PixelFormat::Bgra8, MockComputer::DISPLAY, vec![i; 16]));
@@ -366,7 +382,8 @@ fn trim_and_merge() {
     let ids: std::collections::HashSet<u64> = merged.calls().map(|(_, c)| c.id).collect();
     assert_eq!(ids.len(), s.calls, "call ids stay unique");
     assert!(merged.events.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].t_us <= w[1].t_us + 1_000_000));
-    let second_start = merged.events.iter().filter(|e| matches!(e.kind, EventKind::StepBegin { .. })).nth(2).unwrap();
+    let second_start =
+        merged.events.iter().filter(|e| matches!(e.kind, EventKind::StepBegin { .. })).nth(2).unwrap();
     assert!(second_start.t_us >= t.duration().as_micros() as u64 + 500_000);
     assert_eq!(merged.events.iter().filter(|e| matches!(e.kind, EventKind::End(_))).count(), 1);
     // Saving a merged trajectory copies blobs from every source.

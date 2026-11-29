@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwapOption;
-use cu_core::{CaptureOptions, CaptureTarget, DisplayInfo, Error, Frame, PixelFormat, Rect, Result, WindowId};
+use cu_core::{
+    CaptureOptions, CaptureTarget, DisplayInfo, Error, Frame, PixelFormat, Rect, Result, WindowId,
+};
 
 use crate::config::CaptureConfig;
 use crate::slot::FrameSlot;
@@ -177,10 +179,8 @@ impl StreamShared {
 
     /// Leave the running state. Returns false if something else already ended the stream.
     fn finish(&self, state: u8) -> bool {
-        let ended = self
-            .state
-            .compare_exchange(STATE_RUNNING, state, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok();
+        let ended =
+            self.state.compare_exchange(STATE_RUNNING, state, Ordering::AcqRel, Ordering::Acquire).is_ok();
         if ended {
             self.slot.clear();
             self.slot.notify();
@@ -421,7 +421,12 @@ impl<P: Platform> Engine<P> {
         options: &CaptureOptions,
         called: Instant,
     ) -> Result<(Frame, Option<Arc<ActiveStream<P>>>)> {
-        let key = StreamKey { display: display.id.0, width: size.0, height: size.1, show_cursor: options.show_cursor };
+        let key = StreamKey {
+            display: display.id.0,
+            width: size.0,
+            height: size.1,
+            show_cursor: options.show_cursor,
+        };
         if self.config.streaming {
             match self.stream_for(key, display) {
                 Ok(stream) => {
@@ -434,8 +439,9 @@ impl<P: Platform> Engine<P> {
                         }
                     } else {
                         let wait = self.config.fresh_wait;
-                        let settled =
-                            shared.slot.wait_until(wait, || shared.slot.is_confirmed(called) || !shared.is_running());
+                        let settled = shared
+                            .slot
+                            .wait_until(wait, || shared.slot.is_confirmed(called) || !shared.is_running());
                         if settled && shared.is_running() {
                             if let Some(frame) = shared.slot.latest() {
                                 bump(&self.counters.fresh_captures);
@@ -510,9 +516,13 @@ impl<P: Platform> Engine<P> {
         // From here on, returning early drops `handle`, which stops the stream.
         bump(&self.counters.streams_started);
         let timeout = self.config.timeout;
-        let got_frame = shared.slot.wait_until(timeout, || shared.slot.latest_sequence().is_some() || !shared.is_running());
+        let got_frame = shared
+            .slot
+            .wait_until(timeout, || shared.slot.latest_sequence().is_some() || !shared.is_running());
         if !shared.is_running() {
-            return Err(Error::other(shared.error().unwrap_or_else(|| "stream stopped while starting".into())));
+            return Err(Error::other(
+                shared.error().unwrap_or_else(|| "stream stopped while starting".into()),
+            ));
         }
         if !got_frame {
             return Err(Error::Timeout(timeout, "waiting for the first stream frame".into()));
@@ -525,7 +535,8 @@ impl<P: Platform> Engine<P> {
     fn capture_region(&self, options: &CaptureOptions, region: Rect, called: Instant) -> Result<Frame> {
         let off_screen = || Error::NotFound(format!("region {region:?} is not on any display"));
         let topology = self.topology(called)?;
-        let (index, clipped) = layout::display_for_region(&topology.displays, region).ok_or_else(off_screen)?;
+        let (index, clipped) =
+            layout::display_for_region(&topology.displays, region).ok_or_else(off_screen)?;
         let display = &topology.displays[index];
         // Crop from the native-resolution frame, then scale only the crop.
         let source = CaptureOptions { max_dimension: None, ..*options };
@@ -536,8 +547,8 @@ impl<P: Platform> Engine<P> {
         if let Some(hit) = lock(&self.shots).iter().find(reuse) {
             return Ok(hit.frame.clone());
         }
-        let (rect, bounds) =
-            layout::region_to_pixels(frame.bounds, frame.width, frame.height, clipped).ok_or_else(off_screen)?;
+        let (rect, bounds) = layout::region_to_pixels(frame.bounds, frame.width, frame.height, clipped)
+            .ok_or_else(off_screen)?;
         let cropped = pixels::crop(&frame, rect, bounds);
         let (width, height) = layout::fit_within(rect.width, rect.height, options.max_dimension);
         let out = pixels::downscale(&cropped, width, height);
@@ -564,7 +575,8 @@ impl<P: Platform> Engine<P> {
         let size = layout::fit_within(pixels(bounds.width), pixels(bounds.height), options.max_dimension);
         bump(&self.counters.one_shot_captures);
         let sequence = self.next_sequence();
-        let frame = self.platform.window_shot(window.0, bounds, size, options.show_cursor, &self.config, sequence)?;
+        let frame =
+            self.platform.window_shot(window.0, bounds, size, options.show_cursor, &self.config, sequence)?;
         self.remember_shot(options.target, options, &frame);
         Ok(frame)
     }

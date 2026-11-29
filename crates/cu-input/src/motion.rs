@@ -51,8 +51,10 @@ impl EasedMotion {
             return (Duration::ZERO, 1);
         }
         let speed = if self.speed > 0.0 { self.speed } else { f64::INFINITY };
-        let secs = (distance / speed)
-            .clamp(self.min_duration.as_secs_f64(), self.max_duration.as_secs_f64().max(self.min_duration.as_secs_f64()));
+        let secs = (distance / speed).clamp(
+            self.min_duration.as_secs_f64(),
+            self.max_duration.as_secs_f64().max(self.min_duration.as_secs_f64()),
+        );
         let rate = if self.rate_hz > 0.0 { self.rate_hz } else { 120.0 };
         let steps = (secs * rate).ceil().max(1.0) as usize;
         (Duration::from_secs_f64(secs), steps)
@@ -161,7 +163,15 @@ mod tests {
     fn resample_even_spacing() {
         let path = [Point::new(0.0, 0.0), Point::new(100.0, 0.0), Point::new(100.0, 100.0)];
         let pts = resample(&path, 4);
-        assert_eq!(pts, [Point::new(50.0, 0.0), Point::new(100.0, 0.0), Point::new(100.0, 50.0), Point::new(100.0, 100.0)]);
+        assert_eq!(
+            pts,
+            [
+                Point::new(50.0, 0.0),
+                Point::new(100.0, 0.0),
+                Point::new(100.0, 50.0),
+                Point::new(100.0, 100.0)
+            ]
+        );
         assert_eq!(resample(&[Point::new(1.0, 1.0)], 5), [Point::new(1.0, 1.0)]);
         assert!(resample(&[], 3).is_empty());
     }

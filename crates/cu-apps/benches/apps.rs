@@ -17,7 +17,9 @@ fn bench(c: &mut Criterion) {
         b.iter(|| apps.windows_with(&q).unwrap())
     });
     if let Ok(front) = apps.frontmost_app() {
-        c.bench_function("windows_for_app(frontmost)", |b| b.iter(|| apps.windows_for_app(front.pid).unwrap()));
+        c.bench_function("windows_for_app(frontmost)", |b| {
+            b.iter(|| apps.windows_for_app(front.pid).unwrap())
+        });
     }
     c.bench_function("running_apps (regular)", |b| b.iter(|| apps.running_apps().unwrap()));
     c.bench_function("running_apps_with(background)", |b| b.iter(|| apps.running_apps_with(true).unwrap()));

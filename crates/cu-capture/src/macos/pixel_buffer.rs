@@ -101,7 +101,12 @@ pub(crate) fn publish(
 }
 
 /// Copy `buffer` into a standalone frame (one-shot captures).
-pub(crate) fn to_frame(buffer: &CVPixelBuffer, bounds: Rect, format: PixelFormat, sequence: u64) -> Result<Frame> {
+pub(crate) fn to_frame(
+    buffer: &CVPixelBuffer,
+    bounds: Rect,
+    format: PixelFormat,
+    sequence: u64,
+) -> Result<Frame> {
     let locked = LockedPixels::lock(buffer)?;
     let stride = locked.output_stride(format);
     let mut data = pixels::zeroed(stride * locked.height as usize);
@@ -132,7 +137,8 @@ pub(crate) mod tests {
     pub(crate) fn make_buffer(width: usize, height: usize, format: u32) -> CFRetained<CVPixelBuffer> {
         let mut raw: *mut CVPixelBuffer = std::ptr::null_mut();
         // SAFETY: valid out-pointer; no attributes.
-        let status = unsafe { CVPixelBufferCreate(None, width, height, format, None, NonNull::from(&mut raw)) };
+        let status =
+            unsafe { CVPixelBufferCreate(None, width, height, format, None, NonNull::from(&mut raw)) };
         assert_eq!(status, 0, "CVPixelBufferCreate");
         // SAFETY: on success `raw` is a +1 retained pixel buffer.
         let buffer = unsafe { CFRetained::from_raw(NonNull::new(raw).unwrap()) };

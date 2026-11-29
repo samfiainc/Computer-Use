@@ -62,7 +62,8 @@ fn decode_jpeg(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 }
 
 fn decode_webp(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| invalid("WebP", e))?;
+    let mut decoder =
+        image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| invalid("WebP", e))?;
     let (w, h) = decoder.dimensions();
     let n = w as usize * h as usize;
     let size = decoder.output_buffer_size().ok_or_else(|| invalid("WebP", "image too large"))?;

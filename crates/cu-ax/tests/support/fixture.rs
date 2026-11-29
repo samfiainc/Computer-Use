@@ -8,8 +8,8 @@
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSTextField, NSView, NSWindow,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSTextField, NSView,
+    NSWindow, NSWindowStyleMask,
 };
 use objc2_core_foundation::{kCFRunLoopDefaultMode, CFRunLoop};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -61,10 +61,12 @@ impl Fixture {
         let content = window.contentView().expect("content view");
 
         // SAFETY (both factory calls): no target and no action, on the main thread.
-        let ok = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str("OK"), None, None, mtm) };
+        let ok =
+            unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str("OK"), None, None, mtm) };
         ok.setFrame(rect(20.0, 20.0, 100.0, 30.0));
-        let checkbox =
-            unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str("Enable"), None, None, mtm) };
+        let checkbox = unsafe {
+            NSButton::checkboxWithTitle_target_action(&NSString::from_str("Enable"), None, None, mtm)
+        };
         checkbox.setFrame(rect(140.0, 20.0, 120.0, 30.0));
         let field = NSTextField::textFieldWithString(&NSString::from_str("hello"), mtm);
         field.setFrame(rect(280.0, 20.0, 200.0, 24.0));

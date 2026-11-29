@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use cu_core::{
-    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, DisplayInfo, Element, ElementId, Error,
-    Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, ScreenCapture, TextRecognizer,
-    TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
+    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, DisplayInfo, Element, ElementId,
+    Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, ScreenCapture,
+    TextRecognizer, TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
 };
 
 use crate::event::{Call, CallRecord, ContextSnapshot, EventKind, FrameRef, Outcome, Ret};
@@ -78,7 +78,12 @@ impl std::fmt::Display for Divergence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let got = serde_json::to_string(&self.got).unwrap_or_default();
         match &self.expected {
-            Some(e) => write!(f, "{:?}: expected {}, got {got}", self.kind, serde_json::to_string(e).unwrap_or_default()),
+            Some(e) => write!(
+                f,
+                "{:?}: expected {}, got {got}",
+                self.kind,
+                serde_json::to_string(e).unwrap_or_default()
+            ),
             None => write!(f, "{:?}: got {got}", self.kind),
         }
     }
@@ -157,7 +162,12 @@ impl ReplayHandle {
     pub fn reset(&self) {
         let mut s = self.inner.lock();
         let total = s.report.total_actions;
-        *s = State { pos: 0, last_served: HashMap::new(), report: ReplayReport { total_actions: total, ..Default::default() }, cursor: None };
+        *s = State {
+            pos: 0,
+            last_served: HashMap::new(),
+            report: ReplayReport { total_actions: total, ..Default::default() },
+            cursor: None,
+        };
     }
 }
 
@@ -183,12 +193,8 @@ pub struct ReplayBackend {
 impl ReplayBackend {
     /// Build a replay backend and its control handle.
     pub fn serve(traj: Arc<Trajectory>, opts: ReplayOptions) -> (Backend, ReplayHandle) {
-        let calls: Vec<(usize, CallRecord)> = traj
-            .events
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| e.as_call().map(|c| (i, c.clone())))
-            .collect();
+        let calls: Vec<(usize, CallRecord)> =
+            traj.events.iter().enumerate().filter_map(|(i, e)| e.as_call().map(|c| (i, c.clone()))).collect();
         let total_actions = calls.iter().filter(|(_, c)| c.call.is_action()).count();
         let inner = Arc::new(Inner {
             traj,
@@ -203,7 +209,13 @@ impl ReplayBackend {
             frames: Mutex::new(HashMap::new()),
         });
         let me = Arc::new(ReplayBackend { inner: inner.clone() });
-        let backend = Backend { screen: me.clone(), input: me.clone(), accessibility: me.clone(), apps: me.clone(), ocr: Some(me) };
+        let backend = Backend {
+            screen: me.clone(),
+            input: me.clone(),
+            accessibility: me.clone(),
+            apps: me.clone(),
+            ocr: Some(me),
+        };
         (backend, ReplayHandle { inner })
     }
 }
@@ -258,7 +270,11 @@ impl Inner {
                 Ok(self.calls[i].1.result.clone())
             }
             None => {
-                s.report.divergences.push(Divergence { kind: DivergenceKind::Unanswered, expected: None, got: got.clone() });
+                s.report.divergences.push(Divergence {
+                    kind: DivergenceKind::Unanswered,
+                    expected: None,
+                    got: got.clone(),
+                });
                 Err(Error::NotFound(format!("replay: no recorded answer for {op}")))
             }
         }
@@ -274,19 +290,31 @@ impl Inner {
             };
             s.cursor = Some(last);
         }
-        let upcoming: Vec<usize> = (s.pos..self.calls.len()).filter(|&i| self.calls[i].1.call.is_action()).collect();
+        let upcoming: Vec<usize> =
+            (s.pos..self.calls.len()).filter(|&i| self.calls[i].1.call.is_action()).collect();
         let Some(&next) = upcoming.first() else {
-            s.report.divergences.push(Divergence { kind: DivergenceKind::Extra, expected: None, got: got.clone() });
+            s.report.divergences.push(Divergence {
+                kind: DivergenceKind::Extra,
+                expected: None,
+                got: got.clone(),
+            });
             return if self.lenient() {
                 Ok(Ret::Unit)
             } else {
-                Err(Error::Other(format!("replay divergence: unexpected {} after the recording ended", got.op())))
+                Err(Error::Other(format!(
+                    "replay divergence: unexpected {} after the recording ended",
+                    got.op()
+                )))
             };
         };
         let window = if self.lenient() { self.opts.lookahead + 1 } else { 1 };
         let hit = upcoming.iter().take(window).position(|&i| {
             let rec = &self.calls[i].1.call;
-            if self.lenient() { calls_match_lenient(rec, &got, tol) } else { rec == &got }
+            if self.lenient() {
+                calls_match_lenient(rec, &got, tol)
+            } else {
+                rec == &got
+            }
         });
         match hit {
             Some(k) => {
@@ -307,7 +335,11 @@ impl Inner {
             }
             None => {
                 let expected = self.calls[next].1.call.clone();
-                s.report.divergences.push(Divergence { kind: DivergenceKind::Mismatch, expected: Some(expected.clone()), got: got.clone() });
+                s.report.divergences.push(Divergence {
+                    kind: DivergenceKind::Mismatch,
+                    expected: Some(expected.clone()),
+                    got: got.clone(),
+                });
                 if self.lenient() {
                     Ok(Ret::Unit)
                 } else {
@@ -383,7 +415,8 @@ impl Inner {
                     if let Some(r) = fallback(self) {
                         // The fallback answered after all; drop the Unanswered divergence.
                         let mut s = self.lock();
-                        if matches!(s.report.divergences.last(), Some(d) if d.kind == DivergenceKind::Unanswered) {
+                        if matches!(s.report.divergences.last(), Some(d) if d.kind == DivergenceKind::Unanswered)
+                        {
                             s.report.divergences.pop();
                         }
                         s.report.queries_served += 1;
@@ -451,11 +484,23 @@ impl InputDriver for ReplayBackend {
         self.act(Call::MouseMove { to })
     }
 
-    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> cu_core::Result<()> {
+    fn mouse_down(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> cu_core::Result<()> {
         self.act(Call::MouseDown { at, button, click_count, modifiers })
     }
 
-    fn mouse_up(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> cu_core::Result<()> {
+    fn mouse_up(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> cu_core::Result<()> {
         self.act(Call::MouseUp { at, button, click_count, modifiers })
     }
 
@@ -487,7 +532,12 @@ impl InputDriver for ReplayBackend {
         self.act(Call::KeyChord { chord })
     }
 
-    fn drag(&self, path: &[Point], button: MouseButton, duration: std::time::Duration) -> cu_core::Result<()> {
+    fn drag(
+        &self,
+        path: &[Point],
+        button: MouseButton,
+        duration: std::time::Duration,
+    ) -> cu_core::Result<()> {
         self.act(Call::Drag { path: path.to_vec(), button, duration_ms: duration.as_millis() as u64 })
     }
 
@@ -506,7 +556,9 @@ impl Accessibility for ReplayBackend {
     }
 
     fn tree(&self, options: &TreeOptions) -> cu_core::Result<Tree> {
-        match self.inner.answer(Call::Tree { options: *options }, |me| me.latest_tree().map(|t| Ret::Tree(crate::writer::tree_ref(&t, None, false))))? {
+        match self.inner.answer(Call::Tree { options: *options }, |me| {
+            me.latest_tree().map(|t| Ret::Tree(crate::writer::tree_ref(&t, None, false)))
+        })? {
             Ret::Tree(tr) => match self.inner.traj.tree(&tr) {
                 Ok(t) => Ok(t),
                 Err(e) if self.inner.lenient() => self.inner.latest_tree().ok_or_else(|| e.into()),
@@ -561,7 +613,9 @@ impl Accessibility for ReplayBackend {
 
 impl AppControl for ReplayBackend {
     fn running_apps(&self) -> cu_core::Result<Vec<AppInfo>> {
-        let r = self.inner.answer(Call::RunningApps, |me| me.latest_context()?.frontmost.map(|a| Ret::Apps(vec![a])))?;
+        let r = self
+            .inner
+            .answer(Call::RunningApps, |me| me.latest_context()?.frontmost.map(|a| Ret::Apps(vec![a])))?;
         match r {
             Ret::Apps(a) => Ok(a),
             r => Err(wrong("running_apps", r)),

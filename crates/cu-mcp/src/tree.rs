@@ -41,7 +41,12 @@ fn elided(e: &Element) -> bool {
 }
 
 /// Visit the tree in pre-order with elision applied: `f(element, depth, index)`.
-fn walk<'a>(e: &'a Element, depth: usize, next: &mut usize, f: &mut dyn FnMut(&'a Element, usize, Option<usize>)) {
+fn walk<'a>(
+    e: &'a Element,
+    depth: usize,
+    next: &mut usize,
+    f: &mut dyn FnMut(&'a Element, usize, Option<usize>),
+) {
     if elided(e) {
         for c in &e.children {
             walk(c, depth, next, f);
@@ -89,7 +94,8 @@ pub fn element_line(e: &Element, idx: Option<usize>, mapping: &Mapping, out: &mu
         out.push('"');
     }
     if let Some(v) = &e.value {
-        if label != Some(v.as_str()) && (e.role.contains("Text") || e.role.contains("Field") || !v.is_empty()) {
+        if label != Some(v.as_str()) && (e.role.contains("Text") || e.role.contains("Field") || !v.is_empty())
+        {
             out.push_str(" value=\"");
             clip(v, 80, out);
             out.push('"');
@@ -130,7 +136,8 @@ pub fn render(tree: &Tree, mapping: &Mapping, coords_label: &str) -> (String, Ve
             table.push(Indexed { id: id.clone(), frame: e.frame });
         }
     });
-    let mut text = format!("{} (pid {}): {count} elements; coordinates are {coords_label}", tree.app_name, tree.pid);
+    let mut text =
+        format!("{} (pid {}): {count} elements; coordinates are {coords_label}", tree.app_name, tree.pid);
     if tree.truncated {
         text.push_str("; TRUNCATED (raise max_nodes/max_depth or target a window)");
     }
@@ -172,7 +179,12 @@ impl Query<'_> {
 
 /// Find matching elements. Returns matching lines (with the same indices [`render`] would give),
 /// the number of matches, and the full index table.
-pub fn find(tree: &Tree, query: &Query<'_>, limit: usize, mapping: &Mapping) -> (String, usize, Vec<Indexed>) {
+pub fn find(
+    tree: &Tree,
+    query: &Query<'_>,
+    limit: usize,
+    mapping: &Mapping,
+) -> (String, usize, Vec<Indexed>) {
     let mut lines = String::new();
     let mut table = Vec::new();
     let mut matches = 0usize;

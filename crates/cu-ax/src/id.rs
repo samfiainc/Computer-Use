@@ -89,7 +89,8 @@ pub fn parse(id: &ElementId) -> Result<ParsedId> {
         Some(t) => {
             let mut segments = t.split('/');
             let hash = segments.next().and_then(|h| u16::from_str_radix(h, 16).ok()).ok_or_else(bad)?;
-            let indices = segments.map(|i| i.parse::<u32>().map_err(|_| bad())).collect::<Result<Vec<_>>>()?;
+            let indices =
+                segments.map(|i| i.parse::<u32>().map_err(|_| bad())).collect::<Result<Vec<_>>>()?;
             Some((hash, indices))
         }
     };
@@ -115,7 +116,10 @@ mod tests {
 
         let handle_only = encode(7, Some((0, u32::MAX)), None);
         assert_eq!(handle_only.as_str(), "7.0.ffffffff");
-        assert_eq!(parse(&handle_only).unwrap(), ParsedId { pid: 7, handle: Some((0, u32::MAX)), path: None });
+        assert_eq!(
+            parse(&handle_only).unwrap(),
+            ParsedId { pid: 7, handle: Some((0, u32::MAX)), path: None }
+        );
 
         let app_root = encode(7, None, Some((h, "")));
         assert_eq!(parse(&app_root).unwrap(), ParsedId { pid: 7, handle: None, path: Some((h, vec![])) });
@@ -124,8 +128,20 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         for bad in [
-            "", "abc", "12", "12.3", "12.3.4.5", "12.zz.1", "-4.1.1", "12@", "12@zz", "12@1f/", "12@1f/x",
-            "12@1f/-1", "12.1.1@1f//2", "mock-1",
+            "",
+            "abc",
+            "12",
+            "12.3",
+            "12.3.4.5",
+            "12.zz.1",
+            "-4.1.1",
+            "12@",
+            "12@zz",
+            "12@1f/",
+            "12@1f/x",
+            "12@1f/-1",
+            "12.1.1@1f//2",
+            "mock-1",
         ] {
             assert!(
                 matches!(parse(&ElementId::new(bad)), Err(Error::InvalidArgument(_))),
@@ -145,10 +161,34 @@ mod tests {
     #[test]
     fn role_hash_separates_common_roles() {
         let roles = [
-            "AXApplication", "AXWindow", "AXButton", "AXGroup", "AXStaticText", "AXTextField", "AXTextArea",
-            "AXScrollArea", "AXMenuBar", "AXMenuBarItem", "AXMenu", "AXMenuItem", "AXCheckBox", "AXRadioButton",
-            "AXRow", "AXCell", "AXTable", "AXOutline", "AXList", "AXImage", "AXLink", "AXWebArea", "AXToolbar",
-            "AXTabGroup", "AXPopUpButton", "AXSplitGroup", "AXSlider", "AXUnknown",
+            "AXApplication",
+            "AXWindow",
+            "AXButton",
+            "AXGroup",
+            "AXStaticText",
+            "AXTextField",
+            "AXTextArea",
+            "AXScrollArea",
+            "AXMenuBar",
+            "AXMenuBarItem",
+            "AXMenu",
+            "AXMenuItem",
+            "AXCheckBox",
+            "AXRadioButton",
+            "AXRow",
+            "AXCell",
+            "AXTable",
+            "AXOutline",
+            "AXList",
+            "AXImage",
+            "AXLink",
+            "AXWebArea",
+            "AXToolbar",
+            "AXTabGroup",
+            "AXPopUpButton",
+            "AXSplitGroup",
+            "AXSlider",
+            "AXUnknown",
         ];
         let mut seen = std::collections::HashSet::new();
         for r in roles {

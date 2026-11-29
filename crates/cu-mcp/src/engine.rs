@@ -170,8 +170,16 @@ impl Engine {
             Ok(displays) => {
                 let main = displays.iter().find(|d| d.is_main).or(displays.first());
                 main.map(|d| {
-                    let (pw, ph) = ((d.bounds.width * d.scale).round() as u32, (d.bounds.height * d.scale).round() as u32);
-                    let (w, h) = fit_within(pw.max(1), ph.max(1), self.config.max_dimension, self.config.max_dimension);
+                    let (pw, ph) = (
+                        (d.bounds.width * d.scale).round() as u32,
+                        (d.bounds.height * d.scale).round() as u32,
+                    );
+                    let (w, h) = fit_within(
+                        pw.max(1),
+                        ph.max(1),
+                        self.config.max_dimension,
+                        self.config.max_dimension,
+                    );
                     Mapping { id: 0, bounds: d.bounds, width: w, height: h }
                 })
             }
@@ -229,7 +237,10 @@ impl Engine {
     }
 
     /// Resolve an element reference: an index from the last tree listing, or a backend id.
-    pub fn resolve_element(&self, r: &crate::tools::ElementRef) -> Result<(ElementId, Option<Rect>), ToolError> {
+    pub fn resolve_element(
+        &self,
+        r: &crate::tools::ElementRef,
+    ) -> Result<(ElementId, Option<Rect>), ToolError> {
         use crate::tools::ElementRef;
         let index = match r {
             ElementRef::Index(i) => Some(*i),
@@ -241,7 +252,8 @@ impl Engine {
         match index {
             Some(i) => {
                 let st = self.state();
-                let found = usize::try_from(i).ok().and_then(|i| i.checked_sub(1)).and_then(|i| st.elements.get(i));
+                let found =
+                    usize::try_from(i).ok().and_then(|i| i.checked_sub(1)).and_then(|i| st.elements.get(i));
                 found.map(|e| (e.id.clone(), e.frame)).ok_or_else(|| {
                     ToolError::Invalid(format!(
                         "unknown element index {i}; call get_ui_tree or find_elements first (indices go up to {})",
@@ -263,10 +275,13 @@ impl Engine {
         let (id, cached) = self.resolve_element(r)?;
         let frame = match self.backend.accessibility.element(&id) {
             Ok(e) => e.frame.or(cached),
-            Err(cu_core::Error::StaleElement(_)) | Err(cu_core::Error::NotFound(_)) if cached.is_some() => cached,
+            Err(cu_core::Error::StaleElement(_)) | Err(cu_core::Error::NotFound(_)) if cached.is_some() => {
+                cached
+            }
             Err(e) => return Err(e.into()),
         };
-        let frame = frame.ok_or_else(|| ToolError::Invalid(format!("element {id} has no on-screen frame")))?;
+        let frame =
+            frame.ok_or_else(|| ToolError::Invalid(format!("element {id} has no on-screen frame")))?;
         Ok((id, frame.center()))
     }
 

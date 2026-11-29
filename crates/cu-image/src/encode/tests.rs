@@ -47,7 +47,12 @@ fn validate_png(bytes: &[u8]) -> Vec<u8> {
         let kind = &bytes[i + 4..i + 8];
         let data = &bytes[i + 8..i + 8 + len];
         let crc = u32::from_be_bytes(bytes[i + 8 + len..i + 12 + len].try_into().unwrap());
-        assert_eq!(crc, crc32fast::hash(&bytes[i + 4..i + 8 + len]), "CRC of {:?}", std::str::from_utf8(kind));
+        assert_eq!(
+            crc,
+            crc32fast::hash(&bytes[i + 4..i + 8 + len]),
+            "CRC of {:?}",
+            std::str::from_utf8(kind)
+        );
         if kind == b"IDAT" {
             idat.extend_from_slice(data);
         }
@@ -62,12 +67,17 @@ fn validate_png(bytes: &[u8]) -> Vec<u8> {
     let mut buf = vec![0u8; 1 << 16];
     loop {
         let (before_in, before_out) = (z.total_in() as usize, z.total_out() as usize);
-        let status = z.decompress(&idat[before_in..], &mut buf, flate2::FlushDecompress::None).expect("valid zlib stream");
+        let status = z
+            .decompress(&idat[before_in..], &mut buf, flate2::FlushDecompress::None)
+            .expect("valid zlib stream");
         raw.extend_from_slice(&buf[..z.total_out() as usize - before_out]);
         if status == flate2::Status::StreamEnd {
             break;
         }
-        assert!(z.total_in() as usize > before_in || z.total_out() as usize > before_out, "zlib stream stalled");
+        assert!(
+            z.total_in() as usize > before_in || z.total_out() as usize > before_out,
+            "zlib stream stalled"
+        );
     }
     assert_eq!(z.total_in() as usize, idat.len(), "bytes after the zlib stream");
     raw
@@ -75,21 +85,44 @@ fn validate_png(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn png_round_trips_across_options() {
-    let filters = [PngFilter::None, PngFilter::Sub, PngFilter::Up, PngFilter::Average, PngFilter::Paeth, PngFilter::Adaptive];
+    let filters = [
+        PngFilter::None,
+        PngFilter::Sub,
+        PngFilter::Up,
+        PngFilter::Average,
+        PngFilter::Paeth,
+        PngFilter::Adaptive,
+    ];
     for format in [PixelFormat::Bgra8, PixelFormat::Rgba8] {
         for (w, h, pad) in [(1, 1, 0), (7, 3, 4), (64, 64, 0), (333, 211, 12)] {
             let f = test_frame(w, h, pad, format, w + h);
             for filter in filters {
                 for keep_alpha in [false, true] {
                     use PngCompression::*;
-                    for (compression, parallel) in [(Stored, true), (Fastest, true), (Fastest, false), (Level(1), true), (Level(1), false), (Level(6), true)] {
-                        let opts = EncodeOptions { png: PngOptions { compression, filter }, keep_alpha, parallel, ..EncodeOptions::png() };
+                    for (compression, parallel) in [
+                        (Stored, true),
+                        (Fastest, true),
+                        (Fastest, false),
+                        (Level(1), true),
+                        (Level(1), false),
+                        (Level(6), true),
+                    ] {
+                        let opts = EncodeOptions {
+                            png: PngOptions { compression, filter },
+                            keep_alpha,
+                            parallel,
+                            ..EncodeOptions::png()
+                        };
                         let bytes = encode(&f, &opts).unwrap();
                         let raw = validate_png(&bytes);
                         assert_eq!(raw.len(), h as usize * (1 + w as usize * if keep_alpha { 4 } else { 3 }));
                         let back = decode(&bytes).unwrap();
                         assert_eq!((back.width, back.height), (w, h));
-                        assert_eq!(&back.data[..], &rgba_of(&f, keep_alpha)[..], "{format:?} {w}x{h} {filter:?} a={keep_alpha} c={compression:?} p={parallel}");
+                        assert_eq!(
+                            &back.data[..],
+                            &rgba_of(&f, keep_alpha)[..],
+                            "{format:?} {w}x{h} {filter:?} a={keep_alpha} c={compression:?} p={parallel}"
+                        );
                     }
                 }
             }
@@ -109,9 +142,18 @@ fn png_strips_stitch_into_one_valid_stream() {
             let ser = encode(&f, &EncodeOptions { parallel: false, ..opts }).unwrap();
             // Same scanlines either way, bit for bit.
             assert_eq!(validate_png(&par), validate_png(&ser), "{compression:?} {filter:?}");
-            assert_eq!(&decode(&par).unwrap().data[..], &rgba_of(&f, false)[..], "{compression:?} {filter:?}");
+            assert_eq!(
+                &decode(&par).unwrap().data[..],
+                &rgba_of(&f, false)[..],
+                "{compression:?} {filter:?}"
+            );
             // Restarting per strip costs little.
-            assert!((par.len() as f64) < ser.len() as f64 * 1.05, "{compression:?} {filter:?}: {} vs {}", par.len(), ser.len());
+            assert!(
+                (par.len() as f64) < ser.len() as f64 * 1.05,
+                "{compression:?} {filter:?}: {} vs {}",
+                par.len(),
+                ser.len()
+            );
             sizes.push(par.len());
         }
     }
@@ -121,9 +163,20 @@ fn png_strips_stitch_into_one_valid_stream() {
 #[test]
 fn png_compresses_ui_content_and_levels_trade_size() {
     let f = synth::desktop(1280, 800);
-    let size = |compression| encode(&f, &EncodeOptions { png: PngOptions { compression, ..Default::default() }, ..EncodeOptions::png() }).unwrap().len();
-    let (stored, fastest, fast, best) =
-        (size(PngCompression::Stored), size(PngCompression::Fastest), size(PngCompression::Level(1)), size(PngCompression::Level(9)));
+    let size = |compression| {
+        encode(
+            &f,
+            &EncodeOptions { png: PngOptions { compression, ..Default::default() }, ..EncodeOptions::png() },
+        )
+        .unwrap()
+        .len()
+    };
+    let (stored, fastest, fast, best) = (
+        size(PngCompression::Stored),
+        size(PngCompression::Fastest),
+        size(PngCompression::Level(1)),
+        size(PngCompression::Level(9)),
+    );
     assert!(stored > 1280 * 800 * 3, "stored must not compress");
     assert!(fastest < stored / 3, "the default should compress a desktop well: {fastest} vs {stored}");
     assert!(fast < stored / 3 && best <= fast);
@@ -155,17 +208,25 @@ fn jpeg_parallel_stitching_decodes_identically_to_serial() {
     // Sizes that are and are not multiples of the 16 px MCU, in both chroma modes.
     for (w, h) in [(640, 480), (1001, 777), (333, 1300), (2000, 64)] {
         let f = synth::desktop(w.max(640), h.max(400));
-        let f = crate::util::crop_pixels(&f, crate::PixelRect::new(0, 0, w.min(f.width), h.min(f.height))).unwrap();
+        let f = crate::util::crop_pixels(&f, crate::PixelRect::new(0, 0, w.min(f.width), h.min(f.height)))
+            .unwrap();
         for chroma_subsampling in [true, false] {
             for format in [PixelFormat::Bgra8, PixelFormat::Rgba8] {
                 let f = crate::convert::to_format(&f, format);
-                let opts = EncodeOptions { jpeg: JpegOptions { quality: 85, chroma_subsampling }, ..EncodeOptions::jpeg(85) };
+                let opts = EncodeOptions {
+                    jpeg: JpegOptions { quality: 85, chroma_subsampling },
+                    ..EncodeOptions::jpeg(85)
+                };
                 let par = encode(&f, &opts).unwrap();
                 let ser = encode(&f, &EncodeOptions { parallel: false, ..opts }).unwrap();
                 assert_eq!(sniff(&par), Some(Format::Jpeg));
                 let (dp, ds) = (decode(&par).unwrap(), decode(&ser).unwrap());
                 assert_eq!((dp.width, dp.height), (f.width, f.height));
-                assert_eq!(dp.data, ds.data, "{}x{} chroma={chroma_subsampling} {format:?}", f.width, f.height);
+                assert_eq!(
+                    dp.data, ds.data,
+                    "{}x{} chroma={chroma_subsampling} {format:?}",
+                    f.width, f.height
+                );
                 let q = psnr(&dp.data, &f.to_rgba());
                 assert!(q > 28.0, "PSNR {q:.1} dB at {}x{}", f.width, f.height);
                 if f.width as usize * f.height as usize >= 200_000 {
@@ -188,7 +249,14 @@ fn jpeg_quality_trades_size_for_fidelity() {
     assert!(lo.0 < mid.0 && mid.0 < hi.0, "{lo:?} {mid:?} {hi:?}");
     assert!(lo.1 < mid.1 && mid.1 < hi.1, "{lo:?} {mid:?} {hi:?}");
     // 4:4:4 is bigger and at least as faithful.
-    let full = encode(&f, &EncodeOptions { jpeg: JpegOptions { quality: 80, chroma_subsampling: false }, ..EncodeOptions::jpeg(80) }).unwrap();
+    let full = encode(
+        &f,
+        &EncodeOptions {
+            jpeg: JpegOptions { quality: 80, chroma_subsampling: false },
+            ..EncodeOptions::jpeg(80)
+        },
+    )
+    .unwrap();
     assert!(full.len() > mid.0);
     assert!(psnr(&decode(&full).unwrap().data, &reference) >= mid.1);
     // Tiny and odd-sized images work too.
@@ -215,7 +283,12 @@ fn qoi_golden_bytes() {
     let slot = (100 * 3 + 50 * 5 + 20 * 7 + 255 * 11) % 64;
     assert_eq!(
         bytes,
-        [header(4, 1, 3), vec![0xFE, 100, 50, 20, 0x40 | 3 << 4 | 3 << 2 | 3, 0x80 | (10 + 32), 8 << 4 | 8, slot as u8], end.to_vec()].concat()
+        [
+            header(4, 1, 3),
+            vec![0xFE, 100, 50, 20, 0x40 | 3 << 4 | 3 << 2 | 3, 0x80 | (10 + 32), 8 << 4 | 8, slot as u8],
+            end.to_vec()
+        ]
+        .concat()
     );
     // With alpha kept, a transparent pixel needs the RGBA op.
     let opts = EncodeOptions { keep_alpha: true, ..EncodeOptions::qoi() };
@@ -230,7 +303,9 @@ fn qoi_matches_the_reference_implementation() {
             let f = test_frame(w, h, pad, format, w * 3 + h);
             for keep_alpha in [false, true] {
                 let want = rgba_of(&f, keep_alpha);
-                let serial = encode(&f, &EncodeOptions { keep_alpha, parallel: false, ..EncodeOptions::qoi() }).unwrap();
+                let serial =
+                    encode(&f, &EncodeOptions { keep_alpha, parallel: false, ..EncodeOptions::qoi() })
+                        .unwrap();
                 // Single-threaded output is byte-identical to the reference encoder.
                 let reference = if keep_alpha {
                     ::qoi::encode_to_vec(&want, w, h).unwrap()
@@ -239,8 +314,16 @@ fn qoi_matches_the_reference_implementation() {
                     ::qoi::encode_to_vec(&rgb, w, h).unwrap()
                 };
                 if serial != reference {
-                    let i = serial.iter().zip(&reference).position(|(a, b)| a != b).unwrap_or(serial.len().min(reference.len()));
-                    panic!("{format:?} {w}x{h} alpha={keep_alpha}: differ at {i}: ours {:?} reference {:?}", &serial[i.saturating_sub(8)..(i + 8).min(serial.len())], &reference[i.saturating_sub(8)..(i + 8).min(reference.len())]);
+                    let i = serial
+                        .iter()
+                        .zip(&reference)
+                        .position(|(a, b)| a != b)
+                        .unwrap_or(serial.len().min(reference.len()));
+                    panic!(
+                        "{format:?} {w}x{h} alpha={keep_alpha}: differ at {i}: ours {:?} reference {:?}",
+                        &serial[i.saturating_sub(8)..(i + 8).min(serial.len())],
+                        &reference[i.saturating_sub(8)..(i + 8).min(reference.len())]
+                    );
                 }
                 // Multi-threaded output differs but decodes identically, by both decoders.
                 let parallel = encode(&f, &EncodeOptions { keep_alpha, ..EncodeOptions::qoi() }).unwrap();
@@ -248,7 +331,11 @@ fn qoi_matches_the_reference_implementation() {
                     assert_eq!(&decode(bytes).unwrap().data[..], &want[..]);
                     let (hdr, px) = ::qoi::decode_to_vec(bytes).unwrap();
                     assert_eq!((hdr.width, hdr.height), (w, h));
-                    let px: Vec<u8> = if keep_alpha { px } else { px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect() };
+                    let px: Vec<u8> = if keep_alpha {
+                        px
+                    } else {
+                        px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+                    };
                     assert_eq!(px, want, "{format:?} {w}x{h} alpha={keep_alpha} via reference decoder");
                 }
                 if w * h >= 300_000 {
@@ -286,15 +373,22 @@ fn webp_is_lossless() {
 fn golden_png_decodes_to_known_pixels() {
     // 3x2 RGB written by CPython's zlib at level 9.
     const PNG: [u8; 81] = [
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0, 0, 0, 18, 22, 241, 77,
-        0, 0, 0, 24, 73, 68, 65, 84, 120, 218, 99, 248, 207, 192, 192, 0, 193, 92, 34, 114, 26, 70, 54, 255, 255, 255, 7, 0,
-        55, 135, 6, 205, 173, 176, 90, 147, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0, 0, 0,
+        18, 22, 241, 77, 0, 0, 0, 24, 73, 68, 65, 84, 120, 218, 99, 248, 207, 192, 192, 0, 193, 92, 34, 114,
+        26, 70, 54, 255, 255, 255, 7, 0, 55, 135, 6, 205, 173, 176, 90, 147, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+        66, 96, 130,
     ];
     let f = decode(&PNG).unwrap();
     assert_eq!((f.width, f.height, f.format), (3, 2, PixelFormat::Rgba8));
     assert_eq!(f.bounds, Rect::new(0.0, 0.0, 3.0, 2.0));
-    let want: [[u8; 4]; 6] =
-        [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [10, 20, 30, 255], [40, 50, 60, 255], [255, 255, 255, 255]];
+    let want: [[u8; 4]; 6] = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [10, 20, 30, 255],
+        [40, 50, 60, 255],
+        [255, 255, 255, 255],
+    ];
     assert_eq!(&f.data[..], want.concat());
     let bgra = decode_as(&PNG, PixelFormat::Bgra8).unwrap();
     assert_eq!(bgra.rgba(0, 0), [255, 0, 0, 255]);
@@ -330,7 +424,10 @@ fn fit_resizes_before_encoding_and_reports_the_mapping() {
     // Retina → points.
     let e = enc.encode(&f, &EncodeOptions::qoi().with_fit(Fit::POINTS)).unwrap();
     assert_eq!((e.info.width, e.info.height), (400, 300));
-    assert_eq!(&decode(e.bytes).unwrap().data[..], &rgba_of(&crate::scale::downscale_2x(&f).unwrap(), false)[..]);
+    assert_eq!(
+        &decode(e.bytes).unwrap().data[..],
+        &rgba_of(&crate::scale::downscale_2x(&f).unwrap(), false)[..]
+    );
 }
 
 #[test]
@@ -343,7 +440,11 @@ fn encoder_reuse_gives_the_same_bytes_as_fresh_encodes() {
     ];
     let options = [
         EncodeOptions::png(),
-        EncodeOptions { png: PngOptions { compression: PngCompression::Level(3), filter: PngFilter::Paeth }, keep_alpha: true, ..EncodeOptions::png() },
+        EncodeOptions {
+            png: PngOptions { compression: PngCompression::Level(3), filter: PngFilter::Paeth },
+            keep_alpha: true,
+            ..EncodeOptions::png()
+        },
         EncodeOptions::jpeg(70),
         EncodeOptions::qoi(),
         EncodeOptions::png().with_fit(Fit::max_dimension(300)),
@@ -376,7 +477,15 @@ fn base64_and_data_url_wrap_the_same_bytes() {
         let (mime, payload) = crate::base64::parse_data_url(&url).unwrap();
         assert_eq!((mime, sniff(&payload)), (o.format.mime(), Some(o.format)));
     }
-    assert_eq!((Format::Jpeg.extension(), Format::Png.extension(), Format::Qoi.extension(), Format::WebP.extension()), ("jpg", "png", "qoi", "webp"));
+    assert_eq!(
+        (
+            Format::Jpeg.extension(),
+            Format::Png.extension(),
+            Format::Qoi.extension(),
+            Format::WebP.extension()
+        ),
+        ("jpg", "png", "qoi", "webp")
+    );
 }
 
 #[test]

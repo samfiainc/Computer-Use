@@ -56,7 +56,8 @@ fn rgba_padded_stride_offset_display_1x() {
         format: PixelFormat::Rgba8,
         row_padding: 64,
     };
-    let (frame, placed) = canvas.render(&[label("Download Report", 120.0, 80.0, 20.0), label("Help", 800.0, 500.0, 18.0)], &[]);
+    let (frame, placed) =
+        canvas.render(&[label("Download Report", 120.0, 80.0, 20.0), label("Help", 800.0, 500.0, 18.0)], &[]);
     assert_eq!(frame.stride, 1000 * 4 + 64);
     let r = VisionOcr::new().recognize_uncached(&frame, &OcrOptions::default()).unwrap();
     placed.iter().for_each(|p| assert_found(&r, p));
@@ -180,7 +181,8 @@ fn tiling_finds_each_line_once() {
         .map(|(i, (&y, n))| label(&format!("Row {n} item"), 60.0 + i as f64 * 40.0, y, 18.0))
         .collect();
     let (frame, placed) = canvas.render(&ls, &[]);
-    let opts = OcrOptions { tiling: Some(Tiling { max_band_px: 800, overlap_px: 96 }), ..OcrOptions::default() };
+    let opts =
+        OcrOptions { tiling: Some(Tiling { max_band_px: 800, overlap_px: 96 }), ..OcrOptions::default() };
     let r = VisionOcr::new().recognize_uncached(&frame, &opts).unwrap();
     assert_eq!(r.lines.len(), placed.len(), "{:?}", r.text());
     placed.iter().for_each(|p| assert_found(&r, p));
@@ -236,11 +238,7 @@ fn detect_rectangles_on_bordered_ui() {
     let (frame, _) = Canvas::retina(1280.0, 800.0).render(&[], &shapes);
     let rects = VisionOcr::new().detect_rectangles(&frame, None, 0.05, 16).unwrap();
     for s in &shapes {
-        assert!(
-            rects.iter().any(|(r, _)| iou(r, &s.rect) > 0.8),
-            "{:?} not detected: {rects:?}",
-            s.rect
-        );
+        assert!(rects.iter().any(|(r, _)| iou(r, &s.rect) > 0.8), "{:?} not detected: {rects:?}", s.rect);
     }
     let _ = Point::ZERO;
 }
@@ -258,7 +256,8 @@ fn empty_and_tiny_frames() {
 
 #[test]
 fn language_options_apply() {
-    let (frame, placed) = Canvas::retina(800.0, 300.0).render(&[label("Größe ändern über Straße", 50.0, 100.0, 22.0)], &[]);
+    let (frame, placed) =
+        Canvas::retina(800.0, 300.0).render(&[label("Größe ändern über Straße", 50.0, 100.0, 22.0)], &[]);
     let opts = OcrOptions {
         level: RecognitionLevel::Accurate,
         languages: vec!["de-DE".into(), "en-US".into()],

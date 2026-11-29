@@ -333,7 +333,15 @@ impl Canvas {
 
     /// Draw `text` on a filled box whose top-left corner is at (`x`, `y`), nudged so the box
     /// stays on the canvas. Returns the box that was drawn.
-    pub fn label(&mut self, x: i32, y: i32, text: &str, scale: u32, foreground: Color, background: Color) -> PixelRect {
+    pub fn label(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        scale: u32,
+        foreground: Color,
+        background: Color,
+    ) -> PixelRect {
         let s = scale.max(1);
         let pad = s as i32;
         let (tw, th) = font::text_size(text, s);
@@ -464,7 +472,9 @@ mod tests {
     }
 
     fn art(c: &Canvas, ink: Color) -> Vec<String> {
-        (0..c.height()).map(|y| (0..c.width()).map(|x| if c.pixel(x, y) == ink { '#' } else { '.' }).collect()).collect()
+        (0..c.height())
+            .map(|y| (0..c.width()).map(|x| if c.pixel(x, y) == ink { '#' } else { '.' }).collect())
+            .collect()
     }
 
     #[test]
@@ -472,7 +482,10 @@ mod tests {
         for format in [PixelFormat::Bgra8, PixelFormat::Rgba8] {
             let mut c = canvas(8, 6, format);
             c.stroke_rect(1, 1, 6, 4, 1, Color::RED);
-            assert_eq!(art(&c, Color::RED), ["........", ".######.", ".#....#.", ".#....#.", ".######.", "........"]);
+            assert_eq!(
+                art(&c, Color::RED),
+                ["........", ".######.", ".#....#.", ".#....#.", ".######.", "........"]
+            );
             // The stored bytes follow the canvas's format.
             let i = (8 + 1) * 4;
             let want = match format {
@@ -586,7 +599,8 @@ mod tests {
     #[test]
     fn marks_map_points_through_retina_bounds() {
         // 2x canvas covering points (100,50)..(200,100).
-        let mut c = Canvas::new(200, 100, PixelFormat::Bgra8, Rect::new(100.0, 50.0, 100.0, 50.0), Color::WHITE);
+        let mut c =
+            Canvas::new(200, 100, PixelFormat::Bgra8, Rect::new(100.0, 50.0, 100.0, 50.0), Color::WHITE);
         let marks = numbered_marks(&[Rect::new(120.0, 70.0, 30.0, 20.0), Rect::new(100.0, 50.0, 10.0, 10.0)]);
         assert_eq!(marks[1].label, "2");
         let style = MarkStyle { thickness: 1.0, ..MarkStyle::default() };
@@ -605,7 +619,11 @@ mod tests {
         assert_eq!(boxes[1].y, 0);
         assert_eq!(c.pixel(0, 0), c1);
 
-        let f = draw_marks(&Canvas::new(8, 8, PixelFormat::Rgba8, Rect::new(0.0, 0.0, 8.0, 8.0), Color::WHITE).into_frame(), &marks, &style);
+        let f = draw_marks(
+            &Canvas::new(8, 8, PixelFormat::Rgba8, Rect::new(0.0, 0.0, 8.0, 8.0), Color::WHITE).into_frame(),
+            &marks,
+            &style,
+        );
         assert_eq!((f.width, f.height), (8, 8));
     }
 

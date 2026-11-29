@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Action, AppInfo, CaptureOptions, DisplayInfo, Element, ElementId, Error, Frame, Key, KeyChord,
-    Modifiers, MouseButton, Pid, Point, Result, TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
+    Action, AppInfo, CaptureOptions, DisplayInfo, Element, ElementId, Error, Frame, Key, KeyChord, Modifiers,
+    MouseButton, Pid, Point, Result, TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
 };
 
 pub trait ScreenCapture: Send + Sync {
@@ -26,7 +26,8 @@ pub trait InputDriver: Send + Sync {
     fn mouse_move(&self, to: Point) -> Result<()>;
 
     /// `click_count` is 1 for the first press of a multi-click, 2 for the second, and so on.
-    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> Result<()>;
+    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers)
+        -> Result<()>;
 
     fn mouse_up(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> Result<()>;
 
@@ -43,6 +44,12 @@ pub trait InputDriver: Send + Sync {
     /// Type text as Unicode, independent of the active keyboard layout.
     fn type_text(&self, text: &str) -> Result<()>;
 
+    /// Release every key and button this driver is holding. Frontends call this on shutdown
+    /// and when a kill switch trips; the default does nothing.
+    fn release_all(&self) -> Result<()> {
+        Ok(())
+    }
+
     fn click(&self, at: Point, button: MouseButton, count: u8, modifiers: Modifiers) -> Result<()> {
         self.mouse_move(at)?;
         for n in 1..=count.max(1) {
@@ -58,9 +65,8 @@ pub trait InputDriver: Send + Sync {
     }
 
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
-        let (&first, rest) = path
-            .split_first()
-            .ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
+        let (&first, rest) =
+            path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
         let last = *path.last().unwrap_or(&first);
         let pause = duration.checked_div(rest.len().max(1) as u32).unwrap_or_default();
         self.mouse_move(first)?;
@@ -140,6 +146,11 @@ pub trait Accessibility: Send + Sync {
     fn set_value(&self, id: &ElementId, value: &str) -> Result<()>;
 
     fn focus(&self, id: &ElementId) -> Result<()>;
+
+    /// The process that owns an element, when the backend can tell without a round trip.
+    fn element_pid(&self, _id: &ElementId) -> Result<Option<Pid>> {
+        Ok(None)
+    }
 }
 
 pub trait AppControl: Send + Sync {
@@ -162,6 +173,14 @@ pub trait AppControl: Send + Sync {
 
     /// Open a URL or file path with its default handler.
     fn open(&self, target: &str) -> Result<()>;
+
+    fn hide(&self, _pid: Pid) -> Result<()> {
+        Err(Error::Unsupported("hide".into()))
+    }
+
+    fn unhide(&self, _pid: Pid) -> Result<()> {
+        Err(Error::Unsupported("unhide".into()))
+    }
 }
 
 pub trait TextRecognizer: Send + Sync {

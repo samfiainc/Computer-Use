@@ -367,9 +367,7 @@ pub fn key_target(key: Key) -> Result<KeyTarget> {
             c => KeyTarget::Char(c),
         },
         Key::F(n @ 1..=20) => Code(F_KEYS[n as usize - 1]),
-        Key::F(n @ 21..=24) => {
-            return Err(Error::Unsupported(format!("F{n} has no macOS virtual keycode")))
-        }
+        Key::F(n @ 21..=24) => return Err(Error::Unsupported(format!("F{n} has no macOS virtual keycode"))),
         Key::F(n) => return Err(Error::InvalidArgument(format!("no such function key F{n}"))),
         Key::Raw(code) => Code(code),
         Key::Return => Code(kvk::RETURN),
@@ -415,10 +413,31 @@ pub const fn implicit_flags(code: u16) -> Flags {
             Flags(Flags::NUMERIC_PAD.0 | Flags::SECONDARY_FN.0)
         }
         kvk::HELP => Flags(Flags::HELP.0 | Flags::SECONDARY_FN.0),
-        kvk::F1 | kvk::F2 | kvk::F3 | kvk::F4 | kvk::F5 | kvk::F6 | kvk::F7 | kvk::F8 | kvk::F9
-        | kvk::F10 | kvk::F11 | kvk::F12 | kvk::F13 | kvk::F14 | kvk::F15 | kvk::F16 | kvk::F17
-        | kvk::F18 | kvk::F19 | kvk::HOME | kvk::END | kvk::PAGE_UP | kvk::PAGE_DOWN
-        | kvk::FORWARD_DELETE | kvk::KEYPAD_CLEAR => Flags::SECONDARY_FN,
+        kvk::F1
+        | kvk::F2
+        | kvk::F3
+        | kvk::F4
+        | kvk::F5
+        | kvk::F6
+        | kvk::F7
+        | kvk::F8
+        | kvk::F9
+        | kvk::F10
+        | kvk::F11
+        | kvk::F12
+        | kvk::F13
+        | kvk::F14
+        | kvk::F15
+        | kvk::F16
+        | kvk::F17
+        | kvk::F18
+        | kvk::F19
+        | kvk::HOME
+        | kvk::END
+        | kvk::PAGE_UP
+        | kvk::PAGE_DOWN
+        | kvk::FORWARD_DELETE
+        | kvk::KEYPAD_CLEAR => Flags::SECONDARY_FN,
         kvk::KEYPAD_DECIMAL
         | kvk::KEYPAD_MULTIPLY
         | kvk::KEYPAD_PLUS
@@ -547,9 +566,10 @@ pub const US_ANSI: &[(char, u16, bool)] = &[
 
 /// Look up a character on the US ANSI layout.
 pub fn us_ansi_lookup(c: char) -> Option<KeyStroke> {
-    US_ANSI.iter().find(|(ch, ..)| *ch == c).map(|&(_, code, shift)| {
-        KeyStroke::new(code, if shift { ModMask::SHIFT } else { ModMask::NONE })
-    })
+    US_ANSI
+        .iter()
+        .find(|(ch, ..)| *ch == c)
+        .map(|&(_, code, shift)| KeyStroke::new(code, if shift { ModMask::SHIFT } else { ModMask::NONE }))
 }
 
 #[cfg(test)]
@@ -590,8 +610,8 @@ mod tests {
     #[test]
     fn function_keys() {
         let expected = [
-            0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B,
-            0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A,
+            0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A,
+            0x40, 0x4F, 0x50, 0x5A,
         ];
         for (i, code) in expected.into_iter().enumerate() {
             assert_eq!(key_target(Key::F(i as u8 + 1)).unwrap(), KeyTarget::Code(code));
@@ -631,10 +651,7 @@ mod tests {
     fn modifiers_and_flags() {
         let m: ModMask = Modifiers { cmd: true, shift: true, ..Modifiers::NONE }.into();
         assert_eq!(m.iter().collect::<Vec<_>>(), [Modifier::Shift, Modifier::Command]);
-        assert_eq!(
-            m.flags(),
-            Flags::SHIFT | Flags::DEVICE_LSHIFT | Flags::COMMAND | Flags::DEVICE_LCMD
-        );
+        assert_eq!(m.flags(), Flags::SHIFT | Flags::DEVICE_LSHIFT | Flags::COMMAND | Flags::DEVICE_LCMD);
         assert_eq!(m.to_modifiers(), Modifiers { cmd: true, shift: true, ..Modifiers::NONE });
         assert_eq!(ModMask::FUNCTION.flags(), Flags::SECONDARY_FN);
         for m in Modifier::ORDER {
@@ -642,10 +659,7 @@ mod tests {
         }
         assert_eq!(Modifier::from_keycode(kvk::RIGHT_COMMAND), Some(Modifier::Command));
         assert_eq!(Modifier::from_keycode(kvk::CAPS_LOCK), None);
-        assert_eq!(
-            Modifier::flags_for_keycode(kvk::RIGHT_OPTION),
-            Flags::ALTERNATE | Flags::DEVICE_RALT
-        );
+        assert_eq!(Modifier::flags_for_keycode(kvk::RIGHT_OPTION), Flags::ALTERNATE | Flags::DEVICE_RALT);
     }
 
     #[test]

@@ -31,12 +31,7 @@ pub fn interpolate_span(text: &str, bounds: Rect, start: usize, end: usize) -> R
     let total = text.chars().count().max(1) as f64;
     let before = text[..start].chars().count() as f64;
     let len = text[start..end].chars().count() as f64;
-    Rect::new(
-        bounds.x + bounds.width * before / total,
-        bounds.y,
-        bounds.width * len / total,
-        bounds.height,
-    )
+    Rect::new(bounds.x + bounds.width * before / total, bounds.y, bounds.width * len / total, bounds.height)
 }
 
 /// Words with boxes interpolated along the line box.
@@ -72,7 +67,12 @@ pub fn sort_reading_order(lines: &mut [TextLine]) {
         let b = l.bounds;
         let min_h = b.height.min(band.height).max(f64::EPSILON);
         if vertical_overlap(&b, &band) >= 0.5 * min_h {
-            band = Rect::new(band.x, band.y.min(b.y), band.width, band.bottom().max(b.bottom()) - band.y.min(b.y));
+            band = Rect::new(
+                band.x,
+                band.y.min(b.y),
+                band.width,
+                band.bottom().max(b.bottom()) - band.y.min(b.y),
+            );
         } else {
             row += 1;
             band = b;

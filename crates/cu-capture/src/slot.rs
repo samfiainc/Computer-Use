@@ -122,9 +122,8 @@ impl FrameSlot {
         fill(Arc::get_mut(&mut data).expect("pooled buffers are checked to be unshared"));
 
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed) + 1;
-        let captured_at = SystemTime::now()
-            .checked_sub(meta.displayed_at.elapsed())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let captured_at =
+            SystemTime::now().checked_sub(meta.displayed_at.elapsed()).unwrap_or(SystemTime::UNIX_EPOCH);
         let frame = Frame {
             width: meta.width,
             height: meta.height,
@@ -187,11 +186,7 @@ impl FrameSlot {
             if now >= deadline {
                 break false;
             }
-            guard = self
-                .wake
-                .wait_timeout(guard, deadline - now)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            guard = self.wake.wait_timeout(guard, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
         };
         drop(guard);
         self.waiters.fetch_sub(1, Ordering::SeqCst);

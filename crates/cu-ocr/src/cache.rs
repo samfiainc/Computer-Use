@@ -78,7 +78,10 @@ impl ResultCache {
     /// The most recent result for a frame of the same geometry and options, whatever its
     /// pixels: the base for incremental (dirty-region) recognition.
     pub fn latest_like(&self, key: &FrameKey, opts: u64) -> Option<Arc<OcrResult>> {
-        self.entries.iter().find(|(k, o, _)| k.geometry() == key.geometry() && *o == opts).map(|e| e.2.clone())
+        self.entries
+            .iter()
+            .find(|(k, o, _)| k.geometry() == key.geometry() && *o == opts)
+            .map(|e| e.2.clone())
     }
 
     pub fn insert(&mut self, key: FrameKey, opts: u64, result: Arc<OcrResult>) {
@@ -129,8 +132,11 @@ fn merge_overlapping(mut rects: Vec<Rect>) -> Vec<Rect> {
 /// points, grown to fully contain every previous line it touches (so no line is cut in half
 /// by the crop), merged with any it overlaps, and clipped to the frame.
 pub fn plan_dirty(prev: &[TextLine], dirty: &[Rect], frame_bounds: Rect, pad: f64) -> Vec<Rect> {
-    let mut regions: Vec<Rect> =
-        dirty.iter().filter(|r| !r.is_empty()).filter_map(|r| r.inset(-pad).intersection(&frame_bounds)).collect();
+    let mut regions: Vec<Rect> = dirty
+        .iter()
+        .filter(|r| !r.is_empty())
+        .filter_map(|r| r.inset(-pad).intersection(&frame_bounds))
+        .collect();
     loop {
         regions = merge_overlapping(regions);
         let mut grew = false;
@@ -186,7 +192,12 @@ mod tests {
     #[test]
     fn lru_behaviour() {
         let r = |s| {
-            Arc::new(OcrResult { lines: vec![], frame_bounds: Rect::default(), sequence: s, elapsed: Duration::ZERO })
+            Arc::new(OcrResult {
+                lines: vec![],
+                frame_bounds: Rect::default(),
+                sequence: s,
+                elapsed: Duration::ZERO,
+            })
         };
         let k = |s| FrameKey::Sequence { seq: s, geometry: [0; 6] };
         let mut c = ResultCache::new(2);
@@ -210,7 +221,8 @@ mod tests {
         assert!(regions[0].contains_rect(&prev[0].bounds));
         assert!(!regions[0].intersects(&prev[1].bounds));
         // Overlapping dirty rects merge; regions are clipped to the frame.
-        let regions = plan_dirty(&[], &[Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(5.0, 5.0, 10.0, 10.0)], frame, 2.0);
+        let regions =
+            plan_dirty(&[], &[Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(5.0, 5.0, 10.0, 10.0)], frame, 2.0);
         assert_eq!(regions, vec![Rect::new(0.0, 0.0, 17.0, 17.0)]);
 
         let merged = merge_dirty(

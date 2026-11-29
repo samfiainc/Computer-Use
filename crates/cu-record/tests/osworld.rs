@@ -97,7 +97,12 @@ fn import_reads_upstream_format() {
         actions(&t),
         [
             Action::double_click(Point::new(100.0, 50.0)),
-            Action::Key { chord: KeyChord::new(Key::Char('t'), Modifiers { ctrl: true, shift: true, ..Modifiers::NONE }) },
+            Action::Key {
+                chord: KeyChord::new(
+                    Key::Char('t'),
+                    Modifiers { ctrl: true, shift: true, ..Modifiers::NONE }
+                )
+            },
             Action::MouseDown { at: None, button: MouseButton::Left },
             Action::MouseUp { at: Some(Point::new(300.0, 400.0)), button: MouseButton::Left },
             Action::Scroll { at: None, dx: 0.0, dy: -60.0 },

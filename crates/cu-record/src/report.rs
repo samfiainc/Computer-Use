@@ -30,7 +30,13 @@ pub struct ReportOptions {
 
 impl Default for ReportOptions {
     fn default() -> Self {
-        ReportOptions { title: None, thumbnails: true, thumbnail_max: 320, include_observations: false, include_stats: true }
+        ReportOptions {
+            title: None,
+            thumbnails: true,
+            thumbnail_max: 320,
+            include_observations: false,
+            include_stats: true,
+        }
     }
 }
 
@@ -85,14 +91,23 @@ pub fn describe_call(call: &Call) -> String {
         Call::Perform { action } => match action {
             Action::MouseMove { to } => format!("move to {}", pt(*to)),
             Action::Click { at, button, count, modifiers } => click(*at, *button, *count, *modifiers),
-            Action::MouseDown { at, button: b } => format!("{} down at {}", button(*b), at.map_or("cursor".into(), pt)),
-            Action::MouseUp { at, button: b } => format!("{} up at {}", button(*b), at.map_or("cursor".into(), pt)),
+            Action::MouseDown { at, button: b } => {
+                format!("{} down at {}", button(*b), at.map_or("cursor".into(), pt))
+            }
+            Action::MouseUp { at, button: b } => {
+                format!("{} up at {}", button(*b), at.map_or("cursor".into(), pt))
+            }
             Action::Drag { path, .. } => match (path.first(), path.last()) {
                 (Some(a), Some(b)) => format!("drag {} → {}", pt(*a), pt(*b)),
                 _ => "drag (empty)".into(),
             },
             Action::Scroll { at, dx, dy } => {
-                format!("scroll ({}, {}){}", trim_f(*dx), trim_f(*dy), at.map_or(String::new(), |p| format!(" at {}", pt(p))))
+                format!(
+                    "scroll ({}, {}){}",
+                    trim_f(*dx),
+                    trim_f(*dy),
+                    at.map_or(String::new(), |p| format!(" at {}", pt(p)))
+                )
             }
             Action::TypeText { text } => format!("type {}", quote(text)),
             Action::Key { chord } => format!("key {chord}"),
@@ -177,7 +192,9 @@ fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
         s.push(T[(n >> 18) as usize & 63] as char);
         s.push(T[(n >> 12) as usize & 63] as char);
         s.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
@@ -229,7 +246,9 @@ fn items<'a>(t: &'a Trajectory, opts: &ReportOptions) -> Vec<Item<'a>> {
                 },
                 success: None,
             }),
-            EventKind::StepEnd { success, note, .. } => out.push(Item::StepEnd { success: *success, note: note.clone() }),
+            EventKind::StepEnd { success, note, .. } => {
+                out.push(Item::StepEnd { success: *success, note: note.clone() })
+            }
             EventKind::Reasoning { text } => out.push(Item::Text { kind: "reasoning", text: text.clone() }),
             EventKind::Note { text, tag } => out.push(Item::Text {
                 kind: "note",
@@ -238,9 +257,10 @@ fn items<'a>(t: &'a Trajectory, opts: &ReportOptions) -> Vec<Item<'a>> {
                     None => text.clone(),
                 },
             }),
-            EventKind::Error { source, error } => {
-                out.push(Item::Text { kind: "error", text: format!("{source}: {} {}", error.code, error.message) })
-            }
+            EventKind::Error { source, error } => out.push(Item::Text {
+                kind: "error",
+                text: format!("{source}: {} {}", error.code, error.message),
+            }),
             EventKind::Dropped { frames } => {
                 out.push(Item::Text { kind: "note", text: format!("recorder dropped {frames} frames") })
             }
@@ -361,7 +381,12 @@ impl Trajectory {
                         let _ = writeln!(md, "![screen before]({})\n", thumb_name(f));
                     }
                     let mark = if ok { "" } else { " **(failed)**" };
-                    let _ = writeln!(md, "- `{t}` **{}** — {} ({dur}){mark}", md_escape(&desc), md_escape(&result));
+                    let _ = writeln!(
+                        md,
+                        "- `{t}` **{}** — {} ({dur}){mark}",
+                        md_escape(&desc),
+                        md_escape(&result)
+                    );
                 }
             }
         }
@@ -465,11 +490,19 @@ img{{max-width:100%;border:1px solid var(--line);border-radius:4px;margin:6px 0}
                 }
                 Item::StepEnd { .. } => {}
                 Item::Text { kind, text } => {
-                    let _ = write!(h, "<div class=\"text\"><span class=\"kind\">{kind}</span>{}</div>", html_escape(&text));
+                    let _ = write!(
+                        h,
+                        "<div class=\"text\"><span class=\"kind\">{kind}</span>{}</div>",
+                        html_escape(&text)
+                    );
                 }
                 Item::Call { t, desc, result, ok, dur, frame } => {
                     if let Some(png) = frame.and_then(|f| self.thumb_png(f, opts.thumbnail_max)) {
-                        let _ = write!(h, "<img alt=\"screen before\" src=\"data:image/png;base64,{}\">", base64(&png));
+                        let _ = write!(
+                            h,
+                            "<img alt=\"screen before\" src=\"data:image/png;base64,{}\">",
+                            base64(&png)
+                        );
                     }
                     let _ = write!(
                         h,

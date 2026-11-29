@@ -180,7 +180,9 @@ impl SystemLayout {
         let ctx = Arc::into_raw(self.shared.clone()) as *mut c_void;
         // SAFETY: `_dispatch_main_q` is the main queue object; `refresh_on_main` takes
         // ownership of `ctx` exactly once.
-        unsafe { ffi::dispatch_async_f(std::ptr::addr_of!(ffi::_dispatch_main_q).cast(), ctx, refresh_on_main) };
+        unsafe {
+            ffi::dispatch_async_f(std::ptr::addr_of!(ffi::_dispatch_main_q).cast(), ctx, refresh_on_main)
+        };
         let (st, _) = self
             .shared
             .refreshed
@@ -225,7 +227,8 @@ fn translate(layout: &[u8], code: u16, uc_mods: u32, kb_type: u32) -> Option<cha
     }
     let mut chars = char::decode_utf16(buf[..len.min(buf.len())].iter().copied());
     let c = chars.next()?.ok()?;
-    if chars.next().is_some() || (c as u32) < 0x20 || c == '\u{7f}' || ('\u{F700}'..='\u{F8FF}').contains(&c) {
+    if chars.next().is_some() || (c as u32) < 0x20 || c == '\u{7f}' || ('\u{F700}'..='\u{F8FF}').contains(&c)
+    {
         return None;
     }
     Some(c)

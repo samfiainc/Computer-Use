@@ -11,15 +11,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cu_core::{
-    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, DisplayInfo, Element, ElementId, Frame,
-    InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, ScreenCapture, TextRecognizer, TextRegion, Tree,
-    TreeOptions, WindowId, WindowInfo,
+    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, DisplayInfo, Element, ElementId,
+    Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, ScreenCapture, TextRecognizer,
+    TextRegion, Tree, TreeOptions, WindowId, WindowInfo,
 };
 
 use crate::codec::{FrameEncoder, QoiEncoder};
 use crate::error::{RecordError, Result};
 use crate::event::{
-    Call, CallRecord, ContextSnapshot, ErrorInfo, EventKind, FrameObservation, FrameReason, Header, Outcome, Ret,
+    Call, CallRecord, ContextSnapshot, ErrorInfo, EventKind, FrameObservation, FrameReason, Header, Outcome,
+    Ret,
 };
 use crate::store::Sink;
 use crate::trajectory::Trajectory;
@@ -155,7 +156,9 @@ impl Msg {
         match self {
             Msg::Call { t_us, id, call, dur_us, result } => {
                 let call = match call {
-                    PCall::Recognize(f, _) => PCall::Ready(Call::Recognize { frame: frame_ref(&f, None, false) }),
+                    PCall::Recognize(f, _) => {
+                        PCall::Ready(Call::Recognize { frame: frame_ref(&f, None, false) })
+                    }
                     c => c,
                 };
                 let result = result.map(|r| match r {
@@ -244,7 +247,11 @@ impl Shared {
             if last != 0 && now + 1 < last + interval {
                 return false;
             }
-            if self.last_frame_us.compare_exchange(last, now + 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+            if self
+                .last_frame_us
+                .compare_exchange(last, now + 1, Ordering::Relaxed, Ordering::Relaxed)
+                .is_err()
+            {
                 return false;
             }
         }
@@ -337,7 +344,13 @@ impl Recorder {
     /// Add a frame observation (stored regardless of sampling limits).
     pub fn frame(&self, frame: &Frame) {
         let t_us = self.shared.now_us();
-        self.shared.send(Msg::Frame { t_us, frame: frame.clone(), store: true, reason: FrameReason::Manual, call: None });
+        self.shared.send(Msg::Frame {
+            t_us,
+            frame: frame.clone(),
+            store: true,
+            reason: FrameReason::Manual,
+            call: None,
+        });
     }
 
     /// Wait until everything sent so far is written and flushed to the OS.
@@ -416,7 +429,13 @@ fn writer_loop(
     Ok((stats, traj))
 }
 
-fn handle(w: &mut TrajectoryWriter, msg: Msg, trees: TreeCapture, dropped: &AtomicU64, last_t: &mut u64) -> Result<()> {
+fn handle(
+    w: &mut TrajectoryWriter,
+    msg: Msg,
+    trees: TreeCapture,
+    dropped: &AtomicU64,
+    last_t: &mut u64,
+) -> Result<()> {
     let n = dropped.swap(0, Ordering::Relaxed);
     if n > 0 {
         w.push(*last_t, EventKind::Dropped { frames: n })?;
@@ -522,7 +541,14 @@ impl RecordingBackend {
         (self.shared.next_call.fetch_add(1, Ordering::Relaxed), self.shared.now_us(), Instant::now())
     }
 
-    fn send_call(&self, id: u64, t_us: u64, t0: Instant, call: PCall, result: std::result::Result<PRet, ErrorInfo>) {
+    fn send_call(
+        &self,
+        id: u64,
+        t_us: u64,
+        t0: Instant,
+        call: PCall,
+        result: std::result::Result<PRet, ErrorInfo>,
+    ) {
         let dur_us = t0.elapsed().as_micros() as u64;
         self.shared.send(Msg::Call { t_us, id, call, dur_us, result });
     }
@@ -550,7 +576,12 @@ impl RecordingBackend {
 
     /// Record an action call, with optional before/after frames.
     #[inline]
-    fn act<T>(&self, call: Call, f: impl FnOnce() -> cu_core::Result<T>, ret: impl FnOnce(&T) -> Ret) -> cu_core::Result<T> {
+    fn act<T>(
+        &self,
+        call: Call,
+        f: impl FnOnce() -> cu_core::Result<T>,
+        ret: impl FnOnce(&T) -> Ret,
+    ) -> cu_core::Result<T> {
         if !self.shared.active() {
             return f();
         }
@@ -587,7 +618,10 @@ impl RecordingBackend {
                 self.shared.send(Msg::Frame { t_us, frame, store: true, reason, call: Some(call) });
             }
             Err(e) => self.shared.push_event(EventKind::Error {
-                source: format!("recorder.{}_frame", if reason == FrameReason::Before { "before" } else { "after" }),
+                source: format!(
+                    "recorder.{}_frame",
+                    if reason == FrameReason::Before { "before" } else { "after" }
+                ),
                 error: ErrorInfo::from(&e),
             }),
         }
@@ -600,7 +634,11 @@ fn unit(_: &()) -> Ret {
 
 impl ScreenCapture for RecordingBackend {
     fn displays(&self) -> cu_core::Result<Vec<DisplayInfo>> {
-        self.observe(|| PCall::Ready(Call::Displays), || self.inner.screen.displays(), |v| PRet::Plain(Ret::Displays(v.clone())))
+        self.observe(
+            || PCall::Ready(Call::Displays),
+            || self.inner.screen.displays(),
+            |v| PRet::Plain(Ret::Displays(v.clone())),
+        )
     }
 
     fn capture(&self, options: &CaptureOptions) -> cu_core::Result<Frame> {
@@ -608,7 +646,8 @@ impl ScreenCapture for RecordingBackend {
             || PCall::Ready(Call::Capture { options: *options }),
             || self.inner.screen.capture(options),
             |f| {
-                let store = self.shared.opts.capture_frames && self.shared.frame_allowed(self.shared.now_us());
+                let store =
+                    self.shared.opts.capture_frames && self.shared.frame_allowed(self.shared.now_us());
                 PRet::Frame(f.clone(), store)
             },
         )
@@ -617,14 +656,24 @@ impl ScreenCapture for RecordingBackend {
 
 impl InputDriver for RecordingBackend {
     fn cursor_position(&self) -> cu_core::Result<Point> {
-        self.observe(|| PCall::Ready(Call::CursorPosition), || self.inner.input.cursor_position(), |p| PRet::Plain(Ret::Point(*p)))
+        self.observe(
+            || PCall::Ready(Call::CursorPosition),
+            || self.inner.input.cursor_position(),
+            |p| PRet::Plain(Ret::Point(*p)),
+        )
     }
 
     fn mouse_move(&self, to: Point) -> cu_core::Result<()> {
         self.act(Call::MouseMove { to }, || self.inner.input.mouse_move(to), unit)
     }
 
-    fn mouse_down(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> cu_core::Result<()> {
+    fn mouse_down(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> cu_core::Result<()> {
         self.act(
             Call::MouseDown { at, button, click_count, modifiers },
             || self.inner.input.mouse_down(at, button, click_count, modifiers),
@@ -632,7 +681,13 @@ impl InputDriver for RecordingBackend {
         )
     }
 
-    fn mouse_up(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> cu_core::Result<()> {
+    fn mouse_up(
+        &self,
+        at: Point,
+        button: MouseButton,
+        click_count: u8,
+        modifiers: Modifiers,
+    ) -> cu_core::Result<()> {
         self.act(
             Call::MouseUp { at, button, click_count, modifiers },
             || self.inner.input.mouse_up(at, button, click_count, modifiers),
@@ -687,8 +742,11 @@ impl InputDriver for RecordingBackend {
 
 impl Accessibility for RecordingBackend {
     fn is_trusted(&self) -> bool {
-        let r: cu_core::Result<bool> =
-            self.observe(|| PCall::Ready(Call::IsTrusted), || Ok(self.inner.accessibility.is_trusted()), |b| PRet::Plain(Ret::Bool(*b)));
+        let r: cu_core::Result<bool> = self.observe(
+            || PCall::Ready(Call::IsTrusted),
+            || Ok(self.inner.accessibility.is_trusted()),
+            |b| PRet::Plain(Ret::Bool(*b)),
+        );
         r.unwrap_or(false)
     }
 
@@ -750,15 +808,27 @@ impl Accessibility for RecordingBackend {
 
 impl AppControl for RecordingBackend {
     fn running_apps(&self) -> cu_core::Result<Vec<AppInfo>> {
-        self.observe(|| PCall::Ready(Call::RunningApps), || self.inner.apps.running_apps(), |v| PRet::Plain(Ret::Apps(v.clone())))
+        self.observe(
+            || PCall::Ready(Call::RunningApps),
+            || self.inner.apps.running_apps(),
+            |v| PRet::Plain(Ret::Apps(v.clone())),
+        )
     }
 
     fn frontmost_app(&self) -> cu_core::Result<AppInfo> {
-        self.observe(|| PCall::Ready(Call::FrontmostApp), || self.inner.apps.frontmost_app(), |a| PRet::Plain(Ret::App(a.clone())))
+        self.observe(
+            || PCall::Ready(Call::FrontmostApp),
+            || self.inner.apps.frontmost_app(),
+            |a| PRet::Plain(Ret::App(a.clone())),
+        )
     }
 
     fn windows(&self) -> cu_core::Result<Vec<WindowInfo>> {
-        self.observe(|| PCall::Ready(Call::Windows), || self.inner.apps.windows(), |v| PRet::Plain(Ret::Windows(v.clone())))
+        self.observe(
+            || PCall::Ready(Call::Windows),
+            || self.inner.apps.windows(),
+            |v| PRet::Plain(Ret::Windows(v.clone())),
+        )
     }
 
     fn launch(&self, app: &str) -> cu_core::Result<Pid> {
@@ -784,7 +854,11 @@ impl AppControl for RecordingBackend {
 
 impl TextRecognizer for RecordingBackend {
     fn recognize(&self, frame: &Frame) -> cu_core::Result<Vec<TextRegion>> {
-        let ocr = self.inner.ocr.as_ref().ok_or_else(|| cu_core::Error::Unsupported("no text recognizer configured".into()))?;
+        let ocr = self
+            .inner
+            .ocr
+            .as_ref()
+            .ok_or_else(|| cu_core::Error::Unsupported("no text recognizer configured".into()))?;
         self.observe(
             || PCall::Recognize(frame.clone(), self.shared.frame_allowed(self.shared.now_us())),
             || ocr.recognize(frame),

@@ -27,7 +27,9 @@ fn chord(s: &str) -> KeyChord {
 /// Compact rendering of an event for sequence assertions.
 fn show(e: &SynthEvent) -> String {
     match e {
-        SynthEvent::Mouse(m) => format!("{:?}@{},{} b{} c{}", m.kind, m.at.x, m.at.y, m.button, m.click_state),
+        SynthEvent::Mouse(m) => {
+            format!("{:?}@{},{} b{} c{}", m.kind, m.at.x, m.at.y, m.button, m.click_state)
+        }
         SynthEvent::Key(k) => {
             let dir = if k.down { " v" } else { "^" };
             match &k.unicode {
@@ -64,10 +66,7 @@ const CTRL: F = F(F::CONTROL.0 | F::DEVICE_LCTL.0);
 fn single_click_sequence() {
     let d = driver();
     d.click(p(10.0, 20.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
-    assert_eq!(
-        shown(&d),
-        ["MouseMoved@10,20 b0 c0", "LeftMouseDown@10,20 b0 c1", "LeftMouseUp@10,20 b0 c1"]
-    );
+    assert_eq!(shown(&d), ["MouseMoved@10,20 b0 c0", "LeftMouseDown@10,20 b0 c1", "LeftMouseUp@10,20 b0 c1"]);
     assert!(d.held().is_empty());
 }
 
@@ -117,7 +116,8 @@ fn right_middle_and_other_buttons() {
 #[test]
 fn click_modifiers_ride_on_flags() {
     let d = driver();
-    d.click(p(3.0, 4.0), MouseButton::Left, 1, Modifiers { cmd: true, shift: true, ..Modifiers::NONE }).unwrap();
+    d.click(p(3.0, 4.0), MouseButton::Left, 1, Modifiers { cmd: true, shift: true, ..Modifiers::NONE })
+        .unwrap();
     let ev = d.sink().take_events();
     assert_eq!(ev.len(), 3, "no key events by default");
     assert_eq!(flags_of(&ev[0]), F::NONE, "the move carries no modifiers");
@@ -376,7 +376,14 @@ fn chord_sequences_modifiers_around_key() {
     let ev = d.sink().take_events();
     assert_eq!(
         ev.iter().map(show).collect::<Vec<_>>(),
-        ["FlagsChanged v0x38", "FlagsChanged v0x37", "KeyDown v0x0", "KeyUp^0x0", "FlagsChanged^0x37", "FlagsChanged^0x38"]
+        [
+            "FlagsChanged v0x38",
+            "FlagsChanged v0x37",
+            "KeyDown v0x0",
+            "KeyUp^0x0",
+            "FlagsChanged^0x37",
+            "FlagsChanged^0x38"
+        ]
     );
     let flags: Vec<F> = ev.iter().map(flags_of).collect();
     assert_eq!(flags, [SHIFT, SHIFT | CMD, SHIFT | CMD, SHIFT | CMD, SHIFT, F::NONE]);
@@ -428,7 +435,14 @@ fn layout_char_needing_shift_presses_shift() {
     d.key_chord(chord("cmd+A")).unwrap();
     assert_eq!(
         shown(&d),
-        ["FlagsChanged v0x38", "FlagsChanged v0x37", "KeyDown v0x0", "KeyUp^0x0", "FlagsChanged^0x37", "FlagsChanged^0x38"]
+        [
+            "FlagsChanged v0x38",
+            "FlagsChanged v0x37",
+            "KeyDown v0x0",
+            "KeyUp^0x0",
+            "FlagsChanged^0x37",
+            "FlagsChanged^0x38"
+        ]
     );
 }
 
@@ -475,7 +489,10 @@ fn custom_layout_is_respected() {
     // An AZERTY-ish layout: 'a' lives on the Q key, '1' needs shift.
     map.insert_if_absent('a', crate::keycode::KeyStroke::new(kvk::ANSI_Q, ModMask::NONE));
     map.insert_if_absent('1', crate::keycode::KeyStroke::new(kvk::ANSI_1, ModMask::SHIFT));
-    let d = Driver::with_sink(RecordingSink::with_layout(map), InputConfig { timing: Timing::ZERO, ..Default::default() });
+    let d = Driver::with_sink(
+        RecordingSink::with_layout(map),
+        InputConfig { timing: Timing::ZERO, ..Default::default() },
+    );
     d.key_chord(chord("cmd+a")).unwrap();
     d.key_chord(chord("1")).unwrap();
     assert_eq!(
@@ -581,7 +598,10 @@ fn chord_releases_modifiers_when_key_fails() {
     // Posts: ctrl(0), alt(1), key-down(2) fails.
     d.sink().fail_post_after(2);
     assert!(d.key_chord(chord("ctrl+alt+delete")).is_err());
-    assert_eq!(shown(&d), ["FlagsChanged v0x3b", "FlagsChanged v0x3a", "FlagsChanged^0x3a", "FlagsChanged^0x3b"]);
+    assert_eq!(
+        shown(&d),
+        ["FlagsChanged v0x3b", "FlagsChanged v0x3a", "FlagsChanged^0x3a", "FlagsChanged^0x3b"]
+    );
     assert!(d.held().is_empty());
 }
 
@@ -614,7 +634,15 @@ fn modifier_delay_and_key_hold() {
         .collect();
     assert_eq!(
         rendered,
-        ["FlagsChanged v0x37", "sleep2", "KeyDown v0x8", "sleep9", "KeyUp^0x8", "FlagsChanged^0x37", "sleep2"]
+        [
+            "FlagsChanged v0x37",
+            "sleep2",
+            "KeyDown v0x8",
+            "sleep9",
+            "KeyUp^0x8",
+            "FlagsChanged^0x37",
+            "sleep2"
+        ]
     );
 }
 
@@ -847,16 +875,33 @@ fn every_action_produces_expected_events() {
                 "LeftMouseUp@1,2 b0 c2",
             ],
         ),
-        (Action::right_click(p(3.0, 3.0)), vec!["MouseMoved@3,3 b0 c0", "RightMouseDown@3,3 b1 c1", "RightMouseUp@3,3 b1 c1"]),
-        (Action::MouseDown { at: Some(p(4.0, 4.0)), button: MouseButton::Left }, vec!["MouseMoved@4,4 b0 c0", "LeftMouseDown@4,4 b0 c1"]),
-        (Action::MouseUp { at: Some(p(9.0, 9.0)), button: MouseButton::Left }, vec!["LeftMouseDragged@9,9 b0 c1", "LeftMouseUp@9,9 b0 c1"]),
+        (
+            Action::right_click(p(3.0, 3.0)),
+            vec!["MouseMoved@3,3 b0 c0", "RightMouseDown@3,3 b1 c1", "RightMouseUp@3,3 b1 c1"],
+        ),
+        (
+            Action::MouseDown { at: Some(p(4.0, 4.0)), button: MouseButton::Left },
+            vec!["MouseMoved@4,4 b0 c0", "LeftMouseDown@4,4 b0 c1"],
+        ),
+        (
+            Action::MouseUp { at: Some(p(9.0, 9.0)), button: MouseButton::Left },
+            vec!["LeftMouseDragged@9,9 b0 c1", "LeftMouseUp@9,9 b0 c1"],
+        ),
         (
             Action::Drag { path: vec![p(0.0, 0.0), p(2.0, 2.0)], button: MouseButton::Right, duration_ms: 0 },
-            vec!["MouseMoved@0,0 b0 c0", "RightMouseDown@0,0 b1 c1", "RightMouseDragged@2,2 b1 c1", "RightMouseUp@2,2 b1 c1"],
+            vec![
+                "MouseMoved@0,0 b0 c0",
+                "RightMouseDown@0,0 b1 c1",
+                "RightMouseDragged@2,2 b1 c1",
+                "RightMouseUp@2,2 b1 c1",
+            ],
         ),
         (Action::Scroll { at: None, dx: 0.0, dy: 30.0 }, vec!["Scroll y-30 x0"]),
         (Action::type_text("ok"), vec!["KeyDown v0x0\"ok\"", "KeyUp^0x0\"ok\""]),
-        (Action::key(chord("ctrl+c")), vec!["FlagsChanged v0x3b", "KeyDown v0x8", "KeyUp^0x8", "FlagsChanged^0x3b"]),
+        (
+            Action::key(chord("ctrl+c")),
+            vec!["FlagsChanged v0x3b", "KeyDown v0x8", "KeyUp^0x8", "FlagsChanged^0x3b"],
+        ),
         (Action::KeyDown { key: Key::Shift }, vec!["FlagsChanged v0x38"]),
         (Action::KeyUp { key: Key::Shift }, vec!["FlagsChanged^0x38"]),
         (Action::Wait { ms: 0 }, vec![]),

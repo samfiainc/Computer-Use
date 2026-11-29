@@ -5,8 +5,8 @@
 use std::ffi::c_void;
 
 use cu_core::{Frame, PixelFormat, Rect};
-use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_foundation::CFAttributedString;
+use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
 };
@@ -56,7 +56,14 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn retina(width_pt: f64, height_pt: f64) -> Self {
-        Self { width_pt, height_pt, scale: 2.0, origin: (0.0, 0.0), format: PixelFormat::Bgra8, row_padding: 0 }
+        Self {
+            width_pt,
+            height_pt,
+            scale: 2.0,
+            origin: (0.0, 0.0),
+            format: PixelFormat::Bgra8,
+            row_padding: 0,
+        }
     }
 
     pub fn render(&self, labels: &[Label], shapes: &[Shape]) -> (Frame, Vec<Placed>) {
@@ -65,8 +72,12 @@ impl Canvas {
         let stride = w * 4 + self.row_padding;
         let mut data = vec![0u8; stride * h];
         let info = match self.format {
-            PixelFormat::Bgra8 => CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
-            PixelFormat::Rgba8 => CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::OrderDefault.0,
+            PixelFormat::Bgra8 => {
+                CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0
+            }
+            PixelFormat::Rgba8 => {
+                CGImageAlphaInfo::PremultipliedLast.0 | CGImageByteOrderInfo::OrderDefault.0
+            }
         };
         let space = CGColorSpace::new_device_rgb().expect("colour space");
         // SAFETY: `data` outlives the context (dropped at the end of this function) and holds
@@ -82,7 +93,10 @@ impl Canvas {
 
         let flip = |y_top: f64, height: f64| self.height_pt - y_top - height;
         for s in shapes {
-            let r = CGRect::new(CGPoint::new(s.rect.x, flip(s.rect.y, s.rect.height)), CGSize::new(s.rect.width, s.rect.height));
+            let r = CGRect::new(
+                CGPoint::new(s.rect.x, flip(s.rect.y, s.rect.height)),
+                CGSize::new(s.rect.width, s.rect.height),
+            );
             if s.filled {
                 CGContext::set_rgb_fill_color(c, s.gray, s.gray, s.gray, 1.0);
                 CGContext::fill_rect(c, r);
@@ -114,9 +128,15 @@ impl Canvas {
                     if let Some(s) = start.take() {
                         // SAFETY: indices are within the line's string.
                         let (x0, x1) = unsafe {
-                            (line.offset_for_string_index(s, std::ptr::null_mut()), line.offset_for_string_index(utf16, std::ptr::null_mut()))
+                            (
+                                line.offset_for_string_index(s, std::ptr::null_mut()),
+                                line.offset_for_string_index(utf16, std::ptr::null_mut()),
+                            )
                         };
-                        words.push((l.text[start_byte..b].to_string(), Rect::new(gx + x0, gy, x1 - x0, ascent + descent)));
+                        words.push((
+                            l.text[start_byte..b].to_string(),
+                            Rect::new(gx + x0, gy, x1 - x0, ascent + descent),
+                        ));
                     }
                 } else if start.is_none() {
                     start = Some(utf16);
@@ -143,8 +163,8 @@ fn ct_line(text: &str, size: f64) -> CFRetained<CTLine> {
     let attrs = CFDictionary::<CFString, CFType>::from_slices(&[key], &[value]);
     let string = CFString::from_str(text);
     // SAFETY: valid string and a dictionary of CoreText attributes.
-    let attributed =
-        unsafe { CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }.expect("attributed string");
+    let attributed = unsafe { CFAttributedString::new(None, Some(&string), Some(attrs.as_opaque())) }
+        .expect("attributed string");
     // SAFETY: valid attributed string.
     unsafe { CTLine::with_attributed_string(&attributed) }
 }
@@ -153,5 +173,9 @@ fn ct_line(text: &str, size: f64) -> CFRetained<CTLine> {
 pub fn iou(a: &Rect, b: &Rect) -> f64 {
     let i = a.intersection(b).map_or(0.0, |r| r.area());
     let u = a.area() + b.area() - i;
-    if u > 0.0 { i / u } else { 0.0 }
+    if u > 0.0 {
+        i / u
+    } else {
+        0.0
+    }
 }

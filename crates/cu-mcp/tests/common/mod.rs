@@ -107,7 +107,15 @@ impl Client {
         let writer = LineWriter { tx: out_tx, partial: Vec::new() };
         let s = server.clone();
         let handle = std::thread::spawn(move || s.serve_io(reader, writer));
-        Self { mock, server, tx: Some(in_tx), rx: out_rx, handle: Some(handle), next_id: 0, notifications: Vec::new() }
+        Self {
+            mock,
+            server,
+            tx: Some(in_tx),
+            rx: out_rx,
+            handle: Some(handle),
+            next_id: 0,
+            notifications: Vec::new(),
+        }
     }
 
     pub fn send_raw(&self, line: &str) {

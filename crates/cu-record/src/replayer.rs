@@ -111,7 +111,9 @@ impl ElementDescriptor {
 
     /// Whether the element carries anything that identifies it beyond its role and position.
     fn is_distinctive(&self) -> bool {
-        [&self.title, &self.description, &self.identifier].iter().any(|s| s.as_deref().is_some_and(|s| !s.is_empty()))
+        [&self.title, &self.description, &self.identifier]
+            .iter()
+            .any(|s| s.as_deref().is_some_and(|s| !s.is_empty()))
     }
 
     /// Similarity score; 0 means "certainly not this element".
@@ -348,7 +350,10 @@ pub struct Replayer {
 
 impl std::fmt::Debug for Replayer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Replayer").field("steps", &self.steps.len()).field("pos", &self.pos).finish_non_exhaustive()
+        f.debug_struct("Replayer")
+            .field("steps", &self.steps.len())
+            .field("pos", &self.pos)
+            .finish_non_exhaustive()
     }
 }
 
@@ -475,9 +480,14 @@ impl Replayer {
         };
         if self.opts.re_resolve {
             if let (Some(id), Some(desc)) = (call.element_id().cloned(), &step.target) {
-                let stale = matches!(backend.accessibility.element(&id), Err(Error::StaleElement(_) | Error::NotFound(_)));
+                let stale = matches!(
+                    backend.accessibility.element(&id),
+                    Err(Error::StaleElement(_) | Error::NotFound(_))
+                );
                 if stale {
-                    if let Some(new_id) = tree(backend).and_then(|t| desc.find_in(&t.root).and_then(|e| e.id.clone())) {
+                    if let Some(new_id) =
+                        tree(backend).and_then(|t| desc.find_in(&t.root).and_then(|e| e.id.clone()))
+                    {
                         call.set_element_id(new_id.clone());
                         out.re_resolved = Some((id, new_id));
                     }
@@ -511,8 +521,10 @@ impl Replayer {
     }
 
     fn verify(&self, step: &ReplayStep, backend: &Backend, v: &Verify) -> VerifyResult {
-        let expect_frame = v.frame_tolerance.and(step.expect_frame.as_ref()).and_then(|r| self.traj.frame(r).ok());
-        let expect_tree = v.min_tree_similarity.and(step.expect_tree.as_ref()).and_then(|r| self.traj.tree(r).ok());
+        let expect_frame =
+            v.frame_tolerance.and(step.expect_frame.as_ref()).and_then(|r| self.traj.frame(r).ok());
+        let expect_tree =
+            v.min_tree_similarity.and(step.expect_tree.as_ref()).and_then(|r| self.traj.tree(r).ok());
         let deadline = Instant::now() + v.timeout;
         let mut attempts = 0;
         loop {
@@ -521,7 +533,10 @@ impl Replayer {
                 backend.screen.capture(&step.capture_options).map_or(1.0, |live| frame_difference(exp, &live))
             });
             let tree_similarity = expect_tree.as_ref().map(|exp| {
-                backend.accessibility.tree(&TreeOptions::default()).map_or(0.0, |live| tree_similarity(exp, &live))
+                backend
+                    .accessibility
+                    .tree(&TreeOptions::default())
+                    .map_or(0.0, |live| tree_similarity(exp, &live))
             });
             let passed = frame_diff.map_or(true, |d| d <= v.frame_tolerance.unwrap_or(1.0))
                 && tree_similarity.map_or(true, |s| s >= v.min_tree_similarity.unwrap_or(0.0));

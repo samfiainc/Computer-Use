@@ -80,7 +80,10 @@ pub fn fit_within(width: u32, height: u32, max_w: u32, max_h: u32) -> (u32, u32)
         return (width.max(1), height.max(1));
     }
     let s = (max_w as f64 / width as f64).min(max_h as f64 / height as f64);
-    (((width as f64 * s).round() as u32).clamp(1, max_w), ((height as f64 * s).round() as u32).clamp(1, max_h))
+    (
+        ((width as f64 * s).round() as u32).clamp(1, max_w),
+        ((height as f64 * s).round() as u32).clamp(1, max_h),
+    )
 }
 
 /// Area-average (box filter) downscale of `frame` into packed RGB, `out_w` x `out_h`.
@@ -209,7 +212,8 @@ fn encode_jpeg(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
     };
     let mut out = Vec::with_capacity(rgb.len() / 10);
     let enc = jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100));
-    enc.encode(rgb, w16, h16, jpeg_encoder::ColorType::Rgb).map_err(|e| Error::other(format!("jpeg: {e}")))?;
+    enc.encode(rgb, w16, h16, jpeg_encoder::ColorType::Rgb)
+        .map_err(|e| Error::other(format!("jpeg: {e}")))?;
     Ok(out)
 }
 

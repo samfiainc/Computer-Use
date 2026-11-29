@@ -2,9 +2,7 @@
 
 use std::path::PathBuf;
 
-use cu_core::{
-    mock::MockComputer, Action, Backend, CaptureOptions, ElementId, KeyChord, Point, TreeOptions,
-};
+use cu_core::{mock::MockComputer, Action, Backend, CaptureOptions, ElementId, KeyChord, Point, TreeOptions};
 use cu_record::{RecordOptions, Recorder, RecordingBackend, Sink, Trajectory};
 
 /// A fresh scratch directory under the crate's target dir.

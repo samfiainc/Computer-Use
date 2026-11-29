@@ -45,6 +45,13 @@ Many agents share this one working tree and the `main` branch simultaneously.
    another agent's uncommitted files. If `.git/index.lock` exists, wait and retry — do not
    delete it. Commits should be real units of work, not padding.
 
+6. **Second wave onward:** the workspace is rustfmt-clean — run `cargo fmt -p <your-crate>`
+   before every commit. Existing public APIs are depended on by sibling crates: change them
+   additively only (new items, new defaulted trait methods, new optional config), never rename
+   or remove. Depend on sibling crates only where your brief allows it, as optional features
+   when the brief says so. `computer_use::system_backend() -> cu_core::Result<Backend>` is a
+   fixed contract. Leave the root `Cargo.lock` uncommitted; the coordinator commits it.
+
 ## Safety — this is a real person's Mac
 
 - **Never inject real input** (mouse, keyboard, AX actions) or launch/quit/focus apps on this

@@ -99,7 +99,10 @@ fn permissions_report_without_prompting() {
     // Finder is always running, so this answers definitively (never prompts with ask = false).
     let finder = permissions::automation("com.apple.finder", false);
     eprintln!("automation(Finder) = {finder:?}");
-    assert_ne!(permissions::automation("com.example.definitely.not.running", false), PermissionState::Granted);
+    assert_ne!(
+        permissions::automation("com.example.definitely.not.running", false),
+        PermissionState::Granted
+    );
 }
 
 #[test]

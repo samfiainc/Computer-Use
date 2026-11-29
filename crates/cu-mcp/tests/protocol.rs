@@ -16,7 +16,8 @@ fn discover_advertises_versions_capabilities_and_cache_hints() {
     let r = c.modern("server/discover", Value::Null);
     let res = &r["result"];
     assert_eq!(res["resultType"], "complete");
-    let versions: Vec<&str> = res["supportedVersions"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let versions: Vec<&str> =
+        res["supportedVersions"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(versions, [MODERN, "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]);
     assert!(res["capabilities"]["tools"].is_object());
     assert!(res["capabilities"]["resources"].is_object());
@@ -37,7 +38,28 @@ fn modern_requests_are_stateless_and_shaped() {
     assert_eq!(res["cacheScope"], "public");
     let tools = res["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for n in ["screenshot", "click", "drag", "scroll", "type_text", "press_key", "get_ui_tree", "find_elements", "press_element", "set_value", "focus_element", "list_apps", "list_windows", "launch_app", "activate_app", "focus_window", "open_url", "find_text", "wait", "batch"] {
+    for n in [
+        "screenshot",
+        "click",
+        "drag",
+        "scroll",
+        "type_text",
+        "press_key",
+        "get_ui_tree",
+        "find_elements",
+        "press_element",
+        "set_value",
+        "focus_element",
+        "list_apps",
+        "list_windows",
+        "launch_app",
+        "activate_app",
+        "focus_window",
+        "open_url",
+        "find_text",
+        "wait",
+        "batch",
+    ] {
         assert!(names.contains(&n), "missing {n}");
     }
     let shot = tools.iter().find(|t| t["name"] == "screenshot").unwrap();
@@ -109,15 +131,20 @@ fn version_errors() {
     assert_eq!(r["error"]["code"], -32602);
     assert!(r["error"]["data"]["supported"].as_array().unwrap().len() >= 5);
     // Unknown version.
-    let r = c.request("tools/list", json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } }));
+    let r = c.request(
+        "tools/list",
+        json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } }),
+    );
     assert_eq!(r["error"]["code"], -32022);
     assert_eq!(r["error"]["data"]["requested"], "1900-01-01");
     assert_eq!(r["error"]["data"]["supported"][0], MODERN);
     // Modern version without clientCapabilities.
-    let r = c.request("tools/list", json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": MODERN } }));
+    let r =
+        c.request("tools/list", json!({ "_meta": { "io.modelcontextprotocol/protocolVersion": MODERN } }));
     assert_eq!(r["error"]["code"], -32602);
     // Bad log level.
-    let r = c.request("tools/list", with_meta(json!({}), json!({ "io.modelcontextprotocol/logLevel": "loud" })));
+    let r =
+        c.request("tools/list", with_meta(json!({}), json!({ "io.modelcontextprotocol/logLevel": "loud" })));
     assert_eq!(r["error"]["code"], -32602);
     // Legacy-only methods are not part of the modern protocol.
     let r = c.modern("logging/setLevel", json!({ "level": "info" }));
@@ -205,7 +232,9 @@ fn cancellation_suppresses_the_response_and_stops_work() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(c.mock.events().is_empty(), "{:?}", c.mock.events());
     // Cancelling unknown or finished requests is ignored.
-    c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 12345 } }));
+    c.send(
+        &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 12345 } }),
+    );
     assert!(c.modern("ping", Value::Null).get("result").is_some());
     c.close().unwrap();
 }
@@ -232,15 +261,20 @@ fn progress_and_log_notifications_are_request_scoped() {
     let args = json!({ "actions": [{ "tool": "click", "x": 1, "y": 1 }, { "tool": "press_key", "key": "a" }], "observe": "none" });
     let r = c.request(
         "tools/call",
-        with_meta(json!({ "name": "batch", "arguments": args }), json!({ "progressToken": "p1", "io.modelcontextprotocol/logLevel": "info" })),
+        with_meta(
+            json!({ "name": "batch", "arguments": args }),
+            json!({ "progressToken": "p1", "io.modelcontextprotocol/logLevel": "info" }),
+        ),
     );
     assert_eq!(r["result"]["isError"], false);
-    let progress: Vec<&Value> = c.notifications.iter().filter(|n| n["method"] == "notifications/progress").collect();
+    let progress: Vec<&Value> =
+        c.notifications.iter().filter(|n| n["method"] == "notifications/progress").collect();
     assert!(progress.len() >= 3, "{:?}", c.notifications);
     let values: Vec<f64> = progress.iter().map(|n| n["params"]["progress"].as_f64().unwrap()).collect();
     assert!(values.windows(2).all(|w| w[1] > w[0]), "progress must increase: {values:?}");
     assert!(progress.iter().all(|n| n["params"]["progressToken"] == "p1"));
-    let logs: Vec<&Value> = c.notifications.iter().filter(|n| n["method"] == "notifications/message").collect();
+    let logs: Vec<&Value> =
+        c.notifications.iter().filter(|n| n["method"] == "notifications/message").collect();
     assert_eq!(logs.len(), 2);
     assert_eq!(logs[0]["params"]["level"], "info");
 
@@ -279,8 +313,18 @@ fn subscriptions_listen_acknowledges_and_closes() {
 fn resources() {
     let mut c = Client::new();
     let list = c.modern("resources/list", Value::Null);
-    let uris: Vec<&str> = list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
-    assert_eq!(uris, ["computer://screen", "computer://ui-tree", "computer://windows", "computer://apps", "computer://displays"]);
+    let uris: Vec<&str> =
+        list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
+    assert_eq!(
+        uris,
+        [
+            "computer://screen",
+            "computer://ui-tree",
+            "computer://windows",
+            "computer://apps",
+            "computer://displays"
+        ]
+    );
     let t = c.modern("resources/templates/list", Value::Null);
     assert_eq!(t["result"]["resourceTemplates"], json!([]));
 
@@ -295,7 +339,8 @@ fn resources() {
     let tree = c.modern("resources/read", json!({ "uri": "computer://ui-tree" }));
     assert!(tree["result"]["contents"][0]["text"].as_str().unwrap().contains("[4] button \"OK\""));
     let windows = c.modern("resources/read", json!({ "uri": "computer://windows" }));
-    let parsed: Value = serde_json::from_str(windows["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    let parsed: Value =
+        serde_json::from_str(windows["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(parsed[0]["title"], "Mock Window");
     let displays = c.modern("resources/read", json!({ "uri": "computer://displays" }));
     assert!(displays["result"]["contents"][0]["text"].as_str().unwrap().contains("Mock Display"));
@@ -310,7 +355,8 @@ fn resources() {
 fn resources_follow_tool_filters() {
     let mut c = Client::with_config(Config { deny: vec!["screenshot".into()], ..quiet() });
     let list = c.modern("resources/list", Value::Null);
-    let uris: Vec<&str> = list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
+    let uris: Vec<&str> =
+        list["result"]["resources"].as_array().unwrap().iter().map(|r| r["uri"].as_str().unwrap()).collect();
     assert!(!uris.contains(&"computer://screen"));
     assert_eq!(c.modern("resources/read", json!({ "uri": "computer://screen" }))["error"]["code"], -32602);
     c.close().unwrap();
@@ -320,9 +366,13 @@ fn resources_follow_tool_filters() {
 fn prompts() {
     let mut c = Client::new();
     let list = c.modern("prompts/list", Value::Null);
-    let names: Vec<&str> = list["result"]["prompts"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    let names: Vec<&str> =
+        list["result"]["prompts"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["operate_computer", "describe_screen"]);
-    let p = c.modern("prompts/get", json!({ "name": "operate_computer", "arguments": { "task": "rename the file" } }));
+    let p = c.modern(
+        "prompts/get",
+        json!({ "name": "operate_computer", "arguments": { "task": "rename the file" } }),
+    );
     let msg = &p["result"]["messages"][0];
     assert_eq!(msg["role"], "user");
     assert!(msg["content"]["text"].as_str().unwrap().contains("rename the file"));
@@ -336,13 +386,23 @@ fn prompts() {
 fn read_only_mode_hides_and_refuses_actions() {
     let mut c = Client::with_config(Config { read_only: true, ..quiet() });
     let list = c.modern("tools/list", Value::Null);
-    assert!(list["result"]["tools"].as_array().unwrap().iter().all(|t| t["annotations"]["readOnlyHint"] == true));
+    assert!(list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["annotations"]["readOnlyHint"] == true));
     let r = c.modern("tools/call", json!({ "name": "click", "arguments": { "x": 1, "y": 1 } }));
     assert_eq!(r["error"]["code"], -32602);
-    let r = c.modern("tools/call", json!({ "name": "batch", "arguments": { "actions": [{ "tool": "click", "x": 1, "y": 1 }] } }));
+    let r = c.modern(
+        "tools/call",
+        json!({ "name": "batch", "arguments": { "actions": [{ "tool": "click", "x": 1, "y": 1 }] } }),
+    );
     assert_eq!(r["error"]["code"], -32602);
     assert!(c.mock.events().is_empty());
-    assert!(c.modern("server/discover", Value::Null)["result"]["instructions"].as_str().unwrap().contains("read-only"));
+    assert!(c.modern("server/discover", Value::Null)["result"]["instructions"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
     c.close().unwrap();
 }
 

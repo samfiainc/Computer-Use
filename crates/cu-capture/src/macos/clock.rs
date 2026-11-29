@@ -126,7 +126,10 @@ mod tests {
     fn offset_moves_both_ways_and_saturates() {
         let base = Instant::now();
         assert_eq!(offset(base, 2_000, 1_000), base + Duration::from_nanos(1_000));
-        assert_eq!(offset(base + Duration::from_secs(1), 0, 500), base + Duration::from_secs(1) - Duration::from_nanos(500));
+        assert_eq!(
+            offset(base + Duration::from_secs(1), 0, 500),
+            base + Duration::from_secs(1) - Duration::from_nanos(500)
+        );
         assert_eq!(ticks_to_nanos(3, 125, 3), 125);
         assert_eq!(ticks_to_nanos(10, 1, 0), 10);
     }

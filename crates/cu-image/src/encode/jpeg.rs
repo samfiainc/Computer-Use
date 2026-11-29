@@ -64,7 +64,11 @@ impl ImageBuffer for Rows<'_> {
 fn encode_strip(view: View<'_>, options: &JpegOptions, out: &mut Vec<u8>) -> std::result::Result<(), String> {
     out.clear();
     let mut enc = JpegEncoder::new(&mut *out, options.quality.clamp(1, 100));
-    enc.set_sampling_factor(if options.chroma_subsampling { SamplingFactor::F_2_2 } else { SamplingFactor::F_1_1 });
+    enc.set_sampling_factor(if options.chroma_subsampling {
+        SamplingFactor::F_2_2
+    } else {
+        SamplingFactor::F_1_1
+    });
     enc.encode_image(Rows { view }).map_err(|e| e.to_string())
 }
 
@@ -105,23 +109,34 @@ pub(crate) struct JpegState {
     strips: Vec<(Vec<u8>, Option<String>)>,
 }
 
-pub(crate) fn encode(view: View<'_>, options: &JpegOptions, parallel: bool, state: &mut JpegState, out: &mut Vec<u8>) -> Result<()> {
+pub(crate) fn encode(
+    view: View<'_>,
+    options: &JpegOptions,
+    parallel: bool,
+    state: &mut JpegState,
+    out: &mut Vec<u8>,
+) -> Result<()> {
     if view.width == 0 || view.height == 0 {
         return Err(Error::InvalidArgument("cannot encode an empty image".into()));
     }
     if view.width > 65_535 || view.height > 65_535 {
-        return Err(Error::Unsupported(format!("JPEG is limited to 65535 pixels per side, got {}x{}", view.width, view.height)));
+        return Err(Error::Unsupported(format!(
+            "JPEG is limited to 65535 pixels per side, got {}x{}",
+            view.width, view.height
+        )));
     }
     let mcu = if options.chroma_subsampling { 16 } else { 8 };
     let mcu_cols = view.width.div_ceil(mcu);
     let mcu_rows = view.height.div_ceil(mcu);
     // A restart interval is a 16-bit MCU count, which bounds how tall a strip can be.
     let max_rows = 65_535 / mcu_cols;
-    let want = if parallel { (view.pixels() / 100_000).clamp(1, rayon::current_num_threads() * 3) } else { 1 };
+    let want =
+        if parallel { (view.pixels() / 100_000).clamp(1, rayon::current_num_threads() * 3) } else { 1 };
     let rows_per = mcu_rows.div_ceil(want).max(1);
     let n = mcu_rows.div_ceil(rows_per);
     if n == 1 || rows_per > max_rows {
-        return encode_strip(view, options, out).map_err(|e| Error::other(format!("JPEG encoding failed: {e}")));
+        return encode_strip(view, options, out)
+            .map_err(|e| Error::other(format!("JPEG encoding failed: {e}")));
     }
 
     if state.strips.len() < n {

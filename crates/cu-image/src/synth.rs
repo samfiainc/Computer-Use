@@ -57,12 +57,20 @@ pub fn noise(width: u32, height: u32, seed: u32) -> Frame {
     for p in data.chunks_exact_mut(4) {
         p.copy_from_slice(&(rng.next() | 0xFF00_0000).to_le_bytes());
     }
-    Frame::new(width, height, width as usize * 4, PixelFormat::Bgra8, Rect::new(0.0, 0.0, width as f64, height as f64), data)
+    Frame::new(
+        width,
+        height,
+        width as usize * 4,
+        PixelFormat::Bgra8,
+        Rect::new(0.0, 0.0, width as f64, height as f64),
+        data,
+    )
 }
 
 const WORDS: [&str; 24] = [
-    "let", "frame", "capture", "window", "return", "encode", "fn", "pixels", "match", "display", "Result", "self",
-    "buffer", "width", "height", "impl", "screen", "for", "cursor", "event", "click", "scroll", "0x1F", "=>",
+    "let", "frame", "capture", "window", "return", "encode", "fn", "pixels", "match", "display", "Result",
+    "self", "buffer", "width", "height", "impl", "screen", "for", "cursor", "event", "click", "scroll",
+    "0x1F", "=>",
 ];
 
 /// Text with one-pixel soft edges, standing in for antialiased glyphs.
@@ -96,16 +104,32 @@ fn window(c: &mut Canvas, r: PixelRect, title: &str, body: Color, u: u32) -> Pix
     let bar = (28 * u) as i32;
     // Soft drop shadow.
     for i in 0..(12 * u as i32) {
-        c.stroke_rect(x - i, y - i + 4 * u as i32, w + 2 * i, h + 2 * i, 1, Color::rgba(0, 0, 0, (28 - i * 2 / u as i32).max(1) as u8));
+        c.stroke_rect(
+            x - i,
+            y - i + 4 * u as i32,
+            w + 2 * i,
+            h + 2 * i,
+            1,
+            Color::rgba(0, 0, 0, (28 - i * 2 / u as i32).max(1) as u8),
+        );
     }
     c.fill_rect(x, y, w, h, body);
     c.fill_rect(x, y, w, bar, Color::rgb(232, 232, 236));
     c.fill_rect(x, y + bar - 1, w, 1, Color::rgb(190, 190, 196));
-    for (i, col) in [Color::rgb(255, 95, 87), Color::rgb(254, 188, 46), Color::rgb(40, 200, 64)].into_iter().enumerate() {
+    for (i, col) in
+        [Color::rgb(255, 95, 87), Color::rgb(254, 188, 46), Color::rgb(40, 200, 64)].into_iter().enumerate()
+    {
         let d = (12 * u) as i32;
         c.fill_rect(x + (10 * u) as i32 + i as i32 * (20 * u) as i32, y + (8 * u) as i32, d, d, col);
     }
-    soft_text(c, x + w / 2 - (title.len() as u32 * 3 * u) as i32, y + (10 * u) as i32, title, u, Color::rgb(60, 60, 64));
+    soft_text(
+        c,
+        x + w / 2 - (title.len() as u32 * 3 * u) as i32,
+        y + (10 * u) as i32,
+        title,
+        u,
+        Color::rgb(60, 60, 64),
+    );
     PixelRect::new(r.x, r.y + bar as u32, r.width, r.height - bar as u32)
 }
 
@@ -124,7 +148,9 @@ pub fn desktop(width: u32, height: u32) -> Frame {
     // Wallpaper: smooth multi-octave noise over a diagonal gradient.
     for y in 0..height {
         for x in 0..width {
-            let n = value_noise(x, y, 220 * u, 1) * 4 + value_noise(x, y, 55 * u, 2) * 2 + value_noise(x, y, 13 * u, 3);
+            let n = value_noise(x, y, 220 * u, 1) * 4
+                + value_noise(x, y, 55 * u, 2) * 2
+                + value_noise(x, y, 13 * u, 3);
             let n = n / 7;
             let g = (x as u64 * 255 / width as u64 + y as u64 * 255 / height as u64) as u32 / 2;
             let grain = hash2(x, y, 9) & 3;
@@ -143,7 +169,14 @@ pub fn desktop(width: u32, height: u32) -> Frame {
         soft_text(&mut c, x, (8 * u) as i32, item, u, Color::rgb(20, 20, 22));
         x += (item.len() as u32 * 6 * u + 18 * u) as i32;
     }
-    soft_text(&mut c, width as i32 - (150 * u) as i32, (8 * u) as i32, "Sun 29 Nov  10:42", u, Color::rgb(20, 20, 22));
+    soft_text(
+        &mut c,
+        width as i32 - (150 * u) as i32,
+        (8 * u) as i32,
+        "Sun 29 Nov  10:42",
+        u,
+        Color::rgb(20, 20, 22),
+    );
 
     let (w, h) = (width, height - bar);
     // Editor: dark, dense coloured text.
@@ -154,7 +187,14 @@ pub fn desktop(width: u32, height: u32) -> Frame {
     let mut line = 1;
     let mut y = body.y + 11 * u / 2;
     while y + 11 * u < body.bottom() {
-        soft_text(&mut c, (body.x + 8 * u) as i32, y as i32, &format!("{line:>4}"), u, Color::rgb(110, 112, 130));
+        soft_text(
+            &mut c,
+            (body.x + 8 * u) as i32,
+            y as i32,
+            &format!("{line:>4}"),
+            u,
+            Color::rgb(110, 112, 130),
+        );
         line += 1;
         y += 11 * u;
     }
@@ -172,9 +212,27 @@ pub fn desktop(width: u32, height: u32) -> Frame {
     let browser = PixelRect::new(w * 42 / 100, bar + h * 12 / 100, w * 54 / 100, h * 70 / 100);
     let page = window(&mut c, browser, "Documentation", Color::rgb(255, 255, 255), u);
     c.fill_rect(page.x as i32, page.y as i32, page.width as i32, (36 * u) as i32, Color::rgb(246, 246, 248));
-    c.fill_rect((page.x + 80 * u) as i32, (page.y + 7 * u) as i32, page.width.saturating_sub(160 * u) as i32, (22 * u) as i32, Color::rgb(232, 233, 237));
-    soft_text(&mut c, (page.x + 92 * u) as i32, (page.y + 14 * u) as i32, "https://example.com/docs/getting-started", u, Color::rgb(70, 70, 76));
-    let photo = PixelRect::new(page.x + page.width * 55 / 100, page.y + 60 * u, page.width * 40 / 100, page.height * 45 / 100);
+    c.fill_rect(
+        (page.x + 80 * u) as i32,
+        (page.y + 7 * u) as i32,
+        page.width.saturating_sub(160 * u) as i32,
+        (22 * u) as i32,
+        Color::rgb(232, 233, 237),
+    );
+    soft_text(
+        &mut c,
+        (page.x + 92 * u) as i32,
+        (page.y + 14 * u) as i32,
+        "https://example.com/docs/getting-started",
+        u,
+        Color::rgb(70, 70, 76),
+    );
+    let photo = PixelRect::new(
+        page.x + page.width * 55 / 100,
+        page.y + 60 * u,
+        page.width * 40 / 100,
+        page.height * 45 / 100,
+    );
     for yy in photo.y..photo.bottom() {
         for xx in photo.x..photo.right() {
             let n = value_noise(xx, yy, 40 * u, 7) + value_noise(xx, yy, 9 * u, 8) / 2;
@@ -185,11 +243,26 @@ pub fn desktop(width: u32, height: u32) -> Frame {
             c.set_pixel(xx as i32, yy as i32, Color::rgb(r, g, b));
         }
     }
-    let prose = PixelRect::new(page.x + 16 * u, page.y + 50 * u, page.width * 50 / 100, page.height.saturating_sub(110 * u));
+    let prose = PixelRect::new(
+        page.x + 16 * u,
+        page.y + 50 * u,
+        page.width * 50 / 100,
+        page.height.saturating_sub(110 * u),
+    );
     soft_text(&mut c, prose.x as i32, prose.y as i32, "Getting started", 2 * u, Color::rgb(20, 20, 24));
     let prose = PixelRect::new(prose.x, prose.y + 24 * u, prose.width, prose.height.saturating_sub(24 * u));
-    text_block(&mut c, prose, u, &[Color::rgb(50, 50, 56), Color::rgb(50, 50, 56), Color::rgb(0, 102, 204)], &mut rng);
-    for (i, (label, col)) in [("Download", Color::rgb(0, 113, 227)), ("Learn more", Color::rgb(110, 110, 118))].into_iter().enumerate() {
+    text_block(
+        &mut c,
+        prose,
+        u,
+        &[Color::rgb(50, 50, 56), Color::rgb(50, 50, 56), Color::rgb(0, 102, 204)],
+        &mut rng,
+    );
+    for (i, (label, col)) in
+        [("Download", Color::rgb(0, 113, 227)), ("Learn more", Color::rgb(110, 110, 118))]
+            .into_iter()
+            .enumerate()
+    {
         let bx = (page.x + 16 * u + i as u32 * 130 * u) as i32;
         let by = (page.bottom() - 48 * u) as i32;
         c.fill_rect(bx, by, (116 * u) as i32, (30 * u) as i32, col);
@@ -209,7 +282,14 @@ pub fn desktop(width: u32, height: u32) -> Frame {
         let name = format!("{}_{}.rs", WORDS[rng.below(20) as usize], WORDS[rng.below(20) as usize]);
         soft_text(&mut c, (rows.x + 12 * u) as i32, (y + 8 * u) as i32, &name, u, Color::rgb(30, 30, 34));
         let size = format!("{:>6} bytes", rng.below(90_000));
-        soft_text(&mut c, (rows.right() - 110 * u) as i32, (y + 8 * u) as i32, &size, u, Color::rgb(120, 120, 128));
+        soft_text(
+            &mut c,
+            (rows.right() - 110 * u) as i32,
+            (y + 8 * u) as i32,
+            &size,
+            u,
+            Color::rgb(120, 120, 128),
+        );
         y += row_h;
         i += 1;
     }
@@ -233,7 +313,14 @@ pub fn desktop(width: u32, height: u32) -> Frame {
             c.fill_rect(ix as i32, (dy + 7 * u + yy) as i32, icon as i32, 1, col);
         }
         let letter = ((b'A' + (base % 26) as u8) as char).to_string();
-        soft_text(&mut c, (ix + icon / 2 - 5 * u) as i32, (dy + 7 * u + icon / 2 - 7 * u) as i32, &letter, 2 * u, Color::WHITE);
+        soft_text(
+            &mut c,
+            (ix + icon / 2 - 5 * u) as i32,
+            (dy + 7 * u + icon / 2 - 7 * u) as i32,
+            &letter,
+            2 * u,
+            Color::WHITE,
+        );
     }
     c.into_frame()
 }
@@ -242,7 +329,9 @@ pub fn desktop(width: u32, height: u32) -> Frame {
 /// part of the screen had repainted. `rect` is clipped to the frame.
 pub fn repaint(frame: &Frame, rect: PixelRect, seed: u32) -> Frame {
     let mut c = Canvas::from_frame(frame);
-    let Some(r) = rect.intersection(&PixelRect::new(0, 0, frame.width, frame.height)) else { return c.into_frame() };
+    let Some(r) = rect.intersection(&PixelRect::new(0, 0, frame.width, frame.height)) else {
+        return c.into_frame();
+    };
     for y in r.y..r.bottom() {
         for x in r.x..r.right() {
             let h = hash2(x / 3, y / 3, seed);
@@ -265,14 +354,16 @@ mod tests {
         assert_eq!(a.bounds, Rect::new(0.0, 0.0, 320.0, 200.0));
         assert_eq!(a.scale_x(), 2.0);
         // Plenty of distinct colours, all opaque.
-        let colors: std::collections::HashSet<[u8; 4]> = a.data.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
+        let colors: std::collections::HashSet<[u8; 4]> =
+            a.data.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
         assert!(colors.len() > 2000, "only {} colours", colors.len());
         assert!(a.data.chunks_exact(4).all(|p| p[3] == 255));
     }
 
     #[test]
     fn tiny_sizes_do_not_panic() {
-        for (w, h) in [(0, 0), (1, 1), (63, 200), (640, 400), (641, 401), (800, 400), (640, 900), (1000, 700)] {
+        for (w, h) in [(0, 0), (1, 1), (63, 200), (640, 400), (641, 401), (800, 400), (640, 900), (1000, 700)]
+        {
             let f = desktop(w, h);
             assert_eq!((f.width, f.height), (w, h));
         }

@@ -1,0 +1,10 @@
+[package]
+name = "cu-wait"
+description = "Event-driven settle and wait primitives: act, then return the moment the UI is stable"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

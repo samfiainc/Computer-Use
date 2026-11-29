@@ -59,7 +59,9 @@ fn error_from_ns(error: *mut NSError, what: &str) -> Error {
         Some(error) if error.code() == SC_ERROR_USER_DECLINED => {
             Error::PermissionDenied(Permission::ScreenRecording)
         }
-        Some(error) => Error::platform(error.code() as i64, format!("{what}: {}", error.localizedDescription())),
+        Some(error) => {
+            Error::platform(error.code() as i64, format!("{what}: {}", error.localizedDescription()))
+        }
         None => Error::other(format!("{what}: failed without an error")),
     }
 }
@@ -127,7 +129,12 @@ impl ContentCache {
     }
 
     /// A filter capturing one whole display, optionally without this process's windows.
-    fn display_filter(&self, display: u32, exclude_own: bool, timeout: Duration) -> Result<Shared<SCContentFilter>> {
+    fn display_filter(
+        &self,
+        display: u32,
+        exclude_own: bool,
+        timeout: Duration,
+    ) -> Result<Shared<SCContentFilter>> {
         let mut content = lock(&self.inner);
         if !content.displays.contains_key(&display) {
             self.refresh(&mut content, timeout)?;
@@ -167,8 +174,9 @@ impl ContentCache {
             .get(&window)
             .ok_or_else(|| Error::NotFound(format!("window {window} is not capturable")))?;
         // SAFETY: `sc_window` is a live SCWindow.
-        let filter =
-            unsafe { SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &sc_window.0) };
+        let filter = unsafe {
+            SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &sc_window.0)
+        };
         Ok(Shared(filter))
     }
 
@@ -182,7 +190,12 @@ impl ContentCache {
 // Configuration
 // ---------------------------------------------------------------------------------------------
 
-fn configuration(width: u32, height: u32, show_cursor: bool, config: &CaptureConfig) -> Retained<SCStreamConfiguration> {
+fn configuration(
+    width: u32,
+    height: u32,
+    show_cursor: bool,
+    config: &CaptureConfig,
+) -> Retained<SCStreamConfiguration> {
     // SAFETY: setters on a freshly created configuration object with in-range values.
     unsafe {
         let c = SCStreamConfiguration::new();
@@ -274,7 +287,10 @@ fn on_sample(shared: &StreamShared, sample: &CMSampleBuffer) -> bool {
                     let done = Instant::now();
                     bump(&shared.counters.frames_received);
                     set_duration(&shared.counters.last_copy_time, done - arrival);
-                    set_duration(&shared.counters.last_frame_latency, done.saturating_duration_since(displayed_at));
+                    set_duration(
+                        &shared.counters.last_frame_latency,
+                        done.saturating_duration_since(displayed_at),
+                    );
                 }
                 Err(_) => bump(&shared.counters.frames_rejected),
             }
@@ -347,7 +363,8 @@ impl Stream {
         let filter = content.display_filter(key.display, config.exclude_own_windows, config.timeout)?;
         let stream_config = configuration(key.width, key.height, key.show_cursor, config);
         let output = StreamOutput::new(shared.clone());
-        let attr = DispatchQueueAttr::with_qos_class(DispatchQueueAttr::SERIAL, DispatchQoS::UserInteractive, 0);
+        let attr =
+            DispatchQueueAttr::with_qos_class(DispatchQueueAttr::SERIAL, DispatchQoS::UserInteractive, 0);
         let queue = DispatchQueue::new("cu-capture.stream", Some(&attr));
 
         // SAFETY: filter, configuration and delegate are live objects of the expected types.
@@ -377,7 +394,8 @@ impl Stream {
         });
         // SAFETY: the handler matches the expected signature and is copied by the callee.
         unsafe { stream.startCaptureWithCompletionHandler(Some(&started)) };
-        let this = Self { shared: shared.clone(), stream: Shared(stream), _output: Shared(output), _queue: queue };
+        let this =
+            Self { shared: shared.clone(), stream: Shared(stream), _output: Shared(output), _queue: queue };
         // If starting failed or timed out, dropping `this` stops whatever did start.
         wait(&rx, config.timeout, "starting stream")??;
         Ok(this)
@@ -429,9 +447,15 @@ fn screenshot(
     Ok(wait(&rx, timeout, "taking screenshot")??.0)
 }
 
-fn sample_to_frame(sample: &CMSampleBuffer, bounds: Rect, format: PixelFormat, sequence: u64) -> Result<Frame> {
+fn sample_to_frame(
+    sample: &CMSampleBuffer,
+    bounds: Rect,
+    format: PixelFormat,
+    sequence: u64,
+) -> Result<Frame> {
     // SAFETY: plain accessor on a live sample buffer.
-    let image = unsafe { sample.image_buffer() }.ok_or_else(|| Error::other("screenshot contained no image"))?;
+    let image =
+        unsafe { sample.image_buffer() }.ok_or_else(|| Error::other("screenshot contained no image"))?;
     pixel_buffer::to_frame(&image, bounds, format, sequence)
 }
 
@@ -503,12 +527,17 @@ mod tests {
     /// the frame status and display time (omitted when `None`).
     fn sample(status: Option<SCFrameStatus>, display_time: Option<u64>) -> CFRetained<CMSampleBuffer> {
         use objc2_core_foundation::CFMutableDictionary;
-        use objc2_core_media::{kCMTimeInvalid, CMSampleTimingInfo, CMVideoFormatDescriptionCreateForImageBuffer};
+        use objc2_core_media::{
+            kCMTimeInvalid, CMSampleTimingInfo, CMVideoFormatDescriptionCreateForImageBuffer,
+        };
 
         let image = pixel_buffer::tests::make_buffer(4, 4, pixel_buffer::PIXEL_FORMAT_BGRA);
         unsafe {
             let mut format = std::ptr::null();
-            assert_eq!(CMVideoFormatDescriptionCreateForImageBuffer(None, &image, NonNull::from(&mut format)), 0);
+            assert_eq!(
+                CMVideoFormatDescriptionCreateForImageBuffer(None, &image, NonNull::from(&mut format)),
+                0
+            );
             let format = CFRetained::from_raw(NonNull::new(format.cast_mut()).unwrap());
             let timing = CMSampleTimingInfo {
                 duration: kCMTimeInvalid,
@@ -548,8 +577,14 @@ mod tests {
     #[test]
     fn sample_attachments_are_decoded() {
         let ticks = clock::mach_now();
-        assert_eq!(frame_info(&sample(Some(SCFrameStatus::Idle), Some(ticks))), (Some(SCFrameStatus::Idle), Some(ticks)));
-        assert_eq!(frame_info(&sample(Some(SCFrameStatus::Complete), None)), (Some(SCFrameStatus::Complete), None));
+        assert_eq!(
+            frame_info(&sample(Some(SCFrameStatus::Idle), Some(ticks))),
+            (Some(SCFrameStatus::Idle), Some(ticks))
+        );
+        assert_eq!(
+            frame_info(&sample(Some(SCFrameStatus::Complete), None)),
+            (Some(SCFrameStatus::Complete), None)
+        );
         assert_eq!(frame_info(&sample(None, None)), (None, None));
         assert!(presentation_instant(&sample(None, None)).is_none(), "invalid timestamps are ignored");
     }
@@ -600,7 +635,10 @@ mod tests {
             on_sample(&shared, &sample(Some(status), Some(clock::mach_now())));
         }
         assert!(shared.slot.latest().is_none() && shared.slot.confirmed_at().is_none());
-        assert_eq!(shared.counters.snapshot(1), crate::CaptureStats { active_streams: 1, ..Default::default() });
+        assert_eq!(
+            shared.counters.snapshot(1),
+            crate::CaptureStats { active_streams: 1, ..Default::default() }
+        );
 
         shared.stop();
         on_sample(&shared, &sample(Some(SCFrameStatus::Complete), None));
@@ -621,7 +659,8 @@ mod tests {
     #[test]
     fn an_unread_stream_asks_to_be_stopped() {
         let complete = sample(Some(SCFrameStatus::Complete), Some(clock::mach_now()));
-        let config = CaptureConfig { idle_stop: Some(Duration::from_millis(150)), ..CaptureConfig::default() };
+        let config =
+            CaptureConfig { idle_stop: Some(Duration::from_millis(150)), ..CaptureConfig::default() };
         let shared = shared_with(config);
         shared.touch(Instant::now());
         assert!(!on_sample(&shared, &complete));
@@ -667,7 +706,8 @@ mod tests {
 
     #[test]
     fn user_declined_maps_to_permission_denied() {
-        let declined = NSError::new(SC_ERROR_USER_DECLINED, objc2_foundation::ns_string!("SCStreamErrorDomain"));
+        let declined =
+            NSError::new(SC_ERROR_USER_DECLINED, objc2_foundation::ns_string!("SCStreamErrorDomain"));
         assert!(matches!(
             error_from_retained(&declined, "x"),
             Error::PermissionDenied(Permission::ScreenRecording)

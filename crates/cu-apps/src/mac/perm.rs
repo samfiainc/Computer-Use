@@ -39,13 +39,19 @@ pub fn automation(bundle_id: &str, ask: bool) -> PermissionState {
     let mut desc = AEDesc { descriptor_type: 0, data_handle: std::ptr::null_mut() };
     // SAFETY: `bundle_id` bytes are valid for `len` bytes; AECreateDesc copies them.
     let err = unsafe {
-        AECreateDesc(TYPE_APPLICATION_BUNDLE_ID, bundle_id.as_ptr().cast(), bundle_id.len() as isize, &mut desc)
+        AECreateDesc(
+            TYPE_APPLICATION_BUNDLE_ID,
+            bundle_id.as_ptr().cast(),
+            bundle_id.len() as isize,
+            &mut desc,
+        )
     };
     if err != 0 {
         return PermissionState::Unknown;
     }
     // SAFETY: `desc` was initialised by AECreateDesc and is disposed exactly once below.
-    let status = unsafe { AEDeterminePermissionToAutomateTarget(&desc, TYPE_WILDCARD, TYPE_WILDCARD, u8::from(ask)) };
+    let status =
+        unsafe { AEDeterminePermissionToAutomateTarget(&desc, TYPE_WILDCARD, TYPE_WILDCARD, u8::from(ask)) };
     // SAFETY: see above.
     unsafe { AEDisposeDesc(&mut desc) };
     state_from_status(status)

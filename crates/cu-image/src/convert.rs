@@ -131,7 +131,8 @@ mod neon {
         let mut i = 0;
         while i + 16 <= n {
             let p = vld3q_u8(src.add(i * 3));
-            let out = if swap { uint8x16x4_t(p.2, p.1, p.0, alpha) } else { uint8x16x4_t(p.0, p.1, p.2, alpha) };
+            let out =
+                if swap { uint8x16x4_t(p.2, p.1, p.0, alpha) } else { uint8x16x4_t(p.0, p.1, p.2, alpha) };
             vst4q_u8(dst.add(i * 4), out);
             i += 16;
         }
@@ -326,7 +327,11 @@ mod accel {
         #[cfg(target_arch = "aarch64")]
         return super::neon::from_rgb(src, dst, n, swap);
         #[cfg(target_arch = "x86_64")]
-        return if is_x86_feature_detected!("ssse3") { super::x86::from_rgb_ssse3(src, dst, n, swap) } else { 0 };
+        return if is_x86_feature_detected!("ssse3") {
+            super::x86::from_rgb_ssse3(src, dst, n, swap)
+        } else {
+            0
+        };
         #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         {
             let _ = (src, dst, n, swap);
@@ -640,8 +645,10 @@ mod tests {
             assert_eq!(&lane[12..], &[0; 4]);
             // AVX2: both lanes shuffled, then dwords gathered by PACK_LANES.
             let lanes = [pshufb(&src4[..16], mask), pshufb(&src4[16..], mask)].concat();
-            let packed: Vec<u8> =
-                masks::PACK_LANES.iter().flat_map(|&d| lanes[d as usize * 4..d as usize * 4 + 4].to_vec()).collect();
+            let packed: Vec<u8> = masks::PACK_LANES
+                .iter()
+                .flat_map(|&d| lanes[d as usize * 4..d as usize * 4 + 4].to_vec())
+                .collect();
             assert_eq!(&packed[..24], &want[..]);
         }
 
@@ -670,7 +677,14 @@ mod tests {
 
     fn padded_frame(w: u32, h: u32, pad: usize, format: PixelFormat, seed: u32) -> Frame {
         let stride = w as usize * 4 + pad;
-        Frame::new(w, h, stride, format, Rect::new(0.0, 0.0, w as f64, h as f64), bytes(stride * h as usize, seed))
+        Frame::new(
+            w,
+            h,
+            stride,
+            format,
+            Rect::new(0.0, 0.0, w as f64, h as f64),
+            bytes(stride * h as usize, seed),
+        )
     }
 
     #[test]

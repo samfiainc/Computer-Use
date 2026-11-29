@@ -108,10 +108,14 @@ mod fixture {
         assert_eq!(ids(&tree), ids(&again), "the same elements keep the same ids");
         assert!(backend.registry_len() >= count);
 
-        let sample: Vec<&Element> = tree.root.iter().map(|(e, _)| e).step_by(97).chain([ok, checkbox, field]).collect();
+        let sample: Vec<&Element> =
+            tree.root.iter().map(|(e, _)| e).step_by(97).chain([ok, checkbox, field]).collect();
         let reread = |id: &ElementId, want: &Element| {
             let got = backend.element(id).unwrap_or_else(|e| panic!("{id}: {e}"));
-            assert_eq!((&got.role, &got.title, &got.value, &got.frame), (&want.role, &want.title, &want.value, &want.frame));
+            assert_eq!(
+                (&got.role, &got.title, &got.value, &got.frame),
+                (&want.role, &want.title, &want.value, &want.frame)
+            );
             assert!(got.children.is_empty());
             got
         };
@@ -149,7 +153,8 @@ mod fixture {
         assert!(rushed.truncated && rushed.root.count() < count, "1 ms is not enough for {count} elements");
 
         // --- Visibility culling drops what lies outside the window. ---
-        let visible = backend.tree(&TreeOptions { target: TreeTarget::App(me()), ..Default::default() }).unwrap();
+        let visible =
+            backend.tree(&TreeOptions { target: TreeTarget::App(me()), ..Default::default() }).unwrap();
         assert!(visible.root.find(|e| e.value.as_deref() == Some("far away")).is_none());
         find(&visible, "AXButton", "OK");
         find(&visible, "AXStaticText", "label 0");
@@ -157,7 +162,8 @@ mod fixture {
         println!("inprocess: {} of {count} elements are visible", visible.root.count());
 
         // --- Window targets. ---
-        let by_window = backend.tree(&TreeOptions { target: TreeTarget::Window(WindowId(window_number)), ..everything() });
+        let by_window = backend
+            .tree(&TreeOptions { target: TreeTarget::Window(WindowId(window_number)), ..everything() });
         match by_window {
             Ok(w) => {
                 assert_eq!(w.root.role, "AXWindow");
@@ -165,7 +171,11 @@ mod fixture {
                 assert_eq!(w.pid, me());
                 // (Compared against a fresh snapshot: the registry was emptied above.)
                 let fresh = backend.tree(&everything()).unwrap();
-                assert_eq!(w.root.id, find(&fresh, "AXWindow", TITLE).id, "a window reached either way has one id");
+                assert_eq!(
+                    w.root.id,
+                    find(&fresh, "AXWindow", TITLE).id,
+                    "a window reached either way has one id"
+                );
                 assert_eq!(w.root.count(), window.count());
             }
             // Resolving a window goes through the permission check even for our own.
@@ -183,7 +193,10 @@ mod fixture {
         assert!(matches!(backend.perform_action(checkbox_id, "AXNoSuchAction"), Err(Error::Unsupported(_))));
         assert!(matches!(backend.perform_action(checkbox_id, ""), Err(Error::InvalidArgument(_))));
         let label_id = find(&tree, "AXStaticText", "label 0").id.as_ref().unwrap();
-        assert!(matches!(backend.set_value(label_id, "x"), Err(Error::Unsupported(_))), "labels are read-only");
+        assert!(
+            matches!(backend.set_value(label_id, "x"), Err(Error::Unsupported(_))),
+            "labels are read-only"
+        );
 
         // --- Hit-testing within the application, keyboard focus, enhanced-UI guard. ---
         let centre = ok.frame.unwrap().center();
@@ -191,7 +204,8 @@ mod fixture {
             Ok(hit) => {
                 println!("inprocess: hit-test at the button's centre -> {} {:?}", hit.role, hit.label());
                 assert_eq!(hit.role, "AXButton");
-                let (hit, known) = (id::parse(&hit.id.unwrap()).unwrap(), id::parse(ok.id.as_ref().unwrap()).unwrap());
+                let (hit, known) =
+                    (id::parse(&hit.id.unwrap()).unwrap(), id::parse(ok.id.as_ref().unwrap()).unwrap());
                 assert_eq!(hit.handle, known.handle, "the same element keeps its registry handle");
             }
             // AppKit does not implement hit-testing for requests made from inside the process.
@@ -203,7 +217,11 @@ mod fixture {
         }
         match backend.enable_enhanced_ui(me()) {
             Ok(guard) => {
-                println!("inprocess: enhanced UI via {} (restore on drop: {})", guard.attribute(), guard.restores_on_drop());
+                println!(
+                    "inprocess: enhanced UI via {} (restore on drop: {})",
+                    guard.attribute(),
+                    guard.restores_on_drop()
+                );
                 drop(guard);
             }
             Err(e) => println!("inprocess: enhanced UI not offered by this process: {e}"),
@@ -211,9 +229,11 @@ mod fixture {
 
         // --- Action modes return the same tree; time the walk. In-process there is no IPC, so
         // this measures this crate's own per-element cost plus AppKit computing the attributes.
-        let shape = |t: &Tree| t.root.iter().map(|(e, d)| (e.role.clone(), e.value.clone(), d)).collect::<Vec<_>>();
+        let shape =
+            |t: &Tree| t.root.iter().map(|(e, d)| (e.role.clone(), e.value.clone(), d)).collect::<Vec<_>>();
         let reference = shape(&backend.tree(&everything()).unwrap());
-        let iterations = std::env::var("CU_AX_ITERATIONS").ok().and_then(|n| n.parse().ok()).unwrap_or(5usize);
+        let iterations =
+            std::env::var("CU_AX_ITERATIONS").ok().and_then(|n| n.parse().ok()).unwrap_or(5usize);
         for actions in [ActionMode::All, ActionMode::Interactive, ActionMode::None] {
             let b = AxBackend::with_config(AxConfig { actions, ..Default::default() });
             let mut best = Duration::MAX;
@@ -231,8 +251,10 @@ mod fixture {
         }
 
         // --- The change cache: unchanged => same Arc; after a change => a fresh walk. ---
-        let cached =
-            AxBackend::with_config(AxConfig { cache_max_age: Some(Duration::from_secs(30)), ..Default::default() });
+        let cached = AxBackend::with_config(AxConfig {
+            cache_max_age: Some(Duration::from_secs(30)),
+            ..Default::default()
+        });
         let first = cached.tree_shared(&everything()).unwrap();
         pump(0.1); // let registration-time notifications settle
         let warm = cached.tree_shared(&everything()).unwrap();

@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cu_core::{
-    Accessibility, Element, ElementId, Error, Permission, Pid, Point, Rect, Result, Tree, TreeOptions, TreeTarget,
-    WindowId,
+    Accessibility, Element, ElementId, Error, Permission, Pid, Point, Rect, Result, Tree, TreeOptions,
+    TreeTarget, WindowId,
 };
 use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, CFType};
 
@@ -91,7 +91,11 @@ fn names() -> &'static Names {
         Names {
             single: array(CHILDREN as usize),
             node: array(CHILDREN as usize + 1),
-            visible_subset: CFArray::from_objects(&[&*s("AXVisibleChildren"), &*s("AXRows"), &*s("AXVisibleRows")]),
+            visible_subset: CFArray::from_objects(&[
+                &*s("AXVisibleChildren"),
+                &*s("AXRows"),
+                &*s("AXVisibleRows"),
+            ]),
             minimized: s("AXMinimized"),
             app_windows: CFArray::from_objects(&[&*s("AXWindows"), &*s("AXChildren")]),
             role: s("AXRole"),
@@ -135,7 +139,9 @@ fn element_from(values: &CFArray, max_value_chars: Option<usize>) -> Element {
         sys::item(values, POSITION).and_then(sys::decode),
         sys::item(values, SIZE).and_then(sys::decode),
     ) {
-        (Some(AxValue::Point { x, y }), Some(AxValue::Size { width, height })) => Some(Rect::new(x, y, width, height)),
+        (Some(AxValue::Point { x, y }), Some(AxValue::Size { width, height })) => {
+            Some(Rect::new(x, y, width, height))
+        }
         _ => None,
     };
     let value = text(values, VALUE).map(|v| match max_value_chars {
@@ -290,11 +296,7 @@ impl AxBackend {
             }
         }
 
-        let source = AxSource {
-            backend: self,
-            pid: target.pid,
-            visible_only: options.visible_only,
-        };
+        let source = AxSource { backend: self, pid: target.pid, visible_only: options.visible_only };
         let params = WalkParams {
             max_depth: options.max_depth,
             max_nodes: options.max_nodes,
@@ -325,7 +327,8 @@ impl AxBackend {
                 .map(AxValue::into_string)
                 .unwrap_or_default(),
         };
-        let tree = Arc::new(Tree { pid: target.pid, app_name, root: walked.root, truncated: walked.truncated });
+        let tree =
+            Arc::new(Tree { pid: target.pid, app_name, root: walked.root, truncated: walked.truncated });
 
         if let (Some((_, changes)), false) = (tracked, walked.timed_out) {
             let mut cache = lock(&self.cache);
@@ -347,7 +350,8 @@ impl AxBackend {
         self.ensure_trusted_for(pid)?;
         let app = AxElement::application(pid);
         app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
-        let element = app.element_at(point.x as f32, point.y as f32).map_err(|c| self.hit_test_error(c, point))?;
+        let element =
+            app.element_at(point.x as f32, point.y as f32).map_err(|c| self.hit_test_error(c, point))?;
         self.read_single(&element, None)
     }
 
@@ -378,7 +382,8 @@ impl AxBackend {
         for attribute in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
             let name = CFString::from_static_str(attribute);
             let already_on =
-                app.copy_attribute(&name).ok().and_then(|v| sys::decode(&v)).and_then(|v| v.as_bool()) == Some(true);
+                app.copy_attribute(&name).ok().and_then(|v| sys::decode(&v)).and_then(|v| v.as_bool())
+                    == Some(true);
             if already_on {
                 return Ok(EnhancedUi { app, attribute, restore: false });
             }
@@ -462,12 +467,14 @@ impl AxBackend {
     }
 
     fn resolve_window(&self, window: u32) -> Result<Target> {
-        let info = sys::window_info(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
+        let info =
+            sys::window_info(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
         self.ensure_trusted_for(info.pid)?;
         let app = AxElement::application(info.pid);
         app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
-        let lists =
-            app.copy_multiple(names().app_windows.as_ref()).map_err(|c| self.error(c, "list application windows"))?;
+        let lists = app
+            .copy_multiple(names().app_windows.as_ref())
+            .map_err(|c| self.error(c, "list application windows"))?;
         let windows = element_list(&lists, 0).unwrap_or_default();
         let children = element_list(&lists, 1).unwrap_or_default();
 
@@ -486,7 +493,8 @@ impl AxBackend {
                         && (f.height - info.bounds.height).abs() <= 1.0
                 });
                 if same_frame {
-                    let same_title = !info.title.is_empty() && e.title.as_deref() == Some(info.title.as_str());
+                    let same_title =
+                        !info.title.is_empty() && e.title.as_deref() == Some(info.title.as_str());
                     by_frame.push((same_title, candidate.clone()));
                 }
             }
@@ -497,7 +505,9 @@ impl AxBackend {
                 .map(|(_, w)| w.clone());
         }
         let root = found.ok_or_else(|| {
-            Error::NotFound(format!("window {window} has no accessibility element (other Space, or not a window?)"))
+            Error::NotFound(format!(
+                "window {window} has no accessibility element (other Space, or not a window?)"
+            ))
         })?;
         let root_path = children.iter().position(|c| *c == root).map(|i| id::push_index("", i as u32));
         Ok(Target {
@@ -517,7 +527,8 @@ impl AxBackend {
     /// Read one element with its actions and id, children not populated.
     fn read_single(&self, element: &AxElement, path: Option<&str>) -> Result<Element> {
         element.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
-        let values = element.copy_multiple(names().single.as_ref()).map_err(|c| self.error(c, "read element"))?;
+        let values =
+            element.copy_multiple(names().single.as_ref()).map_err(|c| self.error(c, "read element"))?;
         let mut out = element_from(&values, self.config.max_value_chars);
         out.actions = element.action_names().unwrap_or_default();
         let pid = element.pid().map_err(|c| self.error(c, "read element pid"))?;
@@ -555,7 +566,11 @@ impl AxBackend {
 
     /// Run `op` on the element an id refers to: through the registry when it still knows the
     /// element, otherwise (or if that element has died) by re-resolving the id's path.
-    fn with_element<T>(&self, id: &ElementId, op: impl Fn(&AxElement, Option<&str>) -> Result<T>) -> Result<T> {
+    fn with_element<T>(
+        &self,
+        id: &ElementId,
+        op: impl Fn(&AxElement, Option<&str>) -> Result<T>,
+    ) -> Result<T> {
         let parsed = id::parse(id)?;
         self.ensure_trusted_for(parsed.pid)?;
         let path = parsed.path.as_ref().map(|(_, indices)| id::join_path(indices));
@@ -657,8 +672,10 @@ impl Accessibility for AxBackend {
 
     fn element_at(&self, point: Point) -> Result<Element> {
         self.ensure_trusted()?;
-        let element =
-            self.system.element_at(point.x as f32, point.y as f32).map_err(|c| self.hit_test_error(c, point))?;
+        let element = self
+            .system
+            .element_at(point.x as f32, point.y as f32)
+            .map_err(|c| self.hit_test_error(c, point))?;
         self.read_single(&element, None)
     }
 
@@ -674,7 +691,9 @@ impl Accessibility for AxBackend {
                 app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
                 app.copy_attribute(name)
                     .map_err(|c| match c {
-                        code::NO_VALUE | code::ATTRIBUTE_UNSUPPORTED => Error::NotFound("no focused element".into()),
+                        code::NO_VALUE | code::ATTRIBUTE_UNSUPPORTED => {
+                            Error::NotFound("no focused element".into())
+                        }
                         c => self.error(c, "read focused element"),
                     })
                     .and_then(|v| {
@@ -711,7 +730,8 @@ impl Accessibility for AxBackend {
             if !element.is_settable(name).map_err(|c| self.error(c, "check AXValue is settable"))? {
                 return Err(Error::Unsupported(format!("the value of element {id} is read-only")));
             }
-            let kind = element.copy_attribute(name).map_or(crate::value::ValueKind::String, |v| sys::value_kind(&v));
+            let kind =
+                element.copy_attribute(name).map_or(crate::value::ValueKind::String, |v| sys::value_kind(&v));
             let new: CFRetained<CFType> = match parse_for_kind(kind, value)? {
                 TypedValue::String(s) => CFString::from_str(&s).into(),
                 TypedValue::Int(i) => CFNumber::new_i64(i).into(),
@@ -728,7 +748,9 @@ impl Accessibility for AxBackend {
         self.with_element(id, |element, _| {
             element.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
             element.set_attribute(name, on).map_err(|c| match c {
-                code::ATTRIBUTE_UNSUPPORTED => Error::Unsupported(format!("element {id} cannot take keyboard focus")),
+                code::ATTRIBUTE_UNSUPPORTED => {
+                    Error::Unsupported(format!("element {id} cannot take keyboard focus"))
+                }
                 c => self.error(c, "set AXFocused"),
             })
         })

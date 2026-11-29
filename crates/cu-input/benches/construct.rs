@@ -20,8 +20,12 @@ fn plan(c: &mut Criterion) {
 
     let mut g = c.benchmark_group("plan");
     g.bench_function("mouse_move", |b| b.iter(|| d.mouse_move(black_box(at)).unwrap()));
-    g.bench_function("click", |b| b.iter(|| d.click(black_box(at), MouseButton::Left, 1, Modifiers::NONE).unwrap()));
-    g.bench_function("double_click", |b| b.iter(|| d.click(black_box(at), MouseButton::Left, 2, Modifiers::NONE).unwrap()));
+    g.bench_function("click", |b| {
+        b.iter(|| d.click(black_box(at), MouseButton::Left, 1, Modifiers::NONE).unwrap())
+    });
+    g.bench_function("double_click", |b| {
+        b.iter(|| d.click(black_box(at), MouseButton::Left, 2, Modifiers::NONE).unwrap())
+    });
     g.bench_function("key_chord_cmd_shift_t", |b| b.iter(|| d.key_chord(black_box(chord)).unwrap()));
     g.bench_function("scroll", |b| b.iter(|| d.scroll(None, 0.0, black_box(120.0)).unwrap()));
     g.throughput(Throughput::Bytes(text.len() as u64));
@@ -46,7 +50,13 @@ fn construct(c: &mut Criterion) {
         flags: Flags::NONE,
         delta: (0.0, 0.0),
     });
-    let key = SynthEvent::Key(KeyEvent { kind: EventType::KeyDown, keycode: 0, down: true, flags: Flags::COMMAND, unicode: None });
+    let key = SynthEvent::Key(KeyEvent {
+        kind: EventType::KeyDown,
+        keycode: 0,
+        down: true,
+        flags: Flags::COMMAND,
+        unicode: None,
+    });
     let text = SynthEvent::Key(KeyEvent {
         kind: EventType::KeyDown,
         keycode: 0,

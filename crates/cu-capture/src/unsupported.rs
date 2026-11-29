@@ -39,7 +39,14 @@ impl Platform for UnsupportedPlatform {
         unsupported()
     }
 
-    fn display_shot(&self, _: &DisplayInfo, _: (u32, u32), _: bool, _: &CaptureConfig, _: u64) -> Result<Frame> {
+    fn display_shot(
+        &self,
+        _: &DisplayInfo,
+        _: (u32, u32),
+        _: bool,
+        _: &CaptureConfig,
+        _: u64,
+    ) -> Result<Frame> {
         unsupported()
     }
 
@@ -51,7 +58,15 @@ impl Platform for UnsupportedPlatform {
         None
     }
 
-    fn window_shot(&self, _: u32, _: Rect, _: (u32, u32), _: bool, _: &CaptureConfig, _: u64) -> Result<Frame> {
+    fn window_shot(
+        &self,
+        _: u32,
+        _: Rect,
+        _: (u32, u32),
+        _: bool,
+        _: &CaptureConfig,
+        _: u64,
+    ) -> Result<Frame> {
         unsupported()
     }
 }

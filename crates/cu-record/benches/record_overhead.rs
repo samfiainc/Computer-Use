@@ -19,7 +19,13 @@ fn sink_dir() -> PathBuf {
 }
 
 /// Time `iters` calls of `f` against a fresh recording backend (or the bare mock).
-fn timed(mock: &MockComputer, recorded: bool, opts: impl Fn() -> RecordOptions, iters: u64, f: &dyn Fn(&Backend, u64)) -> Duration {
+fn timed(
+    mock: &MockComputer,
+    recorded: bool,
+    opts: impl Fn() -> RecordOptions,
+    iters: u64,
+    f: &dyn Fn(&Backend, u64),
+) -> Duration {
     if !recorded {
         let b = mock.backend();
         let start = Instant::now();
@@ -54,8 +60,14 @@ fn overhead(c: &mut Criterion) {
     let defaults = RecordOptions::default;
     type Case = (&'static str, Box<dyn Fn(&Backend, u64)>);
     let cases: Vec<Case> = vec![
-        ("mouse_move", Box::new(|b: &Backend, i| b.input.mouse_move(Point::new((i % 1000) as f64, 5.0)).unwrap())),
-        ("perform_click", Box::new(|b: &Backend, i| b.perform(&Action::click(Point::new((i % 1000) as f64, 5.0))).unwrap())),
+        (
+            "mouse_move",
+            Box::new(|b: &Backend, i| b.input.mouse_move(Point::new((i % 1000) as f64, 5.0)).unwrap()),
+        ),
+        (
+            "perform_click",
+            Box::new(|b: &Backend, i| b.perform(&Action::click(Point::new((i % 1000) as f64, 5.0))).unwrap()),
+        ),
         ("type_text", Box::new(|b: &Backend, _| b.perform(&Action::type_text("hello world")).unwrap())),
         ("capture", Box::new(|b: &Backend, _| drop(b.screen.capture(&CaptureOptions::default()).unwrap()))),
         ("tree", Box::new(|b: &Backend, _| drop(b.accessibility.tree(&TreeOptions::default()).unwrap()))),
@@ -72,7 +84,11 @@ fn overhead(c: &mut Criterion) {
     }
     // An action bracketed by before/after screenshots (two extra captures per call).
     g.bench_function("perform_click/recorded_with_frames", |bch| {
-        let opts = || RecordOptions { frames_before_actions: true, frames_after_actions: true, ..Default::default() };
+        let opts = || RecordOptions {
+            frames_before_actions: true,
+            frames_after_actions: true,
+            ..Default::default()
+        };
         bch.iter_custom(|iters| timed(&mock, true, opts, iters, cases[1].1.as_ref()))
     });
     g.finish();

@@ -20,7 +20,12 @@ fn calls(t: &Trajectory) -> Vec<(Call, Outcome)> {
 
 /// Run the scripted session against `b`, recording it again.
 fn rerecord(b: Backend) -> Trajectory {
-    let (rb, rec) = RecordingBackend::wrap(b, Sink::Memory, RecordOptions { context_at_start: false, ..Default::default() }).unwrap();
+    let (rb, rec) = RecordingBackend::wrap(
+        b,
+        Sink::Memory,
+        RecordOptions { context_at_start: false, ..Default::default() },
+    )
+    .unwrap();
     session(&rb, &rec);
     rec.finish().unwrap().trajectory.unwrap()
 }

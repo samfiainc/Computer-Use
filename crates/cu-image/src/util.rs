@@ -159,7 +159,14 @@ pub(crate) fn set_len(buf: &mut Vec<u8>, len: usize) {
 }
 
 /// A new frame sharing `src`'s metadata but with different pixels and bounds.
-pub(crate) fn derive_frame(src: &Frame, width: u32, height: u32, format: PixelFormat, bounds: Rect, data: Arc<[u8]>) -> Frame {
+pub(crate) fn derive_frame(
+    src: &Frame,
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+    bounds: Rect,
+    data: Arc<[u8]>,
+) -> Frame {
     Frame {
         width,
         height,
@@ -197,8 +204,9 @@ pub fn crop_pixels(frame: &Frame, rect: PixelRect) -> Result<Frame> {
 /// Crop to a rectangle in global points, rounded outward to whole pixels and clipped to the
 /// frame. Errors if the rectangle does not overlap the frame.
 pub fn crop(frame: &Frame, rect: Rect) -> Result<Frame> {
-    let px = PixelRect::from_points(frame, rect)
-        .ok_or_else(|| Error::InvalidArgument(format!("crop {rect:?} does not overlap frame bounds {:?}", frame.bounds)))?;
+    let px = PixelRect::from_points(frame, rect).ok_or_else(|| {
+        Error::InvalidArgument(format!("crop {rect:?} does not overlap frame bounds {:?}", frame.bounds))
+    })?;
     crop_pixels(frame, px)
 }
 

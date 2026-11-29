@@ -20,9 +20,12 @@ pub struct Annotations {
     pub open_world: bool,
 }
 
-const READ: Annotations = Annotations { read_only: true, destructive: false, idempotent: true, open_world: false };
-const ACT: Annotations = Annotations { read_only: false, destructive: true, idempotent: false, open_world: false };
-const SAFE_ACT: Annotations = Annotations { read_only: false, destructive: false, idempotent: true, open_world: false };
+const READ: Annotations =
+    Annotations { read_only: true, destructive: false, idempotent: true, open_world: false };
+const ACT: Annotations =
+    Annotations { read_only: false, destructive: true, idempotent: false, open_world: false };
+const SAFE_ACT: Annotations =
+    Annotations { read_only: false, destructive: false, idempotent: true, open_world: false };
 
 /// A tool as advertised in `tools/list`.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +55,8 @@ impl ToolDef {
         }
         if version.has_annotations() {
             let a = self.annotations;
-            let mut ann = json!({ "title": self.title, "readOnlyHint": a.read_only, "openWorldHint": a.open_world });
+            let mut ann =
+                json!({ "title": self.title, "readOnlyHint": a.read_only, "openWorldHint": a.open_world });
             if !a.read_only {
                 ann["destructiveHint"] = a.destructive.into();
                 ann["idempotentHint"] = a.idempotent.into();
@@ -163,10 +167,13 @@ fn point_props(space: &str, what: &str) -> Map<String, Value> {
         "type": ["integer", "string"],
         "description": "Instead of x/y: an element index from get_ui_tree / find_elements (its centre is used)."
     }));
-    m.insert("screenshot_id".into(), json!({
-        "type": "integer", "minimum": 0,
-        "description": "Interpret x/y against this earlier screenshot instead of the latest one."
-    }));
+    m.insert(
+        "screenshot_id".into(),
+        json!({
+            "type": "integer", "minimum": 0,
+            "description": "Interpret x/y against this earlier screenshot instead of the latest one."
+        }),
+    );
     m
 }
 
@@ -202,9 +209,25 @@ const MODIFIERS: [&str; 5] = ["cmd", "shift", "alt", "ctrl", "fn"];
 
 /// Tools a `batch` step may run.
 pub const BATCHABLE: &[&str] = &[
-    "click", "move_mouse", "drag", "scroll", "type_text", "press_key", "press_element", "set_value", "focus_element",
-    "launch_app", "activate_app", "focus_window", "open_url", "wait", "get_ui_tree", "find_elements", "find_text",
-    "list_apps", "list_windows",
+    "click",
+    "move_mouse",
+    "drag",
+    "scroll",
+    "type_text",
+    "press_key",
+    "press_element",
+    "set_value",
+    "focus_element",
+    "launch_app",
+    "activate_app",
+    "focus_window",
+    "open_url",
+    "wait",
+    "get_ui_tree",
+    "find_elements",
+    "find_text",
+    "list_apps",
+    "list_windows",
 ];
 
 /// Every tool this crate can expose, before filtering.
@@ -577,9 +600,16 @@ mod tests {
         let all = names(&Config::default());
         assert!(all.contains(&"batch") && !all.contains(&"computer"));
         let ro = names(&Config { read_only: true, ..Config::default() });
-        assert_eq!(ro, ["screenshot", "get_ui_tree", "find_elements", "list_apps", "list_windows", "find_text", "wait"]);
+        assert_eq!(
+            ro,
+            ["screenshot", "get_ui_tree", "find_elements", "list_apps", "list_windows", "find_text", "wait"]
+        );
         assert_eq!(names(&Config { profile: ToolProfile::Computer, ..Config::default() }), ["computer"]);
-        let c = Config { allow: Some(vec!["click".into(), "drag".into()]), deny: vec!["drag".into()], ..Config::default() };
+        let c = Config {
+            allow: Some(vec!["click".into(), "drag".into()]),
+            deny: vec!["drag".into()],
+            ..Config::default()
+        };
         assert_eq!(names(&c), ["click"]);
     }
 
@@ -596,7 +626,11 @@ mod tests {
         }
         let shot = &all_definitions(&Config::default())[0];
         let old = shot.to_value(Version::V2024_11_05);
-        assert!(old.get("annotations").is_none() && old.get("outputSchema").is_none() && old.get("title").is_none());
+        assert!(
+            old.get("annotations").is_none()
+                && old.get("outputSchema").is_none()
+                && old.get("title").is_none()
+        );
         let new = shot.to_value(Version::LATEST);
         assert_eq!(new["annotations"]["readOnlyHint"], true);
         assert!(new.get("outputSchema").is_some());

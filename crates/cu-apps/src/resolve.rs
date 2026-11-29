@@ -80,7 +80,9 @@ pub fn classify_open_target<'a>(target: &'a str, home: Option<&str>) -> OpenTarg
 pub fn expand_tilde<'a>(path: &'a str, home: Option<&str>) -> Cow<'a, str> {
     match (path.strip_prefix('~'), home) {
         (Some(""), Some(h)) => Cow::Owned(h.to_owned()),
-        (Some(rest), Some(h)) if rest.starts_with('/') => Cow::Owned(format!("{}{rest}", h.trim_end_matches('/'))),
+        (Some(rest), Some(h)) if rest.starts_with('/') => {
+            Cow::Owned(format!("{}{rest}", h.trim_end_matches('/')))
+        }
         _ => Cow::Borrowed(path),
     }
 }
@@ -201,7 +203,10 @@ mod tests {
             OpenTarget::Url("x-apple.systempreferences:com.apple.preference.security")
         );
         assert_eq!(classify_open_target("/tmp/a b.txt", home), OpenTarget::Path("/tmp/a b.txt".into()));
-        assert_eq!(classify_open_target("~/Desktop/x.png", home), OpenTarget::Path("/Users/me/Desktop/x.png".into()));
+        assert_eq!(
+            classify_open_target("~/Desktop/x.png", home),
+            OpenTarget::Path("/Users/me/Desktop/x.png".into())
+        );
         assert_eq!(classify_open_target("~", home), OpenTarget::Path("/Users/me".into()));
         assert_eq!(classify_open_target("~bob/x", home), OpenTarget::Path("~bob/x".into()));
         assert_eq!(classify_open_target("C:/x", home), OpenTarget::Path("C:/x".into()));

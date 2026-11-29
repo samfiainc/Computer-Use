@@ -10,14 +10,17 @@ use std::ptr::NonNull;
 use std::sync::OnceLock;
 
 use cu_core::{Pid, Rect};
-use objc2_application_services::{AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType};
+use objc2_application_services::{
+    AXCopyMultipleAttributeOptions, AXError, AXUIElement, AXValue, AXValueType,
+};
 use objc2_core_foundation::{
-    CFArray, CFAttributedString, CFBoolean, CFDictionary, CFGetTypeID, CFNumber, CFRange, CFRetained, CFString,
-    CFStringBuiltInEncodings, CFType, CFTypeID, CFURL, CGPoint, CGRect, CGSize, ConcreteType,
+    CFArray, CFAttributedString, CFBoolean, CFDictionary, CFGetTypeID, CFNumber, CFRange, CFRetained,
+    CFString, CFStringBuiltInEncodings, CFType, CFTypeID, CGPoint, CGRect, CGSize, ConcreteType, CFURL,
 };
 use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName, kCGWindowOwnerPID, CGDisplayBounds,
-    CGGetActiveDisplayList, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGGetActiveDisplayList, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo,
+    CGWindowListOption,
 };
 
 use crate::value::AxValue;
@@ -119,7 +122,9 @@ impl AxElement {
         // SAFETY: `out` is a valid out pointer; on success it holds a +1 reference.
         check(unsafe { self.0.copy_attribute_value(name, NonNull::from(&mut out)) })?;
         // SAFETY: success with a non-null value transfers ownership of one retain to us.
-        NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::from_raw(p) }).ok_or(crate::error::code::NO_VALUE)
+        NonNull::new(out.cast_mut())
+            .map(|p| unsafe { CFRetained::from_raw(p) })
+            .ok_or(crate::error::code::NO_VALUE)
     }
 
     /// Fetch several attributes in one round trip. The result has one entry per name; missing
@@ -128,10 +133,16 @@ impl AxElement {
         let mut out: *const CFArray = std::ptr::null();
         // SAFETY: `names` is an array of CFStrings (built in `Names`), `out` a valid out pointer.
         check(unsafe {
-            self.0.copy_multiple_attribute_values(names, AXCopyMultipleAttributeOptions(0), NonNull::from(&mut out))
+            self.0.copy_multiple_attribute_values(
+                names,
+                AXCopyMultipleAttributeOptions(0),
+                NonNull::from(&mut out),
+            )
         })?;
         // SAFETY: success transfers ownership of one retain.
-        NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::from_raw(p) }).ok_or(crate::error::code::FAILURE)
+        NonNull::new(out.cast_mut())
+            .map(|p| unsafe { CFRetained::from_raw(p) })
+            .ok_or(crate::error::code::FAILURE)
     }
 
     pub fn action_names(&self) -> Result<Vec<String>, AxCode> {
@@ -139,7 +150,8 @@ impl AxElement {
         // SAFETY: `out` is a valid out pointer; on success it holds a +1 array of CFStrings.
         check(unsafe { self.0.copy_action_names(NonNull::from(&mut out)) })?;
         // SAFETY: success transfers ownership of one retain.
-        let Some(array) = NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::<CFArray>::from_raw(p) }) else {
+        let Some(array) = NonNull::new(out.cast_mut()).map(|p| unsafe { CFRetained::<CFArray>::from_raw(p) })
+        else {
             return Ok(Vec::new());
         };
         Ok(items(&array).filter_map(|v| v.downcast_ref::<CFString>().map(string)).collect())
@@ -221,7 +233,15 @@ pub fn string(s: &CFString) -> String {
     let mut used: isize = 0;
     // SAFETY: the buffer is `capacity` bytes long and `used` is a valid out pointer.
     unsafe {
-        s.bytes(CFRange { location: 0, length: len }, utf8, b'?', false, buffer.as_mut_ptr(), capacity as isize, &mut used);
+        s.bytes(
+            CFRange { location: 0, length: len },
+            utf8,
+            b'?',
+            false,
+            buffer.as_mut_ptr(),
+            capacity as isize,
+            &mut used,
+        );
     }
     buffer.truncate(used.max(0) as usize);
     String::from_utf8(buffer).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
@@ -266,7 +286,8 @@ fn decode_ax_value(value: &AXValue) -> Option<AxValue> {
     let kind = unsafe { value.r#type() };
     if kind == AXValueType::CGPoint {
         let mut p = CGPoint { x: 0.0, y: 0.0 };
-        unsafe { value.value(kind, NonNull::from(&mut p).cast()) }.then_some(AxValue::Point { x: p.x, y: p.y })
+        unsafe { value.value(kind, NonNull::from(&mut p).cast()) }
+            .then_some(AxValue::Point { x: p.x, y: p.y })
     } else if kind == AXValueType::CGSize {
         let mut s = CGSize { width: 0.0, height: 0.0 };
         unsafe { value.value(kind, NonNull::from(&mut s).cast()) }
@@ -372,7 +393,8 @@ fn cg_window(dict: &CFDictionary) -> Option<CgWindow> {
     // SAFETY: the kCGWindow* keys are immutable framework constants.
     let (k_pid, k_bounds, k_layer, k_name, k_owner) =
         unsafe { (kCGWindowOwnerPID, kCGWindowBounds, kCGWindowLayer, kCGWindowName, kCGWindowOwnerName) };
-    let number = |key| dict_get(dict, key).and_then(|v| v.downcast_ref::<CFNumber>()).and_then(CFNumber::as_i64);
+    let number =
+        |key| dict_get(dict, key).and_then(|v| v.downcast_ref::<CFNumber>()).and_then(CFNumber::as_i64);
     let text =
         |key| dict_get(dict, key).and_then(|v| v.downcast_ref::<CFString>()).map(string).unwrap_or_default();
     let pid = number(k_pid)? as Pid;
@@ -436,7 +458,8 @@ mod tests {
 
     #[test]
     fn strings_round_trip() {
-        for text in ["", "plain ascii", "naïve café", "日本語テキスト", "emoji 🎉 mixed", "a\u{0}b"] {
+        for text in ["", "plain ascii", "naïve café", "日本語テキスト", "emoji 🎉 mixed", "a\u{0}b"]
+        {
             assert_eq!(string(&CFString::from_str(text)), text, "{text:?}");
         }
         let long = "é".repeat(10_000);
@@ -457,7 +480,10 @@ mod tests {
         let size = ax_value(AXValueType::CGSize, CGSize { width: 640.0, height: 480.0 });
         assert_eq!(decode(&size), Some(AxValue::Size { width: 640.0, height: 480.0 }));
         let frame = CGRect { origin: CGPoint { x: 1.0, y: 2.0 }, size: CGSize { width: 3.0, height: 4.0 } };
-        assert_eq!(decode(&ax_value(AXValueType::CGRect, frame)), Some(AxValue::Rect(Rect::new(1.0, 2.0, 3.0, 4.0))));
+        assert_eq!(
+            decode(&ax_value(AXValueType::CGRect, frame)),
+            Some(AxValue::Rect(Rect::new(1.0, 2.0, 3.0, 4.0)))
+        );
         let range = ax_value(AXValueType::CFRange, CFRange { location: 5, length: 9 });
         assert_eq!(decode(&range), Some(AxValue::Range { location: 5, length: 9 }));
         // The marker AX uses for "this attribute is missing" decodes to nothing.
@@ -492,7 +518,8 @@ mod tests {
     fn element_handles_compare_by_identity_of_the_ui_element() {
         use std::collections::HashSet;
         let me = std::process::id() as Pid;
-        let (a, b, other) = (AxElement::application(me), AxElement::application(me), AxElement::application(1));
+        let (a, b, other) =
+            (AxElement::application(me), AxElement::application(me), AxElement::application(1));
         assert_eq!(a, b, "two references to the same element are equal");
         assert_ne!(a, other);
         let set: HashSet<AxElement> = [a.clone(), b, other].into_iter().collect();

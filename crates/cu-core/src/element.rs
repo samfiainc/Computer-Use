@@ -177,6 +177,18 @@ pub struct Tree {
     pub truncated: bool,
 }
 
+impl AsRef<Element> for Tree {
+    fn as_ref(&self) -> &Element {
+        &self.root
+    }
+}
+
+impl AsRef<Element> for Element {
+    fn as_ref(&self) -> &Element {
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DisplayInfo {
     pub id: DisplayId,
@@ -247,10 +259,7 @@ mod tests {
     fn traversal_and_hit_test() {
         let root = sample();
         let roles: Vec<_> = root.iter().map(|(e, d)| (e.role.as_str(), d)).collect();
-        assert_eq!(
-            roles,
-            [("AXWindow", 0), ("AXGroup", 1), ("AXButton", 2), ("AXStaticText", 1)]
-        );
+        assert_eq!(roles, [("AXWindow", 0), ("AXGroup", 1), ("AXButton", 2), ("AXStaticText", 1)]);
         assert_eq!(root.hit_test(Point::new(15.0, 15.0)).unwrap().role, "AXButton");
         assert_eq!(root.hit_test(Point::new(40.0, 40.0)).unwrap().role, "AXGroup");
         assert_eq!(root.hit_test(Point::new(90.0, 90.0)).unwrap().role, "AXWindow");

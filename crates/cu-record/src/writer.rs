@@ -81,7 +81,10 @@ pub struct TrajectoryWriter {
 
 impl std::fmt::Debug for TrajectoryWriter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TrajectoryWriter").field("encoder", &self.encoder.name()).field("stats", &self.stats).finish()
+        f.debug_struct("TrajectoryWriter")
+            .field("encoder", &self.encoder.name())
+            .field("stats", &self.stats)
+            .finish()
     }
 }
 
@@ -174,7 +177,13 @@ impl TrajectoryWriter {
     }
 
     /// Copy an already-encoded frame blob (used when saving or merging trajectories).
-    pub(crate) fn copy_frame_blob(&mut self, hash: ContentHash, codec: &str, ext: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn copy_frame_blob(
+        &mut self,
+        hash: ContentHash,
+        codec: &str,
+        ext: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
         if self.frames.insert(hash) {
             self.store.frame_blob(hash, codec, ext, bytes)?;
             self.stats.frames_stored += 1;
@@ -227,7 +236,11 @@ pub(crate) fn frame_ref(frame: &Frame, hash: Option<ContentHash>, stored: bool) 
         format: frame.format,
         bounds: frame.bounds,
         sequence: frame.sequence,
-        captured_unix_us: frame.captured_at.duration_since(UNIX_EPOCH).map(|d| d.as_micros() as u64).unwrap_or(0),
+        captured_unix_us: frame
+            .captured_at
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_micros() as u64)
+            .unwrap_or(0),
         stored,
     }
 }

@@ -50,7 +50,11 @@ impl Server {
 
     /// Serve MCP over any newline-delimited byte stream pair (pipes, sockets, in-memory
     /// channels in tests). Returns when `reader` reaches end of file or `writer` fails.
-    pub fn serve_io<R: BufRead, W: Write + Send + 'static>(&self, mut reader: R, writer: W) -> io::Result<()> {
+    pub fn serve_io<R: BufRead, W: Write + Send + 'static>(
+        &self,
+        mut reader: R,
+        writer: W,
+    ) -> io::Result<()> {
         let out = Arc::new(Out { writer: Mutex::new(writer), broken: AtomicBool::new(false) });
         let session = Arc::new(Mutex::new(Session::default()));
         let inflight: Arc<Mutex<HashMap<String, CancelToken>>> = Arc::default();
@@ -75,7 +79,8 @@ impl Server {
                     if method == "notifications/cancelled" {
                         if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {
                             let key = jsonrpc::id_key(id);
-                            if let Some(token) = inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+                            if let Some(token) = inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+                            {
                                 token.cancel();
                             }
                         }
@@ -86,10 +91,12 @@ impl Server {
                     let token = CancelToken::new();
                     let key = jsonrpc::id_key(&id);
                     inflight.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), token.clone());
-                    let (server, out, session, inflight) = (self.clone(), out.clone(), session.clone(), inflight.clone());
+                    let (server, out, session, inflight) =
+                        (self.clone(), out.clone(), session.clone(), inflight.clone());
                     pool.execute(move || {
                         let notify = |v: Value| out.send(&v);
-                        let resp = server.handle_request(&id, &method, params.as_ref(), &session, &token, &notify);
+                        let resp =
+                            server.handle_request(&id, &method, params.as_ref(), &session, &token, &notify);
                         let mut map = inflight.lock().unwrap_or_else(|e| e.into_inner());
                         // Send while holding the map lock so a racing cancel either lands before
                         // the response or finds nothing to cancel.
@@ -101,7 +108,14 @@ impl Server {
                 }
                 Inbound::Request { id, method, params } => {
                     let notify = |v: Value| out.send(&v);
-                    if let Some(r) = self.handle_request(&id, &method, params.as_ref(), &session, &CancelToken::new(), &notify) {
+                    if let Some(r) = self.handle_request(
+                        &id,
+                        &method,
+                        params.as_ref(),
+                        &session,
+                        &CancelToken::new(),
+                        &notify,
+                    ) {
                         out.send(&r);
                     }
                 }
@@ -110,9 +124,14 @@ impl Server {
                     let replies: Vec<Value> = items
                         .into_iter()
                         .filter_map(|item| match classify(item) {
-                            Inbound::Request { id, method, params } => {
-                                self.handle_request(&id, &method, params.as_ref(), &session, &CancelToken::new(), &notify)
-                            }
+                            Inbound::Request { id, method, params } => self.handle_request(
+                                &id,
+                                &method,
+                                params.as_ref(),
+                                &session,
+                                &CancelToken::new(),
+                                &notify,
+                            ),
                             Inbound::Notification { method, params } => {
                                 self.handle_notification(&method, params.as_ref());
                                 None

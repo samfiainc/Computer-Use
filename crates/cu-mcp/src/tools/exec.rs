@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use cu_core::{
-    Action, CaptureOptions, CaptureTarget, DisplayId, Key, KeyChord, Modifiers, MouseButton, Point, Rect, TreeOptions,
-    TreeTarget, WindowId,
+    Action, CaptureOptions, CaptureTarget, DisplayId, Key, KeyChord, Modifiers, MouseButton, Point, Rect,
+    TreeOptions, TreeTarget, WindowId,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -106,7 +106,10 @@ pub(super) struct RectArg {
 
 impl RectArg {
     fn rect(self) -> Result<Rect, ToolError> {
-        if self.width <= 0.0 || self.height <= 0.0 || ![self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite()) {
+        if self.width <= 0.0
+            || self.height <= 0.0
+            || ![self.x, self.y, self.width, self.height].iter().all(|v| v.is_finite())
+        {
             return Err(ToolError::Invalid("region needs finite x/y and positive width/height".into()));
         }
         Ok(Rect::new(self.x, self.y, self.width, self.height))
@@ -430,10 +433,19 @@ pub(super) fn screenshot_output(engine: &Engine, shot: &Shot) -> ToolOutput {
         "data": crate::base64::encode(&shot.image.data),
         "mimeType": shot.image.format.mime_type(),
     });
-    ToolOutput { content: vec![image, text_block(structured.to_string())], structured: Some(structured), is_error: false }
+    ToolOutput {
+        content: vec![image, text_block(structured.to_string())],
+        structured: Some(structured),
+        is_error: false,
+    }
 }
 
-fn capture_target(engine: &Engine, window_id: Option<u32>, display_id: Option<u32>, region: Option<RectArg>) -> Result<CaptureTarget, ToolError> {
+fn capture_target(
+    engine: &Engine,
+    window_id: Option<u32>,
+    display_id: Option<u32>,
+    region: Option<RectArg>,
+) -> Result<CaptureTarget, ToolError> {
     match (window_id, display_id, region) {
         (None, None, None) => Ok(CaptureTarget::MainDisplay),
         (Some(w), None, None) => Ok(CaptureTarget::Window(WindowId(w))),
@@ -565,17 +577,39 @@ fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
         ctx.check_cancelled()?;
         engine.backend.perform(&Action::Key { chord })?;
     }
-    Ok(ToolOutput::text(if repeat == 1 { format!("pressed {chord}") } else { format!("pressed {chord} x{repeat}") }))
+    Ok(ToolOutput::text(if repeat == 1 {
+        format!("pressed {chord}")
+    } else {
+        format!("pressed {chord} x{repeat}")
+    }))
 }
 
-fn read_tree(engine: &Engine, target: TreeTarget, max_depth: Option<u32>, max_nodes: u32, include_offscreen: bool) -> Result<cu_core::Tree, ToolError> {
-    let opts = TreeOptions { target, max_depth, max_nodes: Some(max_nodes), visible_only: !include_offscreen, timeout_ms: 3000 };
+fn read_tree(
+    engine: &Engine,
+    target: TreeTarget,
+    max_depth: Option<u32>,
+    max_nodes: u32,
+    include_offscreen: bool,
+) -> Result<cu_core::Tree, ToolError> {
+    let opts = TreeOptions {
+        target,
+        max_depth,
+        max_nodes: Some(max_nodes),
+        visible_only: !include_offscreen,
+        timeout_ms: 3000,
+    };
     Ok(engine.backend.accessibility.tree(&opts)?)
 }
 
 fn get_ui_tree(engine: &Engine, a: TreeArgs) -> R {
     let target = tree_target(a.pid, a.window_id)?;
-    let t = read_tree(engine, target, a.max_depth, a.max_nodes.unwrap_or(engine.config.tree_max_nodes).clamp(1, 5000), a.include_offscreen)?;
+    let t = read_tree(
+        engine,
+        target,
+        a.max_depth,
+        a.max_nodes.unwrap_or(engine.config.tree_max_nodes).clamp(1, 5000),
+        a.include_offscreen,
+    )?;
     let m = engine.mapping(None)?;
     let (text, table) = tree::render(&t, &m, &engine.coords_label(&m));
     engine.state().elements = table;
@@ -587,7 +621,13 @@ fn find_elements(engine: &Engine, a: FindArgs) -> R {
         return Err(ToolError::Invalid("give text and/or role".into()));
     }
     let target = tree_target(a.pid, a.window_id)?;
-    let t = read_tree(engine, target, None, engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000), false)?;
+    let t = read_tree(
+        engine,
+        target,
+        None,
+        engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000),
+        false,
+    )?;
     let m = engine.mapping(None)?;
     let limit = a.limit.unwrap_or(20).clamp(1, 200);
     let q = Query { text: a.text.as_deref(), role: a.role.as_deref() };
@@ -597,7 +637,12 @@ fn find_elements(engine: &Engine, a: FindArgs) -> R {
         return Ok(ToolOutput::text(format!("no elements match in {} (pid {})", t.app_name, t.pid)));
     }
     let shown = if n > limit { format!(" (showing {limit})") } else { String::new() };
-    Ok(ToolOutput::text(format!("{n} match{}{shown} in {}; coordinates are {}\n{lines}", if n == 1 { "" } else { "es" }, t.app_name, engine.coords_label(&m))))
+    Ok(ToolOutput::text(format!(
+        "{n} match{}{shown} in {}; coordinates are {}\n{lines}",
+        if n == 1 { "" } else { "es" },
+        t.app_name,
+        engine.coords_label(&m)
+    )))
 }
 
 fn press_element(engine: &Engine, a: PressArgs) -> R {
@@ -672,9 +717,14 @@ fn activate_app(engine: &Engine, a: ActivateArgs) -> R {
                 .apps
                 .running_apps()?
                 .into_iter()
-                .find(|x| x.name.to_lowercase() == n || x.bundle_id.as_deref().is_some_and(|b| b.to_lowercase() == n))
+                .find(|x| {
+                    x.name.to_lowercase() == n
+                        || x.bundle_id.as_deref().is_some_and(|b| b.to_lowercase() == n)
+                })
                 .map(|x| x.pid)
-                .ok_or_else(|| ToolError::Invalid(format!("no running app named {name:?}; use launch_app or list_apps")))?
+                .ok_or_else(|| {
+                    ToolError::Invalid(format!("no running app named {name:?}; use launch_app or list_apps"))
+                })?
         }
         _ => return Err(ToolError::Invalid("give exactly one of pid or app".into())),
     };
@@ -724,7 +774,9 @@ fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
     let max = engine.config.max_wait_ms;
     let has_element = a.element_text.is_some() || a.element_role.is_some();
     if a.text.is_none() && !has_element {
-        let ms = a.ms.ok_or_else(|| ToolError::Invalid("give ms, text, or element_text/element_role".into()))?.min(max);
+        let ms =
+            a.ms.ok_or_else(|| ToolError::Invalid("give ms, text, or element_text/element_role".into()))?
+                .min(max);
         if !ctx.cancel.sleep(Duration::from_millis(u64::from(ms))) {
             return Err(ToolError::Cancelled);
         }
@@ -742,7 +794,13 @@ fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
             }
         }
         if has_element {
-            let t = read_tree(engine, TreeTarget::FocusedApp, None, engine.config.tree_max_nodes.saturating_mul(5), false)?;
+            let t = read_tree(
+                engine,
+                TreeTarget::FocusedApp,
+                None,
+                engine.config.tree_max_nodes.saturating_mul(5),
+                false,
+            )?;
             if !t.root.iter().any(|(e, _)| query.matches(e)) {
                 return Ok(false);
             }
@@ -758,7 +816,10 @@ fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
         ctx.check_cancelled()?;
         if present()? != a.gone {
             let ms = started.elapsed().as_millis();
-            return Ok(ToolOutput::text(format!("{what} {} after {ms} ms", if a.gone { "gone" } else { "found" })));
+            return Ok(ToolOutput::text(format!(
+                "{what} {} after {ms} ms",
+                if a.gone { "gone" } else { "found" }
+            )));
         }
         let elapsed = started.elapsed();
         if elapsed >= timeout {
@@ -802,7 +863,12 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
                         ctx.progress(i as f64, Some(n as f64 + 1.0), &format!("step {}/{n}: {name}", i + 1));
                         match run(engine, &name, &Value::Object(args), ctx) {
                             Ok(out) => {
-                                let text = out.content.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" ");
+                                let text = out
+                                    .content
+                                    .iter()
+                                    .filter_map(|c| c["text"].as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
                                 let ok = !out.is_error;
                                 (name, if ok { text } else { format!("ERROR: {text}") }, ok)
                             }
@@ -835,18 +901,29 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     let mut content = Vec::new();
     match a.observe {
         Observe::None => {}
-        Observe::Screenshot => match engine.screenshot(CaptureTarget::MainDisplay, a.max_dimension, a.format, None, true) {
-            Ok(shot) => {
-                let out = screenshot_output(engine, &shot);
-                summary.push_str(&format!(
-                    "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
-                    shot.mapping.id, shot.mapping.width, shot.mapping.height
-                ));
-                content.extend(out.content.into_iter().take(1));
+        Observe::Screenshot => {
+            match engine.screenshot(CaptureTarget::MainDisplay, a.max_dimension, a.format, None, true) {
+                Ok(shot) => {
+                    let out = screenshot_output(engine, &shot);
+                    summary.push_str(&format!(
+                        "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
+                        shot.mapping.id, shot.mapping.width, shot.mapping.height
+                    ));
+                    content.extend(out.content.into_iter().take(1));
+                }
+                Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
             }
-            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
-        },
-        Observe::UiTree => match get_ui_tree(engine, TreeArgs { pid: None, window_id: None, max_depth: None, max_nodes: None, include_offscreen: false }) {
+        }
+        Observe::UiTree => match get_ui_tree(
+            engine,
+            TreeArgs {
+                pid: None,
+                window_id: None,
+                max_depth: None,
+                max_nodes: None,
+                include_offscreen: false,
+            },
+        ) {
             Ok(out) => content.extend(out.content),
             Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
         },

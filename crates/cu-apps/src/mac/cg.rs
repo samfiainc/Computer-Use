@@ -67,7 +67,10 @@ impl WindowDict for CgDict<'_> {
     }
 }
 
-fn copy_window_info(option: CGWindowListOption, relative_to: u32) -> Option<CFRetained<objc2_core_foundation::CFArray>> {
+fn copy_window_info(
+    option: CGWindowListOption,
+    relative_to: u32,
+) -> Option<CFRetained<objc2_core_foundation::CFArray>> {
     CGWindowListCopyWindowInfo(option, relative_to)
 }
 

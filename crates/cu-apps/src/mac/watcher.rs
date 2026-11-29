@@ -14,15 +14,14 @@ use block2::RcBlock;
 use cu_core::{AppInfo, Pid};
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
-    NSWorkspaceDidUnhideApplicationNotification,
+    NSRunningApplication, NSWorkspace, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
+    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationName};
 
 use super::workspace::app_info;
 use crate::FrontmostListener;
-
 
 pub struct Watcher {
     front: RwLock<Option<AppInfo>>,
@@ -147,7 +146,8 @@ fn install(w: &'static Watcher) {
             });
             // SAFETY: no object filter; nil queue delivers synchronously on the posting (main)
             // thread; the block only touches `Sync` state.
-            let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
+            let token =
+                unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block) };
             // The registration must live for the whole process; the token is only needed to
             // unregister, which we never do.
             std::mem::forget(token);
