@@ -5,6 +5,7 @@
 //! cu-bench live     --live [options]   live scenarios against the fixture app (needs CU_LIVE_TESTS=1)
 //! cu-bench report   DIR                regenerate REPORT.md and report.html
 //! cu-bench compare  BASE NEW [opts]    regression check; exit code 1 on regression
+//! cu-bench settle-sim [opts]           scripted settle-vs-fixed-sleep experiment (no OS)
 //! cu-bench env                         print the environment block
 //! cu-bench list                        list baseline commands and named ops
 //! ```
@@ -34,6 +35,8 @@ usage:
   cu-bench report DIR
   cu-bench compare BASE NEW [--max-regression PCT] [--max-p99-regression PCT]
                [--noise-floor-ns NS] [--out FILE]
+  cu-bench settle-sim [--trials N] [--seed N] [--capture-ms MS] [--jitter SIGMA]
+               [--out FILE.md] [--json FILE.json]
   cu-bench env
   cu-bench list
 ";
@@ -95,6 +98,7 @@ fn main() -> ExitCode {
         "live" => cmd_live(Args(argv)),
         "report" => cmd_report(Args(argv)),
         "compare" => return cmd_compare(Args(argv)),
+        "settle-sim" => cmd_settle_sim(Args(argv)),
         "env" => cmd_env(),
         "list" => cmd_list(),
         "__once" => {
@@ -365,6 +369,42 @@ fn cmd_compare(mut a: Args) -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn sim_options(a: &mut Args) -> Result<cu_bench::settle_sim::SimOptions, String> {
+    let mut o = cu_bench::settle_sim::SimOptions::default();
+    if let Some(n) = a.parsed::<usize>("--trials")? {
+        o.trials = n.max(1);
+    }
+    if let Some(n) = a.parsed::<u64>("--seed")? {
+        o.seed = n;
+    }
+    if let Some(x) = a.parsed::<f64>("--capture-ms")? {
+        o.capture_ms = x.max(0.0);
+    }
+    if let Some(x) = a.parsed::<f64>("--jitter")? {
+        o.jitter_sigma = x.max(0.0);
+    }
+    Ok(o)
+}
+
+fn cmd_settle_sim(mut a: Args) -> Result<(), String> {
+    let o = sim_options(&mut a)?;
+    let out = a.value("--out")?;
+    let json = a.value("--json")?;
+    a.finish()?;
+    let started = std::time::Instant::now();
+    let report = cu_bench::settle_sim::run(&o).map_err(|e| e.to_string())?;
+    eprintln!("cu-bench: settle simulation took {:.1} s", started.elapsed().as_secs_f64());
+    let md = report.to_markdown();
+    match out {
+        Some(f) => std::fs::write(&f, &md).map_err(|e| e.to_string())?,
+        None => print!("{md}"),
+    }
+    if let Some(f) = json {
+        cu_bench::results::write_json(Path::new(&f), &report).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn cmd_env() -> Result<(), String> {

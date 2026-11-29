@@ -30,5 +30,6 @@ pub mod results;
 pub mod runner;
 pub mod safe;
 pub mod schema;
+pub mod settle_sim;
 pub mod stats;
 pub mod suite;
