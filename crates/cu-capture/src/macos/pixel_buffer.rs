@@ -21,10 +21,15 @@ use crate::slot::{FrameMeta, PixelSource};
 pub(crate) const PIXEL_FORMAT_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 
 /// A pixel buffer locked for reading; unlocked on drop.
+///
+/// The pixels are only reachable through [`data`](Self::data), whose borrow ends with this
+/// guard: a slice that outlived the lock would point at memory the system may unmap or refill.
 pub(crate) struct LockedPixels<'a> {
     buffer: &'a CVPixelBuffer,
-    /// Exactly the bytes of the image: `stride * (height - 1) + width * 4`.
-    pub data: &'a [u8],
+    /// Base address and length of exactly the bytes of the image (`stride * (height - 1) +
+    /// width * 4`); valid while the lock is held. Null / 0 until validated.
+    base: *const u8,
+    len: usize,
     pub stride: usize,
     pub width: u32,
     pub height: u32,
@@ -46,7 +51,7 @@ impl<'a> LockedPixels<'a> {
             return Err(Error::platform(status, "CVPixelBufferLockBaseAddress failed"));
         }
         // From here on the buffer must be unlocked on every path, which `Self::drop` does.
-        let mut locked = Self { buffer, data: &[], stride: 0, width: 0, height: 0 };
+        let mut locked = Self { buffer, base: std::ptr::null(), len: 0, stride: 0, width: 0, height: 0 };
         let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
         let stride = CVPixelBufferGetBytesPerRow(buffer);
         let (width, height) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer));
@@ -57,15 +62,26 @@ impl<'a> LockedPixels<'a> {
         if base.is_null() || width == 0 || height == 0 || stride < width as usize * 4 {
             return Err(Error::other("capture buffer has no usable pixel data"));
         }
-        // SAFETY: while locked, the base address of a non-planar buffer points to `height` rows
-        // of `bytesPerRow` bytes, and `len` never exceeds `stride * height`. (The buffer's
-        // reported data size is deliberately not consulted: it is not defined consistently for
-        // IOSurface-backed buffers.) The slice's lifetime is tied to the lock by `'a` + Drop.
-        locked.data = unsafe { std::slice::from_raw_parts(base, len) };
+        // `data` relies on this: while locked, the base address of a non-planar buffer points
+        // to `height` rows of `bytesPerRow` bytes, and `len` never exceeds `stride * height`.
+        // (The buffer's reported data size is deliberately not consulted: it is not defined
+        // consistently for IOSurface-backed buffers.)
+        locked.base = base;
+        locked.len = len;
         locked.stride = stride;
         locked.width = width;
         locked.height = height;
         Ok(locked)
+    }
+
+    /// The image bytes, borrowed for no longer than the lock is held.
+    pub fn data(&self) -> &[u8] {
+        if self.base.is_null() {
+            return &[];
+        }
+        // SAFETY: `base`/`len` were validated in `lock` and stay valid until `Drop` unlocks the
+        // buffer, which cannot happen while `&self` is borrowed.
+        unsafe { std::slice::from_raw_parts(self.base, self.len) }
     }
 
     /// Stride of the copy handed to callers: the source stride for BGRA (one `memcpy`), tightly
@@ -79,7 +95,7 @@ impl<'a> LockedPixels<'a> {
 
     fn copy_into(&self, out: &mut [u8], out_stride: usize, format: PixelFormat) {
         let swap = format == PixelFormat::Rgba8;
-        pixels::copy_rows(self.data, self.stride, out, out_stride, self.width, self.height, swap);
+        pixels::copy_rows(self.data(), self.stride, out, out_stride, self.width, self.height, swap);
     }
 }
 
@@ -173,7 +189,7 @@ impl PixelSource for RetainedPixels {
             bounds: Rect::default(),
             displayed_at: std::time::Instant::now(),
         };
-        visit(&native, locked.data);
+        visit(&native, locked.data());
         true
     }
 }
@@ -456,6 +472,20 @@ pub(crate) mod tests {
             assert!(matches!(err, Error::Unsupported(_)), "{err}");
             assert!(!shared.slot.has_frame());
         }
+    }
+
+    #[test]
+    fn locked_pixels_span_exactly_the_image() {
+        let buffer = make_buffer(13, 7, PIXEL_FORMAT_BGRA);
+        let locked = LockedPixels::lock(&buffer).unwrap();
+        let stride = CVPixelBufferGetBytesPerRow(&buffer);
+        assert_eq!((locked.width, locked.height, locked.stride), (13, 7, stride));
+        // The last row ends at its last pixel, not at the row padding.
+        assert_eq!(locked.data().len(), stride * 6 + 13 * 4);
+        assert_eq!(&locked.data()[stride * 6 + 12 * 4..], &[12, 6, 12 ^ 6, 255]);
+        drop(locked);
+        // Locks nest and are balanced: locking again after the guard is gone still works.
+        assert!(LockedPixels::lock(&buffer).is_ok());
     }
 
     #[test]
