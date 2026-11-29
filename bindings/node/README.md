@@ -55,8 +55,9 @@ computer.mock.takeEvents();
 
 `computer.mock` also has `events()` (the same without clearing), `clearEvents()`,
 `releaseAllCount()` (how often `releaseAll()` ran; releases are not events), `setTrusted(bool)`
-to simulate the Accessibility permission, and `canonicalEvents({ take })`, which returns the
-log in the toolkit's canonical form shared by the Rust, C and Python surfaces:
+to simulate the Accessibility permission, `setTree(tree)` and `setText(regions)` to change what
+the mock shows (the shapes `tree()` and `ocr()` return), and `canonicalEvents({ take })`, which
+returns the log in the toolkit's canonical form shared by the Rust, C and Python surfaces:
 
 ```ts
 computer.mock.canonicalEvents();
@@ -96,6 +97,28 @@ You get a private copy instead of a view when a view is impossible: in runtimes 
 external buffers (Electron), in a `worker_threads` worker while another thread holds the view of
 the same frame, and after someone detached the view (`pixels.buffer.transfer()`). External
 buffers cannot be transferred to another thread; `postMessage` copies them or throws.
+
+#### Set-of-marks, diffs and hashes
+
+```ts
+const observation = await computer.observe({ screenshot: true });
+const marked = await observation.screenshot.annotate(observation);   // numbered boxes, on a copy
+await shot.annotate([{ rect: { x: 300, y: 400, width: 80, height: 30 }, label: '1' }],
+                    { thickness: 2, fontScale: 2, fillAlpha: 40, palette: ['#e61928', [20, 110, 240]] });
+
+const diff = await before.diff(after, { tile: 32, tolerance: 0, maxRects: 8 });
+// { identical, changedFraction, changedTiles, totalTiles,
+//   rects: [...pixels], bounding: {...pixels} | null, bounds: {...points} | null }
+
+await shot.contentHash();          // '048a732aa68aac92': 16 hex digits, equal pixels hash equal
+```
+
+`annotate` takes an `Observation`, an observer turn, or your own `{ rect, label }` boxes in
+points, and returns a new `Screenshot`; the original is never modified. `contentHash` is the same
+value in every binding of the toolkit (it ignores row padding and metadata; it is not
+cryptographic). All three run off the event loop and have `annotateSync`, `diffSync` and
+`contentHashSync` twins; on a 2560x1600 frame each takes around a millisecond (measured on
+Apple silicon against the mock: hash 0.5 ms, diff 0.3 ms, annotate 1.6 ms).
 
 Native frame memory is reported to V8 and collected under its pressure, but Node.js only runs
 native finalizers between event-loop turns. A loop that takes screenshots with `screenshotSync()`
@@ -143,6 +166,83 @@ integers, coordinates must be finite and come in pairs, limits must be non-negat
 round down, `Infinity` means "no limit"). Anything else is an `InvalidArgumentError`, never a
 silently different target.
 
+### Waiting for the UI
+
+```ts
+const settled = await computer.settle({ quietMs: 100, maxWaitMs: 3000 });
+// { outcome: 'stable' | 'timeout', changed, netChanged, changedBounds, changedRects, elapsedMs, ...,
+//   screenshot }                      <- the settled screen: no need to capture again
+
+const acted = await computer.actAndSettle([{ type: 'click', at: { x: 340, y: 415 } }, { type: 'type_text', text: 'hi' }]);
+// { effect: 'no_change' | 'settled' | 'unsettled', performed: 2, settle: {...}, screenshot }
+
+await computer.waitFor({ type: 'element', selector: 'button[title="Done"]', state: 'enabled' }, { timeoutMs: 5000 });
+await computer.waitFor({ type: 'window', title: 'Save', state: 'gone' });
+await computer.waitFor({ type: 'app', bundleId: 'com.apple.TextEdit', state: 'frontmost' });
+await computer.waitFor({ type: 'text', text: 'Upload complete' });          // OCR
+await computer.waitFor({ type: 'screen_change', region });  // also 'focus_change', { type: 'delay', ms }
+const button = await computer.waitForElement('button[title="Done"]', { state: 'enabled' });   // a UIElement
+```
+
+`settle` waits until the screen has been quiet for `quietMs`; running out of `maxWaitMs` is an
+outcome, not an error. `actAndSettle` performs the actions (as part of the action queue below)
+and then settles, with a 250 ms window for the UI to start reacting; `effect` tells you whether
+anything visibly happened. `waitFor` resolves to `{ elapsedMs, polls, value }` with what matched
+(the element, window, app or text region), or rejects with `TimeoutError`.
+
+These option objects are the toolkit's own, the same ones its C and Python bindings take, in
+camelCase (snake_case keys such as `quiet_ms` work too). They are checked strictly: a wrong
+type, a `NaN`, a duration over a day, or an unknown key (in settle, wait, condition, step, style
+and diff options) is an `InvalidArgumentError` before any input is sent. The full list of keys is
+in [`lib/index.d.ts`](lib/index.d.ts).
+
+### Stateful observer
+
+`computer.observe()` describes the whole screen every time. An observer remembers the previous
+turn: marks keep their numbers for as long as their element stays on screen, and each turn after
+the first is rendered as a delta when that is shorter.
+
+```ts
+const observer = computer.observer({ ocr: 'off' });
+let turn = await observer.observe();              // turn 1: the full outline
+turn.text;                                        //   app: Finder ... [1] textfield "Name" [2] button "OK"
+turn = await observer.observe();                  // turn 2
+turn.text;                                        //   'no changes\n', or '+ [3] button "Cancel"\n'
+turn.full; turn.turn; turn.marks; turn.delta;     // false, 2, [1, 2, 3], { appeared, disappeared, changed, ... }
+turn.observation;                                 // the whole Observation (always the full text)
+await computer.clickMark(3);                      // numbers resolve against the latest turn
+observer.reset();                                 // the model's context was cleared: start over at 1
+```
+
+`observe(renderOptions?, { signal }?)` takes the render options (`format`, `coords`,
+`tokenBudget`, ...); what is observed is set when the observer is created and changed with
+`setOptions()`. `reset()` and `setOptions()` never block: they take effect with the next turn you
+issue. `observer.turns` and `observer.last` describe the latest completed turn.
+
+### One-call step
+
+One agent step is usually "act, wait for the UI, look". `step` does it in one call and one trip
+to the thread pool:
+
+```ts
+const result = await computer.step(
+  [{ type: 'click', at: { x: 340, y: 415 } }, { type: 'type_text', text: 'quarterly report' }],
+  {
+    settle: true,                                             // default; false, or settle options
+    waitFor: { type: 'element', selector: 'button[title="Done"]' },   // optional, then `wait: { timeoutMs }`
+    observe: { format: 'outline', tokenBudget: 800 },         // or true; default false
+    observer,                                                 // optional: make it a turn of an observer
+  },
+);
+// { performed: 2, effect: 'settled', settle: {...}, waited: {...} | null,
+//   observation: { text, tokens, full, turn, marks, delta, observation } | null,
+//   screenshot }                                             <- the settled screen
+```
+
+Everything in the request is validated before the first action, so a typo costs no input. A
+failing action rejects with its own error, with the earlier ones performed. `step(request)` with
+`actions` inside the object works as well. Steps are part of the action queue.
+
 ### Cancellation
 
 Every promise-returning call takes an `AbortSignal`, in its options bag or as a trailing
@@ -165,7 +265,16 @@ await shot.jpeg(80, { signal: controller.signal });
   recalled: it finishes in the background and its result is discarded. For input this means the
   action **may have happened** (or may still happen within the next moments); look at the screen
   before assuming either. Later actions still wait for it to finish, so order is preserved.
+- The waiting calls are **cancelled natively**: aborting `settle`, `actAndSettle`, `waitFor`,
+  `waitForElement`, `step` or an observer turn stops the native work within milliseconds, so the
+  thread-pool thread it occupied is free again and actions queued behind it proceed. Each such
+  call carries a cancellation token that the signal's listener fires; a batch stops at the next
+  action boundary (a `wait` action is interrupted), a settle or wait stops mid-poll. What a
+  cancelled `actAndSettle` or `step` had already performed stays performed.
 - No listener is left on the signal, so one long-lived signal can serve any number of calls.
+
+The promise always rejects with `signal.reason`, never with the toolkit's `CancelledError`:
+that class is what a daemon answers while its kill switch is engaged.
 
 The adapters take the same option (`adapter.execute(block, { signal })`,
 `executeAnthropicToolCall(computer, block, options, { signal })`, and the AI SDK's own
@@ -216,8 +325,49 @@ connects over a Unix socket (frames arrive through shared memory).
 ```ts
 const daemon = Computer.system().serve();          // host one from Node...
 const computer = Computer.connect();               // ...or connect to one that is running
+daemon.setKillSwitch(true, 'operator pressed stop');   // refuse all input until released
 await daemon.stop();
 ```
+
+#### Events
+
+A daemon-connected computer can subscribe to what the daemon sees:
+
+```ts
+const subscription = computer.subscribe(['focus', 'apps', 'kill_switch'], { signal });
+for await (const event of subscription) {
+  // { seq: 1, event: 'focus_changed', data: { app: { pid, name, bundleId, ... } } }
+  // { seq: 2, event: 'app_launched' | 'app_terminated', data: { app } }
+  // { seq: 3, event: 'kill_switch', data: { engaged: true, reason: '...' } }
+  if (done(event)) break;                          // leaving the loop closes the subscription
+}
+
+const frames = computer.subscribe({ topics: ['frames'], intervalMs: 100, transport: 'inline' });
+const { value } = await frames.next();             // { seq, event: 'frame', data: {...}, screenshot }
+frames.close();
+```
+
+`subscribe(topics | request, { signal }?)` returns at once; the connection (a second one to the
+same daemon) is made when the first event is asked for. `focus` reports the current frontmost
+application once on subscribe. The iterator ends in one of three ways: you close it (`break`,
+`close()`, `return()`, `await using`), the signal aborts (the pending `next()` rejects with its
+reason), or the daemon goes away (a `shutdown` event if it said goodbye, then one `IoError`).
+After any of them `next()` resolves `{ done: true }`. Other kinds of computer throw
+`UnsupportedError`.
+
+Lifetime, precisely:
+
+- Each subscription reads on **its own thread**, never on the libuv pool, and only when an event
+  has been asked for. Events you do not ask for in time are dropped by the daemon; a gap in
+  `seq` shows it. Nothing is buffered in your process.
+- **A pending `next()` keeps the process alive**, like any pending read: a `for await` loop over
+  events that never come runs forever. A subscription nobody is waiting on does not: the
+  process can exit with it open.
+- Close what you open. A subscription that is dropped without closing keeps its thread and
+  connection until the garbage collector finds it, which then closes both.
+
+`daemon.notify('frames' | 'focus' | 'apps')` lets the hosting process tell subscribers to look
+now instead of at their next poll.
 
 ### Errors
 
@@ -263,7 +413,12 @@ The addon can be loaded in the main thread and in any number of `worker_threads`
 once; each gets its own classes, and `Computer` objects cannot be passed between threads (create
 one per thread; mock computers are then independent, `Computer.system()` and daemon connections
 address the same machine). Terminating a worker while its native calls are in flight is safe:
-the calls finish on the pool and their results are dropped.
+the calls finish on the pool and their results are dropped. They are not cancelled, though: a
+long `waitFor` keeps its pool thread until its own deadline, so abort such calls before
+terminating the worker. Its subscriptions and hosted daemons are closed for you.
+
+Threads the addon uses: the libuv pool for every promise-returning call, one thread per open
+event subscription, and the daemon's own threads when you `serve()`.
 
 ## Tool adapters
 
@@ -348,10 +503,10 @@ the objects you then send to a provider yourself. The test suite and benchmark u
 | --- | --- |
 | `npm run build` | Release build of the addon for the host, plus `lib/native.d.ts` (generated by napi-rs) |
 | `npm run build:debug` | Faster, unoptimized build |
-| `npm test` | `node --test` suite against the mock |
+| `npm test` | `node --test` suite against the mock, including the cross-language conformance vectors (`test/conformance.test.mjs`) |
 | `npm run typecheck` | Compiles `test/types.ts` against the published typings |
 | `npm run bench` | Call-overhead benchmark against the mock |
-| `scripts/verify-pack.sh` | Packs both npm packages as a release would, installs the tarballs into a throwaway project and smoke-tests them through `require`, `import` and `tsc` |
+| `scripts/verify-pack.sh` | Packs both npm packages as a release would, installs the tarballs into a throwaway project and checks them through `require`, `import`, the conformance vectors and `tsc` |
 
 Requirements: Node.js >= 18.17 and a Rust toolchain. `cargo build --no-default-features` (or
 `npm run build -- --no-default-features`) leaves out the real macOS backend and builds only the
@@ -368,16 +523,26 @@ steps are written down in [`RELEASING.md`](RELEASING.md). Nothing here has been 
 
 ```
 src/            Rust: NativeComputer, frames and zero-copy buffers, async tasks, error encoding,
-                checked number conversions, test-only hooks
+                checked number conversions, the cu-bridge operations (bridge.rs), daemon
+                subscriptions (events.rs), test-only hooks
 lib/native.*    addon loader and the generated native typings
 lib/index.*     the public API (CJS implementation, ESM wrapper, hand-written typings)
 lib/abort.cjs   AbortSignal plumbing shared by every asynchronous call
 lib/adapters.*  Anthropic, OpenAI and AI SDK tool adapters
-test/           node:test suites and compile-time type checks
+test/           node:test suites, the conformance runner and compile-time type checks
 bench/          call-overhead benchmark
 scripts/        packaging verification
 npm/            the per-platform packages that carry the prebuilt addon
 ```
+
+### One implementation, four surfaces
+
+Settle, wait-for, the observer, `step`, `annotate`, `diff`, `contentHash` and the event stream
+are not implemented in this package: they are [`cu-bridge`](../../crates/cu-ffi/bridge), which
+the C and Python bindings wrap as well. `crates/cu-ffi/conformance/vectors.json` pins their
+behaviour (and that of the input primitives) for all of them;
+`node --test test/conformance.test.mjs` replays every case through the public API of this
+package, and `CU_CONFORMANCE_VECTORS=/path/to/vectors.json` points it at another copy.
 
 The addon also exports a handful of underscore-prefixed functions (`_testPanic`,
 `_testViewCount`, `_mockSetFrame`, ...). They exist for the test suite, are absent from the

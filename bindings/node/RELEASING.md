@@ -35,6 +35,12 @@ exists in a checkout) and otherwise loads the platform package.
   absolute path of the build output as well, and rustc's own `-install_name` wins over one
   passed from `build.rs`, so step 2 rewrites it after the build.
 
+- The addon links `cu-bridge` (`crates/cu-ffi/bridge`), the layer shared with the C and Python
+  bindings. A release of this package and a release of those must be cut from the same
+  commit, or at least from commits with the same `cu_bridge::BRIDGE_VERSION`: the conformance
+  vectors are what says the surfaces agree, and `test/conformance.test.mjs` refuses a vector
+  file whose version it does not know.
+
 ## 1. Bump the version
 
 The same version string goes in four places:
@@ -100,10 +106,12 @@ scripts/verify-pack.sh --no-build
 
 `verify-pack.sh` runs the whole test suite against the release addon, packs the main package
 and the host architecture's platform package exactly as steps 4 and 5 produce them, inspects
-the tarballs, installs them offline into a scratch project under `target/` and smoke-tests the
-installed package through `require`, through `import` and through `tsc` (`node16` and
-`bundler` resolution), with every Node.js >= 18.17 found on the machine (add more with
-`NODE_BINARIES=/path/a/node:/path/b/node`). It only covers the architecture it runs on: run it
+the tarballs, installs them offline into a scratch project under `target/` and checks the
+installed package through `require`, through `import`, through the cross-language conformance
+vectors (`crates/cu-ffi/conformance/vectors.json`, replayed by `test/conformance.test.mjs`
+from inside the scratch project; `CU_CONFORMANCE_VECTORS` selects another copy) and through
+`tsc` (`node16` and `bundler` resolution), with every Node.js >= 18.17 found on the machine
+(add more with `NODE_BINARIES=/path/a/node:/path/b/node`). It only covers the architecture it runs on: run it
 on an Intel Mac too, or on Apple silicon with an x64 Node.js under Rosetta
 (`NODE_BINARIES=/path/to/x64/node`, after building the x64 target), before trusting the x64
 package. The tests use the mock backend only. Nothing in this procedure drives the real
@@ -174,7 +182,11 @@ No workflow exists for this package. One would need:
   `cargo test`, `npm run build -- --target <triple>`, `npm run typecheck`,
   `scripts/verify-pack.sh --no-build`, then upload `computer-use.<platform>.node` as an
   artifact. The suite needs no Screen Recording or Accessibility permission and no window
-  server: it never touches the machine.
+  server: it never touches the machine. It does need Unix sockets in the temp directory (the
+  daemon and subscription tests host a daemon over a mock), `ps` (thread counts in the leak
+  tests) and the ability to spawn `node` (process-lifetime tests). Trigger the job on changes
+  under `crates/` too, not only `bindings/node/`: the conformance vectors and `cu-bridge`
+  live there.
 - **Publish job** (on a version tag, after both build jobs): download the two artifacts into
   `artifacts/`, `npx napi artifacts`, publish as in step 5.
 - **Credentials.** Prefer npm trusted publishing (OIDC): the job needs `id-token: write`, each
