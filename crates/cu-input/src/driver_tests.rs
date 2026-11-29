@@ -1141,3 +1141,129 @@ fn hold_key_failure_mid_repeat_releases() {
     let ev = shown(&d);
     assert_eq!(&ev[ev.len() - 2..], ["KeyUp^0x0", "FlagsChanged^0x37"]);
 }
+
+// ---- paste strategy and per-app quirks -----------------------------------------------------
+
+fn paste_driver(
+    pb: std::sync::Arc<crate::pasteboard::MemoryPasteboard>,
+    opts: PasteOptions,
+) -> Driver<RecordingSink> {
+    let d = driver();
+    d.update_config(|c| c.text.strategy = TextStrategy::Paste(opts));
+    d.set_pasteboard(Some(pb));
+    d
+}
+
+#[test]
+fn paste_strategy_saves_pastes_and_restores() {
+    use crate::pasteboard::MemoryPasteboard;
+    let pb = std::sync::Arc::new(MemoryPasteboard::with_text("user clipboard"));
+    let opts = PasteOptions { min_chars: 5, ..PasteOptions::default() };
+    let d = paste_driver(pb.clone(), opts);
+    d.type_text("hello\nworld").unwrap();
+    let steps = d.sink().take();
+    let rendered: Vec<String> = steps
+        .iter()
+        .map(|s| match s {
+            Step::Event(e) => show(e),
+            Step::Sleep(d) => format!("sleep{}", d.as_millis()),
+        })
+        .collect();
+    assert_eq!(
+        rendered,
+        ["FlagsChanged v0x37", "KeyDown v0x9", "KeyUp^0x9", "FlagsChanged^0x37", "sleep250"]
+    );
+    assert_eq!(pb.contents().text(), Some("user clipboard"), "restored");
+}
+
+#[test]
+fn paste_strategy_falls_back_to_keys() {
+    use crate::pasteboard::MemoryPasteboard;
+    let opts = PasteOptions { min_chars: 10, ..PasteOptions::default() };
+    // Short text is typed.
+    let pb = std::sync::Arc::new(MemoryPasteboard::with_text("clip"));
+    let d = paste_driver(pb.clone(), opts);
+    d.type_text("short").unwrap();
+    assert_eq!(shown(&d), ["KeyDown v0x0\"short\"", "KeyUp^0x0\"short\""]);
+    // A read that could prompt is never attempted with IfSilent.
+    let mut prompting = MemoryPasteboard::with_text("clip");
+    prompting.set_read_may_prompt(true);
+    let prompting = std::sync::Arc::new(prompting);
+    let d = paste_driver(prompting.clone(), opts);
+    d.type_text("long enough to paste").unwrap();
+    assert_eq!(shown(&d).len(), 2, "typed as one Unicode event");
+    assert_eq!(prompting.change_count(), 0, "pasteboard untouched");
+    // ...but Always does read it.
+    let d = paste_driver(prompting.clone(), PasteOptions { restore: PasteRestore::Always, ..opts });
+    d.type_text("long enough to paste").unwrap();
+    assert_eq!(prompting.contents().text(), Some("clip"));
+    // No pasteboard configured: keys.
+    let d = driver();
+    d.update_config(|c| c.text.strategy = TextStrategy::Paste(opts));
+    d.type_text("long enough to paste").unwrap();
+    assert_eq!(shown(&d).len(), 2);
+}
+
+#[test]
+fn paste_never_restore_leaves_text_and_external_copy_wins() {
+    use crate::pasteboard::{MemoryPasteboard, Pasteboard};
+    let opts = PasteOptions { min_chars: 1, restore: PasteRestore::Never, ..PasteOptions::default() };
+    let pb = std::sync::Arc::new(MemoryPasteboard::with_text("clip"));
+    let d = paste_driver(pb.clone(), opts);
+    d.type_text("pasted").unwrap();
+    assert_eq!(pb.contents().text(), Some("pasted"));
+    assert!(!d.sink().take().iter().any(|s| matches!(s, Step::Sleep(_))), "no restore wait");
+
+    /// Copies something "externally" while the driver waits to restore.
+    struct CopyDuringWait(std::sync::Arc<MemoryPasteboard>, RecordingSink);
+    impl EventSink for CopyDuringWait {
+        fn post(&self, e: &SynthEvent) -> cu_core::Result<()> {
+            self.1.post(e)
+        }
+        fn sleep(&self, _d: Duration) {
+            self.0.external_write("user copied this meanwhile");
+        }
+        fn cursor_position(&self) -> cu_core::Result<Point> {
+            self.1.cursor_position()
+        }
+        fn layout_lookup(&self, c: char) -> Option<crate::keycode::KeyStroke> {
+            self.1.layout_lookup(c)
+        }
+    }
+    let pb = std::sync::Arc::new(MemoryPasteboard::with_text("old"));
+    let d = Driver::with_sink(CopyDuringWait(pb.clone(), RecordingSink::new()), InputConfig::default());
+    d.update_config(|c| {
+        c.text.strategy = TextStrategy::Paste(PasteOptions { min_chars: 1, ..PasteOptions::default() })
+    });
+    d.set_pasteboard(Some(pb.clone()));
+    d.type_text("x").unwrap();
+    assert_eq!(pb.contents().text(), Some("user copied this meanwhile"), "never clobber a newer copy");
+    assert!(pb.change_count() > 0);
+}
+
+#[test]
+fn paste_failure_restores_immediately_and_releases_cmd() {
+    use crate::pasteboard::MemoryPasteboard;
+    let pb = std::sync::Arc::new(MemoryPasteboard::with_text("clip"));
+    let d = paste_driver(pb.clone(), PasteOptions { min_chars: 1, ..PasteOptions::default() });
+    d.sink().fail_post_after(1); // cmd down ok, 'v' down fails
+    assert!(d.type_text("abc").is_err());
+    assert!(d.held().is_empty());
+    assert_eq!(pb.contents().text(), Some("clip"));
+    assert!(!d.sink().take().iter().any(|s| matches!(s, Step::Sleep(_))));
+}
+
+#[test]
+fn type_text_with_and_for_app_use_per_call_options() {
+    let d = driver();
+    let opts = TextOptions { layout_keycodes: true, ..TextOptions::default() };
+    d.type_text_with("aB", opts).unwrap();
+    assert_eq!(shown(&d), ["KeyDown v0x0\"a\"", "KeyUp^0x0\"a\"", "KeyDown v0xb\"B\"", "KeyUp^0xb\"B\""]);
+    assert!(!d.config().text.layout_keycodes, "config unchanged");
+    let quirks = crate::quirks::QuirkTable::new().get("com.microsoft.rdc.macos");
+    d.type_text_for_app("ab", &quirks).unwrap();
+    let steps = d.sink().take();
+    assert!(steps.contains(&Step::Sleep(Duration::from_millis(8))), "quirk delay applies: {steps:?}");
+    assert_eq!(steps.iter().filter(|s| matches!(s, Step::Event(_))).count(), 4, "one key per char");
+    assert_eq!(d.config().timing.type_delay, Duration::ZERO, "config unchanged");
+}

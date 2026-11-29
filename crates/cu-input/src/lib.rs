@@ -44,6 +44,8 @@ pub mod event;
 pub mod keycode;
 pub mod layout;
 pub mod motion;
+pub mod pasteboard;
+pub mod quirks;
 pub mod scroll;
 pub mod sink;
 pub mod text;
@@ -53,7 +55,10 @@ mod macos;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
-pub use config::{InputConfig, KeyRepeat, PostOptions, PostTarget, SourceState, TextOptions, Timing};
+pub use config::{
+    InputConfig, KeyRepeat, PasteOptions, PasteRestore, PostOptions, PostTarget, SourceState, TextOptions,
+    TextStrategy, Timing,
+};
 pub use driver::{Driver, HeldInputs};
 pub use event::{EventType, Flags, SynthEvent};
 pub use motion::{EasedMotion, Motion};

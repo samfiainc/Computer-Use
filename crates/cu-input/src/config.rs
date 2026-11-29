@@ -129,6 +129,8 @@ pub struct TextOptions {
     /// and when the current layout can produce it, use that key's real keycode and modifier
     /// flags. Slower; off by default.
     pub layout_keycodes: bool,
+    /// Keys (default) or paste for long text.
+    pub strategy: TextStrategy,
 }
 
 impl Default for TextOptions {
@@ -138,8 +140,55 @@ impl Default for TextOptions {
             newline: NewlineMode::Return,
             tab: TabMode::Key,
             layout_keycodes: false,
+            strategy: TextStrategy::Keys,
         }
     }
+}
+
+/// How `type_text` delivers text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextStrategy {
+    /// Keyboard events: Unicode payloads, or layout keycodes per
+    /// [`TextOptions::layout_keycodes`].
+    #[default]
+    Keys,
+    /// Paste text of at least [`PasteOptions::min_chars`] characters through the pasteboard
+    /// with Cmd+V, saving and restoring the user's clipboard (see [`crate::pasteboard`]).
+    /// Shorter text, a driver without a pasteboard, and a restore that could prompt (with
+    /// [`PasteRestore::IfSilent`]) all fall back to keys. Newlines and tabs are pasted as text,
+    /// regardless of [`TextOptions::newline`] / [`TextOptions::tab`].
+    Paste(PasteOptions),
+}
+
+/// Options for [`TextStrategy::Paste`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PasteOptions {
+    /// Paste only text with at least this many characters; type shorter text.
+    pub min_chars: usize,
+    pub restore: PasteRestore,
+    /// How long to leave the text on the pasteboard after Cmd+V before restoring. The target
+    /// reads it asynchronously; restore too early and it pastes the *old* clipboard. 250 ms by
+    /// default; raise it for slow or busy apps.
+    pub restore_delay: Duration,
+}
+
+impl Default for PasteOptions {
+    fn default() -> Self {
+        Self { min_chars: 64, restore: PasteRestore::IfSilent, restore_delay: Duration::from_millis(250) }
+    }
+}
+
+/// Whether paste-based typing saves and restores the clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PasteRestore {
+    /// Save and restore, but only when reading the pasteboard cannot show a privacy prompt;
+    /// otherwise type with keys instead.
+    #[default]
+    IfSilent,
+    /// Always save and restore, even if reading may prompt the user.
+    Always,
+    /// Do not save or restore: the pasted text stays on the clipboard.
+    Never,
 }
 
 /// Everything configurable about a [`Driver`](crate::Driver).

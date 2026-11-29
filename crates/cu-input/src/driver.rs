@@ -3,17 +3,19 @@
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
 use cu_core::{Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Point, Result};
 
-use crate::config::{InputConfig, KeyRepeat};
+use crate::config::{InputConfig, KeyRepeat, PasteOptions, PasteRestore, TextOptions, TextStrategy};
 use crate::event::{
     EventType, Flags, KeyEvent, MediaEvent, MouseEvent, ScrollEvent, SynthEvent, UnicodeChunk,
 };
 use crate::keycode::{implicit_flags, key_target, kvk, KeyTarget, ModMask, Modifier, UNICODE_KEYCODE};
 use crate::motion::{eased_path, resample, Motion};
+use crate::pasteboard::Pasteboard;
+use crate::quirks::AppQuirks;
 use crate::scroll::{self, ScrollAccumulator};
 use crate::sink::EventSink;
 use crate::text::{TextChunker, TextItem};
@@ -42,6 +44,8 @@ pub struct Driver<S: EventSink> {
     state: Mutex<State>,
     /// Bumped by `release_all`; an operation that started under an older value is cancelled.
     cancel_gen: AtomicU64,
+    /// Used by [`TextStrategy::Paste`].
+    pasteboard: RwLock<Option<Arc<dyn Pasteboard>>>,
 }
 
 /// What is currently held down through this driver.
@@ -702,9 +706,52 @@ impl<S: EventSink> Ctx<'_, S> {
         self.release_owned(id)
     }
 
-    fn type_text(&mut self, text: &str) -> Result<()> {
-        let opts = self.st.cfg.text;
-        let delay = self.st.cfg.timing.type_delay;
+    /// Type `text` with `opts`, pasting when the strategy and pasteboard allow it.
+    fn type_text(
+        &mut self,
+        text: &str,
+        opts: TextOptions,
+        delay: Duration,
+        pasteboard: Option<&dyn Pasteboard>,
+    ) -> Result<()> {
+        if let (TextStrategy::Paste(paste), Some(pb)) = (opts.strategy, pasteboard) {
+            let restore_ok = match paste.restore {
+                PasteRestore::IfSilent => !pb.read_may_prompt(),
+                PasteRestore::Always | PasteRestore::Never => true,
+            };
+            if restore_ok && text.chars().nth(paste.min_chars.saturating_sub(1)).is_some() {
+                return self.paste_text(text, pb, paste);
+            }
+        }
+        self.type_keys(text, opts, delay)
+    }
+
+    /// Clipboard round trip: save, write, Cmd+V, wait, restore if nobody else wrote since.
+    fn paste_text(&mut self, text: &str, pb: &dyn Pasteboard, opts: PasteOptions) -> Result<()> {
+        let saved = match opts.restore {
+            PasteRestore::Never => None,
+            PasteRestore::IfSilent | PasteRestore::Always => Some(pb.save()?),
+        };
+        let ours = pb.write_text(text)?;
+        let pasted = self.key_chord(KeyChord::new(Key::Char('v'), Modifiers::CMD));
+        let restored = match saved {
+            Some(saved) => {
+                if pasted.is_ok() {
+                    self.sleep(opts.restore_delay);
+                }
+                // Someone copied something in the meantime: theirs wins, ours is gone anyway.
+                if pb.change_count() == ours {
+                    pb.restore(&saved).map(drop)
+                } else {
+                    Ok(())
+                }
+            }
+            None => Ok(()),
+        };
+        pasted.and(restored)
+    }
+
+    fn type_keys(&mut self, text: &str, opts: TextOptions, delay: Duration) -> Result<()> {
         let max = if opts.layout_keycodes { 1 } else { opts.chunk_units };
         for (i, item) in TextChunker::new(text, max, opts.newline, opts.tab).enumerate() {
             if i > 0 {
@@ -713,10 +760,9 @@ impl<S: EventSink> Ctx<'_, S> {
             match item {
                 TextItem::Text(chunk) => {
                     let stroke = if opts.layout_keycodes {
-                        let s = chunk.to_string_lossy();
-                        let mut chars = s.chars();
+                        let mut chars = char::decode_utf16(chunk.units().iter().copied());
                         match (chars.next(), chars.next()) {
-                            (Some(c), None) => self.sink.layout_lookup(c),
+                            (Some(Ok(c)), None) => self.sink.layout_lookup(c),
                             _ => None,
                         }
                     } else {
@@ -750,7 +796,47 @@ impl<S: EventSink> Driver<S> {
             sink,
             state: Mutex::new(State { cfg: config, ..State::default() }),
             cancel_gen: AtomicU64::new(0),
+            pasteboard: RwLock::new(None),
         }
+    }
+
+    /// Use `pasteboard` for [`TextStrategy::Paste`] (`None` disables pasting: text is always
+    /// typed). [`SystemInput`](crate::SystemInput) starts with the general pasteboard; drivers
+    /// built with [`Driver::with_sink`] start with none.
+    pub fn set_pasteboard(&self, pasteboard: Option<Arc<dyn Pasteboard>>) {
+        *self.pasteboard.write().unwrap_or_else(|e| e.into_inner()) = pasteboard;
+    }
+
+    /// The pasteboard used for paste-based typing, if any.
+    pub fn pasteboard(&self) -> Option<Arc<dyn Pasteboard>> {
+        self.pasteboard.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// [`InputDriver::type_text`] with explicit text options for this call only (the driver's
+    /// configured [`Timing::type_delay`](crate::Timing) still applies).
+    pub fn type_text_with(&self, text: &str, options: TextOptions) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let pb = self.pasteboard();
+        self.op(|cx| {
+            let delay = cx.st.cfg.timing.type_delay;
+            cx.type_text(text, options, delay, pb.as_deref())
+        })
+    }
+
+    /// Type `text` adjusted for an app's [`AppQuirks`] (look them up by bundle id in a
+    /// [`QuirkTable`](crate::quirks::QuirkTable)), without changing the driver's configuration.
+    pub fn type_text_for_app(&self, text: &str, quirks: &AppQuirks) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        let pb = self.pasteboard();
+        self.op(|cx| {
+            let mut cfg = cx.st.cfg;
+            quirks.apply(&mut cfg);
+            cx.type_text(text, cfg.text, cfg.timing.type_delay, pb.as_deref())
+        })
     }
 
     /// The sink events are delivered to.
@@ -925,12 +1011,17 @@ impl<S: EventSink> InputDriver for Driver<S> {
         self.op(|cx| cx.key_up(key, modifiers.into()))
     }
 
-    /// Unicode events in grapheme-safe chunks; newlines and tabs per [`TextOptions`](crate::TextOptions).
+    /// Unicode events in grapheme-safe chunks; newlines and tabs per [`TextOptions`]. With
+    /// [`TextStrategy::Paste`] and a pasteboard, long text is pasted instead.
     fn type_text(&self, text: &str) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         }
-        self.op(|cx| cx.type_text(text))
+        let pb = self.pasteboard();
+        self.op(|cx| {
+            let (opts, delay) = (cx.st.cfg.text, cx.st.cfg.timing.type_delay);
+            cx.type_text(text, opts, delay, pb.as_deref())
+        })
     }
 
     fn click(&self, at: Point, button: MouseButton, count: u8, modifiers: Modifiers) -> Result<()> {
