@@ -628,6 +628,10 @@ pub(crate) fn merge_hybrid(mut accurate: Vec<TextLine>, fast: Vec<TextLine>) -> 
     accurate
 }
 
+/// Thickness (points) of the sliver examined just above or below a region for ink crossing
+/// its edge.
+const EDGE_STRIP: f64 = 1.5;
+
 /// Whether anything is drawn in `strip` (global points) of `frame`: any pixel that differs
 /// visibly from the strip's first.
 fn has_ink(frame: &Frame, strip: Rect) -> bool {
@@ -649,9 +653,10 @@ fn has_ink(frame: &Frame, strip: Rect) -> bool {
 /// heights left and right (Vision usually drops a glyph the crop cut through, so a truncated
 /// line stops up to an em short) and a couple of points above and below (a line cut
 /// horizontally still reaches the edge). The strip examined is 0.6 line heights wide beside
-/// the line (wider than a word space) and 0.4 above or below it (less than a line gap, so the
-/// neighbouring line does not count); beside the line it is a little taller than the line so
-/// even a solid bar shows against its surroundings. Edges on `scope`'s border never grow.
+/// the line (wider than a word space) and a thin sliver above or below it (ink crossing the
+/// edge itself, so the next line a few points away does not count); beside the line it is a
+/// little taller than the line so even a solid bar shows against its surroundings. Edges on
+/// `scope`'s border never grow.
 fn grow_for_cut_lines(frame: &Frame, region: Rect, lines: &[TextLine], scope: Rect) -> Rect {
     let (mut l, mut t, mut r, mut b) = (region.x, region.y, region.right(), region.bottom());
     for line in lines {
@@ -670,8 +675,8 @@ fn grow_for_cut_lines(frame: &Frame, region: Rect, lines: &[TextLine], scope: Re
             r = r.max(region.right() + g);
         }
         let vtol = DIRTY_PAD / 2.0;
-        let across = |y: f64| Rect::new(lb.x, y, lb.width, 0.4 * h);
-        if lb.y - region.y < vtol && region.y > scope.y && has_ink(frame, across(region.y - 0.4 * h)) {
+        let across = |y: f64| Rect::new(lb.x, y, lb.width, EDGE_STRIP);
+        if lb.y - region.y < vtol && region.y > scope.y && has_ink(frame, across(region.y - EDGE_STRIP)) {
             t = t.min(region.y - g);
         }
         if region.bottom() - lb.bottom() < vtol
@@ -746,7 +751,7 @@ mod tests {
         assert_eq!(grow_for_cut_lines(&frame(170), region, std::slice::from_ref(&tall), scope), region);
         let mut above = frame(170);
         let mut data = above.data.to_vec();
-        for y in 97..100 {
+        for y in 98..101 {
             data[(y * 1000 + 140) * 4..(y * 1000 + 160) * 4].fill(20);
         }
         above.data = data.into();
