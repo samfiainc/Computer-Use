@@ -26,8 +26,8 @@ fn tree_options(backend: &Backend, p: Option<&Parsed>) -> Result<TreeOptions> {
     };
     Ok(TreeOptions {
         target,
-        max_depth: p.num("depth").unwrap_or(None),
-        max_nodes: Some(p.num("max-nodes").unwrap_or(None).unwrap_or(DEFAULT_MAX_NODES)),
+        max_depth: p.num("depth")?,
+        max_nodes: Some(p.num("max-nodes")?.unwrap_or(DEFAULT_MAX_NODES)),
         visible_only: !p.has("all"),
         timeout_ms: 0,
     })
