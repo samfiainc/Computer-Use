@@ -435,7 +435,10 @@ export interface WindowSummary {
 /** An LLM-ready snapshot of the screen. Never fails as a whole: see {@link notes}. */
 export class Observation {
   private constructor();
-  /** The rendering to show a model; marks appear as `[n]`. */
+  /**
+   * The rendering to show a model: a short header (app, windows, focus, notes) followed by the
+   * elements in the requested format. Marks appear as `[n]` in the outline formats.
+   */
   readonly text: string;
   /** Estimated tokens of {@link text}. */
   readonly tokens: number;
