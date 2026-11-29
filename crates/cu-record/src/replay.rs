@@ -481,6 +481,12 @@ impl ScreenCapture for ReplayBackend {
             r => Err(wrong("capture", r)),
         }
     }
+
+    /// `Some(true)` when the recording holds captures to serve, `None` (cannot tell) otherwise.
+    /// Permission probes are not recorded, so there is no recorded answer to match.
+    fn has_permission(&self) -> Option<bool> {
+        self.inner.has_op("capture").then_some(true)
+    }
 }
 
 impl InputDriver for ReplayBackend {

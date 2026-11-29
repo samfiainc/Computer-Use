@@ -819,6 +819,12 @@ impl ScreenCapture for RecordingBackend {
             },
         )
     }
+
+    /// Forwarded, not recorded: a permission probe changes nothing and the replay side
+    /// answers it from the recorded captures.
+    fn has_permission(&self) -> Option<bool> {
+        self.inner.screen.has_permission()
+    }
 }
 
 impl InputDriver for RecordingBackend {
