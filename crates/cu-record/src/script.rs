@@ -1,0 +1,257 @@
+//! Turn a recorded run into a reusable script: JSON (data) or Rust (code).
+
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use cu_core::{Action, Backend, Key, Modifiers, MouseButton, Point};
+use serde::{Deserialize, Serialize};
+
+use crate::event::{AppOp, EventKind};
+use crate::trajectory::Trajectory;
+
+/// Current script format version.
+pub const SCRIPT_VERSION: u32 = 1;
+
+/// One script operation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptOp {
+    Action(Action),
+    App(AppOp),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptStep {
+    /// Pause before this step.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub delay_ms: u64,
+    #[serde(flatten)]
+    pub op: ScriptOp,
+    /// The agent's step label or reasoning, carried over as a comment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// A replayable action list, independent of the trajectory it came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Script {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    pub steps: Vec<ScriptStep>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScriptOptions {
+    /// Keep the recorded pauses between actions as `delay_ms`.
+    pub keep_timing: bool,
+    /// Pauses shorter than this are dropped.
+    pub min_delay: Duration,
+    /// Pauses are capped at this.
+    pub max_delay: Duration,
+    /// Include actions that failed in the recording.
+    pub include_failed: bool,
+}
+
+impl Default for ScriptOptions {
+    fn default() -> Self {
+        ScriptOptions {
+            keep_timing: true,
+            min_delay: Duration::from_millis(20),
+            max_delay: Duration::from_secs(5),
+            include_failed: false,
+        }
+    }
+}
+
+impl Trajectory {
+    /// Extract the actions as a [`Script`]. Calls are converted to canonical [`Action`]s (see
+    /// [`Call::to_action`](crate::Call::to_action) for what low-level calls lose) or [`AppOp`]s.
+    /// Element ids are copied verbatim; they are usually only valid in the recorded session, so
+    /// prefer [`Replayer`](crate::Replayer) (which re-resolves them) for element actions.
+    pub fn to_script(&self, opts: &ScriptOptions) -> Script {
+        let mut steps = Vec::new();
+        let mut prev_end: Option<u64> = None;
+        let mut comment: Option<String> = None;
+        for e in &self.events {
+            match &e.kind {
+                EventKind::StepBegin { label: Some(l), .. } => comment = Some(l.clone()),
+                EventKind::Reasoning { text } => comment = Some(text.clone()),
+                EventKind::Call(c) if c.call.is_action() => {
+                    if !c.result.is_ok() && !opts.include_failed {
+                        continue;
+                    }
+                    let op = match (c.call.to_action(), c.call.to_app_op()) {
+                        (Some(a), _) => ScriptOp::Action(a),
+                        (None, Some(app)) => ScriptOp::App(app),
+                        (None, None) => continue,
+                    };
+                    let gap = prev_end.map_or(Duration::ZERO, |p| Duration::from_micros(e.t_us.saturating_sub(p)));
+                    let delay_ms = if opts.keep_timing && gap >= opts.min_delay {
+                        gap.min(opts.max_delay).as_millis() as u64
+                    } else {
+                        0
+                    };
+                    steps.push(ScriptStep { delay_ms, op, comment: comment.take() });
+                    prev_end = Some(e.t_us + c.dur_us);
+                }
+                _ => {}
+            }
+        }
+        Script { version: SCRIPT_VERSION, title: self.header.title.clone(), steps }
+    }
+}
+
+impl Script {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("scripts always serialize")
+    }
+
+    pub fn from_json(s: &str) -> serde_json::Result<Script> {
+        serde_json::from_str(s)
+    }
+
+    /// Execute against `backend`. Delays are divided by `speed` (non-positive = no delays).
+    /// Stops at the first error and returns it with the failing step's index.
+    pub fn run(&self, backend: &Backend, speed: f64) -> Result<(), (usize, cu_core::Error)> {
+        for (i, step) in self.steps.iter().enumerate() {
+            if step.delay_ms > 0 && speed > 0.0 && speed.is_finite() {
+                std::thread::sleep(Duration::from_millis(step.delay_ms).div_f64(speed));
+            }
+            let r = match &step.op {
+                ScriptOp::Action(a) => backend.perform(a),
+                ScriptOp::App(app) => app.to_call().execute(backend),
+            };
+            r.map_err(|e| (i, e))?;
+        }
+        Ok(())
+    }
+
+    /// Generate a Rust function `pub fn <fn_name>(backend: &Backend) -> Result<()>` that performs
+    /// the script with `cu_core` types. The output is plain items (no inner attributes), so it
+    /// can be pasted into a module or pulled in with `include!`.
+    pub fn to_rust(&self, fn_name: &str) -> String {
+        let mut s = String::new();
+        let _ = writeln!(s, "// Generated by cu-record{}.", self.title.as_ref().map_or(String::new(), |t| format!(" from {t:?}")));
+        s.push_str("#[allow(unused_imports)]\nuse cu_core::{Action, Backend, ElementId, Key, KeyChord, Modifiers, MouseButton, Point, Result};\n\n");
+        let _ = writeln!(s, "/// Replays {} recorded step(s).", self.steps.len());
+        let _ = writeln!(s, "pub fn {fn_name}(backend: &Backend) -> Result<()> {{");
+        for step in &self.steps {
+            if let Some(c) = &step.comment {
+                for line in c.lines() {
+                    let _ = writeln!(s, "    // {line}");
+                }
+            }
+            if step.delay_ms > 0 {
+                let _ = writeln!(s, "    std::thread::sleep(std::time::Duration::from_millis({}));", step.delay_ms);
+            }
+            match &step.op {
+                ScriptOp::Action(a) => {
+                    let _ = writeln!(s, "    backend.perform(&{})?;", rust_action(a));
+                }
+                ScriptOp::App(app) => {
+                    let line = match app {
+                        AppOp::Launch { app } => format!("backend.apps.launch({app:?})?;"),
+                        AppOp::Activate { pid } => format!("backend.apps.activate({pid})?;"),
+                        AppOp::Quit { pid } => format!("backend.apps.quit({pid})?;"),
+                        AppOp::FocusWindow { id } => format!("backend.apps.focus_window(cu_core::WindowId({}))?;", id.0),
+                        AppOp::Open { target } => format!("backend.apps.open({target:?})?;"),
+                    };
+                    let _ = writeln!(s, "    {line}");
+                }
+            }
+        }
+        s.push_str("    Ok(())\n}\n");
+        s
+    }
+}
+
+fn rust_f64(v: f64) -> String {
+    if v.is_nan() {
+        "f64::NAN".into()
+    } else if v.is_infinite() {
+        if v > 0.0 { "f64::INFINITY".into() } else { "f64::NEG_INFINITY".into() }
+    } else {
+        format!("{v:?}")
+    }
+}
+
+fn rust_point(p: Point) -> String {
+    format!("Point::new({}, {})", rust_f64(p.x), rust_f64(p.y))
+}
+
+fn rust_opt_point(p: Option<Point>) -> String {
+    p.map_or("None".into(), |p| format!("Some({})", rust_point(p)))
+}
+
+fn rust_button(b: MouseButton) -> String {
+    match b {
+        MouseButton::Left => "MouseButton::Left".into(),
+        MouseButton::Right => "MouseButton::Right".into(),
+        MouseButton::Middle => "MouseButton::Middle".into(),
+        MouseButton::Other(n) => format!("MouseButton::Other({n})"),
+    }
+}
+
+fn rust_mods(m: Modifiers) -> String {
+    if m.is_empty() {
+        return "Modifiers::NONE".into();
+    }
+    format!(
+        "Modifiers {{ cmd: {}, shift: {}, alt: {}, ctrl: {}, function: {} }}",
+        m.cmd, m.shift, m.alt, m.ctrl, m.function
+    )
+}
+
+fn rust_key(k: Key) -> String {
+    format!("{:?}.parse::<Key>()?", k.name())
+}
+
+fn rust_action(a: &Action) -> String {
+    match a {
+        Action::MouseMove { to } => format!("Action::MouseMove {{ to: {} }}", rust_point(*to)),
+        Action::Click { at, button, count, modifiers } => format!(
+            "Action::Click {{ at: {}, button: {}, count: {count}, modifiers: {} }}",
+            rust_opt_point(*at),
+            rust_button(*button),
+            rust_mods(*modifiers)
+        ),
+        Action::MouseDown { at, button } => {
+            format!("Action::MouseDown {{ at: {}, button: {} }}", rust_opt_point(*at), rust_button(*button))
+        }
+        Action::MouseUp { at, button } => {
+            format!("Action::MouseUp {{ at: {}, button: {} }}", rust_opt_point(*at), rust_button(*button))
+        }
+        Action::Drag { path, button, duration_ms } => format!(
+            "Action::Drag {{ path: vec![{}], button: {}, duration_ms: {duration_ms} }}",
+            path.iter().map(|p| rust_point(*p)).collect::<Vec<_>>().join(", "),
+            rust_button(*button)
+        ),
+        Action::Scroll { at, dx, dy } => {
+            format!("Action::Scroll {{ at: {}, dx: {}, dy: {} }}", rust_opt_point(*at), rust_f64(*dx), rust_f64(*dy))
+        }
+        Action::TypeText { text } => format!("Action::TypeText {{ text: {text:?}.into() }}"),
+        Action::Key { chord } => format!("Action::Key {{ chord: {:?}.parse::<KeyChord>()? }}", chord.to_string()),
+        Action::KeyDown { key } => format!("Action::KeyDown {{ key: {} }}", rust_key(*key)),
+        Action::KeyUp { key } => format!("Action::KeyUp {{ key: {} }}", rust_key(*key)),
+        Action::Wait { ms } => format!("Action::Wait {{ ms: {ms} }}"),
+        Action::Press { element, action } => format!(
+            "Action::Press {{ element: ElementId::new({:?}), action: {} }}",
+            element.as_str(),
+            action.as_ref().map_or("None".into(), |a| format!("Some({a:?}.into())"))
+        ),
+        Action::SetValue { element, value } => {
+            format!("Action::SetValue {{ element: ElementId::new({:?}), value: {value:?}.into() }}", element.as_str())
+        }
+        Action::Focus { element } => format!("Action::Focus {{ element: ElementId::new({:?}) }}", element.as_str()),
+        // Future variants: round-trip through JSON so the generated code stays valid.
+        other => format!(
+            "serde_json::from_str::<Action>({:?}).map_err(|e| cu_core::Error::other(e.to_string()))?",
+            serde_json::to_string(other).unwrap_or_default()
+        ),
+    }
+}

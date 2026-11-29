@@ -9,10 +9,10 @@ use cu_record::{RecordOptions, Recorder, RecordingBackend, Sink, Trajectory};
 
 /// A fresh scratch directory under the crate's target dir.
 pub fn scratch(name: &str) -> PathBuf {
-    let base = std::env::var_os("CARGO_TARGET_TMPDIR")
+    let base = option_env!("CARGO_TARGET_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("cu-record-tests"));
-    let dir = base.join(format!("{name}-{}", std::process::id()));
+    let dir = base.join("cu-record").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
