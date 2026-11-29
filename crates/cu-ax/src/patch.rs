@@ -247,6 +247,31 @@ pub fn position_of(root: &Element, mut matches: impl FnMut(&Element) -> bool) ->
     search(root, &mut at, &mut matches).then_some(at)
 }
 
+/// Every position (indices into `children` from `root`) of every element, grouped by `key`.
+///
+/// One element can sit at **several** positions: applications list some elements under two
+/// parents (Finder's sidebar lists each section's "Show All" button and header text both inside
+/// the section's row and directly under the outline). A refresh for such an element must
+/// re-read every copy, or the snapshot keeps a stale one. Positions are in depth-first order.
+pub fn positions_by<K: std::hash::Hash + Eq>(
+    root: &Element,
+    mut key: impl FnMut(&Element) -> Option<K>,
+) -> std::collections::HashMap<K, Vec<Vec<u32>>> {
+    let mut index: std::collections::HashMap<K, Vec<Vec<u32>>> = std::collections::HashMap::new();
+    let mut stack: Vec<(&Element, Vec<u32>)> = vec![(root, Vec::new())];
+    while let Some((node, position)) = stack.pop() {
+        for (i, child) in node.children.iter().enumerate().rev() {
+            let mut at = position.clone();
+            at.push(i as u32);
+            stack.push((child, at));
+        }
+        if let Some(k) = key(node) {
+            index.entry(k).or_default().push(position);
+        }
+    }
+    index
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,6 +473,41 @@ mod tests {
         let done = apply(&world, &mut tree, dirty, &p, path_of).unwrap();
         assert_eq!((done.subtrees, done.nodes), (1, 0), "the window subtree covers the rest");
         assert_eq!(tree, walk::walk(&world, app, &p).unwrap().root);
+    }
+
+    #[test]
+    fn an_element_listed_under_two_parents_is_refreshed_in_both_places() {
+        // Finder's sidebar does this: the same button is a child of a row and of the outline.
+        let (world, app, all) = build();
+        let (scroll, group) = (all[1], all[all.len() - 11]);
+        let shared = *all.last().unwrap();
+        world.edit(scroll, |n| n.kids.push(shared));
+        let p = params(false);
+        let mut tree = walk::walk(&world, app, &p).unwrap().root;
+        let copies = positions_by(&tree, |e| Some(handle_of(e))).remove(&shared).unwrap();
+        assert_eq!(copies.len(), 2, "the walk keeps both copies");
+        assert_ne!(node_at(&tree, &copies[0]).id, node_at(&tree, &copies[1]).id, "ids differ by path");
+        assert_eq!(world.parent(shared), Some(group));
+
+        world.edit(shared, |n| n.value = "pressed".into());
+        let fresh = walk::walk(&world, app, &p).unwrap().root;
+        // Refreshing only the first copy (what a handle -> one position index did) is wrong...
+        let mut once = tree.clone();
+        let first = Dirty { position: copies[0].clone(), handle: shared, scope: Scope::Subtree };
+        apply(&world, &mut once, vec![first], &p, path_of).unwrap();
+        assert_ne!(once, fresh);
+        // ... refreshing every copy is what a fresh walk returns.
+        let dirty = copies
+            .iter()
+            .map(|c| Dirty { position: c.clone(), handle: shared, scope: Scope::Subtree })
+            .collect();
+        let done = apply(&world, &mut tree, dirty, &p, path_of).unwrap();
+        assert_eq!(done.subtrees, 2);
+        assert_eq!(tree, fresh);
+    }
+
+    fn node_at<'a>(root: &'a Element, position: &[u32]) -> &'a Element {
+        position.iter().fold(root, |node, &i| &node.children[i as usize])
     }
 
     #[test]

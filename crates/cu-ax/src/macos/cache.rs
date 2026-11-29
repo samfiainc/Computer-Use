@@ -81,24 +81,14 @@ impl AxBackend {
     /// Turn logged notifications into the list of cached elements to re-read. `None` means
     /// the notifications do not bound what changed and the whole tree must be walked.
     fn plan(&self, cached: &Element, events: &[Logged]) -> Option<Vec<Dirty<AxElement>>> {
-        // Where every element of the snapshot sits, by registry handle, and which are focused.
-        let mut index: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
-        let mut focused: Vec<Vec<u32>> = Vec::new();
-        let mut stack: Vec<(&Element, Vec<u32>)> = vec![(cached, Vec::new())];
-        while let Some((node, position)) = stack.pop() {
-            for (i, child) in node.children.iter().enumerate() {
-                let mut at = position.clone();
-                at.push(i as u32);
-                stack.push((child, at));
-            }
-            if node.focused {
-                focused.push(position.clone());
-            }
-            if let Some(handle) = node.id.as_ref().and_then(|i| id::handle_of(i.as_str())) {
-                index.insert(handle, position);
-            }
-        }
-        let locate = |element: &AxElement| -> Option<&Vec<u32>> {
+        // Where every element of the snapshot sits, by registry handle (an element listed under
+        // two parents sits in two places, and every copy must be refreshed), and which are
+        // focused.
+        let index: HashMap<(u32, u32), Vec<Vec<u32>>> =
+            patch::positions_by(cached, |node| node.id.as_ref().and_then(|i| id::handle_of(i.as_str())));
+        let focused: Vec<Vec<u32>> =
+            patch::positions_by(cached, |node| node.focused.then_some(())).remove(&()).unwrap_or_default();
+        let locate = |element: &AxElement| -> Option<&Vec<Vec<u32>>> {
             let handle = lock(&self.registry).lookup(element)?;
             index.get(&handle)
         };
@@ -111,30 +101,31 @@ impl AxBackend {
                 continue;
             }
             match locate(element) {
-                Some(position) => {
-                    let role = &node_at(cached, position)?.role;
-                    match patch::refresh_for(notification, role) {
-                        Refresh::Full => return None,
-                        Refresh::Node => {
-                            refocus |= notification.starts_with("AXFocused")
-                                || *notification == "AXMainWindowChanged";
-                            dirty.push(Dirty {
+                Some(positions) => {
+                    let role = &node_at(cached, positions.first()?)?.role;
+                    let refresh = patch::refresh_for(notification, role);
+                    if refresh == Refresh::Full {
+                        return None;
+                    }
+                    refocus |= refresh == Refresh::Node
+                        && (notification.starts_with("AXFocused") || *notification == "AXMainWindowChanged");
+                    for position in positions {
+                        match refresh {
+                            Refresh::Full => return None,
+                            Refresh::Node | Refresh::Subtree => dirty.push(Dirty {
                                 position: position.clone(),
                                 handle: element.clone(),
-                                scope: Scope::Node,
-                            });
-                        }
-                        Refresh::Subtree => {
-                            dirty.push(Dirty {
-                                position: position.clone(),
-                                handle: element.clone(),
-                                scope: Scope::Subtree,
-                            });
-                        }
-                        Refresh::Parent => {
-                            let (_, parent) = position.split_last()?;
-                            let handle = self.element_of(node_at(cached, parent)?)?;
-                            dirty.push(Dirty { position: parent.to_vec(), handle, scope: Scope::Subtree });
+                                scope: if refresh == Refresh::Node { Scope::Node } else { Scope::Subtree },
+                            }),
+                            Refresh::Parent => {
+                                let (_, parent) = position.split_last()?;
+                                let handle = self.element_of(node_at(cached, parent)?)?;
+                                dirty.push(Dirty {
+                                    position: parent.to_vec(),
+                                    handle,
+                                    scope: Scope::Subtree,
+                                });
+                            }
                         }
                     }
                 }
@@ -173,16 +164,18 @@ impl AxBackend {
                         current.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
                         let parent = current.copy_attribute(&names().parent).ok()?;
                         current = AxElement::from_cf(&parent)?;
-                        if let Some(position) = locate(&current) {
-                            found = Some(Dirty {
-                                position: position.clone(),
-                                handle: current.clone(),
-                                scope: Scope::Subtree,
-                            });
+                        if let Some(positions) = locate(&current) {
+                            found = Some(positions);
                             break;
                         }
                     }
-                    dirty.push(found?);
+                    for position in found? {
+                        dirty.push(Dirty {
+                            position: position.clone(),
+                            handle: current.clone(),
+                            scope: Scope::Subtree,
+                        });
+                    }
                 }
             }
             if dirty.len() > MAX_DIRTY {

@@ -5,7 +5,7 @@
 //! `#[ignore]`d *and* require `CU_LIVE_TESTS=1`.
 #![cfg(target_os = "macos")]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -115,7 +115,24 @@ fn finder_snapshot_ids_are_stable_and_resolvable() {
     assert!(count > 20, "Finder always has a menu bar");
     assert!(first.root.iter().any(|(e, _)| e.role == "AXMenuBar"));
     assert!(first.root.iter().any(|(e, _)| e.actions.iter().any(|a| a == "AXPress")));
-    assert!(backend.registry_len() >= count);
+    // Finder lists some elements under two parents (each sidebar section's header text and
+    // "Show All" button sit both in the section's row and directly under the outline). Such an
+    // element appears twice in the tree, with two ids that differ in their path but share one
+    // registry handle, because the registry interns by CFEqual. So the registry holds one entry
+    // per *distinct* element, which can be fewer than the tree's element count.
+    let mut by_handle: HashMap<(u32, u32), Vec<&Element>> = HashMap::new();
+    for (element, _) in first.root.iter() {
+        let handle = id::parse(element.id.as_ref().unwrap()).unwrap().handle.unwrap();
+        by_handle.entry(handle).or_default().push(element);
+    }
+    let shared = by_handle.values().filter(|copies| copies.len() > 1).count();
+    eprintln!("Finder: {} distinct elements, {shared} listed under two parents", by_handle.len());
+    for copies in by_handle.values() {
+        // Two copies of one element are the same element: same role, title and frame.
+        let key = |e: &Element| (e.role.clone(), e.title.clone(), e.frame);
+        assert!(copies.iter().all(|e| key(e) == key(copies[0])), "one handle, different elements");
+    }
+    assert!(backend.registry_len() >= by_handle.len());
 
     // The same elements get the same ids on the next snapshot.
     let second = backend.tree(&options).unwrap();
