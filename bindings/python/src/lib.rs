@@ -52,6 +52,17 @@ fn _panic_for_tests(py: Python<'_>, release_gil: bool, poison: Option<&Bound<'_,
     }
 }
 
+/// TEST ONLY: raise the exception a toolkit error of the given kind maps to (`"timeout"`,
+/// `"platform"`, `"io"`, ...), so the suite can check every mapping, including the ones the
+/// mock backend never produces. Not public API.
+#[pyfunction]
+fn _raise_for_tests(py: Python<'_>, kind: &str) -> PyResult<()> {
+    match errors::sample(kind) {
+        Some(e) => Err(errors::to_py_err(py, e)),
+        None => Err(errors::invalid(format!("unknown error kind {kind:?}"))),
+    }
+}
+
 /// PyO3's exception for a panic that reached the binding layer itself (a `BaseException`).
 fn py_panic_exception(py: Python<'_>) -> Bound<'_, pyo3::types::PyType> {
     py.get_type::<pyo3::panic::PanicException>()
@@ -69,6 +80,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<MockDaemon>()?;
     m.add_function(wrap_pyfunction!(fit_size, m)?)?;
     m.add_function(wrap_pyfunction!(_panic_for_tests, m)?)?;
+    m.add_function(wrap_pyfunction!(_raise_for_tests, m)?)?;
     m.add("PanicException", py_panic_exception(m.py()))?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     Ok(())

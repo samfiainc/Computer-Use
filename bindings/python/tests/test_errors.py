@@ -28,6 +28,61 @@ def test_hierarchy(cls, code, builtin):
     assert e.message == "boom" and str(e) == "boom"
 
 
+@pytest.mark.parametrize("kind, cls, attrs", [
+    ("permission_denied", errors.PermissionDeniedError, {"permission": "screen_recording"}),
+    ("permission_denied:accessibility", errors.PermissionDeniedError, {"permission": "accessibility"}),
+    ("permission_denied:input_monitoring", errors.PermissionDeniedError,
+     {"permission": "input_monitoring"}),
+    ("permission_denied:automation", errors.PermissionDeniedError, {"permission": "automation"}),
+    ("not_found", errors.NotFoundError, {}),
+    ("timeout", errors.TimedOutError, {"seconds": 1.5}),
+    ("unsupported", errors.UnsupportedError, {}),
+    ("invalid_argument", errors.InvalidArgumentError, {}),
+    ("stale_element", errors.StaleElementError, {}),
+    ("blocked", errors.BlockedError, {}),
+    ("cancelled", errors.CancelledError, {}),
+    ("platform", errors.PlatformError, {"platform_code": -25204}),
+    ("io", errors.ComputerUseIOError, {"errno": 2}),
+    ("io:no_errno", errors.ComputerUseIOError, {"errno": None}),
+    ("other", errors.ComputerUseError, {}),
+])
+def test_every_toolkit_error_maps_to_its_class(kind, cls, attrs):
+    """Every `cu_core::Error` variant, raised through the real conversion."""
+    from computer_use import _native
+
+    with pytest.raises(errors.ComputerUseError) as e:
+        _native._raise_for_tests(kind)
+    assert type(e.value) is cls
+    assert e.value.code == kind.split(":")[0] == cls.code
+    assert e.value.message == str(e.value) != ""
+    assert e.value.args == (e.value.message,)
+    for name, value in attrs.items():
+        assert getattr(e.value, name) == value
+    with pytest.raises(errors.InvalidArgumentError):
+        _native._raise_for_tests("no such kind")
+
+
+def test_documented_attributes_have_class_defaults():
+    assert errors.PermissionDeniedError("x").permission == ""
+    assert errors.TimedOutError("x").seconds == 0.0
+    assert errors.PlatformError("x").platform_code == 0
+    assert errors.ComputerUseIOError("x").errno is None
+    assert errors.InternalError("x").code == "panic"
+
+
+def test_errors_pickle_and_copy():
+    import copy
+    import pickle
+
+    from computer_use import _native
+
+    with pytest.raises(errors.TimedOutError) as e:
+        _native._raise_for_tests("timeout")
+    for clone in (pickle.loads(pickle.dumps(e.value)), copy.copy(e.value)):
+        assert type(clone) is errors.TimedOutError
+        assert (clone.message, clone.seconds, clone.code) == (e.value.message, 1.5, "timeout")
+
+
 def test_base_class():
     assert errors.ComputerUseError.code == "other"
     assert set(errors.__all__) <= set(dir(cu))

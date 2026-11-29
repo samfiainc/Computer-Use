@@ -116,7 +116,11 @@ class PlatformError(ComputerUseError):
 
 
 class ComputerUseIOError(ComputerUseError, OSError):
-    """An I/O error, e.g. the daemon socket closed."""
+    """An I/O error, e.g. the daemon socket closed.
+
+    Attributes:
+        errno: The OS error number when the failure came from a system call, else ``None``.
+    """
 
     code = "io"
 

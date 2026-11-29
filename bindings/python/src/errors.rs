@@ -74,7 +74,18 @@ pub fn to_py_err(py: Python<'_>, e: Error) -> PyErr {
             Error::PermissionDenied(p) => inst.setattr("permission", permission_name(*p))?,
             Error::Timeout(d, _) => inst.setattr("seconds", d.as_secs_f64())?,
             Error::Platform { code, .. } => inst.setattr("platform_code", *code)?,
+            // Like a built-in OSError: `errno` when the OS reported one, else None.
+            Error::Io(io) => {
+                if let Some(errno) = io.raw_os_error() {
+                    inst.setattr("errno", errno)?;
+                }
+            }
             _ => {}
+        }
+        // `Error` is non-exhaustive: a variant this build does not know yet is raised as the
+        // base class, but still with the toolkit's own code rather than "other".
+        if class_name(&e) == "ComputerUseError" {
+            inst.setattr("code", e.code())?;
         }
         Ok(PyErr::from_value(inst))
     };
@@ -101,6 +112,28 @@ impl<T> OrRaise<T> for PyResult<cu_core::Result<T>> {
     fn or_raise(self) -> PyResult<T> {
         self?.or_raise()
     }
+}
+
+/// Build one error of every kind, for `_native._raise_for_tests`.
+pub fn sample(kind: &str) -> Option<Error> {
+    Some(match kind {
+        "permission_denied" => Error::PermissionDenied(Permission::ScreenRecording),
+        "permission_denied:accessibility" => Error::PermissionDenied(Permission::Accessibility),
+        "permission_denied:input_monitoring" => Error::PermissionDenied(Permission::InputMonitoring),
+        "permission_denied:automation" => Error::PermissionDenied(Permission::Automation),
+        "not_found" => Error::NotFound("sample".into()),
+        "timeout" => Error::Timeout(std::time::Duration::from_millis(1500), "sample".into()),
+        "unsupported" => Error::Unsupported("sample".into()),
+        "invalid_argument" => Error::InvalidArgument("sample".into()),
+        "stale_element" => Error::StaleElement("sample".into()),
+        "blocked" => Error::Blocked("sample".into()),
+        "cancelled" => Error::Cancelled("sample".into()),
+        "platform" => Error::platform(-25204, "sample"),
+        "io" => Error::Io(std::io::Error::from_raw_os_error(2)),
+        "io:no_errno" => Error::Io(std::io::Error::other("sample")),
+        "other" => Error::other("sample"),
+        _ => return None,
+    })
 }
 
 /// Shorthand for an `InvalidArgumentError`.

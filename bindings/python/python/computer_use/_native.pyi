@@ -31,6 +31,9 @@ class PanicException(BaseException):
 def _panic_for_tests(release_gil: bool, *, poison: Optional[Computer] = None) -> None:
     """Test-only: panic on purpose (see ``tests/test_panics.py``). Not public API."""
 
+def _raise_for_tests(kind: str) -> None:
+    """Test-only: raise the exception a toolkit error kind maps to. Not public API."""
+
 class Screenshot(Buffer):
     """A captured screen image. Supports the buffer protocol: ``memoryview(shot)`` /
     ``numpy.asarray(shot)`` is a zero-copy read-only ``(height, width, 4)`` view in ``format``
