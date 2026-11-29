@@ -301,17 +301,24 @@ impl Default for ScreenshotRules {
 }
 
 /// How action targets are resolved.
+///
+/// Deciding which app a click or keystroke lands in needs the window and app lists, which on a
+/// real Mac cost on the order of a millisecond to fetch. They are cached briefly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Resolution {
-    /// How long a window / app list may be reused, in milliseconds. The cache is also dropped
-    /// after every action that can change focus or stacking. `0` re-queries for every action.
+    /// How long a window / app list may be reused, in milliseconds. `0` re-queries for every
+    /// action.
     pub cache_ms: u32,
+    /// Also drop the cache after every action that can change focus or window stacking
+    /// (clicks, key presses, element actions, app control), so the next action sees the
+    /// result. Turning this off trades accuracy within `cache_ms` for speed.
+    pub invalidate_on_action: bool,
 }
 
 impl Default for Resolution {
     fn default() -> Self {
-        Self { cache_ms: 100 }
+        Self { cache_ms: 100, invalidate_on_action: true }
     }
 }
 

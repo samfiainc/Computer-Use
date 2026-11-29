@@ -36,7 +36,7 @@ impl Decision {
         }
     }
 
-    fn severity(&self) -> u8 {
+    pub(crate) fn severity(&self) -> u8 {
         match self {
             Decision::Allow => 0,
             Decision::Confirm(_) => 1,
@@ -840,7 +840,8 @@ mod tests {
     #[test]
     fn toggles_table() {
         let id = ElementId::new("e");
-        let ops: Vec<(Op<'_>, fn(&mut ActionToggles))> = vec![
+        type Disable = fn(&mut ActionToggles);
+        let ops: Vec<(Op<'_>, Disable)> = vec![
             (Op::Click { at: pt(1.0, 1.0), button: MouseButton::Left, count: 1 }, |t| t.mouse = false),
             (Op::Scroll { at: pt(1.0, 1.0), dx: 0.0, dy: 5.0 }, |t| t.mouse = false),
             (Op::TypeText { text: "hi" }, |t| t.keyboard = false),

@@ -57,6 +57,8 @@ pub struct TextDigest<'a> {
     pub text: Option<Cow<'a, str>>,
 }
 
+// serde hands `skip_serializing_if` a reference to the field, hence `&Cow`.
+#[allow(clippy::ptr_arg)]
 fn no_points(points: &Cow<'_, [Point]>) -> bool {
     points.is_empty()
 }
@@ -334,6 +336,15 @@ impl AuditLog {
         Ok(())
     }
 
+    /// After a failed write, try to get the log going again by appending an `audit_gap`
+    /// record that names the failure. Returns `true` when the log is healthy afterwards.
+    pub fn recover(&self) -> bool {
+        let Some(error) = self.last_error() else { return true };
+        let mut record = AuditRecord::new("audit_gap", Outcome::Denied);
+        record.reason = Some(Cow::Owned(format!("one or more records were lost: {error}")));
+        self.append(&mut record).is_ok()
+    }
+
     /// Flush file contents to stable storage (`fsync`). Appends are not synced individually.
     pub fn sync(&self) -> Result<()> {
         Ok(self.lock().file.sync_data()?)
@@ -521,7 +532,7 @@ mod tests {
         for _ in 0..20 {
             log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
         }
-        assert_eq!(AuditReader::files(&path), [path.clone()]);
+        assert_eq!(AuditReader::files(&path), std::slice::from_ref(&path));
         assert!(std::fs::metadata(&path).unwrap().len() <= 400);
         assert_eq!(AuditReader::open(&path).unwrap().last().unwrap().unwrap().seq, 20);
     }
@@ -575,9 +586,14 @@ mod tests {
         }
         assert!(log.has_failed());
         assert!(log.last_error().is_some());
-        log.append(&mut AuditRecord::new("click", Outcome::Allowed)).unwrap();
+        assert!(log.recover());
         assert!(!log.has_failed());
         assert_eq!(log.last_error(), None);
+        assert!(log.recover(), "recovering a healthy log is a no-op");
+        let records: Vec<_> = AuditReader::open_all(&path).unwrap().map(|r| r.unwrap()).collect();
+        let gap = records.last().unwrap();
+        assert_eq!(gap.action, "audit_gap");
+        assert!(gap.reason.as_deref().unwrap().starts_with("one or more records were lost: "));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 mod abort;
 mod audit;
 mod glob;
+mod guard;
 mod policy;
 mod rate;
 mod redact;
@@ -11,6 +12,7 @@ mod rules;
 pub use abort::AbortHandle;
 pub use audit::{AuditLog, AuditReader, AuditRecord, Outcome, TextDigest};
 pub use glob::Pattern;
+pub use guard::{ConfirmRequest, Confirmer, DenyAll, ElementOwner, GuardBuilder, GuardStats, GuardedBackend};
 pub use policy::{
     ActionToggles, AppRules, AuditOptions, KeyRules, Limits, Policy, RegionRules, Resolution,
     ScreenshotRules, SensitiveMode, SensitiveRules, UrlRules, WindowRules,
