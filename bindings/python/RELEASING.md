@@ -28,7 +28,9 @@ express whole major versions from macOS 11 on, so the wheels are tagged `macosx_
 `ImportError`. Do not lower the deployment target without making that link weak first.
 
 The sdist is self-contained: maturin copies every path dependency (`crates/cu-*`,
-`crates/computer-use`) and the root workspace `Cargo.toml` they inherit from into the tarball,
+`crates/computer-use`, and `crates/cu-ffi/bridge`, the `cu-bridge` crate shared with the C and
+Node bindings, which lives inside the `cu-ffi` directory without `cu-ffi` itself being
+shipped) and the root workspace `Cargo.toml` they inherit from into the tarball,
 next to `bindings/python/Cargo.lock`. It is assembled from the **working tree**, not from git,
 so build releases from a clean checkout of the release commit (`git status --short` empty).
 
@@ -46,8 +48,13 @@ The version lives in one place, `[package] version` in `bindings/python/Cargo.to
 versions in their own manifests; this package tracks them only through path dependencies.
 
 Before tagging, check that nothing published was renamed or removed: the Python API is
-additive-only (`python/computer_use/_native.pyi` is the reference, and
-`tests/test_mock_controls.py` pins the recorded-event shape byte for byte).
+additive-only (`python/computer_use/_native.pyi` and `aio.pyi` are the reference, and
+`tests/test_mock_controls.py` pins the recorded-event shape byte for byte). The option names
+and report shapes of settle / wait / step / observer / annotate / diff are shared with the C
+and Node bindings through `cu-bridge`; `computer_use.BRIDGE_VERSION` is their version and
+`tests/test_conformance.py` replays the cross-language vectors
+(`crates/cu-ffi/conformance/vectors.json`) through the public API. A release must pass them:
+a failure there means the bindings have drifted apart.
 
 ## 2. Build
 
@@ -85,11 +92,13 @@ scripts/verify-artifacts.sh
 The script (re-runnable; everything goes to `$CARGO_TARGET_DIR/verify`, wiped on each run):
 
 1. builds the wheel and the sdist with the build venv (`.venv-build`, created if missing);
-2. inspects the wheel: tag `cp311-abi3-macosx_*`, `py.typed` and `_native.pyi` present, one
-   extension module, no stray files, `otool -L` shows no libpython and only system
-   libraries, and the platform tag equals the Mach-O minimum OS version;
-3. inspects the sdist: `pyproject.toml`, `Cargo.lock`, the Python sources, and every path
-   dependency named in `Cargo.lock`; no build products;
+2. inspects the wheel: tag `cp311-abi3-macosx_*`, `py.typed`, `_native.pyi`, `aio.py`,
+   `aio.pyi` and `_results.py` present, one extension module, no stray files, `otool -L`
+   shows no libpython and only system libraries, and the platform tag equals the Mach-O
+   minimum OS version;
+3. inspects the sdist: `pyproject.toml`, `Cargo.lock`, the Python sources, and the manifest
+   and sources of every path dependency, at the path `cargo metadata` resolves it to; no
+   build products;
 4. runs `twine check` on both;
 5. for **every CPython >= 3.11 found on the machine** (Homebrew, python.org framework, pyenv,
    uv, mise, asdf, conda; override with `PYTHONS="/path/python3.12 ..."`): creates a fresh
@@ -97,7 +106,11 @@ The script (re-runnable; everything goes to `$CARGO_TARGET_DIR/verify`, wiped on
    from there, after asserting that `computer_use` was imported from the venv and not from
    the source tree; then does the same in a second fresh venv with `pip install <sdist>`,
    which compiles the extension from the tarball alone in pip's isolated build environment
-   (crates.io and PyPI are the only network access);
+   (crates.io and PyPI are the only network access). The copied tests are outside the
+   repository, so the script points `CU_CONFORMANCE_VECTORS` at
+   `crates/cu-ffi/conformance/vectors.json` and fails unless every conformance case passed
+   against the installed artifact (run by hand without that variable, outside a checkout,
+   `tests/test_conformance.py` skips with a message saying so);
 6. prints an interpreter x artifact table of passed / failed / skipped counts and exits
    non-zero on any failure.
 
@@ -105,7 +118,9 @@ The script (re-runnable; everything goes to `$CARGO_TARGET_DIR/verify`, wiped on
 on a CPython too new to have them, the tests that need them skip and the table shows it.
 
 The suite drives `Computer.mock()` and `MockDaemon` only: it sends no input, needs no
-permissions and is safe to run anywhere. There is no automated test of the real backend from
+permissions and is safe to run anywhere. `tests/test_cancel.py` starts child interpreters and
+sends them SIGINT (to check Ctrl-C handling), and `tests/test_subscription.py` /
+`tests/test_aio.py` open Unix sockets in the temp directory; a sandbox must allow both. There is no automated test of the real backend from
 Python; before a release, on a Mac you can touch, run by hand at least:
 
 ```sh
