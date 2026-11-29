@@ -14,19 +14,34 @@ Two facts explain most of the confusion people run into:
    its path and code hash, so rebuilding it can silently invalidate the grant even though the
    switch in System Settings still looks on.
 
-All four permissions live in **System Settings > Privacy & Security**.
+All four permissions live in **System Settings > Privacy & Security**. (Recent macOS versions
+label the Screen Recording pane "Screen & System Audio Recording".)
+
+> **What this page is based on.** The development environment for this repository had neither
+> Screen Recording nor Accessibility, so the *denied* paths described here have been exercised
+> and the *granted* paths have not. Statements about how macOS behaves once a permission is
+> granted come from Apple's documentation and headers unless they say otherwise;
+> `cu_apps::permissions::caveats` labels each version-specific behaviour as documented, measured
+> or unverified. The checklist for confirming the granted paths on a real Mac is
+> [`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md); see also
+> [status.md](status.md).
 
 ## What each permission gates
 
 | Permission (`cu_core::Permission`) | Gates | Crates that need it |
 | --- | --- | --- |
-| **Screen Recording** (`ScreenRecording`) | Capturing the pixels of the screen or of other apps' windows (ScreenCaptureKit and the CoreGraphics capture functions). Also the *titles* of other apps' windows in the window list — without it you still get window bounds, owner and layer, but not names. | `cu-capture`; `cu-apps` for window titles; `cu-ocr` indirectly, since it needs a frame. |
-| **Accessibility** (`Accessibility`) | The AXUIElement API for other processes: reading the accessibility tree, hit-testing, performing actions such as `AXPress`, setting values and focus. Posting synthetic mouse and keyboard events to other apps is controlled by the same switch. | `cu-ax`, `cu-input`; `cu-apps` for raising a specific window. |
-| **Input Monitoring** (`InputMonitoring`) | *Observing* the user's keyboard and mouse events system-wide (listen-only event taps, HID access). Not needed to send input. | Only features that watch the user — for example a global kill-switch hotkey, or detecting that the human has taken over. |
-| **Automation** (`Automation`) | Sending Apple Events to another application. Granted per pair: "program X may control app Y". | Nothing in the core path. Only relevant if a component scripts another app through Apple Events. |
+| **Screen Recording** (`ScreenRecording`) | Capturing the pixels of the screen or of other apps' windows (ScreenCaptureKit and the CoreGraphics capture functions). Also the *titles* of other apps' windows in the window list — without it you still get window bounds, owner and layer, but not names. | `cu-capture`; `cu-apps` for other apps' window titles; `cu-ocr` only indirectly, when the frame it is given comes from a capture; `cu-safety` title-based rules, which fail open without it. |
+| **Accessibility** (`Accessibility`) | The AXUIElement API for other processes: reading the accessibility tree, hit-testing, performing actions such as `AXPress`, setting values and focus. Posting synthetic mouse and keyboard events to other apps is controlled by the same switch. | `cu-ax`, `cu-input`; `cu-apps` for window control (focus, move, resize, minimise, full screen); `cu-safety` secure-field detection, which fails open without it. |
+| **Input Monitoring** (`InputMonitoring`) | *Observing* the user's keyboard and mouse events system-wide (listen-only event taps, HID access). Not needed to send input. | Only the `cu-safety` kill-switch watcher in its event-tap mode (Cargo feature `watch`; `kill-switch` on the facade), which trips when the person presses Escape or takes the mouse. Its poll mode needs no permission. |
+| **Automation** (`Automation`) | Sending Apple Events to another application. Granted per pair: "program X may control app Y". | Nothing in the core path. `cu_apps::permissions::automation` can check or request it for one target app. |
 
-No permission is needed to list running apps, list displays, read window geometry, or read
-the cursor position.
+No permission is needed to list running apps, list displays, read window geometry, read the
+cursor position, or run OCR on a frame you already hold. A process can also always read its own
+accessibility tree.
+
+Everything built on the platform crates inherits these requirements: the `computer-use` facade,
+the `cu` command line, the MCP server, the daemon, the C ABI and the Python and Node bindings
+need exactly what the calls they make need, in whichever process actually makes them.
 
 Things worth knowing about each:
 
@@ -51,13 +66,29 @@ Things worth knowing about each:
 
 ### To a terminal (development, CLI use)
 
-When you run `cargo test`, an example, or a CLI from a shell, the responsible process is the
-terminal application: Terminal, iTerm, the editor whose integrated terminal you are using, or
-the agent host that spawned the shell. That application is what needs the permission.
+When you run `cargo test`, an example, or the `cu` command from a shell, the responsible
+process is the terminal application: Terminal, iTerm, the editor whose integrated terminal you
+are using, or the agent host that spawned the shell. That application is what needs the
+permission.
 
 1. Open **System Settings > Privacy & Security > Screen Recording** (and **Accessibility**).
 2. Enable the terminal application. If it is not listed, add it with the **+** button.
 3. Quit and reopen the terminal — required for Screen Recording, harmless for Accessibility.
+
+To find out which application that is, and what it currently holds, without prompting:
+
+```sh
+cu doctor                                   # read-only: what to grant, to which app; then a latency self-test
+cu permissions                              # what is granted
+cu permissions explain accessibility        # which app macOS attributes it to, and where to enable it
+cu permissions open screen-recording        # open System Settings at the right pane
+cu permissions request screen-recording     # may show the one-time system prompt
+cargo run -p cu-apps --example preflight    # the same diagnosis without installing `cu`
+```
+
+`PERMISSION` is `screen-recording`, `accessibility`, `input-monitoring` or `post-events`. These
+commands are described in [`crates/cu-cli/README.md`](../crates/cu-cli/README.md) and the
+preflight in [`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md).
 
 The panes can be opened directly:
 
@@ -97,10 +128,18 @@ own name.
 - When a helper executable inside the bundle does the work, the grant normally still belongs
   to the enclosing app, provided the app launched the helper.
 
+### To an MCP client
+
+An MCP client that launches `cu mcp` as a stdio server is the responsible process: Claude
+Desktop, Cursor, VS Code, or the terminal running Claude Code or Codex. Grant the permissions
+to that application. Without them the server keeps running and tools return a "permission
+denied" error.
+
 ### To a daemon
 
 `cu-daemon` exists so that one long-lived process holds the permissions and other programs
-talk to it. That changes who needs what:
+talk to it (`cu daemon start`, or `cu daemon install-launchd` for a LaunchAgent). That changes
+who needs what:
 
 - **Run it as a LaunchAgent, not a LaunchDaemon.** Screen capture, accessibility and event
   posting need the logged-in user's graphical session. A system-wide daemon running as root
@@ -111,10 +150,14 @@ talk to it. That changes who needs what:
   ⌘⇧G in the file picker to type a path). Wrapping the binary in a signed `.app` bundle
   gives it a proper name in the list and an identity that survives updates.
 - **Clients need no permissions.** A CLI, an MCP host or a language binding that only speaks
-  the daemon's protocol never touches a gated API.
-- **That makes the daemon a permission proxy.** Anything that can reach its socket can see the
-  screen and drive the machine. Restricting who may connect, and applying `cu-safety` policy
-  inside the daemon, is part of the design rather than an optional extra.
+  the daemon's protocol never touches a gated API. `cu permissions` then reports the daemon's
+  grants next to the calling process's own.
+- **That makes the daemon a permission proxy.** Any process running as the same user can see
+  the screen and drive the machine through the socket, including one macOS itself would not
+  allow to. The socket admits the daemon's own user only, TCP is off unless asked for and needs
+  a token, and there is no per-application access control. Read
+  [`crates/cu-daemon/SECURITY.md`](../crates/cu-daemon/SECURITY.md) before running one, and run
+  it only while it is wanted.
 - If the daemon is started by hand from a terminal instead of by launchd, the terminal is the
   responsible process again and the grant on the daemon binary is not what is consulted.
 
@@ -169,10 +212,55 @@ match computer.accessibility.tree(&TreeOptions::default()) {
 }
 ```
 
-The platform mechanisms behind that contract are listed below. The platform crates are still
-being written, so read this as what each check is built on, not as a statement that every path
-is wired up; `cu-apps` is the intended home for a single "which permissions do I have"
-query.
+### Asking the toolkit what it has
+
+`cu_apps::permissions` is the single home for "which permissions do I have": `status()` and
+`check(permission)` (cached, never prompt), `require(permission)` (an `Error::PermissionDenied`
+when missing), `request(permission)` (may show the system prompt, at most once per process),
+`automation(bundle_id, ask)`, `open_settings(permission)`, `attribution()` (which binary macOS
+attributes this process's permissions to) and `caveats(permission)`.
+
+The facade wraps that as `Computer::permissions()`, which also answers for a mock or a
+daemon-backed computer, and `Permissions::help()`, which returns the instructions to show a
+person. `Computer::request_permission` is the one facade call that may show a dialog. Compiled
+and run by `scripts/doctest-docs.sh`:
+
+```rust
+use computer_use::{Computer, Permission, PermissionScope};
+
+let computer = Computer::mock();
+let report = computer.permissions();
+assert_eq!(report.scope, PermissionScope::Mock);
+assert!(report.all_granted() && report.check().is_ok());
+assert!(report.help().is_none());
+
+// Simulate Accessibility not being granted.
+computer.mock_computer().expect("mock mode").set_trusted(false);
+let report = computer.permissions();
+assert!(!report.can_read_ui());
+assert_eq!(report.missing(), [Permission::Accessibility]);
+assert!(report.help().is_some()); // step-by-step text for the user
+```
+
+How each frontend reports a missing permission:
+
+| Frontend | What you get |
+| --- | --- |
+| `computer-use` | `Error::PermissionDenied`; `Computer::observe` degrades to a partial observation with notes instead of failing. |
+| `cu` | Exit code 4 and a hint on stderr; with `--json`, `error.code` is `"permission_denied"`. It never prompts by itself. |
+| `cu-mcp` | A tool error saying permission was denied; the server keeps running. An acting tool still returns the action's result with a line saying why there is no observation. |
+| `cu-daemon`, `cu-ffi` | The stable code string `"permission_denied"` (`CU_ERR_*` status plus `cu_last_error_code()` in C). |
+| Python | `PermissionDeniedError` (a `PermissionError`), with `.permission`. |
+| Node | A rejected Promise or thrown error; see "Errors" in [`bindings/node/README.md`](../bindings/node/README.md). |
+
+Two places deliberately do not fail when a permission is missing, and are worth knowing about:
+`cu-apps` returns other apps' windows with empty titles, and `cu-safety` rules that depend on
+window titles or on secure-field detection fail open (see
+[`crates/cu-safety/THREAT_MODEL.md`](../crates/cu-safety/THREAT_MODEL.md)).
+
+### The platform mechanisms
+
+The checks are built on these calls.
 
 | Permission | Check without prompting | Request (prompts at most once) | What absence looks like if you do not check |
 | --- | --- | --- | --- |
@@ -187,6 +275,9 @@ query.
 - Tests that need a permission check for it first and **skip** when it is absent. A missing
   grant must never turn the suite red, because that is the normal state on a fresh machine.
 - GitHub-hosted runners have neither Screen Recording nor Accessibility and nobody to click a
-  prompt, so CI covers platform-free and mock-backed code only, and never sets
-  `CU_LIVE_TESTS`.
+  prompt, so CI covers platform-free code, mock-backed code, in-process fixtures and read-only
+  calls that need no permission. It never sets `CU_LIVE_TESTS`, and it builds the fixture app
+  (`testapp/`) but never launches it.
+- The development environment was in the same position, which is why the granted paths are
+  unverified; [status.md](status.md) has the per-crate detail.
 - The permission-denied path itself is tested with the mock, as in the example above.
