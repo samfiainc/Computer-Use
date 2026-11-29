@@ -59,8 +59,10 @@ pub struct OcrOptions {
     pub region: Option<Rect>,
     /// Number of candidate strings to keep per line (1..=10). The first is the line's text.
     pub candidates: usize,
-    /// Ask Vision to measure per-word boxes (one extra call per word on multi-word lines).
-    /// When off, word boxes are interpolated from the line box by character count.
+    /// Ask Vision to measure per-word boxes (one extra call per word on multi-word lines;
+    /// roughly +10% on the fast level). On by default because it makes sub-line search hits
+    /// (and so click points) exact. When off, word boxes are interpolated from the line box by
+    /// character count.
     pub word_boxes: bool,
     /// Drop lines below this confidence (0.0..=1.0).
     pub min_confidence: f32,
@@ -79,7 +81,7 @@ impl Default for OcrOptions {
             min_text_height: None,
             region: None,
             candidates: 1,
-            word_boxes: false,
+            word_boxes: true,
             min_confidence: 0.0,
             tiling: None,
         }
@@ -87,14 +89,14 @@ impl Default for OcrOptions {
 }
 
 impl OcrOptions {
-    /// Fast level, no correction: the default.
+    /// Fast level, no correction, measured word boxes: the default.
     pub fn fast() -> Self {
         Self::default()
     }
 
-    /// Accurate level with per-word boxes.
+    /// Accurate level, no correction, measured word boxes.
     pub fn accurate() -> Self {
-        Self { level: RecognitionLevel::Accurate, word_boxes: true, ..Self::default() }
+        Self { level: RecognitionLevel::Accurate, ..Self::default() }
     }
 
     /// Restrict recognition to `region` (global points).
