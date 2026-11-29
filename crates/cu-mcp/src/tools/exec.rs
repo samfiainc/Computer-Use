@@ -706,7 +706,7 @@ fn find_elements(engine: &Engine, a: FindArgs) -> R {
 
 /// The elements of `tree` a selector matches, by address.
 #[cfg(feature = "query")]
-fn select<'t>(tree: &'t cu_core::Tree, selector: &str) -> Result<Vec<*const cu_core::Element>, ToolError> {
+fn select(tree: &cu_core::Tree, selector: &str) -> Result<Vec<*const cu_core::Element>, ToolError> {
     let sel = cu_query::Selector::parse(selector)
         .map_err(|e| ToolError::Invalid(format!("invalid selector: {e}")))?;
     Ok(sel.select_all(tree).into_iter().map(|m| m.element as *const _).collect())

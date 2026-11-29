@@ -480,3 +480,34 @@ fn legacy_results_are_shaped_for_the_version() {
     assert_eq!(r["result"]["content"][0]["type"], "image");
     assert!(r["result"].get("resultType").is_none());
 }
+
+#[test]
+fn selectors() {
+    let mut c = client();
+    if cfg!(feature = "query") {
+        let r = c.ok("find_elements", json!({ "selector": "window[title~=\"mock\"] button:enabled" }));
+        assert!(text(&r).contains("[4] button \"OK\""), "{}", text(&r));
+        assert!(text(&c.ok("find_elements", json!({ "selector": "textfield, button", "text": "name" })))
+            .contains("1 match"));
+        assert!(c
+            .tool_error("find_elements", json!({ "selector": "button[[" }))
+            .contains("invalid selector"));
+        // A selector works wherever an element is expected, when it matches exactly one.
+        c.mock.take_events();
+        c.ok("press_element", json!({ "element": "button[title=\"OK\"]" }));
+        c.ok("click", json!({ "element": "textfield" }));
+        let ev = c.mock.take_events();
+        assert_eq!(
+            ev[0],
+            InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }
+        );
+        assert_eq!(ev[1], InputEvent::MouseMove(Point::new(400.0, 352.0)));
+        assert!(c.tool_error("press_element", json!({ "element": "checkbox" })).contains("selector"));
+        // Backend ids still work, including ones that happen not to parse as selectors.
+        c.ok("press_element", json!({ "element": "mock:ok" }));
+    } else {
+        assert!(c
+            .tool_error("find_elements", json!({ "selector": "button" }))
+            .contains("not available in this build"));
+    }
+}

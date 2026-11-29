@@ -168,7 +168,7 @@ pub const MAX_SELECTOR_CHARS: usize = 2000;
 
 fn element_schema() -> Value {
     let description = if cfg!(feature = "query") {
-        "Element index from get_ui_tree/find_elements (e.g. 12), or a selector matching one element (e.g. button[title=\"Save\"])."
+        "Element index from get_ui_tree/find_elements (e.g. 12), or a selector matching one element."
     } else {
         "Element index from get_ui_tree/find_elements (e.g. 12)."
     };
