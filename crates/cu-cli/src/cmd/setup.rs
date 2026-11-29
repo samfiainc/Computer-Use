@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use cu_apps::permissions::{self, PermissionState, PermissionStatus};
 use cu_core::{Backend, CaptureOptions, Error, Permission, Result, TreeOptions};
 use serde_json::{json, Value};
 
 use crate::args::Parsed;
 use crate::ctx::{Ctx, Source};
 use crate::output::{permission_slug, Out};
+use crate::system::{self, State, Status};
 
 pub fn version(_ctx: &mut Ctx) -> Result<Out> {
     let value = json!({
@@ -48,38 +48,37 @@ fn perm(v: &str) -> Result<Perm> {
     })
 }
 
-fn state_name(s: PermissionState) -> &'static str {
-    match s {
-        PermissionState::Granted => "granted",
-        PermissionState::Denied => "denied",
-        PermissionState::NotDetermined => "not_determined",
-        PermissionState::Unknown => "unknown",
-    }
-}
-
-fn mock_status(ctx: &mut Ctx) -> Result<PermissionStatus> {
+fn mock_status(ctx: &mut Ctx) -> Result<Status> {
     let trusted = ctx.backend()?.accessibility.is_trusted();
-    let ax = if trusted { PermissionState::Granted } else { PermissionState::Denied };
-    Ok(PermissionStatus {
-        screen_recording: PermissionState::Granted,
+    let ax = if trusted { State::Granted } else { State::Denied };
+    Ok(Status {
+        screen_recording: State::Granted,
         accessibility: ax,
-        input_monitoring: PermissionState::Granted,
+        input_monitoring: State::Granted,
         post_events: ax,
     })
 }
 
-fn status_value(s: &PermissionStatus) -> Value {
+fn current_status(ctx: &mut Ctx) -> Result<Status> {
+    if ctx.g.mock {
+        mock_status(ctx)
+    } else {
+        system::status()
+    }
+}
+
+fn status_value(s: &Status) -> Value {
     json!({
-        "screen_recording": state_name(s.screen_recording),
-        "accessibility": state_name(s.accessibility),
-        "input_monitoring": state_name(s.input_monitoring),
-        "post_events": state_name(s.post_events),
+        "screen_recording": s.screen_recording.name(),
+        "accessibility": s.accessibility.name(),
+        "input_monitoring": s.input_monitoring.name(),
+        "post_events": s.post_events.name(),
         "all_granted": s.all_granted(),
         "missing": s.missing().into_iter().map(permission_slug).collect::<Vec<_>>(),
     })
 }
 
-fn status_text(s: &PermissionStatus) -> String {
+fn status_text(s: &Status) -> String {
     let rows = [
         ("screen-recording", s.screen_recording, "screenshots, OCR, other apps' window titles"),
         ("accessibility", s.accessibility, "reading and pressing UI elements, focusing windows"),
@@ -87,7 +86,7 @@ fn status_text(s: &PermissionStatus) -> String {
         ("input-monitoring", s.input_monitoring, "kill-switch hotkey (optional)"),
     ];
     rows.iter()
-        .map(|(name, st, what)| format!("{:<17} {:<15} {what}", name, state_name(*st)))
+        .map(|(name, st, what)| format!("{:<17} {:<15} {what}", name, st.name()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -98,7 +97,7 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let target = p.pos.get(1).map(|v| perm(v)).transpose()?;
     match action {
         "status" | "check" => {
-            let status = if mock { mock_status(ctx)? } else { permissions::status() };
+            let status = current_status(ctx)?;
             let mut value = status_value(&status);
             value["responsible_process_note"] =
                 json!("permissions belong to the app that launched cu (your terminal or agent host)");
@@ -108,23 +107,23 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             let target = target
                 .ok_or_else(|| Error::InvalidArgument("usage: cu permissions request PERMISSION".into()))?;
             let state = if mock {
-                PermissionState::Granted
+                State::Granted
             } else {
-                match target {
-                    Perm::Core(p) => permissions::request(p),
-                    Perm::PostEvents => permissions::request_post_events(),
-                }
+                system::request(match target {
+                    Perm::Core(p) => Some(p),
+                    Perm::PostEvents => None,
+                })?
             };
-            Ok(Out::new(json!({ "state": state_name(state) }), state_name(state)))
+            Ok(Out::new(json!({ "state": state.name() }), state.name()))
         }
         "open" | "settings" => {
             let p = match target {
                 Some(Perm::Core(p)) => p,
                 Some(Perm::PostEvents) | None => Permission::Accessibility,
             };
-            let url = permissions::settings_url(p);
+            let url = system::settings_url(p);
             if !mock {
-                permissions::open_settings(p)?;
+                system::open_settings(p)?;
             }
             Ok(Out::new(json!({ "opened": url }), format!("opened {url}")))
         }
@@ -217,8 +216,8 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         format!("{} ({}-{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
     );
     if !ctx.g.mock {
-        match cu_apps::system::os_version() {
-            Ok(v) => check("macOS", v.at_least(13, 0), v.to_string()),
+        match system::os_version() {
+            Ok((v, supported)) => check("macOS", supported, v),
             Err(e) => check("macOS", false, e.to_string()),
         }
     }
@@ -236,13 +235,18 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         }
     }
 
-    let status = if ctx.g.mock { mock_status(ctx)? } else { permissions::status() };
+    let status = current_status(ctx).unwrap_or(Status {
+        screen_recording: State::Unknown,
+        accessibility: State::Unknown,
+        input_monitoring: State::Unknown,
+        post_events: State::Unknown,
+    });
     for (name, st) in [
         ("screen-recording", status.screen_recording),
         ("accessibility", status.accessibility),
         ("post-events", status.post_events),
     ] {
-        check(&format!("permission {name}"), st.is_granted(), state_name(st).to_string());
+        check(&format!("permission {name}"), st.is_granted(), st.name().to_string());
     }
 
     let t = Instant::now();

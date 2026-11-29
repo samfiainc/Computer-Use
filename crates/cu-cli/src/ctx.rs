@@ -129,7 +129,7 @@ impl Ctx {
                 self.mock = Some(mock);
                 (Source::Mock, b)
             }
-            (DaemonMode::Never, false) => (Source::System, computer_use::system_backend()?),
+            (DaemonMode::Never, false) => (Source::System, crate::system::backend()?),
             (DaemonMode::Auto, false) => {
                 // A stat is far cheaper than a failed connect; only try when the socket exists.
                 match socket
@@ -137,7 +137,7 @@ impl Ctx {
                     .then(|| connect_daemon(&socket, Duration::from_millis(300), self.session))
                 {
                     Some(Ok(b)) => (Source::Daemon(socket), b),
-                    _ => (Source::System, computer_use::system_backend()?),
+                    _ => (Source::System, crate::system::backend()?),
                 }
             }
         };
