@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use cu_core::{Error, Permission, Point, Result};
 
+use crate::background::WindowTarget;
 use crate::event::SynthEvent;
 use crate::keycode::KeyStroke;
 use crate::layout::CharMap;
@@ -71,6 +72,7 @@ struct Recording {
     posts: usize,
     fail_at: Option<usize>,
     access: bool,
+    window: Option<WindowTarget>,
 }
 
 /// Captures every event and delay instead of delivering it, and simulates the cursor (mouse
@@ -100,6 +102,7 @@ impl RecordingSink {
                 posts: 0,
                 fail_at: None,
                 access: true,
+                window: None,
             }),
             layout,
         }
@@ -118,6 +121,13 @@ impl RecordingSink {
     pub fn fail_post_after(&self, n: usize) {
         let mut r = self.lock();
         r.fail_at = Some(r.posts + n);
+    }
+
+    /// Simulate background delivery to a window: events are checked exactly as the system sink
+    /// checks them for a [`WindowTarget`] ([`crate::background::plan`]), so points outside the
+    /// window are refused with [`Error::Blocked`] while releases still go through.
+    pub fn set_window_target(&self, target: Option<WindowTarget>) {
+        self.lock().window = target;
     }
 
     /// Simulate the event-posting permission being granted or revoked.
@@ -167,6 +177,9 @@ impl EventSink for RecordingSink {
         if r.fail_at == Some(n) {
             r.fail_at = None;
             return Err(Error::platform(-1, "injected post failure"));
+        }
+        if let Some(target) = r.window {
+            crate::background::plan(event, &target, Some(r.cursor))?;
         }
         if let SynthEvent::Mouse(m) = event {
             r.cursor = m.at;

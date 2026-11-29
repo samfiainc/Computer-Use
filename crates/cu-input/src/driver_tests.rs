@@ -1267,3 +1267,45 @@ fn type_text_with_and_for_app_use_per_call_options() {
     assert_eq!(steps.iter().filter(|s| matches!(s, Step::Event(_))).count(), 4, "one key per char");
     assert_eq!(d.config().timing.type_delay, Duration::ZERO, "config unchanged");
 }
+
+// ---- background target refusal (simulated by the recording sink) ---------------------------
+
+#[test]
+fn background_click_outside_the_window_is_refused_and_posts_nothing() {
+    use cu_core::{Rect, WindowId};
+    let d = driver();
+    d.sink().set_window_target(Some(crate::WindowTarget::window(
+        42,
+        WindowId(1),
+        Rect::new(0.0, 0.0, 100.0, 100.0),
+    )));
+    let r = d.click(p(150.0, 50.0), MouseButton::Left, 1, Modifiers::NONE);
+    assert!(matches!(r, Err(Error::Blocked(_))), "{r:?}");
+    assert!(d.sink().events().is_empty());
+    d.click(p(50.0, 50.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
+    assert_eq!(shown(&d).len(), 3);
+}
+
+#[test]
+fn background_drag_leaving_the_window_still_releases_the_button() {
+    use cu_core::{Rect, WindowId};
+    let d = driver();
+    d.sink().set_window_target(Some(crate::WindowTarget::window(
+        42,
+        WindowId(1),
+        Rect::new(0.0, 0.0, 100.0, 100.0),
+    )));
+    let r = d.drag(&[p(10.0, 10.0), p(50.0, 50.0), p(500.0, 50.0)], MouseButton::Left, Duration::ZERO);
+    assert!(matches!(r, Err(Error::Blocked(_))));
+    assert_eq!(
+        shown(&d),
+        [
+            "MouseMoved@10,10 b0 c0",
+            "LeftMouseDown@10,10 b0 c1",
+            "LeftMouseDragged@50,50 b0 c1",
+            "LeftMouseUp@50,50 b0 c1"
+        ],
+        "the release goes where the last accepted event went, and is never refused"
+    );
+    assert!(d.held().is_empty());
+}
