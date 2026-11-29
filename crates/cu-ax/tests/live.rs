@@ -266,6 +266,30 @@ fn hit_test_and_focus_queries() {
     }
 }
 
+/// `focused_element` in a loop: every failure must be a legitimate "nothing is focused" (the
+/// focused application says so) or the application not answering in time — never a raw
+/// platform error, and never a failure of the system-wide element leaking through.
+#[test]
+fn focused_element_failures_are_legitimate() {
+    let Some(backend) = backend() else { return };
+    let (mut ok, mut none, mut slow) = (0, 0, 0);
+    for _ in 0..200 {
+        match backend.focused_element() {
+            Ok(element) => {
+                assert!(element.id.is_some());
+                ok += 1;
+            }
+            Err(Error::NotFound(why)) => {
+                assert!(why.contains("focused application"), "{why}");
+                none += 1;
+            }
+            Err(Error::Timeout(..)) => slow += 1,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    eprintln!("focused_element x200: {ok} found, {none} none focused, {slow} timed out");
+}
+
 #[test]
 fn cached_snapshots_are_shared() {
     let Some(_) = backend() else { return };

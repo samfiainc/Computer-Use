@@ -675,10 +675,16 @@ impl AxBackend {
         ax_error(code, what, self.config.messaging_timeout)
     }
 
+    /// An attribute of the system-wide element. Those that depend on which application is
+    /// focused fail with `kAXErrorCannotComplete` until this process has a window-server
+    /// connection; that failure opens it and asks once more.
+    fn system_attribute(&self, name: &CFString) -> std::result::Result<CFRetained<CFType>, AxCode> {
+        sys::retry_once_connected(|| self.system.copy_attribute(name), sys::connect_window_server)
+    }
+
     fn frontmost_pid(&self) -> Result<Pid> {
         let focused = self
-            .system
-            .copy_attribute(&names().focused_application)
+            .system_attribute(&names().focused_application)
             .ok()
             .and_then(|v| AxElement::from_cf(&v))
             .and_then(|app| app.pid().ok());
@@ -985,23 +991,31 @@ impl Accessibility for AxBackend {
     fn focused_element(&self) -> Result<Element> {
         self.ensure_trusted()?;
         let name = &names().focused_ui_element;
-        let from_system = self.system.copy_attribute(name).ok().and_then(|v| AxElement::from_cf(&v));
-        let element = match from_system {
+        let from_system = self.system_attribute(name);
+        let element = match from_system.as_deref().ok().and_then(AxElement::from_cf) {
             Some(e) => e,
             None => {
-                // The system-wide element sometimes has no answer; ask the frontmost app itself.
-                let app = AxElement::application(self.frontmost_pid()?);
+                // The system-wide element has no answer (the focused application has no focused
+                // element, or did not answer in time): ask the frontmost application itself.
+                let pid = self.frontmost_pid()?;
+                let app = AxElement::application(pid);
                 app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
+                let none = |why: &str| {
+                    Error::NotFound(format!(
+                        "no focused element: the focused application (pid {pid}) {why} \
+                         (system-wide: {})",
+                        from_system
+                            .as_ref()
+                            .err()
+                            .map_or("not an element", |c| crate::error::ax_error_name(*c))
+                    ))
+                };
                 app.copy_attribute(name)
                     .map_err(|c| match c {
-                        code::NO_VALUE | code::ATTRIBUTE_UNSUPPORTED => {
-                            Error::NotFound("no focused element".into())
-                        }
+                        code::NO_VALUE | code::ATTRIBUTE_UNSUPPORTED => none("reports none"),
                         c => self.error(c, "read focused element"),
                     })
-                    .and_then(|v| {
-                        AxElement::from_cf(&v).ok_or_else(|| Error::NotFound("no focused element".into()))
-                    })?
+                    .and_then(|v| AxElement::from_cf(&v).ok_or_else(|| none("answers with a non-element")))?
             }
         };
         self.read_single(&element, None, Some(self.config.path_budget))

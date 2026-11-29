@@ -535,6 +535,36 @@ pub fn frontmost_window_owner() -> Option<Pid> {
         .map(|w| w.pid)
 }
 
+/// Open this process's connection to the window server, once per process. Returns whether this
+/// call opened it (so a caller knows a retry can now succeed).
+///
+/// Until a process has that connection, the system-wide element answers `AXFocusedApplication`
+/// and `AXFocusedUIElement` with `kAXErrorCannotComplete` at once, without asking anyone
+/// (measured on macOS 26.6: every request failed in under a microsecond until the process made
+/// its first CoreGraphics window-list call, and none failed afterwards). Hit-testing opens the
+/// connection by itself. Any window-list call opens it; asking for the windows "including"
+/// window 0 returns nothing, needs no permission and costs ~25 ms the first time.
+pub fn connect_window_server() -> bool {
+    static CONNECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if CONNECTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return false;
+    }
+    drop(objc2_core_graphics::CGWindowListCreate(CGWindowListOption::OptionIncludingWindow, 0));
+    true
+}
+
+/// Run `op`; if it fails with `kAXErrorCannotComplete` and `connect` reports that it just
+/// opened the window-server connection, run it once more. See [`connect_window_server`].
+pub fn retry_once_connected<T>(
+    op: impl Fn() -> Result<T, AxCode>,
+    connect: impl FnOnce() -> bool,
+) -> Result<T, AxCode> {
+    match op() {
+        Err(crate::error::code::CANNOT_COMPLETE) if connect() => op(),
+        other => other,
+    }
+}
+
 /// Whether a process with this pid exists.
 pub fn process_exists(pid: Pid) -> bool {
     if pid <= 0 {
@@ -692,5 +722,39 @@ mod tests {
         }
         assert!(process_exists(std::process::id() as Pid));
         assert!(!process_exists(0) && !process_exists(-1) && !process_exists(99_999_999));
+    }
+
+    #[test]
+    fn cannot_complete_is_retried_once_after_connecting() {
+        use crate::error::code::{CANNOT_COMPLETE, NO_VALUE};
+        use std::cell::Cell;
+        // Fails until "connected", the way the system-wide element does.
+        let connected = Cell::new(false);
+        let calls = Cell::new(0);
+        let op = || {
+            calls.set(calls.get() + 1);
+            if connected.get() {
+                Ok(7)
+            } else {
+                Err(CANNOT_COMPLETE)
+            }
+        };
+        let connect = || {
+            connected.set(true);
+            true
+        };
+        assert_eq!(retry_once_connected(op, connect), Ok(7));
+        assert_eq!(calls.get(), 2);
+        // Already connected: a "cannot complete" is the application's answer, not retried.
+        connected.set(false);
+        calls.set(0);
+        assert_eq!(retry_once_connected(op, || false), Err(CANNOT_COMPLETE));
+        assert_eq!(calls.get(), 1);
+        // Other failures are never retried, and connecting is not even attempted.
+        assert_eq!(retry_once_connected(|| Err::<i32, _>(NO_VALUE), || unreachable!()), Err(NO_VALUE));
+        // The real connection is opened once per process.
+        let first = connect_window_server();
+        assert!(!connect_window_server(), "a second call does nothing");
+        let _ = first;
     }
 }
