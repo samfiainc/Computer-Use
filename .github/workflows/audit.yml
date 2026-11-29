@@ -49,5 +49,6 @@ jobs:
           manifest-path: ${{ matrix.package.manifest }}
           # --locked: audit exactly what the committed lock file pins, and fail if it is stale.
           arguments: --all-features --locked
-          # The config path is relative to the repository root, where the action runs.
-          command: check --config deny.toml ${{ matrix.checks }}
+          # No config flag: cargo-deny finds the root deny.toml on its own, for the bindings too
+          # (it looks in the manifest's directory and then in each parent).
+          command: check ${{ matrix.checks }}
