@@ -31,6 +31,7 @@ mod cache;
 mod geometry;
 mod layout;
 mod recognizer;
+mod scale;
 mod search;
 mod types;
 #[cfg(target_os = "macos")]
@@ -38,7 +39,11 @@ mod vision;
 
 pub use cache::content_hash;
 pub use geometry::{Mapper, PixelRect};
-pub use layout::{group_blocks, sort_reading_order};
+pub use layout::{column_order, group_blocks, sort_reading_order, sort_reading_order_columns};
 pub use recognizer::VisionOcr;
+pub use scale::{downscale, scaled_size};
 pub use search::{find_best, find_in_lines, span_bounds, FindOptions, MatchFit, MatchMode, TextMatch};
-pub use types::{Candidate, OcrOptions, OcrResult, RecognitionLevel, TextBlock, TextLine, TextWord, Tiling};
+pub use types::{
+    Candidate, ComputeDevice, OcrOptions, OcrResult, Quad, ReadingOrder, RecognitionLevel, TextBlock,
+    TextLine, TextWord, Tiling,
+};

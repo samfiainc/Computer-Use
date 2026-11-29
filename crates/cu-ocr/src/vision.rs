@@ -5,18 +5,18 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use cu_core::{Error, Frame, PixelFormat, Rect, Result};
 use objc2::rc::{autoreleasepool, Retained};
-use objc2::runtime::NSObjectProtocol;
-use objc2::{msg_send, sel, AllocAnyThread};
-use objc2_core_foundation::{CFRetained, CGRect};
+use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::{msg_send, sel, AllocAnyThread, ClassType};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     kCGColorSpaceSRGB, CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage,
     CGImageAlphaInfo, CGImageByteOrderInfo,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSRange, NSString};
+use objc2_foundation::{NSArray, NSDictionary, NSError, NSIndexSet, NSRange, NSString};
 use objc2_vision::{
     VNDetectRectanglesRequest, VNDetectTextRectanglesRequest, VNImageRequestHandler, VNRecognizeTextRequest,
     VNRecognizedText, VNRectangleObservation, VNRequest, VNRequestTextRecognitionLevel,
@@ -24,7 +24,7 @@ use objc2_vision::{
 
 use crate::geometry::{Mapper, PixelRect};
 use crate::layout::word_ranges;
-use crate::types::{Candidate, OcrOptions, RecognitionLevel, TextLine, TextWord};
+use crate::types::{Candidate, ComputeDevice, OcrOptions, Quad, RecognitionLevel, TextLine, TextWord};
 
 fn ns_error(e: &NSError) -> Error {
     Error::platform(e.code() as i64, format!("Vision: {}", e.localizedDescription()))
@@ -133,6 +133,16 @@ impl TextRequest {
             return;
         }
         let r = &self.request;
+        // Revision first: it decides which languages and compute devices are valid.
+        let (supported, default) = supported_revisions();
+        let revision = opts.revision.filter(|r| supported.contains(r)).unwrap_or(default);
+        // SAFETY: plain property accessors; the revision is one Vision reports as supported
+        // (an unsupported one would raise).
+        unsafe {
+            if r.revision() != revision {
+                r.setRevision(revision);
+            }
+        }
         r.setRecognitionLevel(match opts.level {
             RecognitionLevel::Fast => VNRequestTextRecognitionLevel::Fast,
             RecognitionLevel::Accurate => VNRequestTextRecognitionLevel::Accurate,
@@ -147,8 +157,102 @@ impl TextRequest {
         if r.respondsToSelector(sel!(setAutomaticallyDetectsLanguage:)) {
             r.setAutomaticallyDetectsLanguage(opts.auto_detect_language);
         }
+        apply_compute_device(r, opts.compute);
         self.applied = Some(fingerprint);
     }
+}
+
+/// Which kind of `MLComputeDevice` an object is, from its class name (`MLCPUComputeDevice`,
+/// `MLGPUComputeDevice`, `MLNeuralEngineComputeDevice`).
+fn device_kind(device: &AnyObject) -> Option<ComputeDevice> {
+    let name = device.class().name().to_str().ok()?;
+    if name.contains("NeuralEngine") {
+        Some(ComputeDevice::NeuralEngine)
+    } else if name.contains("GPU") {
+        Some(ComputeDevice::Gpu)
+    } else if name.contains("CPU") {
+        Some(ComputeDevice::Cpu)
+    } else {
+        None
+    }
+}
+
+type StageDevices = NSDictionary<NSString, NSArray<AnyObject>>;
+
+/// `-[VNRequest supportedComputeStageDevicesAndReturnError:]` (macOS 14+), sent by hand so the
+/// crate does not need CoreML bindings. `None` on older systems or on error.
+fn stage_devices(request: &VNRequest) -> Option<Retained<StageDevices>> {
+    if !request.respondsToSelector(sel!(supportedComputeStageDevicesAndReturnError:)) {
+        return None;
+    }
+    // SAFETY: the selector exists (checked), takes an NSError out-pointer and returns a
+    // nullable NSDictionary<VNComputeStage (NSString), NSArray<id<MLComputeDevice>>>.
+    let result: std::result::Result<Retained<StageDevices>, Retained<NSError>> =
+        unsafe { msg_send![request, supportedComputeStageDevicesAndReturnError: _] };
+    result.ok()
+}
+
+/// Pin every compute stage of `request` to `want` where the stage supports it, and clear any
+/// earlier pin otherwise (pooled requests are reused across options).
+fn apply_compute_device(request: &VNRequest, want: ComputeDevice) {
+    let Some(stages) = stage_devices(request) else { return };
+    for stage in stages.allKeys().iter() {
+        let devices = stages.objectForKey(&stage);
+        let pick = match want {
+            ComputeDevice::Auto => None,
+            _ => devices.as_ref().and_then(|d| d.iter().find(|dev| device_kind(dev) == Some(want))),
+        };
+        // SAFETY: the selector exists wherever `supportedComputeStageDevices` does; it takes a
+        // nullable id<MLComputeDevice> (one Vision just listed for this stage, or nil to
+        // unpin) and the stage key.
+        let _: () =
+            unsafe { msg_send![request, setComputeDevice: pick.as_deref(), forComputeStage: &*stage] };
+    }
+}
+
+/// The compute devices each stage of text recognition can run on at `level`, as
+/// `(stage name, devices)`. Empty before macOS 14.
+pub(crate) fn supported_compute_devices(level: RecognitionLevel) -> Vec<(String, Vec<ComputeDevice>)> {
+    autoreleasepool(|_| {
+        let mut req = TextRequest::new();
+        req.configure(&OcrOptions { level, ..OcrOptions::default() }, 0);
+        let Some(stages) = stage_devices(&req.request) else { return Vec::new() };
+        let mut out: Vec<(String, Vec<ComputeDevice>)> = stages
+            .allKeys()
+            .iter()
+            .map(|stage| {
+                let mut kinds: Vec<ComputeDevice> = stages
+                    .objectForKey(&stage)
+                    .map(|d| d.iter().filter_map(|dev| device_kind(&dev)).collect())
+                    .unwrap_or_default();
+                kinds.dedup();
+                (stage.to_string(), kinds)
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    })
+}
+
+/// Revisions of `VNRecognizeTextRequest` this system supports, ascending, and the default.
+pub(crate) fn supported_revisions() -> (Vec<usize>, usize) {
+    static REVISIONS: OnceLock<(Vec<usize>, usize)> = OnceLock::new();
+    REVISIONS
+        .get_or_init(|| {
+            let class = VNRecognizeTextRequest::class();
+            // SAFETY: `+supportedRevisions` and `+defaultRevision` are class properties of every
+            // VNRequest subclass; sent to the subclass so they describe text recognition.
+            let (set, default): (Retained<NSIndexSet>, usize) =
+                unsafe { (msg_send![class, supportedRevisions], msg_send![class, defaultRevision]) };
+            ((1..=16).filter(|&r| set.containsIndex(r)).collect(), default)
+        })
+        .clone()
+}
+
+/// Whether the Objective-C runtime has a class called `name` (used to report which Vision
+/// request classes this OS ships).
+pub(crate) fn class_exists(name: &str) -> bool {
+    std::ffi::CString::new(name).is_ok_and(|c| objc2::runtime::AnyClass::get(&c).is_some())
 }
 
 /// Language codes Vision can recognise at `level` (macOS 12+).
@@ -192,19 +296,59 @@ impl RequestPool {
         opts: &OcrOptions,
         fingerprint: u64,
     ) -> Result<Vec<TextLine>> {
+        Ok(self.recognize_rois(frame, crop, &[crop], opts, fingerprint)?.pop().unwrap_or_default())
+    }
+
+    /// Recognise several regions of interest (`rois`, frame pixels inside `crop`) with one
+    /// image and one `performRequests:` call: one request per region, each restricted with
+    /// `regionOfInterest`. The result is aligned with `rois`; lines are in global points.
+    pub(crate) fn recognize_rois(
+        &self,
+        frame: &Frame,
+        crop: PixelRect,
+        rois: &[PixelRect],
+        opts: &OcrOptions,
+        fingerprint: u64,
+    ) -> Result<Vec<Vec<TextLine>>> {
+        if rois.is_empty() {
+            return Ok(Vec::new());
+        }
         let image = cg_image(frame, crop)?;
-        let mapper = Mapper::new(frame.bounds, frame.width, frame.height, crop);
-        let mut req = self.take();
+        let mut reqs: Vec<TextRequest> = rois.iter().map(|_| self.take()).collect();
         let out = autoreleasepool(|_| {
-            req.configure(opts, fingerprint);
-            let min_h = opts.min_text_height.map_or(0.0, |pt| mapper.min_text_height_fraction(pt));
-            req.request.setMinimumTextHeight(min_h);
-            perform(&image, &[&req.request])?;
-            Ok(extract(&req.request, &mapper, opts))
+            let mut mappers = Vec::with_capacity(rois.len());
+            for (req, roi) in reqs.iter_mut().zip(rois) {
+                let roi = roi.clamped_to(crop);
+                let mapper = Mapper::new(frame.bounds, frame.width, frame.height, roi);
+                req.configure(opts, fingerprint);
+                let min_h = opts.min_text_height.map_or(0.0, |pt| mapper.min_text_height_fraction(pt));
+                req.request.setMinimumTextHeight(min_h);
+                // SAFETY: a rectangle within the unit square, as Vision requires.
+                unsafe { req.request.setRegionOfInterest(normalized_roi(crop, roi)) };
+                mappers.push(mapper);
+            }
+            let refs: Vec<&VNRequest> = reqs.iter().map(|r| -> &VNRequest { &r.request }).collect();
+            perform(&image, &refs)?;
+            Ok(reqs.iter().zip(&mappers).map(|(r, m)| extract(&r.request, m, opts)).collect())
         });
-        self.give(req);
+        reqs.into_iter().for_each(|r| self.give(r));
         out
     }
+}
+
+/// `roi` (frame pixels, inside `crop`) as Vision's `regionOfInterest`: normalized to the image
+/// with the origin at the bottom-left, clamped to the unit square.
+fn normalized_roi(crop: PixelRect, roi: PixelRect) -> CGRect {
+    if roi.is_empty() || crop.is_empty() {
+        return CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
+    }
+    let (cw, ch) = (crop.width as f64, crop.height as f64);
+    let x = ((roi.x - crop.x) as f64 / cw).clamp(0.0, 1.0);
+    let w = (roi.width as f64 / cw).min(1.0 - x);
+    let top = (roi.y - crop.y) as f64 / ch;
+    let h = (roi.height as f64 / ch).min(1.0);
+    let y = (1.0 - top - h).clamp(0.0, 1.0 - h);
+    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
 }
 
 fn utf16_offsets(text: &str) -> Vec<usize> {
@@ -250,6 +394,13 @@ fn extract(req: &VNRecognizeTextRequest, mapper: &Mapper, opts: &OcrOptions) -> 
         let bb = unsafe { obs.boundingBox() };
         let bounds = mapper.normalized_to_points(bb.origin.x, bb.origin.y, bb.size.width, bb.size.height);
         let mut line = TextLine::new(text, bounds, confidence);
+        // SAFETY: plain property reads of the observation's corner points.
+        let corners = unsafe { [obs.topLeft(), obs.topRight(), obs.bottomRight(), obs.bottomLeft()] };
+        let [tl, tr, br, bl] = corners.map(|p| mapper.normalized_point_to_points(p.x, p.y));
+        let quad = Quad { top_left: tl, top_right: tr, bottom_right: br, bottom_left: bl };
+        if quad.angle_degrees().abs() > 1.0 {
+            line.rotated = Some(quad);
+        }
         if opts.word_boxes && line.words.len() > 1 {
             measure_words(&best, &mut line, mapper);
         }
@@ -349,6 +500,18 @@ pub(crate) fn detect_rectangles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roi_normalization_flips_y() {
+        let crop = PixelRect::new(100, 200, 400, 200);
+        let r = normalized_roi(crop, PixelRect::new(200, 250, 100, 50));
+        assert_eq!((r.origin.x, r.origin.y, r.size.width, r.size.height), (0.25, 0.5, 0.25, 0.25));
+        let whole = normalized_roi(crop, crop);
+        assert_eq!(
+            (whole.origin.x, whole.origin.y, whole.size.width, whole.size.height),
+            (0.0, 0.0, 1.0, 1.0)
+        );
+    }
 
     #[test]
     fn utf16_offsets_handle_surrogates() {

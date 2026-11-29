@@ -88,6 +88,161 @@ pub fn sort_reading_order(lines: &mut [TextLine]) {
     }
 }
 
+/// Sort lines into column-aware reading order.
+///
+/// A recursive XY cut: wherever a set of lines can be split by a vertical strip of empty space
+/// (at least ~1.5 line heights wide, with two or more lines on each side) the left part is
+/// read before the right part — unless the two sides line up row by row, which marks a table
+/// or a label/value form and keeps row order. Where no such strip exists the set is split at
+/// its largest horizontal gap (which peels off full-width things like a menu bar or a footer)
+/// and each part is tried again. Sets with no gaps at all fall back to
+/// [`sort_reading_order`].
+pub fn sort_reading_order_columns(lines: &mut [TextLine]) {
+    // The cut is quadratic in the worst case; beyond any real screen fall back to rows.
+    if lines.len() < 3 || lines.len() > 4000 {
+        return sort_reading_order(lines);
+    }
+    let rects: Vec<Rect> = lines.iter().map(|l| l.bounds).collect();
+    let order = column_order(&rects);
+    let mut taken: Vec<Option<TextLine>> = lines.iter().cloned().map(Some).collect();
+    for (dst, i) in lines.iter_mut().zip(order) {
+        if let Some(l) = taken[i].take() {
+            *dst = l;
+        }
+    }
+}
+
+/// The permutation of `rects` in column-aware reading order (see
+/// [`sort_reading_order_columns`]).
+pub fn column_order(rects: &[Rect]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(rects.len());
+    let mut stack: Vec<Vec<usize>> = vec![(0..rects.len()).collect()];
+    while let Some(mut set) = stack.pop() {
+        if set.len() <= 1 {
+            out.extend(set);
+            continue;
+        }
+        let mut heights: Vec<f64> = set.iter().map(|&i| rects[i].height).collect();
+        heights.sort_by(f64::total_cmp);
+        let h = heights[heights.len() / 2].max(1.0);
+
+        // 1. The widest valid column cut.
+        set.sort_by(|&a, &b| rects[a].x.total_cmp(&rects[b].x));
+        let mut best: Option<(f64, usize, f64)> = None;
+        let mut reach = rects[set[0]].right();
+        for k in 1..set.len() {
+            let gap = rects[set[k]].x - reach;
+            let wide = gap >= (1.5 * h).max(10.0) && best.map_or(true, |(g, ..)| gap > g);
+            if wide && k >= 2 && set.len() - k >= 2 && !rows_line_up(rects, &set[..k], &set[k..]) {
+                best = Some((gap, k, reach + gap / 2.0));
+            }
+            reach = reach.max(rects[set[k]].right());
+        }
+        if let Some((_, k, cut_x)) = best {
+            // A single row across the top with items on both sides of the cut (menu bar,
+            // toolbar, table header) belongs to neither column: peel it off first.
+            if let Some(n) = header_row(rects, &mut set, cut_x, h) {
+                let rest = set.split_off(n);
+                stack.push(rest);
+                stack.push(set);
+                continue;
+            }
+            set.sort_by(|&a, &b| rects[a].x.total_cmp(&rects[b].x));
+            let right = set.split_off(k);
+            stack.push(right);
+            stack.push(set);
+            continue;
+        }
+
+        // 2. The largest horizontal gap.
+        set.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
+        let mut best: Option<(f64, usize)> = None;
+        let mut reach = rects[set[0]].bottom();
+        for k in 1..set.len() {
+            let gap = rects[set[k]].y - reach;
+            if gap > 0.0 && best.map_or(true, |(g, _)| gap > g) {
+                best = Some((gap, k));
+            }
+            reach = reach.max(rects[set[k]].bottom());
+        }
+        match best {
+            // Only gaps wider than a normal line gap can free up a column cut below them;
+            // tighter stacks are plain rows.
+            Some((gap, k)) if gap >= 0.5 * h => {
+                let below = set.split_off(k);
+                stack.push(below);
+                stack.push(set);
+            }
+            _ => out.extend(row_order(rects, set)),
+        }
+    }
+    out
+}
+
+/// Sorts `set` top to bottom and returns how many leading lines form a header: a single row
+/// with lines on both sides of `cut_x`, separated from what follows by at least a line height
+/// `h` of empty space (first lines of two columns that merely start level are closer than that
+/// to their own second lines).
+fn header_row(rects: &[Rect], set: &mut [usize], cut_x: f64, h: f64) -> Option<usize> {
+    set.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
+    let mut reach = rects[set[0]].bottom();
+    let mut tallest = rects[set[0]].height;
+    let n = (1..set.len()).find(|&k| {
+        let r = rects[set[k]];
+        if r.y > reach {
+            return true;
+        }
+        reach = reach.max(r.bottom());
+        tallest = tallest.max(r.height);
+        false
+    })?;
+    let band = &set[..n];
+    let single_row = reach - rects[band[0]].y <= 1.25 * tallest;
+    let detached = rects[set[n]].y - reach >= h;
+    let left = band.iter().any(|&i| rects[i].x < cut_x);
+    let right = band.iter().any(|&i| rects[i].x >= cut_x);
+    (single_row && detached && left && right).then_some(n)
+}
+
+/// Whether most lines of the smaller side sit on the same baseline as a line of the other
+/// side: the signature of a table or form rather than independent columns.
+fn rows_line_up(rects: &[Rect], a: &[usize], b: &[usize]) -> bool {
+    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let aligned = small
+        .iter()
+        .filter(|&&i| {
+            let r = rects[i];
+            large.iter().any(|&j| {
+                let o = rects[j];
+                (r.center().y - o.center().y).abs() <= 0.25 * r.height.min(o.height)
+            })
+        })
+        .count();
+    aligned as f64 >= 0.6 * small.len() as f64
+}
+
+/// Row-major order of `set` (same rule as [`sort_reading_order`]).
+fn row_order(rects: &[Rect], mut set: Vec<usize>) -> Vec<usize> {
+    set.sort_by(|&a, &b| rects[a].y.total_cmp(&rects[b].y));
+    let mut keyed: Vec<(usize, usize)> = Vec::with_capacity(set.len());
+    let mut row = 0usize;
+    let mut band = rects[set[0]];
+    for &i in &set {
+        let b = rects[i];
+        let min_h = b.height.min(band.height).max(f64::EPSILON);
+        if vertical_overlap(&b, &band) >= 0.5 * min_h {
+            let top = band.y.min(b.y);
+            band = Rect::new(band.x, top, band.width, band.bottom().max(b.bottom()) - top);
+        } else {
+            row += 1;
+            band = b;
+        }
+        keyed.push((row, i));
+    }
+    keyed.sort_by(|&(ra, a), &(rb, b)| ra.cmp(&rb).then(rects[a].x.total_cmp(&rects[b].x)));
+    keyed.into_iter().map(|(_, i)| i).collect()
+}
+
 /// Group lines (assumed in reading order) into paragraph-like blocks: lines stacked in the
 /// same column with similar heights and at most ~one line of gap between them.
 pub fn group_blocks(lines: &[TextLine]) -> Vec<TextBlock> {
@@ -177,6 +332,66 @@ mod tests {
         sort_reading_order(&mut lines);
         let order: Vec<_> = lines.iter().map(|l| l.text.as_str()).collect();
         assert_eq!(order, ["title", "left", "right", "below"]);
+    }
+
+    fn texts(lines: &[TextLine]) -> Vec<&str> {
+        lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    #[test]
+    fn columns_sidebar_then_content_with_full_width_header() {
+        // Menu bar across the top, a sidebar at 24 pt pitch, content at 20 pt pitch.
+        let mut lines = vec![line("File", 10.0, 4.0, 30.0, 13.0), line("Help", 400.0, 4.0, 30.0, 13.0)];
+        for i in 0..6 {
+            lines.push(line(&format!("side{i}"), 16.0, 50.0 + 24.0 * i as f64, 60.0, 13.0));
+        }
+        for i in 0..7 {
+            lines.push(line(&format!("body{i}"), 240.0, 56.0 + 20.0 * i as f64, 300.0, 13.0));
+        }
+        lines.reverse();
+        let mut rows = lines.clone();
+        sort_reading_order_columns(&mut lines);
+        assert_eq!(
+            texts(&lines),
+            [
+                "File", "Help", "side0", "side1", "side2", "side3", "side4", "side5", "body0", "body1",
+                "body2", "body3", "body4", "body5", "body6"
+            ]
+        );
+        // Row order interleaves the two columns.
+        sort_reading_order(&mut rows);
+        assert_eq!(&texts(&rows)[2..5], ["side0", "body0", "side1"]);
+    }
+
+    #[test]
+    fn columns_keep_tables_and_forms_in_row_order() {
+        let mut lines = Vec::new();
+        for (r, name) in ["Name", "alpha.rs", "beta.rs", "gamma.rs"].iter().enumerate() {
+            let y = 20.0 + 18.0 * r as f64;
+            lines.push(line(name, 10.0, y, 70.0, 12.0));
+            lines.push(line(&format!("size{r}"), 200.0, y + 0.5, 40.0, 12.0));
+            lines.push(line(&format!("date{r}"), 400.0, y, 80.0, 12.0));
+        }
+        lines.reverse();
+        sort_reading_order_columns(&mut lines);
+        assert_eq!(&texts(&lines)[..6], ["Name", "size0", "date0", "alpha.rs", "size1", "date1"]);
+    }
+
+    #[test]
+    fn columns_two_text_columns_and_degenerate_inputs() {
+        let mut lines = Vec::new();
+        for i in 0..5 {
+            lines.push(line(&format!("L{i}"), 20.0, 10.0 + 18.0 * i as f64, 250.0, 13.0));
+            lines.push(line(&format!("R{i}"), 300.0, 19.0 + 18.0 * i as f64, 250.0, 13.0));
+        }
+        sort_reading_order_columns(&mut lines);
+        assert_eq!(texts(&lines), ["L0", "L1", "L2", "L3", "L4", "R0", "R1", "R2", "R3", "R4"]);
+        let mut none: Vec<TextLine> = Vec::new();
+        sort_reading_order_columns(&mut none);
+        let mut same = vec![line("a", 0.0, 0.0, 10.0, 10.0); 5];
+        sort_reading_order_columns(&mut same);
+        assert_eq!(same.len(), 5);
+        assert_eq!(column_order(&[]), Vec::<usize>::new());
     }
 
     #[test]

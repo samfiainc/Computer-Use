@@ -8,8 +8,9 @@ use cu_core::{Error, Frame, Rect, Result, TextRecognizer, TextRegion};
 
 use crate::cache::{merge_dirty, plan_dirty, FrameKey, ResultCache};
 use crate::geometry::{plan_bands, region_to_pixels, PixelRect};
+use crate::scale::{downscale, scaled_size};
 use crate::search::{find_best, find_in_lines, FindOptions, TextMatch};
-use crate::types::{OcrOptions, OcrResult, TextLine};
+use crate::types::{ComputeDevice, OcrOptions, OcrResult, ReadingOrder, RecognitionLevel, TextLine};
 
 /// Padding (points) added around dirty rectangles before re-recognising them.
 const DIRTY_PAD: f64 = 4.0;
@@ -90,6 +91,48 @@ impl VisionOcr {
         }
     }
 
+    /// `VNRecognizeTextRequest` revisions this system supports (ascending) and the default
+    /// one, for [`OcrOptions::revision`].
+    pub fn supported_revisions() -> Result<(Vec<usize>, usize)> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(crate::vision::supported_revisions())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(unsupported())
+        }
+    }
+
+    /// The processors each compute stage of text recognition can be pinned to at `level`, as
+    /// `(stage, devices)` pairs, for [`OcrOptions::compute`]. Empty before macOS 14.
+    pub fn supported_compute_devices(level: RecognitionLevel) -> Result<Vec<(String, Vec<ComputeDevice>)>> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(crate::vision::supported_compute_devices(level))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = level;
+            Err(unsupported())
+        }
+    }
+
+    /// Whether this OS has an Objective-C class called `name`. Vision's newer Swift-only
+    /// requests have no public Objective-C counterpart; this lets diagnostics report what the
+    /// runtime actually ships. Always `false` off macOS.
+    pub fn has_vision_class(name: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::vision::class_exists(name)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = name;
+            false
+        }
+    }
+
     pub fn clear_cache(&self) {
         self.lock_cache().clear();
     }
@@ -125,10 +168,39 @@ impl VisionOcr {
             }
         };
         let lines = match area {
-            Some(area) => self.run_area(frame, area, opts)?,
+            Some(area) => match opts.max_scale.and_then(|s| scaled_size(frame, area, s)) {
+                Some((w, h)) => {
+                    let small = downscale(frame, area, w, h);
+                    self.run_area(&small, PixelRect::new(0, 0, small.width, small.height), opts)?
+                }
+                None => self.run_area(frame, area, opts)?,
+            },
             None => Vec::new(),
         };
-        Ok(self.finish(frame, lines, start))
+        Ok(self.finish(frame, lines, start, opts))
+    }
+
+    /// Recognise several regions (global points) of one frame in a single Vision call: one
+    /// request per region on a shared image, which avoids the per-call setup that dominates
+    /// small crops. The result is aligned with `regions` (regions outside the frame yield no
+    /// lines); each list is in reading order. Not cached; `opts.region`, `tiling` and
+    /// `max_scale` are ignored.
+    pub fn recognize_regions(
+        &self,
+        frame: &Frame,
+        regions: &[Rect],
+        opts: &OcrOptions,
+    ) -> Result<Vec<Vec<TextLine>>> {
+        let crops: Vec<PixelRect> = regions
+            .iter()
+            .map(|r| {
+                region_to_pixels(frame.bounds, frame.width, frame.height, *r)
+                    .unwrap_or(PixelRect::new(0, 0, 0, 0))
+            })
+            .collect();
+        let mut out = self.run_batch(frame, &crops, opts)?;
+        out.iter_mut().for_each(|lines| order_lines(lines, opts.order));
+        Ok(out)
     }
 
     /// Re-recognise only the `dirty` rectangles (global points) of `frame`, reusing
@@ -184,7 +256,7 @@ impl VisionOcr {
             regions = plan_dirty(&previous.lines, &grown, scope, 0.0);
         }
         let lines = merge_dirty(&previous.lines, &regions, fresh);
-        Ok(self.finish(frame, lines, start))
+        Ok(self.finish(frame, lines, start, opts))
     }
 
     /// Like [`recognize_with`](Self::recognize_with), but when the cache holds a result for an
@@ -278,8 +350,14 @@ impl VisionOcr {
         }
     }
 
-    fn finish(&self, frame: &Frame, mut lines: Vec<TextLine>, start: Instant) -> OcrResult {
-        crate::layout::sort_reading_order(&mut lines);
+    fn finish(
+        &self,
+        frame: &Frame,
+        mut lines: Vec<TextLine>,
+        start: Instant,
+        opts: &OcrOptions,
+    ) -> OcrResult {
+        order_lines(&mut lines, opts.order);
         OcrResult { lines, frame_bounds: frame.bounds, sequence: frame.sequence, elapsed: start.elapsed() }
     }
 
@@ -327,35 +405,128 @@ impl VisionOcr {
     }
 
     /// Recognise each crop; the result is aligned with `crops`. Crops too small for Vision
-    /// yield no lines.
+    /// yield no lines. Several crops run on parallel threads, one image each.
     fn run_each(&self, frame: &Frame, crops: &[PixelRect], opts: &OcrOptions) -> Result<Vec<Vec<TextLine>>> {
+        if crops.len() <= 1 {
+            return crops.iter().map(|&c| self.run_one(frame, c, opts)).collect();
+        }
+        std::thread::scope(|s| {
+            let handles: Vec<_> =
+                crops.iter().map(|&c| s.spawn(move || self.run_one(frame, c, opts))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(worker_panicked()))).collect()
+        })
+    }
+
+    /// Recognise one crop at the configured level, or at both levels in parallel when
+    /// `opts.hybrid` is set.
+    fn run_one(&self, frame: &Frame, crop: PixelRect, opts: &OcrOptions) -> Result<Vec<TextLine>> {
+        if crop.width < MIN_CROP_PX || crop.height < MIN_CROP_PX {
+            return Ok(Vec::new());
+        }
+        if !opts.hybrid {
+            return self.run_level(frame, crop, opts);
+        }
+        let (fast, accurate) = hybrid_levels(opts);
+        let (fast, accurate) = std::thread::scope(|s| {
+            let fast = s.spawn(|| self.run_level(frame, crop, &fast));
+            let accurate = self.run_level(frame, crop, &accurate);
+            (fast.join().unwrap_or_else(|_| Err(worker_panicked())), accurate)
+        });
+        Ok(merge_hybrid(accurate?, fast?))
+    }
+
+    fn run_level(&self, frame: &Frame, crop: PixelRect, opts: &OcrOptions) -> Result<Vec<TextLine>> {
         #[cfg(target_os = "macos")]
         {
-            let fp = opts.fingerprint();
-            let one = |c: PixelRect| {
-                if c.width < 4 || c.height < 4 {
-                    Ok(Vec::new())
-                } else {
-                    self.pool.recognize(frame, c, opts, fp)
-                }
-            };
-            if crops.len() <= 1 {
-                return crops.iter().map(|&c| one(c)).collect();
-            }
-            std::thread::scope(|s| {
-                let handles: Vec<_> = crops.iter().map(|&c| s.spawn(move || one(c))).collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().unwrap_or_else(|_| Err(Error::other("OCR worker panicked"))))
-                    .collect()
-            })
+            self.pool.recognize(frame, crop, opts, opts.fingerprint())
         }
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = (frame, crops, opts);
+            let _ = (frame, crop, opts);
             Err(unsupported())
         }
     }
+
+    /// Recognise each crop as a region of interest of one shared image in one Vision call.
+    /// Aligned with `crops`; crops too small for Vision yield no lines.
+    fn run_batch(&self, frame: &Frame, crops: &[PixelRect], opts: &OcrOptions) -> Result<Vec<Vec<TextLine>>> {
+        let mut out: Vec<Vec<TextLine>> = vec![Vec::new(); crops.len()];
+        let live: Vec<usize> = (0..crops.len())
+            .filter(|&i| crops[i].width >= MIN_CROP_PX && crops[i].height >= MIN_CROP_PX)
+            .collect();
+        if live.is_empty() {
+            return Ok(out);
+        }
+        // The image handed to Vision is the bounding box of the regions, not the whole frame.
+        let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+        for &i in &live {
+            let c = crops[i];
+            (x0, y0, x1, y1) = (x0.min(c.x), y0.min(c.y), x1.max(c.right()), y1.max(c.bottom()));
+        }
+        let image = PixelRect::new(x0, y0, x1 - x0, y1 - y0);
+        let rois: Vec<PixelRect> = live.iter().map(|&i| crops[i]).collect();
+        let pass = |o: &OcrOptions| -> Result<Vec<Vec<TextLine>>> {
+            #[cfg(target_os = "macos")]
+            {
+                self.pool.recognize_rois(frame, image, &rois, o, o.fingerprint())
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (frame, image, &rois, o);
+                Err(unsupported())
+            }
+        };
+        let results = if opts.hybrid {
+            let (fast, accurate) = hybrid_levels(opts);
+            let (fast, accurate) = std::thread::scope(|s| {
+                let fast = s.spawn(|| pass(&fast));
+                let accurate = pass(&accurate);
+                (fast.join().unwrap_or_else(|_| Err(worker_panicked())), accurate)
+            });
+            accurate?.into_iter().zip(fast?).map(|(a, f)| merge_hybrid(a, f)).collect()
+        } else {
+            pass(opts)?
+        };
+        for (i, lines) in live.into_iter().zip(results) {
+            out[i] = lines;
+        }
+        Ok(out)
+    }
+}
+
+/// Vision rejects images only a few pixels across.
+const MIN_CROP_PX: u32 = 4;
+
+fn worker_panicked() -> Error {
+    Error::other("OCR worker panicked")
+}
+
+fn order_lines(lines: &mut [TextLine], order: ReadingOrder) {
+    match order {
+        ReadingOrder::Columns => crate::layout::sort_reading_order_columns(lines),
+        ReadingOrder::Rows => crate::layout::sort_reading_order(lines),
+    }
+}
+
+/// The two single-level option sets a hybrid pass runs.
+fn hybrid_levels(opts: &OcrOptions) -> (OcrOptions, OcrOptions) {
+    let fast = OcrOptions { level: RecognitionLevel::Fast, hybrid: false, ..opts.clone() };
+    let accurate = OcrOptions { level: RecognitionLevel::Accurate, hybrid: false, ..opts.clone() };
+    (fast, accurate)
+}
+
+/// Union of an accurate and a fast pass over the same pixels: every accurate line, plus each
+/// fast line less than half covered by accurate lines (text the accurate level skipped).
+pub(crate) fn merge_hybrid(mut accurate: Vec<TextLine>, fast: Vec<TextLine>) -> Vec<TextLine> {
+    let n = accurate.len();
+    for line in fast {
+        let covered: f64 =
+            accurate[..n].iter().filter_map(|a| a.bounds.intersection(&line.bounds)).map(|r| r.area()).sum();
+        if covered < 0.5 * line.bounds.area() {
+            accurate.push(line);
+        }
+    }
+    accurate
 }
 
 /// `region` grown on every side where a recognised line comes within about a glyph of its
@@ -422,6 +593,20 @@ mod tests {
         let edge = Rect::new(0.0, 100.0, 100.0, 20.0);
         let at_edge = TextLine::new("x", Rect::new(0.5, 105.0, 50.0, 10.0), 1.0);
         assert_eq!(grow_for_cut_lines(edge, &[at_edge], scope), edge);
+    }
+
+    #[test]
+    fn hybrid_adds_only_uncovered_fast_lines() {
+        let accurate = vec![TextLine::new("Network Preferences", Rect::new(240.0, 50.0, 200.0, 22.0), 1.0)];
+        let fast = vec![
+            // Same text seen by both levels (slightly different box): dropped.
+            TextLine::new("Network Preferences", Rect::new(241.0, 51.0, 198.0, 20.0), 0.5),
+            // A sidebar label only the fast level found: kept.
+            TextLine::new("Battery", Rect::new(16.0, 74.0, 45.0, 13.0), 1.0),
+        ];
+        let merged = merge_hybrid(accurate, fast);
+        let texts: Vec<_> = merged.iter().map(|l| (l.text.as_str(), l.confidence)).collect();
+        assert_eq!(texts, [("Network Preferences", 1.0), ("Battery", 1.0)]);
     }
 
     #[cfg(not(target_os = "macos"))]

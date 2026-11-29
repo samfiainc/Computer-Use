@@ -27,6 +27,19 @@ impl PixelRect {
     pub fn bottom(&self) -> u32 {
         self.y + self.height
     }
+
+    pub fn right(&self) -> u32 {
+        self.x + self.width
+    }
+
+    /// The part of this rectangle inside `outer` (empty, at `outer`'s origin, if none).
+    pub fn clamped_to(&self, outer: PixelRect) -> PixelRect {
+        let x0 = self.x.clamp(outer.x, outer.right());
+        let y0 = self.y.clamp(outer.y, outer.bottom());
+        let x1 = self.right().clamp(x0, outer.right());
+        let y1 = self.bottom().clamp(y0, outer.bottom());
+        PixelRect::new(x0, y0, x1 - x0, y1 - y0)
+    }
 }
 
 /// Maps rectangles reported by Vision for one crop of a frame into global points.
@@ -75,6 +88,14 @@ impl Mapper {
             pw / self.scale_x,
             ph / self.scale_y,
         )
+    }
+
+    /// A normalized, bottom-left-origin point within the crop → global points.
+    #[inline]
+    pub fn normalized_point_to_points(&self, nx: f64, ny: f64) -> cu_core::Point {
+        let px = self.crop.x as f64 + nx * self.crop.width as f64;
+        let py = self.crop.y as f64 + (1.0 - ny) * self.crop.height as f64;
+        cu_core::Point::new(self.bounds.x + px / self.scale_x, self.bounds.y + py / self.scale_y)
     }
 
     /// A text height in points → Vision's `minimumTextHeight`, a fraction of the crop height.
@@ -182,6 +203,22 @@ mod tests {
         // Scale differs per axis (downscaled capture): 1000 px over 1000 pt by 300 px over 600 pt.
         let m = Mapper::new(Rect::new(0.0, 0.0, 1000.0, 600.0), 1000, 300, PixelRect::new(0, 0, 1000, 300));
         approx(m.normalized_to_points(0.5, 0.5, 0.5, 0.5), Rect::new(500.0, 0.0, 500.0, 300.0));
+    }
+
+    #[test]
+    fn points_and_clamping() {
+        let m = Mapper::new(
+            Rect::new(50.0, 10.0, 1000.0, 600.0),
+            2000,
+            1200,
+            PixelRect::new(200, 100, 1000, 500),
+        );
+        // The crop's top-left corner is Vision's (0, 1).
+        assert_eq!(m.normalized_point_to_points(0.0, 1.0), cu_core::Point::new(150.0, 60.0));
+        assert_eq!(m.normalized_point_to_points(1.0, 0.0), cu_core::Point::new(650.0, 310.0));
+        let outer = PixelRect::new(10, 10, 100, 100);
+        assert_eq!(PixelRect::new(0, 50, 30, 100).clamped_to(outer), PixelRect::new(10, 50, 20, 60));
+        assert!(PixelRect::new(500, 500, 10, 10).clamped_to(outer).is_empty());
     }
 
     #[test]
