@@ -176,6 +176,12 @@ print(c.mock_controls.take_events())  # [{'type': 'mouse_move', 'to': (340.0, 41
 c.mock_controls.set_trusted(False)    # simulate a missing Accessibility permission
 ```
 
+`mock_controls` also has `clear_events()`, `release_all_count()` (how often `release_all()`
+ran; it is counted, not recorded as an event) and `canonical_events(take=False)`, which returns
+the same events in the toolkit's canonical JSON shape, the one the C and Node bindings share:
+`{"event": "mouse_down", "data": {"at": {"x": 340.0, "y": 415.0}, "button": "left",
+"click_count": 1, "modifiers": {}}}`. `events()` / `take_events()` keep their flatter shape.
+
 `MockDaemon()` runs a mock-backed cu-daemon in-process for testing `Computer.connect()`.
 
 ## Building from source

@@ -8,7 +8,7 @@ use cu_core::{AppInfo, Modifiers, MouseButton, Point, TextRegion, Tree, WindowIn
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use crate::convert::from_py;
+use crate::convert::{from_py, to_py};
 use crate::errors::{invalid, OrRaise};
 use crate::gil::detach;
 use crate::screenshot::{check_pixel_count, required_len};
@@ -139,7 +139,30 @@ impl Mock {
 
     /// Forget the recorded events.
     fn clear(&self) {
-        self.mock.take_events();
+        self.mock.clear_events();
+    }
+
+    /// Forget the recorded events (the toolkit's name for `clear()`; `release_all_count()` is
+    /// not reset).
+    fn clear_events(&self) {
+        self.mock.clear_events();
+    }
+
+    /// How many times `release_all()` reached the mock, including the one `with computer:`
+    /// makes on exit. Counted apart from the events so that cleanup calls do not disturb
+    /// exact event-sequence assertions.
+    fn release_all_count(&self) -> u64 {
+        self.mock.release_all_count()
+    }
+
+    /// The recorded events (oldest first) in the toolkit's canonical JSON shape, the one the
+    /// C and Node bindings also produce: `{"event": "mouse_down", "data": {"at": {"x": 10.0,
+    /// "y": 20.0}, "button": "left", "click_count": 1, "modifiers": {...}}}`. `take=True` also
+    /// forgets them. (`events()` / `take_events()` keep their older, flatter shape.)
+    #[pyo3(signature = (take=false))]
+    fn canonical_events<'py>(&self, py: Python<'py>, take: bool) -> PyResult<Bound<'py, PyAny>> {
+        let events = if take { self.mock.take_events() } else { self.mock.events() };
+        to_py(py, &events)
     }
 
     /// Simulate the Accessibility permission being granted or revoked.
