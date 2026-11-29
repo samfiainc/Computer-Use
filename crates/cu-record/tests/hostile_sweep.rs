@@ -8,7 +8,7 @@
 mod common;
 
 use std::path::Path;
-use std::sync::Arc;
+
 use std::time::Duration;
 
 use common::{plain, record, scratch};
@@ -33,7 +33,7 @@ fn codecs() -> Codecs {
     for codec in
         [cu_record::ImageEncoder::png(), cu_record::ImageEncoder::qoi(), cu_record::ImageEncoder::webp()]
     {
-        codecs.register(Arc::new(codec.single_threaded()));
+        codecs.register(std::sync::Arc::new(codec.single_threaded()));
     }
     codecs.set_max_pixels(MAX_PIXELS);
     codecs

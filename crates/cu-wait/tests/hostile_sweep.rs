@@ -51,7 +51,7 @@ impl Bytes<'_> {
     fn frame(&mut self) -> Frame {
         let (w, h) = (u32::from(self.u8() % 70), u32::from(self.u8() % 50));
         let pad = usize::from(self.u8() % 3) * 4;
-        let format = if self.u8() % 2 == 0 { PixelFormat::Bgra8 } else { PixelFormat::Rgba8 };
+        let format = if self.u8().is_multiple_of(2) { PixelFormat::Bgra8 } else { PixelFormat::Rgba8 };
         let stride = w as usize * 4 + pad;
         let fill = self.u8();
         let mut data = vec![fill; stride * h as usize];
@@ -62,8 +62,11 @@ impl Bytes<'_> {
                 data[i] ^= 0xff;
             }
         }
-        let bounds =
-            if self.u8() % 4 == 0 { self.rect() } else { Rect::new(0.0, 0.0, f64::from(w), f64::from(h)) };
+        let bounds = if self.u8().is_multiple_of(4) {
+            self.rect()
+        } else {
+            Rect::new(0.0, 0.0, f64::from(w), f64::from(h))
+        };
         Frame::new(w, h, stride, format, bounds, data)
     }
 }
@@ -82,8 +85,8 @@ fn differs_survive_hostile_frames_and_scopes() {
     fuzz(&config("frame differs"), &corpus(), |bytes| {
         let mut b = Bytes(bytes);
         let prev = b.frame();
-        let next = if b.u8() % 3 == 0 { b.frame() } else { b.frame_like(&prev) };
-        let region = (b.u8() % 2 == 0).then(|| b.rect());
+        let next = if b.u8().is_multiple_of(3) { b.frame() } else { b.frame_like(&prev) };
+        let region = b.u8().is_multiple_of(2).then(|| b.rect());
         let masks: Vec<Rect> = (0..b.u8() % 4).map(|_| b.rect()).collect();
         let scope = DiffScope { region, masks: &masks };
         let (cell, step) = match b.u8() % 4 {
@@ -114,7 +117,7 @@ impl Bytes<'_> {
                 data[i] = data[i].wrapping_add(self.u8() | 1);
             }
         }
-        let bounds = if self.u8() % 4 == 0 { self.rect() } else { frame.bounds };
+        let bounds = if self.u8().is_multiple_of(4) { self.rect() } else { frame.bounds };
         Frame::new(frame.width, frame.height, frame.stride, frame.format, bounds, data)
     }
 }
@@ -128,7 +131,7 @@ fn settle_tracker_survives_hostile_geometry() {
         let tolerance = Tolerance {
             masks: (0..b.u8() % 3).map(|_| b.rect()).collect(),
             ignore_area: b.f64(),
-            noise: (b.u8() % 2 == 0).then(|| NoiseOptions {
+            noise: b.u8().is_multiple_of(2).then(|| NoiseOptions {
                 min_repeats: u16::from(b.u8()),
                 min_span: Duration::from_millis(u64::from(b.u8())),
                 max_fraction: b.f64(),
