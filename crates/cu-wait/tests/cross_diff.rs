@@ -62,8 +62,8 @@ fn mutate(f: &Frame, rng: &mut Rng) -> (Frame, Vec<(u32, u32)>) {
     }
     // Junk in the row padding must never count as a change.
     for y in 0..f.height as usize {
-        for i in y * f.stride + f.width as usize * 4..(y + 1) * f.stride {
-            data[i] = rng.next() as u8;
+        for byte in &mut data[y * f.stride + f.width as usize * 4..(y + 1) * f.stride] {
+            *byte = rng.next() as u8;
         }
     }
     changed.sort_unstable();
@@ -77,7 +77,10 @@ fn covered(rects: &[Rect], frame: &Frame, (x, y): (u32, u32)) -> bool {
     rects.iter().any(|r| r.contains(c))
 }
 
-fn cases() -> Vec<(Frame, Frame, Vec<(u32, u32)>)> {
+/// A frame, a mutated copy, and the pixels that changed.
+type Case = (Frame, Frame, Vec<(u32, u32)>);
+
+fn cases() -> Vec<Case> {
     let mut rng = Rng(42);
     let mut out = Vec::new();
     for i in 0..300 {
