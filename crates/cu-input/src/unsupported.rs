@@ -73,6 +73,12 @@ impl CgSink {
     pub fn virtual_cursor(&self) -> Option<Point> {
         None
     }
+
+    pub fn set_observer(&self, _observer: Option<std::sync::Arc<dyn crate::confirm::DeliveryObserver>>) {}
+
+    pub fn last_ticket(&self) -> Option<crate::confirm::DeliveryTicket> {
+        None
+    }
 }
 
 impl EventSink for CgSink {

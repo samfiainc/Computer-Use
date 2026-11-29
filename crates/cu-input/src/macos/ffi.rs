@@ -47,7 +47,11 @@ extern "C" {
     pub static NSApp: *const c_void;
 }
 
+/// `CLOCK_UPTIME_RAW`: the clock `CGEventTimestamp` and `mach_absolute_time` use.
+pub const CLOCK_UPTIME_RAW: u32 = 8;
+
 extern "C" {
+    pub fn clock_gettime_nsec_np(clock_id: u32) -> u64;
     pub fn sysctlbyname(
         name: *const std::ffi::c_char,
         oldp: *mut c_void,

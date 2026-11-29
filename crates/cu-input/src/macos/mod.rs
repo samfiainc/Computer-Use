@@ -8,8 +8,8 @@ pub mod skylight;
 
 pub use pasteboard::SystemPasteboard;
 
-use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use cu_core::{Error, Permission, Point, Result};
@@ -23,6 +23,7 @@ use objc2_foundation::NSPoint;
 
 use crate::background::{self, DeliveryRoute, PidDelivery, PidRoute, WindowTarget};
 use crate::config::{PostOptions, PostTarget, SourceState};
+use crate::confirm::{DeliveryObserver, DeliveryTicket};
 use crate::event::{Flags, MediaEvent, SynthEvent};
 use crate::keycode::KeyStroke;
 use crate::sink::EventSink;
@@ -82,6 +83,11 @@ pub struct CgSink {
     bg: Mutex<Background>,
     /// Encoded [`DeliveryRoute`] of the last post (0 = none yet).
     last_route: AtomicU8,
+    seq: AtomicU64,
+    last_ticket: Mutex<Option<DeliveryTicket>>,
+    observer: RwLock<Option<Arc<dyn DeliveryObserver>>>,
+    /// Fast check so posting without an observer never touches the lock.
+    has_observer: AtomicBool,
 }
 
 /// Background-delivery state.
@@ -143,6 +149,15 @@ pub fn macos_major_version() -> u32 {
     })
 }
 
+/// Give the event the current `CLOCK_UPTIME_RAW` time, as hardware events have. CoreGraphics
+/// leaves synthetic events at 0 until posted; stamping at build time makes the timestamp known
+/// to [`DeliveryTicket`]s before posting (see [`crate::confirm`]).
+fn stamp_time(cg: &CGEvent) {
+    // SAFETY: plain libc call with a valid clock id.
+    let now = unsafe { ffi::clock_gettime_nsec_np(ffi::CLOCK_UPTIME_RAW) };
+    CGEvent::set_timestamp(Some(cg), now);
+}
+
 /// **The one place per-process events are handed to the system.** Everything before it
 /// (planning, construction, field stamping) is unit-tested by reading events back; this call
 /// cannot be, because it delivers real input. Unverified on this machine by design.
@@ -200,7 +215,42 @@ impl CgSink {
             access_ok_at: Mutex::new(None),
             bg: Mutex::new(Background::default()),
             last_route: AtomicU8::new(0),
+            seq: AtomicU64::new(0),
+            last_ticket: Mutex::new(None),
+            observer: RwLock::new(None),
+            has_observer: AtomicBool::new(false),
         })
+    }
+
+    /// Install (or remove) a [`DeliveryObserver`] that receives a [`DeliveryTicket`] for every
+    /// posted event — e.g. a [`ConfirmationTracker`](crate::confirm::ConfirmationTracker)
+    /// fed by your own listen-only event tap. No tap is created by this crate.
+    pub fn set_observer(&self, observer: Option<Arc<dyn DeliveryObserver>>) {
+        let mut slot = self.observer.write().unwrap_or_else(|e| e.into_inner());
+        self.has_observer.store(observer.is_some(), Ordering::Release);
+        *slot = observer;
+    }
+
+    /// The ticket of the most recently posted event (`None` before the first post).
+    pub fn last_ticket(&self) -> Option<DeliveryTicket> {
+        *self.last_ticket.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Bookkeeping after a successful post: route, ticket, observer.
+    fn record(&self, cg: &CGEvent, event: &SynthEvent, route: DeliveryRoute) {
+        self.last_route.store(encode_route(route), Ordering::Relaxed);
+        let ticket = DeliveryTicket {
+            seq: self.seq.fetch_add(1, Ordering::Relaxed) + 1,
+            event_type: event.event_type(),
+            timestamp: CGEvent::timestamp(Some(cg)),
+            route,
+        };
+        *self.last_ticket.lock().unwrap_or_else(|e| e.into_inner()) = Some(ticket);
+        if self.has_observer.load(Ordering::Acquire) {
+            if let Some(o) = self.observer.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                o.posted(&ticket);
+            }
+        }
     }
 
     fn bg(&self) -> MutexGuard<'_, Background> {
@@ -295,6 +345,8 @@ impl CgSink {
         if let (SynthEvent::Mouse(_) | SynthEvent::Scroll(_), Some(p)) = (event, plan.location) {
             bg.cursor = Some(p);
         }
+        drop(bg);
+        self.record(&cg, event, route);
         Ok(route)
     }
 
@@ -382,6 +434,7 @@ impl CgSink {
         let current = CGEvent::flags(Some(&cg)).0;
         let ours = flags.0 & !Flags::AUTOREPEAT.0;
         CGEvent::set_flags(Some(&cg), CGEventFlags((current & !Flags::MANAGED.0) | ours));
+        stamp_time(&cg);
         Ok(cg)
     }
 
@@ -403,6 +456,7 @@ impl CgSink {
         let owned = CGEvent::new_copy(Some(&cg))
             .ok_or_else(|| Error::platform(0, "CGEventCreateCopy returned NULL"))?;
         CGEvent::set_source(Some(&owned), Some(&self.source.0));
+        stamp_time(&owned);
         Ok(owned)
     }
 }
@@ -410,11 +464,7 @@ impl CgSink {
 impl EventSink for CgSink {
     fn post(&self, event: &SynthEvent) -> Result<()> {
         let tap = match self.target() {
-            PostTarget::Pid(pid) => {
-                let route = self.post_to_process(pid, event)?;
-                self.last_route.store(encode_route(route), Ordering::Relaxed);
-                return Ok(());
-            }
+            PostTarget::Pid(pid) => return self.post_to_process(pid, event).map(drop),
             PostTarget::Hid => (CGEventTapLocation::HIDEventTap, DeliveryRoute::Hid),
             PostTarget::Session => (CGEventTapLocation::SessionEventTap, DeliveryRoute::Session),
             PostTarget::AnnotatedSession => {
@@ -423,7 +473,7 @@ impl EventSink for CgSink {
         };
         let cg = self.construct(event)?;
         CGEvent::post(tap.0, Some(&cg));
-        self.last_route.store(encode_route(tap.1), Ordering::Relaxed);
+        self.record(&cg, event, tap.1);
         Ok(())
     }
 

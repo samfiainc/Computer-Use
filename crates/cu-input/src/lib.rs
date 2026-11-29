@@ -40,6 +40,7 @@
 
 pub mod background;
 pub mod config;
+pub mod confirm;
 mod driver;
 pub mod event;
 pub mod keycode;
@@ -61,6 +62,7 @@ pub use config::{
     InputConfig, KeyRepeat, PasteOptions, PasteRestore, PostOptions, PostTarget, SourceState, TextOptions,
     TextStrategy, Timing,
 };
+pub use confirm::{ConfirmationTracker, DeliveryObserver, DeliveryTicket};
 pub use driver::{Driver, HeldInputs};
 pub use event::{EventType, Flags, SynthEvent};
 pub use motion::{EasedMotion, Motion};

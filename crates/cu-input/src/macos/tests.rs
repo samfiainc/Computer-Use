@@ -537,3 +537,23 @@ mod background_construction {
         assert_eq!(d.sink().last_route(), None, "nothing was posted");
     }
 }
+
+/// The confirmation contract relies on every built event having a monotonic timestamp.
+#[test]
+fn constructed_events_have_increasing_timestamps_and_no_ticket_until_posted() {
+    let s = private_sink();
+    let ev = SynthEvent::Key(KeyEvent {
+        kind: EventType::KeyDown,
+        keycode: kvk::ANSI_A,
+        down: true,
+        flags: Flags::NONE,
+        unicode: None,
+    });
+    let a = CGEvent::timestamp(Some(&s.construct(&ev).unwrap()));
+    std::thread::sleep(std::time::Duration::from_millis(1));
+    let b = CGEvent::timestamp(Some(&s.construct(&ev).unwrap()));
+    assert!(a > 0 && b > a, "{a} then {b}");
+    s.set_observer(Some(std::sync::Arc::new(crate::ConfirmationTracker::new())));
+    assert_eq!(s.last_ticket(), None, "construction alone issues no ticket");
+    s.set_observer(None);
+}
