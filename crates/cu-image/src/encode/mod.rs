@@ -27,11 +27,14 @@
 //!   model input unless pixel-exactness matters.
 //! * **QOI** — lossless, same speed and size class as the PNG here; pick it when the
 //!   receiver wants a trivial decoder.
-//! * **WebP** (lossless) — the smallest lossless output, single-threaded and several times
-//!   slower.
+//! * **WebP** (lossless) — the smallest lossless output, single-threaded and about ten
+//!   times slower.
 //!
 //! PNG, JPEG and QOI are encoded in parallel strips on the rayon pool; set
-//! [`EncodeOptions::parallel`] to `false` to stay on the calling thread.
+//! [`EncodeOptions::parallel`] to `false` to stay on the calling thread. When `fit` asks for
+//! an exact halving with [`Filter::Auto`] or [`Filter::Box`] (e.g. [`Fit::POINTS`] on a
+//! Retina capture), the downscale is fused into those encoders' strips: same bytes as
+//! downscaling first, without the intermediate image.
 
 mod jpeg;
 mod png;
@@ -103,7 +106,7 @@ pub enum PngFilter {
     #[default]
     Paeth,
     /// Try every filter on every row and keep the one with the smallest sum of absolute
-    /// residuals. About 30% more CPU for a couple of percent in size.
+    /// residuals. About 30–40% more CPU for a couple of percent in size.
     Adaptive,
 }
 
@@ -114,8 +117,8 @@ pub enum PngCompression {
     /// when the bytes never leave the machine.
     Stored,
     /// The default. A deflate encoder specialised for filtered scanlines: zero runs plus a
-    /// Huffman code fitted to each strip, with no match search. Several times faster than
-    /// zlib level 1 and, with the default filter, smaller as well. It relies on the filter to
+    /// Huffman code fitted to each strip, with no match search. About 1.7× faster than zlib
+    /// level 1 and, with the default filter, about 20% smaller as well. It relies on the filter to
     /// expose redundancy, so do not pair it with [`PngFilter::None`].
     #[default]
     Fastest,
