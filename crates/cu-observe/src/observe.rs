@@ -13,6 +13,8 @@ use cu_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::afford::Affordances;
+use crate::crops::{crop_suggestions, CropOptions, CropSuggestion};
 use crate::diff::{diff_marks, stabilize, Delta, MatchOptions};
 use crate::fuse::{fuse, FuseOptions, FuseStats};
 use crate::marks::{self, extract, Mark, MarkOptions, OverlayBox, Target};
@@ -494,9 +496,35 @@ impl Observation {
         out
     }
 
+    /// The "what can I do here" summary: modal state, default button, text inputs, current
+    /// selection, menus and scroll positions.
+    pub fn affordances(&self) -> Affordances {
+        Affordances::of(self.tree.as_ref(), &self.marks)
+    }
+
+    /// Rectangles worth sending as images because the tree does not explain them (see
+    /// [`crate::crops`]), judged within the frontmost window — or the screenshot / tree bounds
+    /// when no window is known. Empty when there is nothing to judge by.
+    pub fn crop_suggestions(&self, options: &CropOptions) -> Vec<CropSuggestion> {
+        let window = self.windows.iter().find(|w| w.frontmost).map(|w| w.bounds);
+        let area = window
+            .or_else(|| {
+                let root = self.tree.as_ref()?;
+                root.iter().find(|(e, _)| crate::role::Kind::of(e) == crate::role::Kind::Window)?.0.frame
+            })
+            .or(self.screenshot.as_ref().map(|s| s.bounds));
+        match area {
+            Some(area) => crop_suggestions(self.tree.as_ref(), &self.marks, area, options),
+            None => Vec::new(),
+        }
+    }
+
     /// Render header + elements. The budget (if any) applies to the whole text.
     pub fn render(&self, options: &RenderOptions) -> Rendered {
-        let header = self.header();
+        let mut header = self.header();
+        if options.affordances {
+            header.push_str(&self.affordances().render(&self.marks));
+        }
         let header_tokens = options.estimator.estimate(&header);
         let body_opts = RenderOptions {
             token_budget: options.token_budget.map(|b| b.saturating_sub(header_tokens)),
@@ -652,7 +680,7 @@ mod tests {
         let d = b.diff(&a);
         assert_eq!(
             d.render(&Default::default()),
-            "~ [10] searchfield \"Search\": value \"\" → \"dark\"\n~ [46] switch \"Allow wallpaper tinting in windows\": checked → unchecked\n"
+            "~ [12] searchfield \"Search\": value \"\" → \"dark\"\n~ [46] switch \"Allow wallpaper tinting in windows\": checked → unchecked\n"
         );
         assert!(b.diff(&b).is_empty());
     }

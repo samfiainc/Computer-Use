@@ -23,7 +23,7 @@ use std::hash::{Hash, Hasher};
 use cu_core::{Element, Rect, Tree};
 use serde::{Deserialize, Serialize};
 
-use crate::role::{interaction_of, Kind, Strength};
+use crate::role::{interaction_in, interaction_of, is_secure, landmark, Kind, Strength, SECURE_PLACEHOLDER};
 
 /// Preset pruning aggressiveness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,6 +72,14 @@ pub struct PruneOptions {
     pub max_label_len: usize,
     /// Nodes deeper than this are dropped (guards against pathological trees).
     pub max_depth: usize,
+    /// Where content is scrolled out of view, leave a one-line summary (see [`HINT_ROLE`]):
+    /// `rows 40–60 of 10,000 · scroll up for 39 more, down for 9,940 more`.
+    #[serde(default = "yes")]
+    pub scroll_hints: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for PruneOptions {
@@ -97,6 +105,7 @@ impl PruneOptions {
             text_limit: Some(200),
             max_label_len: 160,
             max_depth: 512,
+            scroll_hints: true,
         };
         match profile {
             Profile::Minimal => {
@@ -143,11 +152,36 @@ pub struct PruneStats {
     pub too_deep: usize,
 }
 
+/// Role of the synthetic leaf pruning leaves where content is scrolled out of view. Its `title`
+/// is a one-line summary such as `rows 40–60 of 10,000 · scroll up for 39 more, down for 9,940
+/// more`; its `value` holds the same facts as `before,visible,after` for programs. Renderers
+/// print the title on a line of its own; nothing else treats the element specially.
+pub const HINT_ROLE: &str = "CUScrollHint";
+
+/// Whether `e` is a scroll summary left by [`prune()`] (see [`HINT_ROLE`]).
+pub fn is_hint(e: &Element) -> bool {
+    e.role == HINT_ROLE
+}
+
 /// Prune a tree. The root is always kept (possibly with no children).
 pub fn prune(root: &Element, options: &PruneOptions) -> (Element, PruneStats) {
-    let mut p = Pruner { o: options, stats: PruneStats { input_nodes: root.count(), ..Default::default() } };
+    let mut p = Pruner {
+        o: options,
+        stats: PruneStats { input_nodes: count(root), ..Default::default() },
+        dropped: None,
+        bar: None,
+        hints: 0,
+    };
     let mut out = Vec::with_capacity(1);
-    p.walk(root, options.viewport, 0, false, &mut out);
+    let cx = Ctx {
+        clip: options.viewport,
+        depth: 0,
+        in_control: false,
+        in_row: false,
+        scrolls: false,
+        closed_menu: false,
+    };
+    p.walk(root, cx, &mut out);
     let root = if out.len() == 1 && out[0].role == root.role {
         out.pop().unwrap_or_default()
     } else {
@@ -155,8 +189,13 @@ pub fn prune(root: &Element, options: &PruneOptions) -> (Element, PruneStats) {
         wrapper.children = out;
         wrapper
     };
-    p.stats.output_nodes = root.count();
+    p.stats.output_nodes = count(&root);
     (root, p.stats)
+}
+
+/// Subtree size, without the heap-allocated stack of [`Element::iter`].
+fn count(e: &Element) -> usize {
+    1 + e.children.iter().map(count).sum::<usize>()
 }
 
 /// Prune a [`Tree`], keeping its metadata.
@@ -165,55 +204,134 @@ pub fn prune_tree(tree: &Tree, options: &PruneOptions) -> (Tree, PruneStats) {
     (Tree { pid: tree.pid, app_name: tree.app_name.clone(), root, truncated: tree.truncated }, stats)
 }
 
+/// What the walk knows about where it is.
+#[derive(Clone, Copy)]
+struct Ctx {
+    clip: Option<Rect>,
+    depth: usize,
+    /// Inside a real control (weak interactivity and text clipping are suppressed).
+    in_control: bool,
+    in_row: bool,
+    /// `clip` comes from a scroll area or web area, so clipped content can be scrolled to.
+    scrolls: bool,
+    /// The parent is a menu bar item or menu item whose menu is not showing.
+    closed_menu: bool,
+}
+
+/// A child dropped for lying outside its clip.
+#[derive(Clone, Copy)]
+struct Dropped {
+    /// Above or to the left of the visible part (as opposed to below / right).
+    before: bool,
+    horizontal: bool,
+    row: bool,
+    selected: bool,
+}
+
+/// Clipped children of one container.
+#[derive(Default)]
+struct Tally {
+    before: usize,
+    after: usize,
+    rows: usize,
+    horizontal: usize,
+    selected: usize,
+}
+
 struct Pruner<'a> {
     o: &'a PruneOptions,
     stats: PruneStats,
+    /// Set when the element just walked was dropped as off-screen; read by its parent.
+    dropped: Option<Dropped>,
+    /// Position (0..=1) of the vertical scroll bar just dropped as chrome; read by its parent.
+    bar: Option<f64>,
+    /// Scroll hints emitted so far.
+    hints: usize,
 }
 
 impl Pruner<'_> {
     /// Push the pruned form of `e` (zero, one or several elements) onto `out`. Returns whether
     /// anything pushed is, or contains, an interactive element.
-    fn walk(
-        &mut self,
-        e: &Element,
-        clip: Option<Rect>,
-        depth: usize,
-        in_control: bool,
-        out: &mut Vec<Element>,
-    ) -> bool {
-        if depth > self.o.max_depth {
+    fn walk(&mut self, e: &Element, cx: Ctx, out: &mut Vec<Element>) -> bool {
+        if cx.depth > self.o.max_depth {
             self.stats.too_deep += 1;
             return false;
         }
         let kind = Kind::of(e);
         if self.o.drop_chrome && kind.is_chrome() {
             self.stats.chrome += 1;
+            if kind == Kind::ScrollBar && e.enabled {
+                let vertical = e.frame.map_or(true, |f| f.height >= f.width);
+                let value = e.value.as_deref().and_then(|v| v.trim().parse::<f64>().ok());
+                if let (true, Some(v)) = (vertical, value.filter(|v| (0.0..=1.0).contains(v))) {
+                    self.bar = Some(v);
+                }
+            }
             return false;
         }
         let zero = e.frame.is_some_and(|f| f.is_empty());
+        let mut clip = cx.clip;
+        let mut scrolls = cx.scrolls;
+        if kind == Kind::Menu {
+            // The menus of every menu bar item are in the tree whether or not they are showing.
+            if cx.closed_menu && (zero || e.frame.is_none()) {
+                self.stats.offscreen += 1;
+                return false;
+            }
+            // An open menu is a window of its own: it may extend past whatever contains it.
+            clip = self.o.viewport;
+            scrolls = false;
+        }
         // Text inside a visible control still names it, even when its own frame is clipped.
-        let names_control = in_control && kind.is_text();
+        let names_control = cx.in_control && kind.is_text();
         if let (Some(f), Some(c), false, false) = (e.frame, clip, zero, names_control) {
             if !f.intersects(&c) {
                 self.stats.offscreen += 1;
+                let horizontal = f.bottom() > c.y && f.y < c.bottom();
+                let before = if horizontal { f.right() <= c.x } else { f.bottom() <= c.y };
+                self.dropped =
+                    Some(Dropped { before, horizontal, row: kind == Kind::Row, selected: e.selected });
                 return false;
             }
         }
         let mut child_clip = clip;
         if let (true, true, Some(f)) = (self.o.clip_to_containers && kind.clips(), !zero, e.frame) {
             child_clip = Some(clip.and_then(|c| c.intersection(&f)).unwrap_or(f));
+            scrolls = matches!(kind, Kind::ScrollArea | Kind::WebArea);
         }
 
-        let mut inter = interaction_of(kind, e);
-        if in_control && matches!(inter, Some((_, Strength::Weak))) {
+        let mut inter = interaction_in(kind, e, cx.in_row);
+        if cx.in_control && matches!(inter, Some((_, Strength::Weak))) {
             inter = None;
         }
         let strong = matches!(inter, Some((_, Strength::Strong)));
 
-        let mut kids = Vec::with_capacity(e.children.len());
+        let child_cx = Ctx {
+            clip: child_clip,
+            depth: cx.depth + 1,
+            in_control: cx.in_control || strong,
+            in_row: cx.in_row || kind == Kind::Row,
+            scrolls,
+            closed_menu: matches!(kind, Kind::MenuBarItem | Kind::MenuItem) && !e.selected,
+        };
+        let hints_before = self.hints;
+        let mut kids = Vec::with_capacity(e.children.len().min(64));
         let mut kids_interactive = false;
+        let mut tally = Tally::default();
+        let mut bar = None;
         for c in &e.children {
-            kids_interactive |= self.walk(c, child_clip, depth + 1, in_control || strong, &mut kids);
+            kids_interactive |= self.walk(c, child_cx, &mut kids);
+            if let Some(d) = self.dropped.take() {
+                if d.before {
+                    tally.before += 1;
+                } else {
+                    tally.after += 1;
+                }
+                tally.rows += usize::from(d.row);
+                tally.horizontal += usize::from(d.horizontal);
+                tally.selected += usize::from(d.selected);
+            }
+            bar = self.bar.take().or(bar);
         }
         // Weak (action-only) interactivity goes to the innermost candidate.
         if matches!(inter, Some((_, Strength::Weak))) && (kids_interactive || zero) {
@@ -224,6 +342,11 @@ impl Pruner<'_> {
             self.stats.zero_size += 1;
             out.append(&mut kids);
             return kids_interactive;
+        }
+        // A separator: a menu item with nothing to say.
+        if kind == Kind::MenuItem && kids.is_empty() && e.label().is_none() {
+            self.stats.empty += 1;
+            return false;
         }
 
         let mut node = self.shallow_clean(e, kind, inter.is_some());
@@ -242,27 +365,73 @@ impl Pruner<'_> {
         if self.o.merge_text && kids.len() >= 2 {
             self.merge_text_runs(&mut kids);
         }
+        // A container with a scroll summary is never spliced away: the summary describes it.
+        let mut hinted = false;
+        if self.o.scroll_hints && scrolls {
+            // A small group straddling the edge of the viewport also has clipped children; only
+            // content larger than its viewport (or the scrolling container itself) is a list
+            // worth summarising.
+            let clipped = tally.before + tally.after;
+            let overflows = match (e.frame, child_clip) {
+                (Some(f), Some(c)) if tally.horizontal * 2 > clipped => f.width > c.width,
+                (Some(f), Some(c)) => f.height > c.height,
+                _ => true,
+            };
+            let hint = if clipped > 0 && (kind.clips() || overflows || clipped >= 5) {
+                Some(clipped_hint(&tally, &kids))
+            } else if let (Some(v), true, true) = (bar, kind == Kind::ScrollArea, self.hints == hints_before)
+            {
+                // Nothing in the tree was clipped (the backend only walked what is visible), but
+                // the scroll bar says where we are.
+                Some(bar_hint(v))
+            } else {
+                None
+            };
+            if let Some((title, value)) = hint {
+                kids.insert(
+                    0,
+                    Element {
+                        role: HINT_ROLE.to_owned(),
+                        title: Some(title),
+                        value: Some(value),
+                        enabled: true,
+                        ..Default::default()
+                    },
+                );
+                self.hints += 1;
+                hinted = true;
+            }
+        }
         let interactive = inter.is_some() || (kids_interactive && !kids.is_empty());
-        let informative = inter.is_some() || kind.is_text() || node.label().is_some();
+        // Selection, focus and landmark roles are information even on an unlabelled wrapper.
+        let region = e.subrole.as_deref().and_then(landmark).is_some();
+        let informative = inter.is_some()
+            || kind.is_text()
+            || node.label().is_some()
+            || e.selected
+            || e.focused
+            || region
+            || hinted;
 
-        if kind.is_surface() || depth == 0 {
+        if kind.is_surface() || cx.depth == 0 {
             node.children = kids;
             out.push(node);
             return interactive;
         }
-        if kids.is_empty() && !informative {
+        if kids.is_empty() && inter.is_none() && node.label().is_none() {
             self.stats.empty += 1;
             return false;
         }
         let container = !kids.is_empty() && inter.is_none() && !kind.is_text();
         let flatten = container
+            && !hinted
             && ((self.o.flatten_semantic) || (!informative && self.o.flatten_layout && kind.is_layout()));
         if flatten {
             self.stats.flattened += 1;
             out.append(&mut kids);
             return interactive;
         }
-        if container && self.o.collapse_single_child && kids.len() == 1 {
+        if container && self.o.collapse_single_child && kids.len() == 1 && !region && !hinted {
             let only = &mut kids[0];
             if !informative {
                 self.stats.flattened += 1;
@@ -272,6 +441,7 @@ impl Pruner<'_> {
             // A labelled wrapper around one unlabelled control: hand the label down.
             if name(only).is_none() && interaction_of(Kind::of(only), only).is_some() {
                 only.title = node.title.take().or_else(|| node.description.take());
+                only.selected |= node.selected;
                 self.stats.flattened += 1;
                 out.append(&mut kids);
                 return interactive;
@@ -289,6 +459,14 @@ impl Pruner<'_> {
         let mut value = e.value.clone().filter(|v| !v.is_empty());
         if description.is_some() && description == title {
             description = None;
+        }
+        if is_secure(e) {
+            // Never carry a password, or its length, out of the tree.
+            value = value.map(|_| SECURE_PLACEHOLDER.to_owned());
+        }
+        if kind == Kind::Heading && value.as_deref().is_some_and(|v| v.parse::<u8>().is_ok()) {
+            // Browsers put the heading level in the value; the text is in the children.
+            value = None;
         }
         if kind.is_text() {
             // Text content lives in `title`.
@@ -461,6 +639,64 @@ impl Pruner<'_> {
         }
         *kids = out;
     }
+}
+
+/// `1234567` → `1,234,567`.
+pub(crate) fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Summary (title, machine-readable value) of children clipped out of a scrolling container.
+fn clipped_hint(t: &Tally, kids: &[Element]) -> (String, String) {
+    let total_clipped = t.before + t.after;
+    let rows = t.rows * 2 > total_clipped;
+    let visible = if rows { kids.iter().filter(|k| Kind::of(k) == Kind::Row).count() } else { kids.len() };
+    let total = visible + total_clipped;
+    let (back, forward) = if t.horizontal * 2 > total_clipped { ("left", "right") } else { ("up", "down") };
+    let mut s = String::with_capacity(72);
+    if rows && visible > 0 {
+        s.push_str(&format!(
+            "rows {}–{} of {}",
+            thousands(t.before + 1),
+            thousands(t.before + visible),
+            thousands(total)
+        ));
+    } else {
+        let unit = if rows { "rows" } else { "items" };
+        s.push_str(&format!("{} of {} {unit} in view", thousands(visible), thousands(total)));
+    }
+    s.push_str(" · scroll ");
+    match (t.before, t.after) {
+        (b, 0) => s.push_str(&format!("{back} for {} more", thousands(b))),
+        (0, a) => s.push_str(&format!("{forward} for {} more", thousands(a))),
+        (b, a) => {
+            s.push_str(&format!("{back} for {} more, {forward} for {} more", thousands(b), thousands(a)))
+        }
+    }
+    if t.selected > 0 {
+        s.push_str(&format!(" · {} selected out of view", thousands(t.selected)));
+    }
+    (s, format!("{},{},{}", t.before, visible, t.after))
+}
+
+/// Summary from a scroll bar position when the clipped content itself is not in the tree.
+fn bar_hint(v: f64) -> (String, String) {
+    let title = if v <= 0.02 {
+        "scrolled to the top · more below".to_owned()
+    } else if v >= 0.98 {
+        "scrolled to the bottom · more above".to_owned()
+    } else {
+        format!("scrolled {:.0}% · more above and below", v * 100.0)
+    };
+    (title, format!("{v:.2}"))
 }
 
 /// Whether text at `b` continues the text at `a`: same line with a small gap, or the next line.
@@ -735,8 +971,16 @@ mod tests {
         let opts = PruneOptions::default().with_viewport(Rect::new(0.0, 0.0, 1280.0, 800.0));
         let (out, stats) = prune(&tree, &opts);
         let labels: Vec<_> = out.iter().filter_map(|(e, _)| e.label()).collect();
-        assert_eq!(labels, ["Win", "Visible"]);
+        assert_eq!(labels, ["Win", "1 of 2 items in view · scroll down for 1 more", "Visible"]);
         assert_eq!(stats.offscreen, 2);
+        // The summary lives in the scroll area, which is kept to hold it.
+        let scroll = &out.children[0];
+        assert_eq!((scroll.role.as_str(), is_hint(&scroll.children[0])), ("AXScrollArea", true));
+        assert_eq!(scroll.children[0].value.as_deref(), Some("0,1,1"));
+        let quiet = PruneOptions { scroll_hints: false, ..opts };
+        let labels: Vec<_> =
+            prune(&tree, &quiet).0.iter().filter_map(|(e, _)| e.label().map(str::to_owned)).collect();
+        assert_eq!(labels, ["Win", "Visible"]);
         assert_eq!(stats.zero_size, 1);
     }
 

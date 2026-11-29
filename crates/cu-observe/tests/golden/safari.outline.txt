@@ -25,6 +25,7 @@ window "Rust Programming Language"
       [19] button "Close Tab"
     [20] tab "Rust Programming Language" (selected)
   webarea "Rust Programming Language"
+    (11 of 43 items in view · scroll down for 32 more)
     [21] link "Rust Logo"
     list
       [22] link "Install"

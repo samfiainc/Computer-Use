@@ -39,6 +39,8 @@
 //! assert_eq!(action.kind(), "press");
 //! ```
 
+pub mod afford;
+pub mod crops;
 pub mod diff;
 pub mod fixtures;
 pub mod fuse;
@@ -50,6 +52,8 @@ pub mod render;
 pub mod role;
 pub mod tokens;
 
+pub use afford::Affordances;
+pub use crops::{crop_suggestions, CropOptions, CropReason, CropSuggestion};
 pub use diff::{diff_marks, match_marks, stabilize, Delta, DeltaRenderOptions, MatchOptions};
 pub use fuse::{fuse, FuseOptions, FuseStats};
 pub use marks::{Mark, MarkOptions, OverlayBox, Source, States, Target};

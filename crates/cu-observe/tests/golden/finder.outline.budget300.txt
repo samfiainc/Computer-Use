@@ -2,15 +2,28 @@ app: Finder
 windows: "Documents", "Rust Programming Language" (Safari)
 window "Documents"
   toolbar
-    text "Documents"
+    [9] button "Back"
+    list
+      [11] radio "Icons"
+      [12] radio "List" (selected)
+      [13] radio "Columns"
+    [15] button "Group"
+    [16] button "Share"
+    [17] button "Edit Tags"
     [19] searchfield "Search"
+      [20] button "search"
+  outline "sidebar"
+    (rows 1–21 of 25 · scroll down for 4 more)
+    [24] row "Favorites"
+    [25] row "AirDrop"
+    [29] row "Documents" (selected)
+    … 18 more
   outline "list view"
+    (rows 1–25 of 40 · scroll down for 15 more)
     [45] button "Name"
+    [46] button "Date Modified"
     [49] row "report-00.pdf · Nov 1, 2026 at 9:00 AM · 12 KB · PDF Document"
     [50] row "Project 01 · Nov 2, 2026 at 9:01 AM · -- · Folder"
-    [51] row "report-02.md · Nov 3, 2026 at 9:02 AM · 86 KB · Markdown"
-    [52] row "report-03.jpg · Nov 4, 2026 at 9:03 AM · 123 KB · JPEG image"
-    [53] row "report-04.numbers · Nov 5, 2026 at 9:04 AM · 160 KB · Numbers Spreadsheet"
-    [54] row "report-05.key · Nov 6, 2026 at 9:05 AM · 197 KB · Keynote"
-    [55] row "report-06.pdf · Nov 7, 2026 at 9:06 AM · 234 KB · PDF Document"
-… 65 more elements not shown
+    … 25 more
+  … 4 more
+… 12 more elements elsewhere not shown

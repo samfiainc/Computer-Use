@@ -32,6 +32,7 @@ windows: "Documents", "Rust Programming Language" (Safari)
   <button id=22>minimize button</button>
   <button id=23>full screen button</button>
   <outline title="sidebar">
+    <!-- rows 1–21 of 25 · scroll down for 4 more -->
     <row id=24>Favorites</row>
     <row id=25>AirDrop</row>
     <row id=26>Recents</row>
@@ -55,6 +56,7 @@ windows: "Documents", "Rust Programming Language" (Safari)
     <row id=44>Gray</row>
   </outline>
   <outline title="list view">
+    <!-- rows 1–25 of 40 · scroll down for 15 more -->
     <button id=45>Name</button>
     <button id=46>Date Modified</button>
     <button id=47>Size</button>

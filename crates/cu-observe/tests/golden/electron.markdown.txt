@@ -1,8 +1,9 @@
 app: Chatter
 windows: "engineering - Acme Inc - Chatter"
-focus: [19] textarea
+focus: [20] textarea
 | # | role | label | value | state |
 |---|---|---|---|---|
+| | **menubar** | | | |
 | 1 | menubaritem | Apple |  |  |
 | 2 | menubaritem | Chatter |  |  |
 | 3 | menubaritem | File |  |  |
@@ -10,23 +11,27 @@ focus: [19] textarea
 | 5 | menubaritem | View |  |  |
 | 6 | menubaritem | Window |  |  |
 | 7 | menubaritem | Help |  |  |
-| 8 | button |  |  |  |
+| | **window "engineering - Acme Inc - Chatter" › webarea** | | | |
+| 8 | button | Huddle |  |  |
 | 9 | button |  |  |  |
-| 10 | clickable | # general |  |  |
-| 11 | clickable | # random |  |  |
-| 12 | clickable | # engineering |  | selected |
-| 13 | clickable | # design |  |  |
-| 14 | clickable | # launch-plan |  |  |
-| 15 | clickable | # support |  |  |
-| 16 | clickable | # watercooler |  |  |
-| 17 | button | Huddle |  |  |
-| 18 | button |  |  |  |
-| 19 | textarea |  |  | focused |
-| 20 | button |  |  |  |
+| 10 | button |  |  |  |
+| 11 | button |  |  |  |
+| 12 | button |  |  |  |
+| 13 | clickable | # general |  |  |
+| 14 | clickable | # random |  |  |
+| 15 | clickable | # engineering |  | selected |
+| 16 | clickable | # design |  |  |
+| 17 | clickable | # launch-plan |  |  |
+| 18 | clickable | # support |  |  |
+| 19 | clickable | # watercooler |  |  |
+| - | scroll | scrollarea: 11 of 24 items in view · scroll up for 11 more, down for 2 more |  |  |
+| 20 | textarea |  |  | focused |
 | 21 | button |  |  |  |
+| | **window "engineering - Acme Inc - Chatter"** | | | |
 | 22 | button | close button |  |  |
 | 23 | button | minimize button |  |  |
 | 24 | button | full screen button |  |  |
+| | **ocr (text seen on screen, not in the accessibility tree)** | | | |
 | 25 | text | Q3 Roadmap |  | ocr |
 | 26 | text | Launch |  | ocr |
 | 27 | text | Beta |  | ocr |

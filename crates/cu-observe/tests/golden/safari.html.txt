@@ -28,6 +28,7 @@ windows: "Rust Programming Language", "Documents" (Finder)
     <tab id=20 selected>Rust Programming Language</tab>
   </tabgroup>
   <webarea title="Rust Programming Language">
+    <!-- 11 of 43 items in view · scroll down for 32 more -->
     <a id=21>Rust Logo</a>
     <list>
       <a id=22>Install</a>

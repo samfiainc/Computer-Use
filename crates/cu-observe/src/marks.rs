@@ -9,7 +9,7 @@ use cu_core::{Action, Element, ElementId, Frame, Point, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::fuzzy;
-use crate::role::{interaction_of, short_role, Interaction, Kind, Strength};
+use crate::role::{interaction_in, is_secure, short_role, Interaction, Kind, Strength, SECURE_PLACEHOLDER};
 
 /// Where a mark came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -172,27 +172,38 @@ impl Default for MarkOptions {
 /// ignored.
 pub fn extract(root: &Element, options: &MarkOptions) -> Vec<Mark> {
     let mut out = Vec::new();
-    let mut node = 0usize;
-    walk(root, options, options.viewport, false, &mut node, &mut out);
-    for (i, m) in out.iter_mut().enumerate() {
-        m.index = options.first_index + i as u32;
-    }
+    extract_into(root, options, &mut out);
     out
 }
 
-fn walk(
-    e: &Element,
-    o: &MarkOptions,
+/// [`extract`] into an existing buffer (cleared first), so callers observing repeatedly can
+/// reuse its allocation.
+pub fn extract_into(root: &Element, options: &MarkOptions, out: &mut Vec<Mark>) {
+    out.clear();
+    let mut node = 0usize;
+    let cx = Ctx { clip: options.viewport, in_control: false, in_row: false, parent: Kind::Other };
+    walk(root, options, cx, &mut node, out);
+    for (i, m) in out.iter_mut().enumerate() {
+        m.index = options.first_index + i as u32;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ctx {
     clip: Option<Rect>,
     in_control: bool,
-    node: &mut usize,
-    out: &mut Vec<Mark>,
-) {
+    in_row: bool,
+    parent: Kind,
+}
+
+fn walk(e: &Element, o: &MarkOptions, cx: Ctx, node: &mut usize, out: &mut Vec<Mark>) {
     let here = *node;
     *node += 1;
     let kind = Kind::of(e);
-    let mut inter = interaction_of(kind, e);
-    if in_control && matches!(inter, Some((_, Strength::Weak))) {
+    // An open menu is its own window; whatever contains it does not clip it.
+    let clip = if kind == Kind::Menu { o.viewport } else { cx.clip };
+    let mut inter = interaction_in(kind, e, cx.in_row);
+    if cx.in_control && matches!(inter, Some((_, Strength::Weak))) {
         inter = None;
     }
     if let Some((interaction, strength)) = inter {
@@ -206,6 +217,10 @@ fn walk(
                     m.role = Cow::Borrowed("clickable");
                 }
             }
+            // AppKit tab views expose their tabs as radio buttons.
+            if kind == Kind::Radio && cx.parent == Kind::TabGroup {
+                m.role = Cow::Borrowed("tab");
+            }
             out.push(m);
         }
     }
@@ -214,8 +229,14 @@ fn walk(
         _ => clip,
     };
     let strong = matches!(inter, Some((_, Strength::Strong)));
+    let child_cx = Ctx {
+        clip: child_clip,
+        in_control: cx.in_control || strong,
+        in_row: cx.in_row || kind == Kind::Row,
+        parent: kind,
+    };
     for c in &e.children {
-        walk(c, o, child_clip, in_control || strong, node, out);
+        walk(c, o, child_cx, node, out);
     }
 }
 
@@ -232,6 +253,9 @@ fn mark_from(e: &Element, kind: Kind, interaction: Interaction, clip: Option<Rec
     let mut states =
         States { disabled: !e.enabled, focused: e.focused, selected: e.selected, ..States::default() };
     let mut value = e.value.as_deref().filter(|v| !v.is_empty());
+    if is_secure(e) {
+        value = value.map(|_| SECURE_PLACEHOLDER);
+    }
     match kind {
         Kind::CheckBox | Kind::Switch => {
             // Mixed state ("2") stays as a value.

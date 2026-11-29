@@ -1,6 +1,6 @@
 app: System Settings
 windows: "Appearance"
-focus: [10] searchfield "Search"
+focus: [12] searchfield "Search"
 menubar
   [1] menubaritem "Apple"
   [2] menubaritem "System Settings"
@@ -12,52 +12,55 @@ window "Appearance"
   [7] button "close button"
   [8] button "minimize button"
   [9] button "full screen button"
-  [10] searchfield "Search" (focused)
+  [10] button "Back" (disabled)
+  [11] button "Forward" (disabled)
+  [12] searchfield "Search" (focused)
   outline
-    [11] row "Wi-Fi"
-    [12] row "Bluetooth"
-    [13] row "Network"
-    [14] row "Battery"
-    [15] row "General"
-    [16] row "Accessibility"
-    [17] row "Appearance" (selected)
-    [18] row "Control Center"
-    [19] row "Desktop & Dock"
-    [20] row "Displays"
-    [21] row "Screen Saver"
-    [22] row "Siri"
-    [23] row "Wallpaper"
-    [24] row "Notifications"
-    [25] row "Sound"
-    [26] row "Focus"
-    [27] row "Screen Time"
-    [28] row "Lock Screen"
-    [29] row "Privacy & Security"
-  [30] button "Back" (disabled)
-  [31] button "Forward" (disabled)
+    (rows 1–19 of 28 · scroll down for 9 more)
+    [13] row "Wi-Fi"
+    [14] row "Bluetooth"
+    [15] row "Network"
+    [16] row "Battery"
+    [17] row "General"
+    [18] row "Accessibility"
+    [19] row "Appearance" (selected)
+    [20] row "Control Center"
+    [21] row "Desktop & Dock"
+    [22] row "Displays"
+    [23] row "Screen Saver"
+    [24] row "Siri"
+    [25] row "Wallpaper"
+    [26] row "Notifications"
+    [27] row "Sound"
+    [28] row "Focus"
+    [29] row "Screen Time"
+    [30] row "Lock Screen"
+    [31] row "Privacy & Security"
   heading "Appearance"
-  list "Appearance"
-    [32] radio "Auto" (selected)
-    [33] radio "Light"
-    [34] radio "Dark"
-  list "Accent color"
-    [35] radio "Multicolor"
-    [36] radio "Blue" (selected)
-    [37] radio "Purple"
-    [38] radio "Pink"
-    [39] radio "Red"
-    [40] radio "Orange"
-    [41] radio "Yellow"
-    [42] radio "Green"
-    [43] radio "Graphite"
-  [44] popup "Highlight color" = "Accent Color"
-  [45] popup "Sidebar icon size" = "Medium"
-  [46] switch "Allow wallpaper tinting in windows" (checked)
-  list "Show scroll bars"
-    [47] radio "Automatically" (selected)
-    [48] radio "When scrolling"
-    [49] radio "Always"
-  list "Click in the scroll bar to"
-    [50] radio "Jump to the next page" (selected)
-    [51] radio "Jump to the spot"
-  [52] button "Help"
+  group
+    (8 of 9 items in view · scroll down for 1 more)
+    list "Appearance"
+      [32] radio "Auto" (selected)
+      [33] radio "Light"
+      [34] radio "Dark"
+    list "Accent color"
+      [35] radio "Multicolor"
+      [36] radio "Blue" (selected)
+      [37] radio "Purple"
+      [38] radio "Pink"
+      [39] radio "Red"
+      [40] radio "Orange"
+      [41] radio "Yellow"
+      [42] radio "Green"
+      [43] radio "Graphite"
+    [44] popup "Highlight color" = "Accent Color"
+    [45] popup "Sidebar icon size" = "Medium"
+    [46] switch "Allow wallpaper tinting in windows" (checked)
+    list "Show scroll bars"
+      [47] radio "Automatically" (selected)
+      [48] radio "When scrolling"
+      [49] radio "Always"
+    list "Click in the scroll bar to"
+      [50] radio "Jump to the next page" (selected)
+      [51] radio "Jump to the spot"
+    [52] button "Help"

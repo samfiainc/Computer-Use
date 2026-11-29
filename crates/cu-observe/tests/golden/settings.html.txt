@@ -1,6 +1,6 @@
 app: System Settings
 windows: "Appearance"
-focus: [10] searchfield "Search"
+focus: [12] searchfield "Search"
 <menubar>
   <button id=1>Apple</button>
   <button id=2>System Settings</button>
@@ -13,58 +13,62 @@ focus: [10] searchfield "Search"
   <button id=7>close button</button>
   <button id=8>minimize button</button>
   <button id=9>full screen button</button>
-  <input id=10 type=search focused>Search</input>
+  <button id=10 disabled>Back</button>
+  <button id=11 disabled>Forward</button>
+  <input id=12 type=search focused>Search</input>
   <outline>
-    <row id=11>Wi-Fi</row>
-    <row id=12>Bluetooth</row>
-    <row id=13>Network</row>
-    <row id=14>Battery</row>
-    <row id=15>General</row>
-    <row id=16>Accessibility</row>
-    <row id=17 selected>Appearance</row>
-    <row id=18>Control Center</row>
-    <row id=19>Desktop &amp; Dock</row>
-    <row id=20>Displays</row>
-    <row id=21>Screen Saver</row>
-    <row id=22>Siri</row>
-    <row id=23>Wallpaper</row>
-    <row id=24>Notifications</row>
-    <row id=25>Sound</row>
-    <row id=26>Focus</row>
-    <row id=27>Screen Time</row>
-    <row id=28>Lock Screen</row>
-    <row id=29>Privacy &amp; Security</row>
+    <!-- rows 1–19 of 28 · scroll down for 9 more -->
+    <row id=13>Wi-Fi</row>
+    <row id=14>Bluetooth</row>
+    <row id=15>Network</row>
+    <row id=16>Battery</row>
+    <row id=17>General</row>
+    <row id=18>Accessibility</row>
+    <row id=19 selected>Appearance</row>
+    <row id=20>Control Center</row>
+    <row id=21>Desktop &amp; Dock</row>
+    <row id=22>Displays</row>
+    <row id=23>Screen Saver</row>
+    <row id=24>Siri</row>
+    <row id=25>Wallpaper</row>
+    <row id=26>Notifications</row>
+    <row id=27>Sound</row>
+    <row id=28>Focus</row>
+    <row id=29>Screen Time</row>
+    <row id=30>Lock Screen</row>
+    <row id=31>Privacy &amp; Security</row>
   </outline>
-  <button id=30 disabled>Back</button>
-  <button id=31 disabled>Forward</button>
   <h2>Appearance</h2>
-  <list title="Appearance">
-    <input id=32 type=radio selected>Auto</input>
-    <input id=33 type=radio>Light</input>
-    <input id=34 type=radio>Dark</input>
-  </list>
-  <list title="Accent color">
-    <input id=35 type=radio>Multicolor</input>
-    <input id=36 type=radio selected>Blue</input>
-    <input id=37 type=radio>Purple</input>
-    <input id=38 type=radio>Pink</input>
-    <input id=39 type=radio>Red</input>
-    <input id=40 type=radio>Orange</input>
-    <input id=41 type=radio>Yellow</input>
-    <input id=42 type=radio>Green</input>
-    <input id=43 type=radio>Graphite</input>
-  </list>
-  <select id=44 value="Accent Color">Highlight color</select>
-  <select id=45 value="Medium">Sidebar icon size</select>
-  <input id=46 type=switch checked>Allow wallpaper tinting in windows</input>
-  <list title="Show scroll bars">
-    <input id=47 type=radio selected>Automatically</input>
-    <input id=48 type=radio>When scrolling</input>
-    <input id=49 type=radio>Always</input>
-  </list>
-  <list title="Click in the scroll bar to">
-    <input id=50 type=radio selected>Jump to the next page</input>
-    <input id=51 type=radio>Jump to the spot</input>
-  </list>
-  <button id=52>Help</button>
+  <group>
+    <!-- 8 of 9 items in view · scroll down for 1 more -->
+    <list title="Appearance">
+      <input id=32 type=radio selected>Auto</input>
+      <input id=33 type=radio>Light</input>
+      <input id=34 type=radio>Dark</input>
+    </list>
+    <list title="Accent color">
+      <input id=35 type=radio>Multicolor</input>
+      <input id=36 type=radio selected>Blue</input>
+      <input id=37 type=radio>Purple</input>
+      <input id=38 type=radio>Pink</input>
+      <input id=39 type=radio>Red</input>
+      <input id=40 type=radio>Orange</input>
+      <input id=41 type=radio>Yellow</input>
+      <input id=42 type=radio>Green</input>
+      <input id=43 type=radio>Graphite</input>
+    </list>
+    <select id=44 value="Accent Color">Highlight color</select>
+    <select id=45 value="Medium">Sidebar icon size</select>
+    <input id=46 type=switch checked>Allow wallpaper tinting in windows</input>
+    <list title="Show scroll bars">
+      <input id=47 type=radio selected>Automatically</input>
+      <input id=48 type=radio>When scrolling</input>
+      <input id=49 type=radio>Always</input>
+    </list>
+    <list title="Click in the scroll bar to">
+      <input id=50 type=radio selected>Jump to the next page</input>
+      <input id=51 type=radio>Jump to the spot</input>
+    </list>
+    <button id=52>Help</button>
+  </group>
 </window>

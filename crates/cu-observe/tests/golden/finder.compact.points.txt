@@ -1,6 +1,7 @@
 app: Finder
 windows: "Documents", "Rust Programming Language" (Safari)
 #	role	label	value	state	at
+@ menubar
 1	menubaritem	Apple			37,12
 2	menubaritem	Finder			95,12
 3	menubaritem	File			149,12
@@ -9,6 +10,7 @@ windows: "Documents", "Rust Programming Language" (Safari)
 6	menubaritem	Go			279,12
 7	menubaritem	Window			325,12
 8	menubaritem	Help			379,12
+@ window "Documents" › toolbar
 9	button	Back			194,106
 10	button	Forward		disabled	224,106
 11	radio	Icons			636,106
@@ -21,9 +23,12 @@ windows: "Documents", "Rust Programming Language" (Safari)
 18	button	Action			900,106
 19	searchfield	Search			1010,106
 20	button	search			944,106
+@ window "Documents"
 21	button	close button			119,105
 22	button	minimize button			139,105
 23	button	full screen button			159,105
+@ window "Documents" › outline "sidebar"
+-	scroll	outline "sidebar": rows 1–21 of 25 · scroll down for 4 more
 24	row	Favorites			200,154
 25	row	AirDrop			200,182
 26	row	Recents			200,210
@@ -45,6 +50,8 @@ windows: "Documents", "Rust Programming Language" (Safari)
 42	row	Blue			200,658
 43	row	Purple			200,686
 44	row	Gray			200,710
+@ window "Documents" › outline "list view"
+-	scroll	outline "list view": rows 1–25 of 40 · scroll down for 15 more
 45	button	Name			471,144
 46	button	Date Modified			731,144
 47	button	Size			861,144

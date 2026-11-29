@@ -35,6 +35,7 @@ window "Documents"
   splitgroup
     scrollarea
       outline "sidebar"
+        (rows 1–21 of 25 · scroll down for 4 more)
         [24] row
           cell
             text "Favorites"
@@ -101,6 +102,7 @@ window "Documents"
     group
       scrollarea
         outline "list view"
+          (rows 1–25 of 40 · scroll down for 15 more)
           group
             [45] button "Name"
             [46] button "Date Modified"
@@ -108,6 +110,7 @@ window "Documents"
             [48] button "Kind"
           [49] row
             cell
+              image "PDF Document"
               [50] textfield = "report-00.pdf"
             cell
               text "Nov 1, 2026 at 9:00 AM"
@@ -117,6 +120,7 @@ window "Documents"
               text "PDF Document"
           [51] row
             cell
+              image "Folder"
               [52] textfield = "Project 01"
             cell
               text "Nov 2, 2026 at 9:01 AM"
@@ -126,6 +130,7 @@ window "Documents"
               text "Folder"
           [53] row
             cell
+              image "Markdown"
               [54] textfield = "report-02.md"
             cell
               text "Nov 3, 2026 at 9:02 AM"
@@ -135,6 +140,7 @@ window "Documents"
               text "Markdown"
           [55] row
             cell
+              image "JPEG image"
               [56] textfield = "report-03.jpg"
             cell
               text "Nov 4, 2026 at 9:03 AM"
@@ -144,6 +150,7 @@ window "Documents"
               text "JPEG image"
           [57] row
             cell
+              image "Numbers Spreadsheet"
               [58] textfield = "report-04.numbers"
             cell
               text "Nov 5, 2026 at 9:04 AM"
@@ -153,6 +160,7 @@ window "Documents"
               text "Numbers Spreadsheet"
           [59] row
             cell
+              image "Keynote"
               [60] textfield = "report-05.key"
             cell
               text "Nov 6, 2026 at 9:05 AM"
@@ -162,6 +170,7 @@ window "Documents"
               text "Keynote"
           [61] row
             cell
+              image "PDF Document"
               [62] textfield = "report-06.pdf"
             cell
               text "Nov 7, 2026 at 9:06 AM"
@@ -171,6 +180,7 @@ window "Documents"
               text "PDF Document"
           [63] row
             cell
+              image "Folder"
               [64] textfield = "Project 07"
             cell
               text "Nov 8, 2026 at 9:07 AM"
@@ -180,6 +190,7 @@ window "Documents"
               text "Folder"
           [65] row
             cell
+              image "Markdown"
               [66] textfield = "report-08.md"
             cell
               text "Nov 9, 2026 at 9:08 AM"
@@ -189,6 +200,7 @@ window "Documents"
               text "Markdown"
           [67] row
             cell
+              image "JPEG image"
               [68] textfield = "report-09.jpg"
             cell
               text "Nov 10, 2026 at 9:09 AM"
@@ -198,6 +210,7 @@ window "Documents"
               text "JPEG image"
           [69] row
             cell
+              image "Numbers Spreadsheet"
               [70] textfield = "report-10.numbers"
             cell
               text "Nov 11, 2026 at 9:10 AM"
@@ -207,6 +220,7 @@ window "Documents"
               text "Numbers Spreadsheet"
           [71] row
             cell
+              image "Keynote"
               [72] textfield = "report-11.key"
             cell
               text "Nov 12, 2026 at 9:11 AM"
@@ -216,6 +230,7 @@ window "Documents"
               text "Keynote"
           [73] row
             cell
+              image "PDF Document"
               [74] textfield = "report-12.pdf"
             cell
               text "Nov 13, 2026 at 9:12 AM"
@@ -225,6 +240,7 @@ window "Documents"
               text "PDF Document"
           [75] row
             cell
+              image "Folder"
               [76] textfield = "Project 13"
             cell
               text "Nov 14, 2026 at 9:13 AM"
@@ -234,6 +250,7 @@ window "Documents"
               text "Folder"
           [77] row
             cell
+              image "Markdown"
               [78] textfield = "report-14.md"
             cell
               text "Nov 15, 2026 at 9:14 AM"
@@ -243,6 +260,7 @@ window "Documents"
               text "Markdown"
           [79] row
             cell
+              image "JPEG image"
               [80] textfield = "report-15.jpg"
             cell
               text "Nov 16, 2026 at 9:15 AM"
@@ -252,6 +270,7 @@ window "Documents"
               text "JPEG image"
           [81] row
             cell
+              image "Numbers Spreadsheet"
               [82] textfield = "report-16.numbers"
             cell
               text "Nov 17, 2026 at 9:16 AM"
@@ -261,6 +280,7 @@ window "Documents"
               text "Numbers Spreadsheet"
           [83] row
             cell
+              image "Keynote"
               [84] textfield = "report-17.key"
             cell
               text "Nov 18, 2026 at 9:17 AM"
@@ -270,6 +290,7 @@ window "Documents"
               text "Keynote"
           [85] row
             cell
+              image "PDF Document"
               [86] textfield = "report-18.pdf"
             cell
               text "Nov 19, 2026 at 9:18 AM"
@@ -279,6 +300,7 @@ window "Documents"
               text "PDF Document"
           [87] row
             cell
+              image "Folder"
               [88] textfield = "Project 19"
             cell
               text "Nov 20, 2026 at 9:19 AM"
@@ -288,6 +310,7 @@ window "Documents"
               text "Folder"
           [89] row
             cell
+              image "Markdown"
               [90] textfield = "report-20.md"
             cell
               text "Nov 21, 2026 at 9:20 AM"
@@ -297,6 +320,7 @@ window "Documents"
               text "Markdown"
           [91] row
             cell
+              image "JPEG image"
               [92] textfield = "report-21.jpg"
             cell
               text "Nov 22, 2026 at 9:21 AM"
@@ -306,6 +330,7 @@ window "Documents"
               text "JPEG image"
           [93] row
             cell
+              image "Numbers Spreadsheet"
               [94] textfield = "report-22.numbers"
             cell
               text "Nov 23, 2026 at 9:22 AM"
@@ -315,6 +340,7 @@ window "Documents"
               text "Numbers Spreadsheet"
           [95] row
             cell
+              image "Keynote"
               [96] textfield = "report-23.key"
             cell
               text "Nov 24, 2026 at 9:23 AM"
@@ -324,6 +350,7 @@ window "Documents"
               text "Keynote"
           [97] row
             cell
+              image "PDF Document"
               [98] textfield = "report-24.pdf"
             cell
               text "Nov 25, 2026 at 9:24 AM"

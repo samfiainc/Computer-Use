@@ -77,14 +77,16 @@ impl Kind {
             Some("AXSwitch") => return Kind::Switch,
             Some("AXSearchField") => return Kind::SearchField,
             Some("AXTabButton") => return Kind::Tab,
-            Some("AXDialog" | "AXSystemDialog") => return Kind::Dialog,
+            Some("AXDialog" | "AXSystemDialog" | "AXApplicationDialog" | "AXApplicationAlertDialog") => {
+                return Kind::Dialog
+            }
             Some("AXOutlineRow" | "AXTableRow") if role == "AXRow" => return Kind::Row,
             _ => {}
         }
         match role {
             "AXButton" | "AXMenuButton" | "AXDockItem" => Kind::Button,
             "AXLink" => Kind::Link,
-            "AXTextField" | "AXSecureTextField" => Kind::TextField,
+            "AXTextField" | "AXSecureTextField" | "AXDateField" | "AXTimeField" => Kind::TextField,
             "AXTextArea" => Kind::TextArea,
             "AXSearchField" => Kind::SearchField,
             "AXCheckBox" => Kind::CheckBox,
@@ -272,12 +274,69 @@ impl Kind {
 
 /// The short role name used in rendered output: `button`, `textfield`, or for unknown roles the
 /// raw role without its `AX` prefix, lowercased (`AXFancyWidget` → `fancywidget`).
+///
+/// A few role / subrole pairs get a more telling name than their [`Kind`]: secure text fields
+/// (`securefield`), web landmarks (`navigation`, `main`, `banner`, ...; see [`landmark`]),
+/// progress and level indicators, date and time fields, popovers and drawers.
 pub fn short_role(role: &str, subrole: Option<&str>) -> Cow<'static, str> {
+    if let Some(name) = special_name(role, subrole) {
+        return Cow::Borrowed(name);
+    }
     match Kind::from_roles(role, subrole).name() {
         Some(name) => Cow::Borrowed(name),
         None => Cow::Owned(role.strip_prefix("AX").unwrap_or(role).to_ascii_lowercase()),
     }
 }
+
+/// Names that say more than the element's [`Kind`] does.
+fn special_name(role: &str, subrole: Option<&str>) -> Option<&'static str> {
+    if role == "AXSecureTextField" || subrole == Some("AXSecureTextField") {
+        return Some("securefield");
+    }
+    if let Some(name) = subrole.and_then(landmark) {
+        return Some(name);
+    }
+    Some(match role {
+        "AXProgressIndicator" => "progress",
+        "AXBusyIndicator" => "busy",
+        "AXLevelIndicator" => "level",
+        "AXDateField" => "datefield",
+        "AXTimeField" => "timefield",
+        "AXPopover" => "popover",
+        "AXDrawer" => "drawer",
+        _ => return None,
+    })
+}
+
+/// The short name of a region subrole — web landmarks (`AXLandmarkNavigation` → `navigation`),
+/// articles, alerts, status regions and tab panels. Browsers put these on otherwise anonymous
+/// groups; they are the page's structure, so pruning keeps them.
+pub fn landmark(subrole: &str) -> Option<&'static str> {
+    Some(match subrole {
+        "AXLandmarkNavigation" => "navigation",
+        "AXLandmarkMain" => "main",
+        "AXLandmarkBanner" => "banner",
+        "AXLandmarkContentInfo" => "footer",
+        "AXLandmarkSearch" => "search",
+        "AXLandmarkComplementary" => "aside",
+        "AXLandmarkRegion" => "region",
+        "AXLandmarkForm" => "form",
+        "AXDocumentArticle" => "article",
+        "AXApplicationAlert" => "alert",
+        "AXApplicationStatus" => "status",
+        "AXTabPanel" => "tabpanel",
+        _ => return None,
+    })
+}
+
+/// Whether `e` is a password field. Its contents must never reach a model: pruning and mark
+/// extraction replace any value with a fixed `•••`.
+pub fn is_secure(e: &Element) -> bool {
+    e.role == "AXSecureTextField" || e.subrole.as_deref() == Some("AXSecureTextField")
+}
+
+/// What stands in for the contents of a filled password field.
+pub const SECURE_PLACEHOLDER: &str = "•••";
 
 /// How an agent can act on an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -319,8 +378,18 @@ pub fn interaction(e: &Element) -> Option<(Interaction, Strength)> {
 
 /// [`interaction`] with the kind already computed.
 pub fn interaction_of(kind: Kind, e: &Element) -> Option<(Interaction, Strength)> {
+    interaction_in(kind, e, true)
+}
+
+/// [`interaction_of`] with tree context. A cell that is not inside a row (`in_row` false) — a
+/// calendar day, a spreadsheet or grid cell — is itself the thing to select; a cell inside a row
+/// is only layout, the row is the target.
+pub fn interaction_in(kind: Kind, e: &Element, in_row: bool) -> Option<(Interaction, Strength)> {
     let strong = |i| Some((i, Strength::Strong));
     match kind {
+        Kind::Cell if !in_row && (e.selected || !e.children.is_empty() || e.label().is_some()) => {
+            strong(Interaction::Select)
+        }
         Kind::TextField | Kind::TextArea | Kind::SearchField | Kind::ComboBox => strong(Interaction::Edit),
         Kind::CheckBox | Kind::Switch | Kind::Radio | Kind::Disclosure => strong(Interaction::Toggle),
         Kind::Tab | Kind::Row => strong(Interaction::Select),
@@ -384,6 +453,23 @@ mod tests {
             Some((Interaction::Adjust, Strength::Weak))
         );
         assert_eq!(interaction(&el("AXRow", None, &[])), Some((Interaction::Select, Strength::Strong)));
+    }
+
+    #[test]
+    fn special_roles_and_context() {
+        assert_eq!(short_role("AXSecureTextField", None), "securefield");
+        assert_eq!(short_role("AXTextField", Some("AXSecureTextField")), "securefield");
+        assert_eq!(short_role("AXGroup", Some("AXLandmarkNavigation")), "navigation");
+        assert_eq!(short_role("AXGroup", None), "group");
+        assert_eq!(short_role("AXProgressIndicator", None), "progress");
+        assert_eq!(Kind::from_roles("AXGroup", Some("AXApplicationDialog")), Kind::Dialog);
+        assert_eq!(Kind::from_roles("AXDateField", None), Kind::TextField);
+        assert!(is_secure(&el("AXSecureTextField", None, &[])));
+        let mut cell = el("AXCell", None, &[]);
+        cell.title = Some("14".into());
+        assert_eq!(interaction_in(Kind::Cell, &cell, false), Some((Interaction::Select, Strength::Strong)));
+        assert_eq!(interaction_in(Kind::Cell, &cell, true), None);
+        assert_eq!(interaction(&cell), None);
     }
 
     #[test]

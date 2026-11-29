@@ -21,6 +21,7 @@ windows: "Rust Programming Language", "Documents" (Finder)
 {"i":18,"role":"tab","label":"Apple"},
 {"i":19,"role":"button","label":"Close Tab"},
 {"i":20,"role":"tab","label":"Rust Programming Language","state":["selected"]},
+{"role":"scroll","label":"webarea \"Rust Programming Language\": 11 of 43 items in view · scroll down for 32 more"},
 {"i":21,"role":"link","label":"Rust Logo"},
 {"i":22,"role":"link","label":"Install"},
 {"i":23,"role":"link","label":"Learn"},
