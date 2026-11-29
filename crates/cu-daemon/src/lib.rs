@@ -64,4 +64,4 @@ pub use proto::{
     PROTOCOL_VERSION,
 };
 #[cfg(unix)]
-pub use server::{RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};
+pub use server::{Change, RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};

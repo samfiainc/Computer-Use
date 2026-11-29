@@ -259,6 +259,14 @@ impl Shared {
         }
     }
 
+    /// Wake the watcher because the set of active subscriptions changed. The flag makes sure
+    /// a change made while the watcher is busy (not waiting) is not missed.
+    fn subscriptions_changed(&self) {
+        self.dirty.fetch_or(watch::SUBS_CHANGED, Ordering::Release);
+        let _subs = lock(&self.subs);
+        self.subs_changed.notify_all();
+    }
+
     fn notify(&self, change: Change) {
         self.pushed.fetch_or(change.bit(), Ordering::Relaxed);
         self.dirty.fetch_or(change.bit(), Ordering::Release);

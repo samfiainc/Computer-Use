@@ -315,6 +315,11 @@ impl Session {
             let _ = self.flush();
         }
         self.poll_cancels(true);
+        // A client that hung up will never read the answer: stop instead of holding the input
+        // lock for the rest of a long batch on behalf of nobody.
+        if self.reader.peer_finished_sending() && self.conn.stream.peer_gone() {
+            return Some(Abort::Cancelled);
+        }
         self.cancelled.contains(&id).then_some(Abort::Cancelled)
     }
 
@@ -367,8 +372,7 @@ impl Session {
             for sub in self.activate.drain(..) {
                 sub.active.store(alive, Ordering::Release);
             }
-            let _subs = lock(&self.shared.subs);
-            self.shared.subs_changed.notify_all();
+            self.shared.subscriptions_changed();
         }
         alive
     }
@@ -643,7 +647,9 @@ impl Session {
             if shared.kill.load(Ordering::SeqCst) && !matches!(call, Call::ReleaseAll) {
                 return Err(shared.blocked_by_kill_switch());
             }
-            Some(lock(&shared.input))
+            // A lone wait touches nothing, so it need not keep other clients' input out.
+            let idle = matches!(call, Call::Perform { action: Action::Wait { .. } });
+            (!idle).then(|| lock(&shared.input))
         } else {
             None
         };

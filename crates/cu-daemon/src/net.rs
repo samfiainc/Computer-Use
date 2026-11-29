@@ -285,6 +285,24 @@ impl Stream {
         Ok(())
     }
 
+    /// True when the peer has closed the connection completely, as opposed to merely
+    /// shutting down its write side (a half-closed peer still reads its answers). A zero-byte
+    /// send tells the two apart without writing anything.
+    pub(crate) fn peer_gone(&self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let flags = libc::MSG_DONTWAIT;
+        // SAFETY: a zero-length send from a valid (empty) buffer; SO_NOSIGPIPE / MSG_NOSIGNAL
+        // keep a dead peer from raising SIGPIPE.
+        let rc = unsafe { libc::send(self.fd(), [0u8; 1].as_ptr().cast(), 0, flags) };
+        rc < 0
+            && matches!(
+                io::Error::last_os_error().kind(),
+                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected
+            )
+    }
+
     /// The effective uid of the process at the other end of a Unix socket.
     pub(crate) fn peer_uid(&self) -> io::Result<u32> {
         let Stream::Unix(s) = self else {
@@ -535,6 +553,17 @@ mod tests {
         fs::set_permissions(&real, fs::Permissions::from_mode(0o770)).unwrap();
         assert!(prepare_socket_dir(&real.join("d.sock")).is_err());
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_closed_peer_is_told_apart_from_a_half_closed_one() {
+        let (a, b) = UnixStream::pair().unwrap();
+        let ours = Stream::Unix(a);
+        ours.tune().unwrap();
+        b.shutdown(Shutdown::Write).unwrap();
+        assert!(!ours.peer_gone(), "half-closed peers still read");
+        drop(b);
+        assert!(ours.peer_gone());
     }
 
     #[test]

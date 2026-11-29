@@ -157,6 +157,8 @@ pub struct FrameReader {
     scanned: usize,
     /// Grow blob buffers as bytes arrive instead of allocating the announced size up front.
     lazy_blobs: bool,
+    /// [`scan`](Self::scan) saw the peer's end of stream.
+    eof: bool,
 }
 
 impl Default for FrameReader {
@@ -175,7 +177,14 @@ const MAX_LOOKAHEAD: usize = 1 << 20;
 
 impl FrameReader {
     pub fn new() -> Self {
-        FrameReader { buf: vec![0; INITIAL_BUFFER], start: 0, end: 0, scanned: 0, lazy_blobs: false }
+        FrameReader {
+            buf: vec![0; INITIAL_BUFFER],
+            start: 0,
+            end: 0,
+            scanned: 0,
+            lazy_blobs: false,
+            eof: false,
+        }
     }
 
     /// A reader for an untrusted peer: a blob's memory is committed as its bytes arrive, so a
@@ -324,6 +333,12 @@ impl FrameReader {
         Ok(Some(RawFrame { encoding: header.encoding, payload: &self.buf[payload_start..blob_start], blob }))
     }
 
+    /// True once [`scan`](Self::scan) has seen the peer finish sending (it may still be
+    /// reading: a half-closed peer waits for its answers).
+    pub fn peer_finished_sending(&self) -> bool {
+        self.eof
+    }
+
     /// True when the next frame can be returned by [`read_frame`](Self::read_frame) without
     /// touching the stream.
     pub fn has_buffered_frame(&self, limits: &Limits) -> bool {
@@ -356,6 +371,9 @@ impl FrameReader {
             // SAFETY: `spare` is a valid, writable region of `spare.len()` bytes for the
             // duration of the call; MSG_DONTWAIT keeps it from blocking.
             let n = unsafe { libc::recv(fd, spare.as_mut_ptr().cast(), spare.len(), libc::MSG_DONTWAIT) };
+            if n == 0 {
+                self.eof = true;
+            }
             if n <= 0 {
                 break;
             }

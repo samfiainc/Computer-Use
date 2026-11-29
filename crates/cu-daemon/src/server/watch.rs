@@ -26,6 +26,8 @@ pub(super) const TOPIC_FOCUS: u8 = 2;
 pub(super) const TOPIC_APPS: u8 = 4;
 pub(super) const TOPIC_KILL: u8 = 8;
 pub(super) const TOPICS_POLLED: u8 = TOPIC_FRAMES | TOPIC_FOCUS | TOPIC_APPS;
+/// Not a topic: set in `Shared::dirty` when a subscription was activated.
+pub(super) const SUBS_CHANGED: u8 = 0x80;
 
 pub(super) fn topic_bit(topic: Topic) -> u8 {
     match topic {
