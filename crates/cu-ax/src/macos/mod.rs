@@ -22,8 +22,7 @@ use crate::{cull, id, AxConfig};
 use observer::ChangeTracker;
 use sys::{AxCode, AxElement};
 
-// Positions in the batched attribute request. `SINGLE` is the prefix without child lists,
-// `NODE` adds `AXChildren`, `NODE_VISIBLE` adds what visibility culling needs.
+// Positions in the batched attribute request. `SINGLE` is the prefix without `AXChildren`.
 const ROLE: isize = 0;
 const SUBROLE: isize = 1;
 const TITLE: isize = 2;
@@ -36,12 +35,8 @@ const ENABLED: isize = 8;
 const FOCUSED: isize = 9;
 const SELECTED: isize = 10;
 const CHILDREN: isize = 11;
-const VISIBLE_CHILDREN: isize = 12;
-const ROWS: isize = 13;
-const VISIBLE_ROWS: isize = 14;
-const MINIMIZED: isize = 15;
 
-const BATCH: [&str; 16] = [
+const BATCH: [&str; 12] = [
     "AXRole",
     "AXSubrole",
     "AXTitle",
@@ -54,17 +49,20 @@ const BATCH: [&str; 16] = [
     "AXFocused",
     "AXSelected",
     "AXChildren",
-    "AXVisibleChildren",
-    "AXRows",
-    "AXVisibleRows",
-    "AXMinimized",
 ];
+
+// The follow-up request made only for collection roles when culling (see
+// `cull::reports_visible_subset`).
+const VISIBLE_CHILDREN: isize = 0;
+const ROWS: isize = 1;
+const VISIBLE_ROWS: isize = 2;
 
 /// Attribute-name strings and request arrays, created once per process.
 struct Names {
     single: CFRetained<CFArray<CFString>>,
     node: CFRetained<CFArray<CFString>>,
-    node_visible: CFRetained<CFArray<CFString>>,
+    visible_subset: CFRetained<CFArray<CFString>>,
+    minimized: CFRetained<CFString>,
     app_windows: CFRetained<CFArray<CFString>>,
     role: CFRetained<CFString>,
     title: CFRetained<CFString>,
@@ -93,7 +91,8 @@ fn names() -> &'static Names {
         Names {
             single: array(CHILDREN as usize),
             node: array(CHILDREN as usize + 1),
-            node_visible: array(BATCH.len()),
+            visible_subset: CFArray::from_objects(&[&*s("AXVisibleChildren"), &*s("AXRows"), &*s("AXVisibleRows")]),
+            minimized: s("AXMinimized"),
             app_windows: CFArray::from_objects(&[&*s("AXWindows"), &*s("AXChildren")]),
             role: s("AXRole"),
             title: s("AXTitle"),
@@ -104,6 +103,10 @@ fn names() -> &'static Names {
             focused_ui_element: s("AXFocusedUIElement"),
         }
     })
+}
+
+fn is_own_process(pid: Pid) -> bool {
+    u32::try_from(pid).is_ok_and(|p| p == std::process::id())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -255,7 +258,11 @@ impl AxBackend {
     /// Like [`Accessibility::tree`], but returns the snapshot behind an `Arc`. With the
     /// snapshot cache enabled a cache hit is then a reference-count bump instead of a deep copy.
     pub fn tree_shared(&self, options: &TreeOptions) -> Result<Arc<Tree>> {
-        self.ensure_trusted()?;
+        match options.target {
+            TreeTarget::App(pid) => self.ensure_trusted_for(pid)?,
+            TreeTarget::FocusedApp => self.ensure_trusted()?,
+            TreeTarget::Window(_) => {} // checked once the owning process is known
+        }
         let deadline = (options.timeout_ms > 0)
             .then(|| Instant::now() + Duration::from_millis(u64::from(options.timeout_ms)));
         let target = self.resolve_target(options.target)?;
@@ -294,7 +301,9 @@ impl AxBackend {
             deadline,
             visible_only: options.visible_only,
             screens: if options.visible_only { sys::screens() } else { Vec::new() },
-            threads: self.config.effective_threads(),
+            // Requests about our own process are served on the calling thread by AppKit, which
+            // is not thread-safe; only cross-process walks (real IPC) may fan out.
+            threads: if is_own_process(target.pid) { 1 } else { self.config.effective_threads() },
             root_path: target.root_path,
             hang_threshold: Some(self.config.messaging_timeout.mul_f32(0.8)),
         };
@@ -373,6 +382,15 @@ impl AxBackend {
         }
     }
 
+    /// A process may always inspect its own elements; anything else needs the permission.
+    fn ensure_trusted_for(&self, pid: Pid) -> Result<()> {
+        if is_own_process(pid) {
+            Ok(())
+        } else {
+            self.ensure_trusted()
+        }
+    }
+
     /// Convert an `AXError`, recognising a permission that was revoked while running (which
     /// can surface as "cannot complete" rather than "API disabled").
     fn error(&self, code: AxCode, what: &str) -> Error {
@@ -425,6 +443,7 @@ impl AxBackend {
 
     fn resolve_window(&self, window: u32) -> Result<Target> {
         let info = sys::window_info(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
+        self.ensure_trusted_for(info.pid)?;
         let app = AxElement::application(info.pid);
         app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
         let lists =
@@ -517,8 +536,8 @@ impl AxBackend {
     /// Run `op` on the element an id refers to: through the registry when it still knows the
     /// element, otherwise (or if that element has died) by re-resolving the id's path.
     fn with_element<T>(&self, id: &ElementId, op: impl Fn(&AxElement, Option<&str>) -> Result<T>) -> Result<T> {
-        self.ensure_trusted()?;
         let parsed = id::parse(id)?;
+        self.ensure_trusted_for(parsed.pid)?;
         let path = parsed.path.as_ref().map(|(_, indices)| id::join_path(indices));
         if let Some((slot, generation)) = parsed.handle {
             let known = lock(&self.registry).get(slot, generation).filter(|e| e.pid() == Ok(parsed.pid));
@@ -559,11 +578,11 @@ impl Source for AxSource<'_> {
         // Never wait on one element longer than the walk has left.
         let timeout = remaining.map_or(config.messaging_timeout, |r| r.min(config.messaging_timeout));
         handle.set_messaging_timeout(timeout.max(Duration::from_millis(5)).as_secs_f32());
-        let request: &CFArray =
-            if self.visible_only { names().node_visible.as_ref() } else { names().node.as_ref() };
-        let values = handle.copy_multiple(request).map_err(|c| match self.backend.error(c, "read element") {
-            Error::Timeout(_, what) => Error::Timeout(timeout, what),
-            e => e,
+        let values = handle.copy_multiple(names().node.as_ref()).map_err(|c| {
+            match self.backend.error(c, "read element") {
+                Error::Timeout(_, what) => Error::Timeout(timeout, what),
+                e => e,
+            }
         })?;
         let element = element_from(&values, config.max_value_chars);
         let all = element_list(&values, CHILDREN).unwrap_or_default();
@@ -575,16 +594,24 @@ impl Source for AxSource<'_> {
             // A menu that is not open: its items exist but nobody can see them.
             Vec::new()
         } else {
-            hidden = element.role == "AXWindow" && flag(&values, MINIMIZED) == Some(true);
-            cull::select_children(
-                all,
-                element_list(&values, VISIBLE_CHILDREN),
-                element_list(&values, ROWS),
-                element_list(&values, VISIBLE_ROWS),
-            )
-            .into_iter()
-            .map(|(handle, index)| Child { handle, index })
-            .collect()
+            if element.role == "AXWindow" {
+                hidden = handle
+                    .copy_attribute(&names().minimized)
+                    .ok()
+                    .and_then(|v| sys::decode(&v))
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+            }
+            // Collections can say which children are on screen; one more round trip for them
+            // saves reading every off-screen row.
+            let subset = (!hidden && !all.is_empty() && cull::reports_visible_subset(&element.role))
+                .then(|| handle.copy_multiple(names().visible_subset.as_ref()).ok())
+                .flatten();
+            let part = |index| subset.as_deref().and_then(|values| element_list(values, index));
+            cull::select_children(all, part(VISIBLE_CHILDREN), part(ROWS), part(VISIBLE_ROWS))
+                .into_iter()
+                .map(|(handle, index)| Child { handle, index })
+                .collect()
         };
         Ok(Fetched { element, children, hidden })
     }

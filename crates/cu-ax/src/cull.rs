@@ -13,6 +13,13 @@ pub fn clips_children(role: &str) -> bool {
     matches!(role, "AXWindow" | "AXScrollArea" | "AXSheet")
 }
 
+/// Roles that may report which of their children are on screen (`AXVisibleChildren`,
+/// `AXVisibleRows`). Only these are asked: every unsupported attribute in a request costs the
+/// target application time, and almost every element in a tree is something else.
+pub fn reports_visible_subset(role: &str) -> bool {
+    matches!(role, "AXTable" | "AXOutline" | "AXList" | "AXBrowser" | "AXGrid" | "AXColumn" | "AXMenu" | "AXContentList")
+}
+
 /// Whether an element with `frame` can be visible given the clip rectangle inherited from its
 /// ancestors and the display bounds.
 ///
@@ -139,6 +146,16 @@ mod tests {
         let c = child_clip("AXScrollArea", Some(&outside), Some(window)).unwrap();
         assert!(c.is_empty());
         assert!(!is_visible(Some(&Rect::new(900.0, 900.0, 5.0, 5.0)), Some(&c), &[SCREEN]));
+    }
+
+    #[test]
+    fn only_collection_roles_are_asked_for_visible_subsets() {
+        for role in ["AXTable", "AXOutline", "AXList", "AXBrowser"] {
+            assert!(reports_visible_subset(role), "{role}");
+        }
+        for role in ["AXGroup", "AXStaticText", "AXWindow", "AXScrollArea", "AXButton", ""] {
+            assert!(!reports_visible_subset(role), "{role}");
+        }
     }
 
     #[test]

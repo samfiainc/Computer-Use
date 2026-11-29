@@ -19,6 +19,16 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 criterion = { version = "0.5", default-features = false }
 serde_json.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSThread", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSGraphics", "NSResponder", "NSRunningApplication", "NSTextField", "NSView", "NSWindow", "NSAccessibilityProtocols", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3.2", features = ["CFRunLoop", "CFDate"] }
+
+[[test]]
+name = "inprocess"
+harness = false
+
 [[bench]]
 name = "snapshot"
 harness = false
