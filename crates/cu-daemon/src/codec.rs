@@ -96,9 +96,24 @@ pub fn decode<M: Message>(encoding: Encoding, bytes: &[u8]) -> Result<M, DecodeE
 /// Decode a client message the way the server does: like [`decode`], but forgiving about the
 /// two things hand-written JSON gets "wrong" — leaving `params` out of a request whose
 /// parameters all have defaults, and sending `"params": {}` to a method that takes none.
+///
+/// The binary decoder runs with an allocation budget ([`client_budget`]): a hostile client
+/// cannot turn a payload of tiny elements (a 2-byte `wait` action becomes a 56-byte `Action`)
+/// into a gigabyte of heap. JSON payloads have no such amplification worth the name, and the
+/// lenient retry only runs on small payloads.
 pub fn decode_client(encoding: Encoding, bytes: &[u8]) -> Result<ClientMessage, DecodeError> {
-    let strict = decode::<ClientMessage>(encoding, bytes);
-    if encoding != Encoding::Json || strict.is_ok() {
+    let strict = match encoding {
+        Encoding::Binary => {
+            let mut r = Reader::with_budget(bytes, client_budget(bytes.len()));
+            let msg = ClientMessage::get(&mut r);
+            match msg {
+                Ok(_) if r.remaining() != 0 => err(format!("{} trailing bytes", r.remaining())),
+                other => other,
+            }
+        }
+        Encoding::Json => decode::<ClientMessage>(encoding, bytes),
+    };
+    if encoding != Encoding::Json || strict.is_ok() || bytes.len() > LENIENT_RETRY_MAX {
         return strict;
     }
     // Slow path, only after a failure: adjust `params` and try once more.
@@ -116,6 +131,16 @@ pub fn decode_client(encoding: Encoding, bytes: &[u8]) -> Result<ClientMessage, 
         Some(_) => return strict,
     }
     serde_json::from_value(serde_json::Value::Object(object)).or(strict)
+}
+
+/// Requests big enough to need the lenient retry's second parse are never the hand-written
+/// ones it exists for.
+const LENIENT_RETRY_MAX: usize = 64 * 1024;
+
+/// Heap a decoded client message may claim, for a payload of `len` bytes: generous for real
+/// requests (a 10 000-step batch fits many times over), bounded for hostile ones.
+pub fn client_budget(len: usize) -> usize {
+    len.saturating_mul(16).saturating_add(1 << 20)
 }
 
 /// Best-effort extraction of the request id from a payload that failed to decode, so the
@@ -153,11 +178,30 @@ fn id_hint(encoding: Encoding, bytes: &[u8], kind: &str, tag: u8) -> Option<u64>
 pub struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
+    /// Heap bytes decoding may still allocate for collections and strings.
+    budget: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// A reader without an allocation budget, for payloads from a trusted peer.
     pub fn new(buf: &'a [u8]) -> Self {
-        Reader { buf, pos: 0 }
+        Reader { buf, pos: 0, budget: usize::MAX }
+    }
+
+    /// A reader that fails once the decoded value would own more than `budget` heap bytes.
+    pub fn with_budget(buf: &'a [u8], budget: usize) -> Self {
+        Reader { buf, pos: 0, budget }
+    }
+
+    /// Account for `n` items of `size` bytes about to be allocated.
+    fn charge(&mut self, n: usize, size: usize) -> Result<(), DecodeError> {
+        match n.checked_mul(size).and_then(|bytes| self.budget.checked_sub(bytes)) {
+            Some(left) => {
+                self.budget = left;
+                Ok(())
+            }
+            None => err("message would decode to more memory than its size justifies"),
+        }
     }
 
     pub fn remaining(&self) -> usize {
@@ -309,7 +353,9 @@ impl Bin for String {
         put_str(w, self);
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
-        get_str(r).map(str::to_owned)
+        let s = get_str(r)?;
+        r.charge(s.len(), 1)?;
+        Ok(s.to_owned())
     }
 }
 
@@ -341,6 +387,7 @@ impl<T: Bin> Bin for Vec<T> {
     }
     fn get(r: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let n = r.len()?;
+        r.charge(n, std::mem::size_of::<T>())?;
         let mut out = Vec::with_capacity(n.min(1024));
         for _ in 0..n {
             out.push(T::get(r)?);
@@ -637,6 +684,7 @@ fn get_element_node(r: &mut Reader<'_>) -> Result<(Element, usize), DecodeError>
     let frame = if has(EL_FRAME) { Some(Rect::get(r)?) } else { None };
     let actions = if has(EL_ACTIONS) { Vec::get(r)? } else { Vec::new() };
     let child_count = if has(EL_CHILDREN) { r.len()? } else { 0 };
+    r.charge(child_count, std::mem::size_of::<Element>())?;
     if has(EL_CHILDREN) && child_count == 0 {
         return err("element flags promise children but the count is zero");
     }
