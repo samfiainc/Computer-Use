@@ -301,7 +301,8 @@ impl ChangeSignal {
     /// Block until the change counter exceeds `seen` (returns immediately if it already does),
     /// the watched stream stops, or `timeout` passes.
     pub fn wait(&self, seen: u64, timeout: Duration) -> Wake {
-        let deadline = Instant::now() + timeout;
+        // `None`: so far off it cannot be represented, i.e. wait without a deadline.
+        let deadline = Instant::now().checked_add(timeout);
         let mut inner = lock(&self.state.inner);
         loop {
             if inner.count > seen {
@@ -312,12 +313,14 @@ impl ChangeSignal {
             if inner.stopped {
                 return Wake::Stopped;
             }
-            let now = Instant::now();
-            if now >= deadline {
-                return Wake::TimedOut;
-            }
-            inner =
-                self.state.wake.wait_timeout(inner, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
+            let left = match deadline {
+                Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
+                    Some(left) if !left.is_zero() => left,
+                    _ => return Wake::TimedOut,
+                },
+                None => timeout,
+            };
+            inner = self.state.wake.wait_timeout(inner, left).unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 
@@ -436,6 +439,24 @@ mod tests {
         assert!(matches!(side.wait(1, Duration::from_secs(5)), Wake::Changed { count: 2, .. }));
         assert!(started.elapsed() < Duration::from_secs(4));
         producer.join().unwrap();
+    }
+
+    #[test]
+    fn an_unrepresentable_timeout_means_no_deadline() {
+        let hub = Arc::new(ChangeHub::default());
+        let signal = hub.signal(vec![MAIN], None, None);
+        let producer = {
+            let hub = hub.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                hub.emit(&Event::Changed(&change(MAIN, 1, None)));
+            })
+        };
+        // Used to panic adding the timeout to `Instant::now()`.
+        assert!(matches!(signal.wait(0, Duration::MAX), Wake::Changed { count: 1, .. }));
+        producer.join().unwrap();
+        hub.emit(&Event::Stopped(MAIN));
+        assert!(signal.wait_quiet(Duration::MAX, Duration::MAX), "a stopped stream is settled");
     }
 
     #[test]

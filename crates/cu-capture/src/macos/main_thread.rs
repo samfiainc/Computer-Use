@@ -62,7 +62,8 @@ pub(crate) fn wait<T>(rx: &Receiver<T>, timeout: Duration, what: &str) -> Result
             RecvTimeoutError::Disconnected => dropped(),
         });
     }
-    let deadline = Instant::now() + timeout;
+    // `None`: so far off it cannot be represented, i.e. wait without a deadline.
+    let deadline = Instant::now().checked_add(timeout);
     match rx.recv_timeout(timeout.min(PUMP_AFTER)) {
         Ok(value) => return Ok(value),
         Err(RecvTimeoutError::Disconnected) => return Err(dropped()),
@@ -74,7 +75,7 @@ pub(crate) fn wait<T>(rx: &Receiver<T>, timeout: Duration, what: &str) -> Result
             Err(TryRecvError::Disconnected) => return Err(dropped()),
             Err(TryRecvError::Empty) => {}
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(timed_out());
         }
         // SAFETY: reading an immutable extern constant; running the current thread's run loop

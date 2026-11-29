@@ -424,18 +424,22 @@ impl FrameSlot {
         if ready() {
             return true;
         }
-        let deadline = Instant::now() + timeout;
+        // `None`: so far off it cannot be represented, i.e. wait without a deadline.
+        let deadline = Instant::now().checked_add(timeout);
         self.waiters.fetch_add(1, Ordering::SeqCst);
         let mut guard = lock(&self.gate);
         let met = loop {
             if ready() {
                 break true;
             }
-            let now = Instant::now();
-            if now >= deadline {
-                break false;
-            }
-            guard = self.wake.wait_timeout(guard, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
+            let left = match deadline {
+                Some(deadline) => match deadline.checked_duration_since(Instant::now()) {
+                    Some(left) if !left.is_zero() => left,
+                    _ => break false,
+                },
+                None => timeout,
+            };
+            guard = self.wake.wait_timeout(guard, left).unwrap_or_else(PoisonError::into_inner).0;
         };
         drop(guard);
         self.waiters.fetch_sub(1, Ordering::SeqCst);
@@ -620,6 +624,21 @@ mod tests {
         assert!(slot.wait_confirmed(asked, Duration::from_secs(5)));
         assert!(asked.elapsed() < Duration::from_secs(4), "waiter was not woken");
         assert_eq!(slot.latest().unwrap().sequence, 2);
+        producer.join().unwrap();
+    }
+
+    #[test]
+    fn wait_until_accepts_an_unrepresentable_timeout() {
+        let slot = Arc::new(FrameSlot::new());
+        let producer = {
+            let slot = slot.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                slot.publish(meta(2, 2), |b| b.fill(1));
+            })
+        };
+        // Used to panic adding the timeout to `Instant::now()`.
+        assert!(slot.wait_until(Duration::MAX, || slot.has_frame()));
         producer.join().unwrap();
     }
 
