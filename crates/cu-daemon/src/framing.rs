@@ -155,6 +155,8 @@ pub struct FrameReader {
     end: usize,
     /// Everything before this offset has been inspected by [`FrameReader::scan`].
     scanned: usize,
+    /// Grow blob buffers as bytes arrive instead of allocating the announced size up front.
+    lazy_blobs: bool,
 }
 
 impl Default for FrameReader {
@@ -163,13 +165,36 @@ impl Default for FrameReader {
     }
 }
 
+const INITIAL_BUFFER: usize = 16 * 1024;
+/// A read buffer larger than this is released once it has been drained.
+const SHRINK_ABOVE: usize = 1 << 20;
+
 /// How far [`FrameReader::scan`] lets the look-ahead buffer grow.
 #[cfg(unix)]
 const MAX_LOOKAHEAD: usize = 1 << 20;
 
 impl FrameReader {
     pub fn new() -> Self {
-        FrameReader { buf: vec![0; 16 * 1024], start: 0, end: 0, scanned: 0 }
+        FrameReader { buf: vec![0; INITIAL_BUFFER], start: 0, end: 0, scanned: 0, lazy_blobs: false }
+    }
+
+    /// A reader for an untrusted peer: a blob's memory is committed as its bytes arrive, so a
+    /// header that announces 256 MiB and then stalls costs nothing. The price is one extra copy
+    /// of each blob, which the server only pays for client uploads (OCR of client frames).
+    pub fn for_untrusted_peer() -> Self {
+        FrameReader { lazy_blobs: true, ..Self::new() }
+    }
+
+    /// Give back a buffer that one large message grew, once it is empty again.
+    fn shrink_if_idle(&mut self) {
+        if self.start == self.end {
+            self.start = 0;
+            self.end = 0;
+            self.scanned = 0;
+            if self.buf.len() > SHRINK_ABOVE {
+                self.buf = vec![0; INITIAL_BUFFER];
+            }
+        }
     }
 
     fn buffered(&self) -> usize {
@@ -222,11 +247,7 @@ impl FrameReader {
         r: &mut R,
         limits: &Limits,
     ) -> Result<Option<RawFrame<'_>>, FrameError> {
-        if self.start == self.end {
-            self.start = 0;
-            self.end = 0;
-            self.scanned = 0;
-        }
+        self.shrink_if_idle();
         if !self.fill(r, HEADER_LEN)? {
             return Ok(None);
         }
@@ -238,7 +259,26 @@ impl FrameReader {
         }
         let payload_start = self.start + HEADER_LEN;
         self.start = payload_start + payload_len;
-        let blob = if blob_len > 0 {
+        let blob = if blob_len > 0 && self.lazy_blobs {
+            let have = self.buffered().min(blob_len);
+            let mut blob = Vec::with_capacity(have.max(64 * 1024).min(blob_len));
+            blob.extend_from_slice(&self.buf[self.start..self.start + have]);
+            self.start += have;
+            while blob.len() < blob_len {
+                // Grow geometrically, but never past what has actually been received plus
+                // one step.
+                let want = (blob_len - blob.len()).min(blob.capacity().max(64 * 1024));
+                let old = blob.len();
+                blob.resize(old + want, 0);
+                match r.read(&mut blob[old..]) {
+                    Ok(0) => return Err(FrameError::Io(io::ErrorKind::UnexpectedEof.into())),
+                    Ok(n) => blob.truncate(old + n),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => blob.truncate(old),
+                    Err(e) => return Err(FrameError::Io(e)),
+                }
+            }
+            Some(Arc::from(blob))
+        } else if blob_len > 0 {
             // Zero-filled so the bytes are initialised before `read` sees them; the kernel
             // would have to touch the pages anyway.
             let mut blob: Arc<[u8]> = std::iter::repeat(0u8).take(blob_len).collect();
@@ -257,6 +297,31 @@ impl FrameReader {
             payload: &self.buf[payload_start..payload_start + payload_len],
             blob,
         }))
+    }
+
+    /// Like [`read_frame`](Self::read_frame), but for a non-blocking stream: the whole frame,
+    /// blob included, is accumulated in the reader's buffer before anything is consumed, so a
+    /// `WouldBlock` (returned as [`FrameError::Io`]) loses nothing and the call can simply be
+    /// repeated when the stream is readable again. The blob is copied out of the buffer.
+    pub fn read_frame_nonblocking<R: Read>(
+        &mut self,
+        r: &mut R,
+        limits: &Limits,
+    ) -> Result<Option<RawFrame<'_>>, FrameError> {
+        self.shrink_if_idle();
+        if !self.fill(r, HEADER_LEN)? {
+            return Ok(None);
+        }
+        let header = self.header_at(self.start, limits)?;
+        if !self.fill(r, header.total())? {
+            return Err(FrameError::Io(io::ErrorKind::UnexpectedEof.into()));
+        }
+        let payload_start = self.start + HEADER_LEN;
+        let blob_start = payload_start + header.payload_len as usize;
+        self.start = blob_start + header.blob_len as usize;
+        self.scanned = self.scanned.max(self.start);
+        let blob = (header.blob_len > 0).then(|| Arc::from(&self.buf[blob_start..self.start]));
+        Ok(Some(RawFrame { encoding: header.encoding, payload: &self.buf[payload_start..blob_start], blob }))
     }
 
     /// True when the next frame can be returned by [`read_frame`](Self::read_frame) without
@@ -353,6 +418,71 @@ mod tests {
             let f = reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().unwrap();
             assert!(f.payload.is_empty());
             assert!(reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn untrusted_blobs_are_read_incrementally_and_big_buffers_released() {
+        let blob: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
+        let big = vec![1u8; 3 << 20];
+        let mut stream = frame(b"x", Some(&blob));
+        stream.extend(frame(&big, None));
+        stream.extend(frame(b"y", None));
+        for chunk in [1000, 70_000, 1 << 22] {
+            let mut src = Trickle(&stream, chunk);
+            let mut reader = FrameReader::for_untrusted_peer();
+            let f = reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().unwrap();
+            assert_eq!(&f.blob.unwrap()[..], &blob[..]);
+            assert_eq!(
+                reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().unwrap().payload.len(),
+                3 << 20
+            );
+            assert_eq!(reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().unwrap().payload, b"y");
+            assert!(reader.read_frame(&mut src, &Limits::DEFAULT).unwrap().is_none());
+            assert!(reader.buf.len() <= INITIAL_BUFFER, "buffer released after the big frame");
+        }
+        // A blob that is announced but never sent is an error, not an allocation.
+        let mut header = frame(b"x", None);
+        header[8..12].copy_from_slice(&(200u32 << 20).to_le_bytes());
+        let err =
+            FrameReader::for_untrusted_peer().read_frame(&mut &header[..], &Limits::DEFAULT).unwrap_err();
+        assert!(matches!(err, FrameError::Io(_)));
+    }
+
+    /// Like `Trickle`, but says `WouldBlock` between chunks.
+    struct Stutter<'a>(&'a [u8], usize, bool);
+
+    impl Read for Stutter<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.2 = !self.2;
+            if self.2 {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let n = self.1.min(buf.len()).min(self.0.len());
+            buf[..n].copy_from_slice(&self.0[..n]);
+            self.0 = &self.0[n..];
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn nonblocking_reads_resume_after_would_block() {
+        let blob = vec![9u8; 50_000];
+        let mut stream = frame(b"first", Some(&blob));
+        stream.extend(frame(b"second", None));
+        for chunk in [1, 7, 4096] {
+            let mut src = Stutter(&stream, chunk, false);
+            let mut reader = FrameReader::new();
+            let mut got = Vec::new();
+            loop {
+                match reader.read_frame_nonblocking(&mut src, &Limits::DEFAULT) {
+                    Ok(Some(f)) => got.push((f.payload.to_vec(), f.blob.map(|b| b.len()))),
+                    Ok(None) => break,
+                    Err(FrameError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            assert_eq!(got, vec![(b"first".to_vec(), Some(50_000)), (b"second".to_vec(), None)]);
         }
     }
 
