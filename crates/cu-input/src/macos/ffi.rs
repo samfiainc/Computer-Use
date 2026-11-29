@@ -1,0 +1,49 @@
+//! Raw bindings for the few C APIs the objc2 crates do not cover (Carbon text input sources,
+//! `UCKeyTranslate`, `AXIsProcessTrusted`). Everything here is `unsafe`; the safe wrappers live
+//! in the sibling modules.
+
+use std::ffi::c_void;
+
+pub type CFTypeRef = *const c_void;
+
+/// `kUCKeyActionDown`.
+pub const UC_KEY_ACTION_DOWN: u16 = 0;
+/// `UCKeyTranslate` modifier state for Shift (`shiftKey >> 8`).
+pub const UC_SHIFT: u32 = 0x02;
+/// `UCKeyTranslate` modifier state for Option (`optionKey >> 8`).
+pub const UC_OPTION: u32 = 0x08;
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    pub fn AXIsProcessTrusted() -> bool;
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    /// Returns a +1 retained `TISInputSourceRef` (may be null).
+    pub fn TISCopyCurrentKeyboardLayoutInputSource() -> CFTypeRef;
+    /// Returns a borrowed property value (may be null).
+    pub fn TISGetInputSourceProperty(source: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
+    pub static kTISPropertyUnicodeKeyLayoutData: CFTypeRef;
+    pub fn LMGetKbdType() -> u8;
+    #[allow(clippy::too_many_arguments)]
+    pub fn UCKeyTranslate(
+        layout: *const c_void,
+        virtual_key_code: u16,
+        key_action: u16,
+        modifier_key_state: u32,
+        keyboard_type: u32,
+        key_translate_options: u32,
+        dead_key_state: *mut u32,
+        max_string_length: usize,
+        actual_string_length: *mut usize,
+        unicode_string: *mut u16,
+    ) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    pub fn CFRelease(cf: CFTypeRef);
+    pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
+    pub fn CFDataGetLength(data: CFTypeRef) -> isize;
+}
