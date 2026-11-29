@@ -158,6 +158,8 @@ struct Writer {
     /// Encoded records not yet written (only used with `buffer_bytes`).
     pending: Vec<u8>,
     last_error: Option<String>,
+    /// Device and inode of the open file, to notice it being deleted or replaced.
+    identity: Option<(u64, u64)>,
 }
 
 impl Writer {
@@ -200,6 +202,20 @@ fn open_append(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+/// Device and inode of a file (Unix only).
+fn identity(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
 fn rotated(path: &Path, n: u32) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{n}"));
@@ -212,7 +228,8 @@ impl AuditLog {
     pub fn open(path: impl Into<PathBuf>, options: &AuditOptions) -> Result<Self> {
         let path = path.into();
         let file = open_append(&path)?;
-        let size = file.metadata()?.len();
+        let meta = file.metadata()?;
+        let size = meta.len();
         let key = RandomState::new();
         let session = key.hash_one((std::process::id(), SystemTime::now())) as u32;
         Ok(Self {
@@ -228,6 +245,7 @@ impl AuditLog {
                 buf: Vec::with_capacity(512),
                 pending: Vec::new(),
                 last_error: None,
+                identity: identity(&meta),
             }),
         })
     }
@@ -298,7 +316,7 @@ impl AuditLog {
     /// previous failure.
     pub fn append(&self, record: &mut AuditRecord<'_>) -> Result<()> {
         let mut writer = self.lock();
-        let result = self.write(&mut writer, record);
+        let result = self.check_identity(&mut writer).and_then(|()| self.write(&mut writer, record));
         match &result {
             Ok(()) => {
                 if writer.last_error.take().is_some() {
@@ -344,6 +362,38 @@ impl AuditLog {
         result
     }
 
+    /// With `detect_tampering`: if the path no longer names the open file (deleted, renamed,
+    /// replaced), reopen it and start it with an `audit_gap` record saying so.
+    fn check_identity(&self, writer: &mut Writer) -> Result<()> {
+        if !self.options.detect_tampering {
+            return Ok(());
+        }
+        let Some(expected) = writer.identity else { return Ok(()) };
+        let found = match std::fs::metadata(&self.path) {
+            Ok(meta) => identity(&meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        if found == Some(expected) {
+            return Ok(());
+        }
+        let what = if found.is_none() { "deleted or renamed" } else { "replaced by another file" };
+        // Whatever is still buffered can only go to the old file now.
+        let lost = writer.pending.len();
+        let _ = writer.flush();
+        writer.file = open_append(&self.path)?;
+        let meta = writer.file.metadata()?;
+        writer.size = meta.len();
+        writer.identity = identity(&meta);
+        let mut gap = AuditRecord::new("audit_gap", Outcome::Denied);
+        let mut reason = format!("the audit log file was {what} while in use; reopened");
+        if lost > 0 {
+            reason.push_str(&format!(" ({lost} buffered bytes went to the old file)"));
+        }
+        gap.reason = Some(Cow::Owned(reason));
+        self.write(writer, &mut gap)
+    }
+
     fn rotate(&self, writer: &mut Writer) -> Result<()> {
         writer.flush()?;
         let keep = self.options.max_files;
@@ -363,6 +413,7 @@ impl AuditLog {
             writer.file = open_append(&self.path)?;
         }
         writer.size = 0;
+        writer.identity = writer.file.metadata().ok().as_ref().and_then(identity);
         Ok(())
     }
 

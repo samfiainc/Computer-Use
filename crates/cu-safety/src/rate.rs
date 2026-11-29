@@ -113,6 +113,9 @@ pub struct SessionLimits {
     max_duration: Option<Duration>,
     max_actions: Option<u64>,
     actions: AtomicU64,
+    /// The latest clock reading seen, in nanoseconds: a clock that steps backwards cannot
+    /// extend the session.
+    latest: AtomicU64,
 }
 
 impl SessionLimits {
@@ -123,6 +126,7 @@ impl SessionLimits {
             max_duration: (max_secs != 0).then(|| Duration::from_secs(max_secs)),
             max_actions: (max_actions != 0).then_some(max_actions),
             actions: AtomicU64::new(0),
+            latest: AtomicU64::new(now.as_nanos() as u64),
         }
     }
 
@@ -142,14 +146,16 @@ impl SessionLimits {
         }
     }
 
-    /// The duration limit alone, for operations that are not counted.
+    /// The duration limit alone, for operations that are not counted. Measured against the
+    /// latest time seen, so a clock going backwards does not buy more session time.
     pub fn check_duration(&self, now: Duration) -> Result<(), String> {
-        match self.max_duration {
-            Some(max) if now.saturating_sub(self.started) >= max => {
-                Err(format!("session time limit reached ({} s)", max.as_secs()))
-            }
-            _ => Ok(()),
+        let Some(max) = self.max_duration else { return Ok(()) };
+        let seen = self.latest.fetch_max(now.as_nanos() as u64, Ordering::Relaxed);
+        let now = now.max(Duration::from_nanos(seen));
+        if now.saturating_sub(self.started) >= max {
+            return Err(format!("session time limit reached ({} s)", max.as_secs()));
         }
+        Ok(())
     }
 
     /// Actions admitted so far.

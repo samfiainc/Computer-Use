@@ -7,16 +7,17 @@ use std::time::{Duration, Instant};
 
 use cu_core::{
     Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
-    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Result,
-    ScreenCapture, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
+    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
+    ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
 };
 
 use crate::abort::AbortHandle;
 use crate::audit::{AuditLog, AuditRecord, Outcome};
+use crate::keys::{canonical_key, modifier_of};
 use crate::policy::Policy;
 use crate::rate::{Clock, RateLimiter, SessionLimits, SystemClock};
 use crate::redact::{redact_frame, redaction_rects};
-use crate::rules::{CompiledPolicy, Decision, Op, TargetView};
+use crate::rules::{CompiledPolicy, Decision, Op, ReadTarget, TargetView};
 
 /// What a [`Confirmer`] is asked to approve.
 #[derive(Debug, Clone, Copy)]
@@ -57,8 +58,10 @@ impl Confirmer for DenyAll {
 }
 
 /// Tells the guard which process owns an element handle. Element ids are opaque to this
-/// crate, so without one the guard attributes an element to whichever windows contain its
-/// frame and applies the strictest verdict among them.
+/// crate; without one the guard asks the backend's
+/// [`Accessibility::element_pid`](cu_core::Accessibility::element_pid), and failing that
+/// attributes an element to whichever windows contain its frame and applies the strictest
+/// verdict among them.
 pub trait ElementOwner: Send + Sync {
     fn owner_pid(&self, id: &ElementId) -> Option<Pid>;
 }
@@ -72,7 +75,7 @@ where
     }
 }
 
-/// Counters since the guard was created.
+/// Counters since the guard was created. Reads are not counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct GuardStats {
     /// Performed without needing confirmation.
@@ -113,17 +116,32 @@ impl Counters {
     }
 }
 
-/// One fetch of the window and app lists.
+/// Minimum spacing of the agent's own Escape presses while a kill-switch watcher listens:
+/// a watcher in poll mode ignores Escape shortly after a synthetic one, so a stream of them
+/// would hide the user's.
+const ESCAPE_SPACING: Duration = Duration::from_secs(1);
+
+/// Typed text longer than this (bytes) is delivered in pieces, with the kill switch and (when
+/// revalidating) the frontmost app checked between them.
+const TEXT_CHUNK: usize = 256;
+
+/// One fetch of the window, app and display lists.
 struct Snapshot {
     at: Duration,
     windows: Vec<WindowInfo>,
     apps: Vec<AppInfo>,
+    /// Display bounds; empty when the backend could not list them.
+    displays: Vec<Rect>,
     error: Option<String>,
 }
 
 impl Snapshot {
     fn window_at(&self, p: Point) -> Option<usize> {
         self.windows.iter().position(|w| w.on_screen && w.bounds.contains(p))
+    }
+
+    fn window_by_id(&self, id: WindowId) -> Option<usize> {
+        self.windows.iter().position(|w| w.id == id)
     }
 
     fn app(&self, pid: Pid) -> Option<usize> {
@@ -139,6 +157,14 @@ impl Snapshot {
         Candidate { window, app: self.app(pid), pid: Some(pid) }
     }
 
+    fn at_point(&self, p: Point) -> Candidate {
+        self.window_at(p).map(|w| self.of_window(w)).unwrap_or_default()
+    }
+
+    fn frontmost_pid(&self) -> Option<Pid> {
+        self.apps.iter().find(|a| a.active).map(|a| a.pid)
+    }
+
     fn frontmost(&self) -> Candidate {
         match self.apps.iter().position(|a| a.active) {
             Some(app) => {
@@ -149,10 +175,28 @@ impl Snapshot {
             None => Candidate::default(),
         }
     }
+
+    /// Every on-screen window of `pid` (the whole app is what a tree read returns), or the app
+    /// alone when it has none.
+    fn all_of(&self, pid: Pid) -> Vec<Candidate> {
+        let all: Vec<Candidate> = (0..self.windows.len())
+            .filter(|&i| self.windows[i].pid == pid && self.windows[i].on_screen)
+            .map(|i| self.of_window(i))
+            .collect();
+        if all.is_empty() {
+            vec![self.of_pid(pid, None)]
+        } else {
+            all
+        }
+    }
+
+    fn on_screen(&self, p: Point) -> bool {
+        self.displays.is_empty() || self.displays.iter().any(|d| d.contains(p))
+    }
 }
 
 /// Indices into a [`Snapshot`] naming one possible target.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Candidate {
     window: Option<usize>,
     app: Option<usize>,
@@ -173,12 +217,27 @@ fn view_of<'a>(snapshot: &'a Snapshot, candidate: Candidate, element: Option<&'a
     view
 }
 
-/// What an operation was found to target; kept for the confirmer and the audit record.
+/// The label the element-title rules look at: title, else description.
+fn element_label(element: &Element) -> Option<&str> {
+    [&element.title, &element.description].into_iter().filter_map(|s| s.as_deref()).find(|s| !s.is_empty())
+}
+
+fn is_dock(view: &TargetView<'_>) -> bool {
+    view.bundle_id.is_some_and(|b| b.eq_ignore_ascii_case("com.apple.dock"))
+        || (view.bundle_id.is_none() && view.app_name == Some("Dock"))
+}
+
+/// What an operation was found to target; kept for revalidation, the confirmer and the audit
+/// record.
 #[derive(Default)]
 struct Resolved {
     snapshot: Option<Arc<Snapshot>>,
+    /// The snapshot was fetched while judging this operation (not taken from the cache).
+    fresh: bool,
     candidate: Candidate,
     element: Option<Element>,
+    /// Set by `verify_after` when the frontmost app changed during delivery.
+    note: Option<String>,
 }
 
 impl Resolved {
@@ -226,12 +285,40 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `~` expanded and symlinks resolved, plus whether the file is executable, for a local path
+/// that exists. `None` when it does not (the handler will fail to open it too).
+fn resolve_file(path: &str) -> Option<(String, bool)> {
+    let expanded: Cow<'_, str> = match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            Cow::Owned(format!("{}{rest}", std::env::var("HOME").ok()?))
+        }
+        _ => Cow::Borrowed(path),
+    };
+    let resolved = std::fs::canonicalize(&*expanded).ok()?;
+    let meta = std::fs::metadata(&resolved).ok()?;
+    #[cfg(unix)]
+    let executable = {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    };
+    #[cfg(not(unix))]
+    let executable = {
+        let _ = &meta;
+        false
+    };
+    Some((resolved.to_string_lossy().into_owned(), executable))
+}
+
 impl Shared {
-    fn snapshot(&self, now: Duration, fresh: bool) -> Arc<Snapshot> {
+    /// The window / app / display lists, from the cache when young enough. The flag says
+    /// whether they were fetched just now.
+    fn snapshot(&self, now: Duration, fresh: bool) -> (Arc<Snapshot>, bool) {
         let mut slot = lock(&self.cache);
         if let Some(cached) = slot.as_ref().filter(|_| !fresh) {
-            if now.saturating_sub(cached.at) < self.cache_ttl {
-                return cached.clone();
+            // A clock reading older than the snapshot means the clock went backwards: refetch
+            // rather than trust the snapshot forever.
+            if now >= cached.at && now - cached.at < self.cache_ttl {
+                return (cached.clone(), false);
             }
         }
         let (windows, window_error) = match self.inner.apps.windows() {
@@ -242,9 +329,12 @@ impl Shared {
             Ok(apps) => (apps, None),
             Err(e) => (Vec::new(), Some(format!("app list unavailable: {e}"))),
         };
-        let snapshot = Arc::new(Snapshot { at: now, windows, apps, error: window_error.or(app_error) });
+        let displays =
+            self.inner.screen.displays().map(|d| d.iter().map(|d| d.bounds).collect()).unwrap_or_default();
+        let snapshot =
+            Arc::new(Snapshot { at: now, windows, apps, displays, error: window_error.or(app_error) });
         *slot = Some(snapshot.clone());
-        snapshot
+        (snapshot, true)
     }
 
     fn invalidate(&self) {
@@ -253,18 +343,7 @@ impl Shared {
 
     fn held_modifiers(&self) -> Modifiers {
         let held = lock(&self.held);
-        let mut modifiers = Modifiers::NONE;
-        for key in &held.keys {
-            match key {
-                Key::Command => modifiers.cmd = true,
-                Key::Shift => modifiers.shift = true,
-                Key::Alt => modifiers.alt = true,
-                Key::Control => modifiers.ctrl = true,
-                Key::Function => modifiers.function = true,
-                _ => {}
-            }
-        }
-        modifiers
+        held.keys.iter().filter_map(|k| modifier_of(*k)).fold(Modifiers::NONE, Modifiers::union)
     }
 
     /// Release every button and key pressed through the guard. Called when the kill switch
@@ -275,10 +354,25 @@ impl Shared {
             let _ = self.inner.input.mouse_up(at, button, 1, Modifiers::NONE);
         }
         // Ordinary keys first, so no key is ever "typed" with fewer modifiers than intended.
-        keys.sort_by_key(|k| k.is_modifier());
+        keys.sort_by_key(|k| modifier_of(*k).is_some());
         for key in keys {
             let _ = self.inner.input.key_up(key, Modifiers::NONE);
         }
+    }
+
+    fn cancelled(&self) -> Error {
+        Error::Cancelled(self.abort_reason())
+    }
+
+    fn abort_reason(&self) -> String {
+        match self.abort.reason() {
+            Some(reason) => format!("aborted: {reason}"),
+            None => "aborted".to_string(),
+        }
+    }
+
+    fn reads(&self) -> &crate::ReadRules {
+        &self.policy.policy().reads
     }
 
     /// Session and rate limits, and audit-log health. `Err` carries the denial reason.
@@ -293,6 +387,13 @@ impl Shared {
                 log.last_error().unwrap_or_else(|| "write failed".into())
             ));
         }
+        if op.is_read() && self.reads().rate_limited {
+            self.session.check_duration(now)?;
+            return self
+                .limiter
+                .try_acquire(now)
+                .map_err(|wait| format!("rate limit exceeded; retry in {} ms", wait.as_millis().max(1)));
+        }
         if !op.is_metered() {
             return self.session.check_duration(now);
         }
@@ -302,34 +403,106 @@ impl Shared {
             .map_err(|wait| format!("rate limit exceeded; retry in {} ms", wait.as_millis().max(1)))
     }
 
+    /// Rules that depend on the guard's own state rather than the target: modifiers held while
+    /// typing, and the kill-switch watcher's stop key.
+    fn check_state(&self, op: &Op<'_>) -> Decision {
+        match op {
+            Op::TypeText { .. } => {
+                let held = self.held_modifiers();
+                if held.cmd || held.ctrl || held.alt || held.function {
+                    return Decision::Deny(
+                        "typing text while cmd/ctrl/alt/fn is held turns every character into a shortcut; \
+                         release the modifier first"
+                            .to_string(),
+                    );
+                }
+            }
+            Op::Key { chord } | Op::KeyDown { chord }
+                if self.abort.is_watched() && canonical_key(chord.key) == Key::Escape =>
+            {
+                if matches!(op, Op::KeyDown { .. }) {
+                    return Decision::Deny(
+                        "holding Escape would hide the user's stop key from the kill-switch watcher".into(),
+                    );
+                }
+                if self.abort.since_synthetic_escape().is_some_and(|d| d < ESCAPE_SPACING) {
+                    return Decision::Deny(format!(
+                        "Escape was sent less than {} ms ago; spacing them out keeps the user's stop key working",
+                        ESCAPE_SPACING.as_millis()
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Decision::Allow
+    }
+
     /// Evaluate the policy for `op`, recording what it targets in `resolved`. `Err` is a
     /// backend failure while looking the target up (for example a stale element).
     fn judge(&self, op: &Op<'_>, resolved: &mut Resolved, now: Duration) -> Result<Decision> {
         let policy = &self.policy;
-        let decision = policy.check_static(op);
+        let decision = policy.check_static(op).and(self.check_state(op));
         if matches!(decision, Decision::Deny(_)) {
             return Ok(decision);
         }
-        let enforce = policy.needs_target();
-        if !enforce && self.audit.is_none() {
+        if let Op::Open { target } = op {
+            return Ok(decision.and(self.check_open_file(target)));
+        }
+        let enforce = policy.needs_target_for(op);
+        let pointer = matches!(
+            op,
+            Op::MouseMove { .. }
+                | Op::Click { .. }
+                | Op::MouseDown { .. }
+                | Op::MouseUp { .. }
+                | Op::DragTo { .. }
+                | Op::Scroll { .. }
+                | Op::Drag { .. }
+        );
+        let regions = pointer && !policy.policy().regions.deny.is_empty();
+        let titles = policy.checks_element_titles()
+            && matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. });
+        let audited = self.audit.is_some() && (!op.is_read() || self.reads().audited);
+        if !enforce && !regions && !titles && !audited {
             return Ok(decision);
         }
         match op {
-            Op::KeyUp { .. } | Op::Wait { .. } | Op::Open { .. } | Op::Capture | Op::Unknown { .. } => {
-                return Ok(decision)
-            }
+            Op::KeyUp { .. } | Op::Wait { .. } | Op::Capture | Op::Unknown { .. } => return Ok(decision),
+            Op::Read { target: ReadTarget::None, .. } => return Ok(decision),
             _ => {}
         }
 
-        let snapshot = self.snapshot(now, false);
+        let (snapshot, fresh) = self.snapshot(now, false);
         if let (true, Some(error)) = (enforce, &snapshot.error) {
             return Ok(Decision::Deny(format!("cannot identify the target of {}: {error}", op.kind())));
+        }
+        if pointer {
+            let off = match op {
+                Op::Drag { path, .. } => path.iter().find(|p| !snapshot.on_screen(**p)).copied(),
+                Op::MouseMove { to: p }
+                | Op::Click { at: p, .. }
+                | Op::MouseDown { at: p, .. }
+                | Op::MouseUp { at: p, .. }
+                | Op::DragTo { to: p, .. }
+                | Op::Scroll { at: p, .. } => (!snapshot.on_screen(*p)).then_some(*p),
+                _ => None,
+            };
+            if let Some(p) = off {
+                return Ok(Decision::Deny(format!(
+                    "point ({}, {}) is off-screen; the system would move it to the nearest screen edge",
+                    p.x, p.y
+                )));
+            }
         }
         let mut element = None;
         let mut worst = decision;
         let mut chosen: Option<Candidate> = None;
         let mut consider = |candidate: Candidate, element: Option<&Element>, worst: &mut Decision| {
-            let verdict = policy.check_target(op, &view_of(&snapshot, candidate, element));
+            let verdict = if enforce {
+                policy.check_target(op, &view_of(&snapshot, candidate, element))
+            } else {
+                Decision::Allow
+            };
             if chosen.is_none() || verdict.severity() > worst.severity() {
                 chosen = Some(candidate);
             }
@@ -337,25 +510,48 @@ impl Shared {
         };
 
         match op {
+            Op::Click { at: p, .. } | Op::MouseUp { at: p, .. } => {
+                let candidate = snapshot.at_point(*p);
+                consider(candidate, None, &mut worst);
+                if !matches!(worst, Decision::Deny(_)) {
+                    if let Some(reason) = self.check_point_element(*p, &snapshot, candidate) {
+                        worst = Decision::Deny(reason);
+                    }
+                }
+            }
             Op::MouseMove { to: p }
-            | Op::Click { at: p, .. }
             | Op::MouseDown { at: p, .. }
-            | Op::MouseUp { at: p, .. }
             | Op::DragTo { to: p, .. }
             | Op::Scroll { at: p, .. } => {
-                let candidate = snapshot.window_at(*p).map(|w| snapshot.of_window(w)).unwrap_or_default();
-                consider(candidate, None, &mut worst);
+                consider(snapshot.at_point(*p), None, &mut worst);
             }
             Op::Drag { path, .. } => {
-                // A drag acts where it starts and where it ends.
+                // A drag acts where it starts and where it ends; on the way it may not pass over
+                // a denied window, and what it drops into a terminal is typed there.
                 let ends = [path.first(), path.last().filter(|_| path.len() > 1)];
                 for p in ends.into_iter().flatten() {
-                    let candidate = snapshot.window_at(*p).map(|w| snapshot.of_window(w)).unwrap_or_default();
-                    consider(candidate, None, &mut worst);
+                    consider(snapshot.at_point(*p), None, &mut worst);
+                }
+                if enforce && path.len() > 1 {
+                    if let Some(end) = path.last() {
+                        let view = view_of(&snapshot, snapshot.at_point(*end), None);
+                        worst =
+                            std::mem::replace(&mut worst, Decision::Allow).and(policy.check_terminal(&view));
+                    }
+                }
+                if enforce && policy.has_target_rules() && path.len() > 2 {
+                    for p in &path[1..path.len() - 1] {
+                        let candidate = snapshot.at_point(*p);
+                        if let Some(reason) = policy.target_denied(&view_of(&snapshot, candidate, None)) {
+                            worst = Decision::Deny(format!("drag passes over a denied window: {reason}"));
+                            chosen = Some(candidate);
+                            break;
+                        }
+                    }
                 }
             }
             Op::TypeText { .. } | Op::Key { .. } | Op::KeyDown { .. } => {
-                if policy.inspects_focus() {
+                if enforce && policy.inspects_focus() {
                     // No focused element (or no permission to ask) reads as "not a password
                     // field"; the app and window rules still apply.
                     element = self.inner.accessibility.focused_element().ok();
@@ -363,13 +559,23 @@ impl Shared {
                 consider(snapshot.frontmost(), element.as_ref(), &mut worst);
             }
             Op::Press { element: id, .. } | Op::SetValue { element: id, .. } | Op::Focus { element: id } => {
-                if enforce {
+                let press = matches!(op, Op::Press { .. });
+                if enforce || (press && titles) {
                     let found = self.inner.accessibility.element(id)?;
-                    let owned = self.consider_element(id, &found, &snapshot, &mut |candidate| {
-                        consider(candidate, Some(&found), &mut worst)
-                    });
-                    if let Err(reason) = owned {
-                        worst = Decision::Deny(reason);
+                    if enforce {
+                        let owned = self.consider_element(id, &found, &snapshot, &mut |candidate| {
+                            consider(candidate, Some(&found), &mut worst)
+                        });
+                        if let Err(reason) = owned {
+                            worst = Decision::Deny(reason);
+                        }
+                    }
+                    if press && !matches!(worst, Decision::Deny(_)) {
+                        if let Some(reason) =
+                            self.check_element(&found, chosen.map(|c| view_of(&snapshot, c, None)))
+                        {
+                            worst = Decision::Deny(reason);
+                        }
                     }
                     element = Some(found);
                 }
@@ -390,27 +596,101 @@ impl Shared {
                             Candidate { window: None, app: Some(index), pid: Some(snapshot.apps[index].pid) };
                         consider(candidate, None, &mut worst);
                     }
-                    None => worst = worst.and(policy.check_launch(op, app)),
+                    None if enforce => worst = worst.and(policy.check_launch(op, app)),
+                    None => {}
                 }
             }
             Op::Activate { pid } | Op::Quit { pid } => {
                 consider(snapshot.of_pid(*pid, None), None, &mut worst)
             }
             Op::FocusWindow { id } => {
-                let candidate = snapshot
-                    .windows
-                    .iter()
-                    .position(|w| w.id == *id)
-                    .map(|w| snapshot.of_window(w))
-                    .unwrap_or_default();
+                let candidate = snapshot.window_by_id(*id).map(|w| snapshot.of_window(w)).unwrap_or_default();
                 consider(candidate, None, &mut worst);
             }
+            Op::Read { target, .. } => match target {
+                ReadTarget::Frontmost => match snapshot.frontmost_pid() {
+                    Some(pid) => snapshot.all_of(pid).into_iter().for_each(|c| consider(c, None, &mut worst)),
+                    None => consider(Candidate::default(), None, &mut worst),
+                },
+                ReadTarget::App(pid) => {
+                    snapshot.all_of(*pid).into_iter().for_each(|c| consider(c, None, &mut worst))
+                }
+                ReadTarget::Window(id) => {
+                    let candidate =
+                        snapshot.window_by_id(*id).map(|w| snapshot.of_window(w)).unwrap_or_default();
+                    consider(candidate, None, &mut worst);
+                }
+                ReadTarget::Point(p) => consider(snapshot.at_point(*p), None, &mut worst),
+                ReadTarget::Element(id) => {
+                    let found = self.inner.accessibility.element(id)?;
+                    if enforce {
+                        let owned = self.consider_element(id, &found, &snapshot, &mut |candidate| {
+                            consider(candidate, None, &mut worst)
+                        });
+                        if let Err(reason) = owned {
+                            worst = Decision::Deny(reason);
+                        }
+                    }
+                    element = Some(found);
+                }
+                ReadTarget::None => {}
+            },
             _ => {}
         }
         resolved.candidate = chosen.unwrap_or_default();
         resolved.element = element;
         resolved.snapshot = Some(snapshot);
+        resolved.fresh = fresh;
         Ok(worst)
+    }
+
+    /// For a click or release on a menu (any window off the normal layer, or no window at all)
+    /// or on the Dock, look at the element under the pointer: menu items titled *Quit*, *Log
+    /// Out*, ... are refused, and so are Dock icons of denied apps.
+    fn check_point_element(&self, p: Point, snapshot: &Snapshot, candidate: Candidate) -> Option<String> {
+        let window = candidate.window.map(|i| &snapshot.windows[i]);
+        let view = view_of(snapshot, candidate, None);
+        let dock = is_dock(&view) && self.policy.has_target_rules();
+        let menu = self.policy.checks_element_titles() && window.map_or(true, |w| w.layer != 0);
+        if !(dock || menu) {
+            return None;
+        }
+        let element = self.inner.accessibility.element_at(p).ok()?;
+        self.check_element(&element, Some(view))
+    }
+
+    /// Element-title rules, and for Dock items the app rules applied to the item's name.
+    fn check_element(&self, element: &Element, owner: Option<TargetView<'_>>) -> Option<String> {
+        let label = element_label(element);
+        if let Some(reason) = self.policy.element_denied(label) {
+            return Some(reason);
+        }
+        let dock_item = element.role == "AXDockItem" || owner.as_ref().is_some_and(is_dock);
+        if dock_item && self.policy.has_target_rules() {
+            let name = label?;
+            let view = TargetView { app_name: Some(name), ..TargetView::default() };
+            if let Some(reason) = self.policy.app_denied(&view) {
+                return Some(format!("Dock item {name:?} opens a denied app: {reason}"));
+            }
+        }
+        None
+    }
+
+    /// For local files: the file-type rules applied to where the path really leads.
+    fn check_open_file(&self, target: &str) -> Decision {
+        let Ok(parsed) = crate::url::split(target.trim()) else { return Decision::Allow };
+        let Some(path) = parsed.path.as_deref() else { return Decision::Allow };
+        let mut decision = Decision::Allow;
+        if let Some((resolved, executable)) = resolve_file(path) {
+            decision = self.policy.check_file(path, Some(&resolved), executable);
+            if crate::url::extension(&resolved).as_deref() == Some("app") {
+                decision = decision.and(self.policy.check_launch(&Op::Launch { app: &resolved }, &resolved));
+            }
+        }
+        if crate::url::extension(path).as_deref() == Some("app") {
+            decision = decision.and(self.policy.check_launch(&Op::Launch { app: path }, path));
+        }
+        decision
     }
 
     /// Feed every app / window that may own `element` to `consider`. `Err` is a reason to
@@ -423,7 +703,11 @@ impl Shared {
         consider: &mut dyn FnMut(Candidate),
     ) -> std::result::Result<(), String> {
         let centre = element.frame.filter(|f| !f.is_empty()).map(|f| f.center());
-        if let Some(pid) = self.owner.as_ref().and_then(|owner| owner.owner_pid(id)) {
+        let pid = match self.owner.as_ref().and_then(|owner| owner.owner_pid(id)) {
+            Some(pid) => Some(pid),
+            None => self.inner.accessibility.element_pid(id).ok().flatten(),
+        };
+        if let Some(pid) = pid {
             let own = |w: &WindowInfo| w.pid == pid && w.on_screen;
             let window = centre
                 .and_then(|c| snapshot.windows.iter().position(|w| own(w) && w.bounds.contains(c)))
@@ -453,22 +737,70 @@ impl Shared {
         Ok(())
     }
 
-    fn blocked(&self, reason: &str) -> Error {
-        Error::Blocked(reason.to_string())
-    }
-
-    fn abort_reason(&self) -> String {
-        match self.abort.reason() {
-            Some(reason) => format!("aborted: {reason}"),
-            None => "aborted".to_string(),
+    /// Narrow the check-then-act race: re-read what the decision depended on and, if it
+    /// changed, judge again from a fresh window list. `Err` is the refusal reason.
+    fn revalidate(
+        &self,
+        op: &Op<'_>,
+        resolved: &mut Resolved,
+        confirmed: bool,
+        now: Duration,
+    ) -> std::result::Result<(), String> {
+        let policy = &self.policy;
+        if !policy.policy().resolution.revalidate || !policy.needs_target_for(op) {
+            return Ok(());
+        }
+        let Some(snapshot) = resolved.snapshot.clone() else { return Ok(()) };
+        // A list fetched while judging is microseconds old, unless a human was asked meanwhile.
+        if resolved.fresh && !confirmed {
+            return Ok(());
+        }
+        let unchanged = match op {
+            Op::TypeText { .. } | Op::Key { .. } | Op::KeyDown { .. } => {
+                let now_pid = self.inner.apps.frontmost_app().ok().map(|a| a.pid);
+                now_pid.is_some() && now_pid == resolved.candidate.pid
+            }
+            Op::Click { at: p, .. } | Op::MouseDown { at: p, .. } | Op::Scroll { at: p, .. } => {
+                let (fresh, _) = self.snapshot(now, true);
+                fresh.error.is_none() && same_window(&snapshot, &fresh, *p)
+            }
+            Op::Drag { path, .. } => {
+                let (fresh, _) = self.snapshot(now, true);
+                fresh.error.is_none() && path.iter().all(|p| same_window(&snapshot, &fresh, *p))
+            }
+            _ => return Ok(()),
+        };
+        if unchanged {
+            return Ok(());
+        }
+        self.invalidate();
+        let mut again = Resolved::default();
+        match self.judge(op, &mut again, now) {
+            Ok(Decision::Allow) => {
+                *resolved = again;
+                Ok(())
+            }
+            Ok(decision) => Err(format!(
+                "the target changed before delivery: {}",
+                decision.reason().unwrap_or("it now needs confirmation")
+            )),
+            Err(e) => Err(format!("the target changed before delivery and could not be re-checked: {e}")),
         }
     }
 
-    /// The single choke point: decide, confirm, perform (or not), track held input, audit.
+    /// Count an outcome (reads are not counted).
+    fn count(&self, op: &Op<'_>, outcome: Outcome) {
+        if !op.is_read() {
+            self.counters.bump(outcome);
+        }
+    }
+
+    /// The single choke point: decide, confirm, revalidate, perform (or not), track held
+    /// input, audit. Reads go through here too; dry-run mode still performs them.
     fn gate<T>(
         &self,
         op: &Op<'_>,
-        exec: impl FnOnce() -> Result<T>,
+        exec: impl FnOnce(&Resolved) -> Result<T>,
         dry: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let started = self.audit.as_ref().map(|_| Instant::now());
@@ -490,10 +822,11 @@ impl Shared {
                 return Err(error);
             }
         };
+        let dry_run = self.dry_run && !op.is_read();
         let (outcome, reason) = match decision {
-            Decision::Allow => (if self.dry_run { Outcome::DryRun } else { Outcome::Allowed }, None),
+            Decision::Allow => (if dry_run { Outcome::DryRun } else { Outcome::Allowed }, None),
             Decision::Deny(reason) => (Outcome::Denied, Some(reason)),
-            Decision::Confirm(reason) if self.dry_run => {
+            Decision::Confirm(reason) if dry_run => {
                 (Outcome::DryRun, Some(format!("would need confirmation: {reason}")))
             }
             Decision::Confirm(reason) => {
@@ -511,7 +844,7 @@ impl Shared {
                 Err(self.reject(op, outcome, reason.as_deref().unwrap_or("denied"), &resolved, check))
             }
             Outcome::DryRun => {
-                self.counters.bump(outcome);
+                self.count(op, outcome);
                 self.audit(op, outcome, reason.as_deref(), &resolved, check, None, None);
                 dry()
             }
@@ -520,25 +853,30 @@ impl Shared {
                 if self.abort.is_aborted() {
                     return Err(self.reject(op, Outcome::Aborted, &self.abort_reason(), &resolved, check));
                 }
-                self.counters.bump(outcome);
+                let confirmed = outcome == Outcome::Confirmed;
+                if let Err(why) = self.revalidate(op, &mut resolved, confirmed, self.clock.now()) {
+                    return Err(self.reject(op, Outcome::Denied, &why, &resolved, elapsed(started)));
+                }
+                self.count(op, outcome);
                 let sends_escape = matches!(
                     op,
-                    Op::Key { chord: KeyChord { key: Key::Escape, .. } }
-                        | Op::KeyDown { chord: KeyChord { key: Key::Escape, .. } }
-                        | Op::KeyUp { key: Key::Escape }
+                    Op::Key { chord: KeyChord { key, .. } } | Op::KeyDown { chord: KeyChord { key, .. } } | Op::KeyUp { key }
+                        if canonical_key(*key) == Key::Escape
                 );
                 let mark = || {
-                    self.abort.mark_synthetic_input();
+                    if !op.is_read() {
+                        self.abort.mark_synthetic_input();
+                    }
                     if sends_escape {
                         self.abort.mark_synthetic_escape();
                     }
                 };
                 mark();
                 let exec_started = started.map(|_| Instant::now());
-                let result = exec();
+                let result = exec(&resolved);
                 let exec_time = exec_started.map(|t| t.elapsed());
                 mark();
-                self.after(op, result.is_ok());
+                self.after(op, result.is_ok(), &mut resolved);
                 self.audit(
                     op,
                     outcome,
@@ -562,7 +900,7 @@ impl Shared {
         resolved: &Resolved,
         check: Duration,
     ) -> Error {
-        self.counters.bump(outcome);
+        self.count(op, outcome);
         let mut reason = Cow::Borrowed(reason);
         if let Op::MouseUp { button, .. } = op {
             // Never leave a button stuck because its release point was refused: let go where
@@ -578,11 +916,14 @@ impl Shared {
             }
         }
         self.audit(op, outcome, Some(&reason), resolved, check, None, None);
-        self.blocked(&reason)
+        match outcome {
+            Outcome::Aborted => Error::Cancelled(reason.into_owned()),
+            _ => Error::Blocked(reason.into_owned()),
+        }
     }
 
     /// Bookkeeping after an action reached the backend.
-    fn after(&self, op: &Op<'_>, ok: bool) {
+    fn after(&self, op: &Op<'_>, ok: bool, resolved: &mut Resolved) {
         match op {
             Op::MouseDown { at, button } if ok => {
                 let mut held = lock(&self.held);
@@ -607,6 +948,17 @@ impl Shared {
         if self.invalidate_on_action && op.changes_focus() {
             self.invalidate();
         }
+        if ok && op.is_keyboard_input() && self.policy.policy().resolution.verify_after {
+            if let (Some(before), Ok(now)) = (resolved.candidate.pid, self.inner.apps.frontmost_app()) {
+                if now.pid != before {
+                    self.invalidate();
+                    resolved.note = Some(format!(
+                        "the frontmost app changed during delivery (pid {before} -> {} {})",
+                        now.pid, now.name
+                    ));
+                }
+            }
+        }
         // If the switch tripped while the press was in flight, its release hook may already
         // have run and missed this press.
         if matches!(op, Op::MouseDown { .. } | Op::KeyDown { .. }) && self.abort.is_aborted() {
@@ -626,6 +978,9 @@ impl Shared {
         error: Option<&Error>,
     ) {
         let Some(log) = &self.audit else { return };
+        if op.is_read() && !self.reads().audited {
+            return;
+        }
         let mut record = AuditRecord::new(op.kind(), outcome);
         record.reason = reason.map(Cow::Borrowed);
         match op {
@@ -653,6 +1008,13 @@ impl Shared {
             Op::Activate { pid } | Op::Quit { pid } => record.pid = Some(*pid),
             Op::FocusWindow { id } => record.window_id = Some(id.0),
             Op::Open { target } => record.subject = Some(log.loggable_url(target)),
+            Op::Read { target, .. } => match target {
+                ReadTarget::App(pid) => record.pid = Some(*pid),
+                ReadTarget::Window(id) => record.window_id = Some(id.0),
+                ReadTarget::Point(p) => record.points = Cow::Borrowed(std::slice::from_ref(p)),
+                ReadTarget::Element(id) => record.element = Some(Cow::Borrowed(id.as_str())),
+                ReadTarget::Frontmost | ReadTarget::None => {}
+            },
             Op::Capture | Op::Unknown { .. } => {}
         }
         let view = resolved.view();
@@ -666,19 +1028,24 @@ impl Shared {
         record.role = view.element_role.map(Cow::Borrowed);
         record.check_ns = check.as_nanos() as u64;
         record.exec_us = exec.map(|d| d.as_micros() as u64);
-        let error_text = error.map(|e| e.to_string());
+        let error_text = match (error, &resolved.note) {
+            (Some(e), Some(note)) => Some(format!("{e}; {note}")),
+            (Some(e), None) => Some(e.to_string()),
+            (None, Some(note)) => Some(note.clone()),
+            (None, None) => None,
+        };
         record.error = error_text.as_deref().map(Cow::Borrowed);
         // A failed write is remembered by the log; `admit` refuses the next action.
         let _ = log.append(&mut record);
     }
 
     /// Sleep that gives up as soon as the kill switch trips.
-    fn wait(&self, ms: u32) -> Result<()> {
+    fn wait(&self, duration: Duration) -> Result<()> {
         const SLICE: Duration = Duration::from_millis(10);
-        let deadline = Instant::now() + Duration::from_millis(u64::from(ms));
+        let deadline = Instant::now() + duration;
         loop {
             if self.abort.is_aborted() {
-                return Err(self.blocked(&self.abort_reason()));
+                return Err(self.cancelled());
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -688,6 +1055,87 @@ impl Shared {
         }
     }
 
+    /// A drag with its pauses taken here, so the kill switch is honoured between steps. While
+    /// it runs the button is registered as held, so an abort releases it at once.
+    fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
+        let input = &self.inner.input;
+        if duration.is_zero() {
+            // Nothing to interrupt: let the backend do it its own way.
+            return input.drag(path, button, duration);
+        }
+        let (&first, rest) =
+            path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
+        let pause = duration.checked_div(rest.len().max(1) as u32).unwrap_or_default();
+        input.mouse_move(first)?;
+        input.mouse_down(first, button, 1, Modifiers::NONE)?;
+        let track = |at: Point| {
+            let mut held = lock(&self.held);
+            held.buttons.retain(|(b, _)| *b != button);
+            held.buttons.push((button, at));
+        };
+        track(first);
+        let mut at = first;
+        let moved = rest.iter().try_for_each(|&p| {
+            self.wait(pause)?;
+            input.mouse_drag_to(p, button)?;
+            at = p;
+            if let Some(entry) = lock(&self.held).buttons.iter_mut().find(|(b, _)| *b == button) {
+                entry.1 = p;
+            }
+            Ok(())
+        });
+        // The abort hook may already have let go; release only if the button is still ours.
+        let still_held = {
+            let mut held = lock(&self.held);
+            let index = held.buttons.iter().position(|(b, _)| *b == button);
+            index.map(|i| held.buttons.swap_remove(i)).is_some()
+        };
+        let released = if still_held { input.mouse_up(at, button, 1, Modifiers::NONE) } else { Ok(()) };
+        moved.and(released)
+    }
+
+    /// Type text, in pieces when it is long: between pieces the kill switch is checked and,
+    /// with revalidation on, so is the frontmost app the text was judged for.
+    fn type_text(&self, text: &str, target: Option<Pid>) -> Result<()> {
+        let input = &self.inner.input;
+        if text.len() <= TEXT_CHUNK {
+            return input.type_text(text);
+        }
+        let watch_focus =
+            self.policy.policy().resolution.revalidate && self.policy.needs_target() && target.is_some();
+        let total = text.chars().count();
+        let (mut rest, mut typed) = (text, 0usize);
+        while !rest.is_empty() {
+            if typed > 0 {
+                if self.abort.is_aborted() {
+                    return Err(Error::Cancelled(format!(
+                        "{}; {typed} of {total} characters were typed",
+                        self.abort_reason()
+                    )));
+                }
+                if watch_focus && self.inner.apps.frontmost_app().ok().map(|a| a.pid) != target {
+                    self.invalidate();
+                    return Err(Error::Blocked(format!(
+                        "the frontmost app changed while typing; {typed} of {total} characters were typed"
+                    )));
+                }
+            }
+            let mut cut = TEXT_CHUNK.min(rest.len());
+            while !rest.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            // Keep a CR LF pair together.
+            if rest.as_bytes()[cut - 1] == b'\r' && rest.as_bytes().get(cut) == Some(&b'\n') {
+                cut += 1;
+            }
+            let (piece, tail) = rest.split_at(cut);
+            input.type_text(piece)?;
+            typed += piece.chars().count();
+            rest = tail;
+        }
+        Ok(())
+    }
+
     fn perform(&self, action: &Action) -> Result<()> {
         let held = match action {
             Action::Key { .. } | Action::KeyDown { .. } => self.held_modifiers(),
@@ -695,37 +1143,93 @@ impl Shared {
         };
         let op = Op::from_action(action, held, || self.inner.input.cursor_position())?;
         let done = || Ok(());
-        match action {
-            Action::Wait { ms } => self.gate(&op, || self.wait(*ms), done),
-            Action::Press { element, action } => {
+        let input = &self.inner.input;
+        // Pointer actions are delivered at the point that was checked, never re-read from the
+        // cursor, which may have moved in between.
+        match (action, &op) {
+            (Action::Wait { ms }, _) => {
+                self.gate(&op, |_| self.wait(Duration::from_millis(u64::from(*ms))), done)
+            }
+            (Action::Press { element, action }, _) => {
                 let name = action.as_deref().unwrap_or("AXPress");
-                self.gate(&op, || self.inner.accessibility.perform_action(element, name), done)
+                self.gate(&op, |_| self.inner.accessibility.perform_action(element, name), done)
             }
-            Action::SetValue { element, value } => {
-                self.gate(&op, || self.inner.accessibility.set_value(element, value), done)
+            (Action::SetValue { element, value }, _) => {
+                self.gate(&op, |_| self.inner.accessibility.set_value(element, value), done)
             }
-            Action::Focus { element } => self.gate(&op, || self.inner.accessibility.focus(element), done),
-            _ => self.gate(&op, || self.inner.input.perform(action), done),
+            (Action::Focus { element }, _) => {
+                self.gate(&op, |_| self.inner.accessibility.focus(element), done)
+            }
+            (Action::Click { button, count, modifiers, .. }, Op::Click { at, .. }) => {
+                self.gate(&op, |_| input.click(*at, *button, *count, *modifiers), done)
+            }
+            (Action::MouseDown { at: given, button }, Op::MouseDown { at, .. }) => self.gate(
+                &op,
+                |_| {
+                    if given.is_some() {
+                        input.mouse_move(*at)?;
+                    }
+                    input.mouse_down(*at, *button, 1, Modifiers::NONE)
+                },
+                done,
+            ),
+            (Action::MouseUp { at: given, button }, Op::MouseUp { at, .. }) => self.gate(
+                &op,
+                |_| {
+                    if given.is_some() {
+                        input.mouse_drag_to(*at, *button)?;
+                    }
+                    input.mouse_up(*at, *button, 1, Modifiers::NONE)
+                },
+                done,
+            ),
+            (Action::Scroll { dx, dy, .. }, Op::Scroll { at, .. }) => {
+                self.gate(&op, |_| input.scroll(Some(*at), *dx, *dy), done)
+            }
+            (Action::Drag { path, button, duration_ms }, _) => self.gate(
+                &op,
+                |_| self.drag(path, *button, Duration::from_millis(u64::from(*duration_ms))),
+                done,
+            ),
+            (Action::TypeText { text }, _) => self.gate(&op, |r| self.type_text(text, r.candidate.pid), done),
+            _ => self.gate(&op, |_| input.perform(action), done),
         }
     }
 
-    /// Deny rules (not the sensitive detector) for reading UI content of a target.
-    fn check_read(&self, what: &str, candidate: impl FnOnce(&Snapshot) -> Candidate) -> Result<()> {
-        if self.abort.is_aborted() {
-            return Err(self.blocked(&self.abort_reason()));
-        }
-        if !self.policy.has_target_rules() {
+    /// Run a read through the gate.
+    fn read<T>(
+        &self,
+        what: &'static str,
+        target: ReadTarget<'_>,
+        exec: impl FnOnce(&Resolved) -> Result<T>,
+    ) -> Result<T> {
+        let op = Op::Read { what, target };
+        self.gate(&op, exec, || unreachable!("reads are performed in dry-run mode"))
+    }
+
+    /// After a tree read: refuse it if what came back belongs to an app other than the one
+    /// that was judged and that app is not plainly allowed (focus moved during the read).
+    fn check_tree_owner(&self, judged: Option<Pid>, tree: &Tree) -> Result<()> {
+        if judged == Some(tree.pid)
+            || !self.policy.needs_target_for(&Op::Read { what: "tree", target: ReadTarget::App(tree.pid) })
+        {
             return Ok(());
         }
-        let snapshot = self.snapshot(self.clock.now(), false);
-        if let Some(error) = &snapshot.error {
-            return Err(Error::Blocked(format!("cannot identify the target of {what}: {error}")));
-        }
-        match self.policy.target_denied(&view_of(&snapshot, candidate(&snapshot), None)) {
-            Some(reason) => Err(Error::Blocked(format!("{what} refused: {reason}"))),
-            None => Ok(()),
+        let op = Op::Read { what: "tree", target: ReadTarget::App(tree.pid) };
+        match self.judge(&op, &mut Resolved::default(), self.clock.now())? {
+            Decision::Allow => Ok(()),
+            decision => Err(Error::Blocked(format!(
+                "reading the UI tree refused: focus moved to another app during the read ({})",
+                decision.reason().unwrap_or("needs confirmation")
+            ))),
         }
     }
+}
+
+/// Whether the window under `p` is the same in both lists.
+fn same_window(before: &Snapshot, after: &Snapshot, p: Point) -> bool {
+    let id = |s: &Snapshot| s.window_at(p).map(|i| (s.windows[i].id, s.windows[i].pid));
+    id(before) == id(after)
 }
 
 impl Drop for Shared {
@@ -743,7 +1247,7 @@ impl InputDriver for GuardedInput {
 
     fn mouse_move(&self, to: Point) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::MouseMove { to }, || s.inner.input.mouse_move(to), || Ok(()))
+        s.gate(&Op::MouseMove { to }, |_| s.inner.input.mouse_move(to), || Ok(()))
     }
 
     fn mouse_down(
@@ -754,19 +1258,19 @@ impl InputDriver for GuardedInput {
         modifiers: Modifiers,
     ) -> Result<()> {
         let s = &self.0;
-        let exec = || s.inner.input.mouse_down(at, button, click_count, modifiers);
+        let exec = |_: &Resolved| s.inner.input.mouse_down(at, button, click_count, modifiers);
         s.gate(&Op::MouseDown { at, button }, exec, || Ok(()))
     }
 
     fn mouse_up(&self, at: Point, button: MouseButton, click_count: u8, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
-        let exec = || s.inner.input.mouse_up(at, button, click_count, modifiers);
+        let exec = |_: &Resolved| s.inner.input.mouse_up(at, button, click_count, modifiers);
         s.gate(&Op::MouseUp { at, button }, exec, || Ok(()))
     }
 
     fn mouse_drag_to(&self, to: Point, button: MouseButton) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::DragTo { to, button }, || s.inner.input.mouse_drag_to(to, button), || Ok(()))
+        s.gate(&Op::DragTo { to, button }, |_| s.inner.input.mouse_drag_to(to, button), || Ok(()))
     }
 
     fn scroll(&self, at: Option<Point>, dx: f64, dy: f64) -> Result<()> {
@@ -775,40 +1279,47 @@ impl InputDriver for GuardedInput {
             Some(p) => p,
             None => s.inner.input.cursor_position()?,
         };
-        s.gate(&Op::Scroll { at: target, dx, dy }, || s.inner.input.scroll(at, dx, dy), || Ok(()))
+        s.gate(&Op::Scroll { at: target, dx, dy }, |_| s.inner.input.scroll(Some(target), dx, dy), || Ok(()))
     }
 
     fn key_down(&self, key: Key, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
         let chord = KeyChord::new(key, modifiers.union(s.held_modifiers()));
-        s.gate(&Op::KeyDown { chord }, || s.inner.input.key_down(key, modifiers), || Ok(()))
+        s.gate(&Op::KeyDown { chord }, |_| s.inner.input.key_down(key, modifiers), || Ok(()))
     }
 
     fn key_up(&self, key: Key, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::KeyUp { key }, || s.inner.input.key_up(key, modifiers), || Ok(()))
+        s.gate(&Op::KeyUp { key }, |_| s.inner.input.key_up(key, modifiers), || Ok(()))
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::TypeText { text }, || s.inner.input.type_text(text), || Ok(()))
+        s.gate(&Op::TypeText { text }, |r| s.type_text(text, r.candidate.pid), || Ok(()))
+    }
+
+    /// Releases what the guard holds, then whatever the backend itself still holds. Not
+    /// gated: letting go is always allowed.
+    fn release_all(&self) -> Result<()> {
+        self.0.release_held();
+        self.0.inner.input.release_all()
     }
 
     fn click(&self, at: Point, button: MouseButton, count: u8, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
-        let exec = || s.inner.input.click(at, button, count, modifiers);
+        let exec = |_: &Resolved| s.inner.input.click(at, button, count, modifiers);
         s.gate(&Op::Click { at, button, count }, exec, || Ok(()))
     }
 
     fn key_chord(&self, chord: KeyChord) -> Result<()> {
         let s = &self.0;
         let effective = KeyChord::new(chord.key, chord.modifiers.union(s.held_modifiers()));
-        s.gate(&Op::Key { chord: effective }, || s.inner.input.key_chord(chord), || Ok(()))
+        s.gate(&Op::Key { chord: effective }, |_| s.inner.input.key_chord(chord), || Ok(()))
     }
 
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Drag { path, button }, || s.inner.input.drag(path, button, duration), || Ok(()))
+        s.gate(&Op::Drag { path, button }, |_| s.drag(path, button, duration), || Ok(()))
     }
 
     fn perform(&self, action: &Action) -> Result<()> {
@@ -825,75 +1336,57 @@ impl Accessibility for GuardedAccessibility {
 
     fn tree(&self, options: &TreeOptions) -> Result<Tree> {
         let s = &self.0;
-        s.check_read("reading the UI tree", |snapshot| match options.target {
-            TreeTarget::FocusedApp => snapshot.frontmost(),
-            TreeTarget::App(pid) => snapshot.of_pid(pid, None),
-            TreeTarget::Window(id) => snapshot
-                .windows
-                .iter()
-                .position(|w| w.id == id)
-                .map(|w| snapshot.of_window(w))
-                .unwrap_or_default(),
-        })?;
-        let tree = s.inner.accessibility.tree(options)?;
-        // Focus may have moved between the check and the read: check what actually came back.
-        s.check_read("reading the UI tree", |snapshot| snapshot.of_pid(tree.pid, None))?;
-        Ok(tree)
+        let target = match options.target {
+            TreeTarget::FocusedApp => ReadTarget::Frontmost,
+            TreeTarget::App(pid) => ReadTarget::App(pid),
+            TreeTarget::Window(id) => ReadTarget::Window(id),
+        };
+        s.read("tree", target, |resolved| {
+            let tree = s.inner.accessibility.tree(options)?;
+            // Focus may have moved between the check and the read: check what came back.
+            let judged = resolved.snapshot.as_ref().map(|_| resolved.candidate.pid).unwrap_or(Some(tree.pid));
+            s.check_tree_owner(judged, &tree)?;
+            Ok(tree)
+        })
     }
 
     fn element_at(&self, point: Point) -> Result<Element> {
         let s = &self.0;
-        s.check_read("reading the element at a point", |snapshot| {
-            snapshot.window_at(point).map(|w| snapshot.of_window(w)).unwrap_or_default()
-        })?;
-        s.inner.accessibility.element_at(point)
+        s.read("element_at", ReadTarget::Point(point), |_| s.inner.accessibility.element_at(point))
     }
 
     fn focused_element(&self) -> Result<Element> {
         let s = &self.0;
-        s.check_read("reading the focused element", Snapshot::frontmost)?;
-        s.inner.accessibility.focused_element()
+        s.read("focused_element", ReadTarget::Frontmost, |_| s.inner.accessibility.focused_element())
     }
 
     fn element(&self, id: &ElementId) -> Result<Element> {
         let s = &self.0;
-        if s.abort.is_aborted() {
-            return Err(s.blocked(&s.abort_reason()));
-        }
-        let element = s.inner.accessibility.element(id)?;
-        if s.policy.has_target_rules() {
-            let snapshot = s.snapshot(s.clock.now(), false);
-            if let Some(error) = &snapshot.error {
-                return Err(Error::Blocked(format!("cannot identify the owner of element {id}: {error}")));
-            }
-            let mut denied = None;
-            s.consider_element(id, &element, &snapshot, &mut |candidate| {
-                denied =
-                    denied.take().or_else(|| s.policy.target_denied(&view_of(&snapshot, candidate, None)));
-            })
-            .map_err(Error::Blocked)?;
-            if let Some(reason) = denied {
-                return Err(Error::Blocked(format!("reading element {id} refused: {reason}")));
-            }
-        }
-        Ok(element)
+        s.read("element", ReadTarget::Element(id), |resolved| match &resolved.element {
+            Some(element) => Ok(element.clone()),
+            None => s.inner.accessibility.element(id),
+        })
     }
 
     fn perform_action(&self, id: &ElementId, action: &str) -> Result<()> {
         let s = &self.0;
-        let exec = || s.inner.accessibility.perform_action(id, action);
+        let exec = |_: &Resolved| s.inner.accessibility.perform_action(id, action);
         s.gate(&Op::Press { element: id, action }, exec, || Ok(()))
     }
 
     fn set_value(&self, id: &ElementId, value: &str) -> Result<()> {
         let s = &self.0;
-        let exec = || s.inner.accessibility.set_value(id, value);
+        let exec = |_: &Resolved| s.inner.accessibility.set_value(id, value);
         s.gate(&Op::SetValue { element: id, value }, exec, || Ok(()))
     }
 
     fn focus(&self, id: &ElementId) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Focus { element: id }, || s.inner.accessibility.focus(id), || Ok(()))
+        s.gate(&Op::Focus { element: id }, |_| s.inner.accessibility.focus(id), || Ok(()))
+    }
+
+    fn element_pid(&self, id: &ElementId) -> Result<Option<Pid>> {
+        self.0.inner.accessibility.element_pid(id)
     }
 }
 
@@ -908,8 +1401,21 @@ impl AppControl for GuardedApps {
         self.0.inner.apps.frontmost_app()
     }
 
+    /// The window list, with the titles of denied windows blanked when
+    /// [`ReadRules::hide_denied_titles`](crate::ReadRules) is on.
     fn windows(&self) -> Result<Vec<WindowInfo>> {
-        self.0.inner.apps.windows()
+        let s = &self.0;
+        let mut windows = s.inner.apps.windows()?;
+        if s.reads().hide_denied_titles && s.policy.has_target_rules() {
+            let (snapshot, _) = s.snapshot(s.clock.now(), false);
+            for window in &mut windows {
+                let app = snapshot.apps.iter().find(|a| a.pid == window.pid);
+                if s.policy.target_denied(&TargetView::of_window(window, app)).is_some() {
+                    window.title.clear();
+                }
+            }
+        }
+        Ok(windows)
     }
 
     fn launch(&self, app: &str) -> Result<Pid> {
@@ -922,34 +1428,46 @@ impl AppControl for GuardedApps {
             });
             Ok(found.map_or(0, |a| a.pid))
         };
-        s.gate(&Op::Launch { app }, || s.inner.apps.launch(app), dry)
+        s.gate(&Op::Launch { app }, |_| s.inner.apps.launch(app), dry)
     }
 
     fn activate(&self, pid: Pid) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Activate { pid }, || s.inner.apps.activate(pid), || Ok(()))
+        s.gate(&Op::Activate { pid }, |_| s.inner.apps.activate(pid), || Ok(()))
     }
 
     fn quit(&self, pid: Pid) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Quit { pid }, || s.inner.apps.quit(pid), || Ok(()))
+        s.gate(&Op::Quit { pid }, |_| s.inner.apps.quit(pid), || Ok(()))
     }
 
     fn focus_window(&self, id: WindowId) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::FocusWindow { id }, || s.inner.apps.focus_window(id), || Ok(()))
+        s.gate(&Op::FocusWindow { id }, |_| s.inner.apps.focus_window(id), || Ok(()))
     }
 
+    /// Opens the target exactly as checked: surrounding whitespace is removed first.
     fn open(&self, target: &str) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Open { target }, || s.inner.apps.open(target), || Ok(()))
+        let target = target.trim();
+        s.gate(&Op::Open { target }, |_| s.inner.apps.open(target), || Ok(()))
+    }
+
+    fn hide(&self, pid: Pid) -> Result<()> {
+        let s = &self.0;
+        s.gate(&Op::Activate { pid }, |_| s.inner.apps.hide(pid), || Ok(()))
+    }
+
+    fn unhide(&self, pid: Pid) -> Result<()> {
+        let s = &self.0;
+        s.gate(&Op::Activate { pid }, |_| s.inner.apps.unhide(pid), || Ok(()))
     }
 }
 
 struct GuardedScreen(Arc<Shared>);
 
 impl GuardedScreen {
-    /// Capture and redact. `Err((reason, error))`: `reason` is set when the guard refused.
+    /// Capture and redact. `Err((outcome, error))`: the outcome says whether the guard refused.
     fn capture_checked(
         &self,
         options: &CaptureOptions,
@@ -957,7 +1475,7 @@ impl GuardedScreen {
         let s = &self.0;
         let refuse = |outcome, reason: String| (outcome, Error::Blocked(reason));
         if s.abort.is_aborted() {
-            return Err(refuse(Outcome::Aborted, s.abort_reason()));
+            return Err((Outcome::Aborted, s.cancelled()));
         }
         if let Err(reason) = s.admit(&Op::Capture, s.clock.now()) {
             return Err(refuse(Outcome::Denied, reason));
@@ -966,22 +1484,19 @@ impl GuardedScreen {
             return Err(refuse(Outcome::Denied, reason));
         }
         if let CaptureTarget::Window(id) = options.target {
-            s.check_read("capturing the window", |snapshot| {
-                snapshot
-                    .windows
-                    .iter()
-                    .position(|w| w.id == id)
-                    .map(|w| snapshot.of_window(w))
-                    .unwrap_or_default()
-            })
-            .map_err(|e| (Outcome::Denied, e))?;
+            // A window capture is a targeted read: deny rules, and the sensitive detector when
+            // `reads.sensitive` is on.
+            s.read("capture_window", ReadTarget::Window(id), |_| Ok(())).map_err(|e| match e {
+                Error::Cancelled(_) => (Outcome::Aborted, e),
+                e => (Outcome::Denied, e),
+            })?;
         }
         let frame = s.inner.screen.capture(options).map_err(|e| (Outcome::Allowed, e))?;
         if !s.redacts_frames {
             return Ok((frame, 0));
         }
         // List windows after the capture, so a window that just appeared is still covered.
-        let snapshot = s.snapshot(s.clock.now(), true);
+        let (snapshot, _) = s.snapshot(s.clock.now(), true);
         if let (true, Some(error)) = (s.policy.has_target_rules(), &snapshot.error) {
             return Err(refuse(Outcome::Denied, format!("cannot redact the screenshot: {error}")));
         }
@@ -1023,6 +1538,16 @@ impl ScreenCapture for GuardedScreen {
             let _ = log.append(&mut record);
         }
         result.map(|(frame, _)| frame).map_err(|(_, error)| error)
+    }
+}
+
+/// OCR through the guard: the kill switch, and the read rate limit and audit when
+/// configured. Frames from the guarded capture are already redacted.
+struct GuardedOcr(Arc<Shared>, Arc<dyn TextRecognizer>);
+
+impl TextRecognizer for GuardedOcr {
+    fn recognize(&self, frame: &Frame) -> Result<Vec<TextRegion>> {
+        self.0.read("ocr", ReadTarget::None, |_| self.1.recognize(frame))
     }
 }
 
@@ -1071,6 +1596,7 @@ impl GuardBuilder {
     }
 
     /// Supply element ownership so element actions are attributed to the right app exactly.
+    /// Takes precedence over the backend's own `element_pid`.
     pub fn element_owner(mut self, owner: impl ElementOwner + 'static) -> Self {
         self.owner = Some(Arc::new(owner));
         self
@@ -1113,19 +1639,26 @@ impl GuardBuilder {
         shared.abort.on_abort(move |reason| {
             let Some(shared) = weak.upgrade() else { return };
             shared.release_held();
+            // Whatever the backend holds that the guard did not see (a press inside a composite
+            // action in flight on another thread).
+            let _ = shared.inner.input.release_all();
             if let Some(log) = &shared.audit {
                 let mut record = AuditRecord::new("abort", Outcome::Aborted);
                 record.reason = Some(Cow::Borrowed(reason));
                 let _ = log.append(&mut record);
             }
         });
+        let ocr = shared
+            .inner
+            .ocr
+            .clone()
+            .map(|ocr| Arc::new(GuardedOcr(shared.clone(), ocr)) as Arc<dyn TextRecognizer>);
         let backend = Backend {
             screen: Arc::new(GuardedScreen(shared.clone())),
             input: Arc::new(GuardedInput(shared.clone())),
             accessibility: Arc::new(GuardedAccessibility(shared.clone())),
             apps: Arc::new(GuardedApps(shared.clone())),
-            // Recognition only sees frames the caller already holds; captures were redacted.
-            ocr: shared.inner.ocr.clone(),
+            ocr,
         };
         Ok(GuardedBackend { shared, backend })
     }
@@ -1136,7 +1669,8 @@ impl GuardBuilder {
 /// Build one around the real backend and hand [`backend`](Self::backend) to the frontend:
 /// every call through its trait objects is checked against the policy, rate-limited, optionally
 /// confirmed by a human, written to the audit log, and stopped dead once the
-/// [`AbortHandle`] trips. Refusals surface as `Error::Blocked` with the reason.
+/// [`AbortHandle`] trips. Refusals surface as `Error::Blocked` with the reason; actions stopped
+/// by the kill switch as `Error::Cancelled`.
 ///
 /// ```
 /// use cu_core::{mock::MockComputer, Action, Error, Point};
@@ -1151,7 +1685,8 @@ impl GuardBuilder {
 /// assert!(matches!(backend.perform(&quit), Err(Error::Blocked(_))));
 ///
 /// guard.abort_handle().abort("user took over");
-/// assert!(backend.perform(&Action::click(Point::new(320.0, 410.0))).is_err());
+/// let stopped = backend.perform(&Action::click(Point::new(320.0, 410.0)));
+/// assert!(matches!(stopped, Err(Error::Cancelled(_))));
 /// ```
 #[derive(Clone)]
 pub struct GuardedBackend {

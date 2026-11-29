@@ -87,10 +87,13 @@ mod abort;
 mod audit;
 mod glob;
 mod guard;
+mod keys;
+mod lint;
 mod policy;
 mod rate;
 mod redact;
 mod rules;
+mod url;
 #[cfg(feature = "watch")]
 mod watch;
 
@@ -98,13 +101,15 @@ pub use abort::AbortHandle;
 pub use audit::{AuditLog, AuditReader, AuditRecord, Outcome, TextDigest};
 pub use glob::Pattern;
 pub use guard::{ConfirmRequest, Confirmer, DenyAll, ElementOwner, GuardBuilder, GuardStats, GuardedBackend};
+pub use lint::{Lint, LintLevel};
 pub use policy::{
-    ActionToggles, AppRules, AuditOptions, KeyRules, Limits, Policy, RegionRules, Resolution,
-    ScreenshotRules, SensitiveMode, SensitiveRules, UrlRules, WindowRules,
+    ActionToggles, AppRules, AuditOptions, ConfirmRules, ElementRules, KeyRules, Limits, Policy, ReadRules,
+    RegionRules, Resolution, ScreenshotRules, SensitiveMode, SensitiveRules, TerminalRules, UrlRules,
+    WindowRules,
 };
 pub use rate::{Clock, ManualClock, RateLimiter, SessionLimits, SystemClock};
 pub use redact::{apply_redactions, redact_frame, redaction_rects, secure_field_rects};
-pub use rules::{ActionClass, CompiledPolicy, Decision, Op, TargetView};
+pub use rules::{ActionClass, CompiledPolicy, Decision, Op, ReadTarget, TargetView};
 #[cfg(feature = "watch")]
 pub use watch::{KillSwitchWatcher, WatchConfig, WatchMode, KEYCODE_ESCAPE};
 

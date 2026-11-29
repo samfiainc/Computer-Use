@@ -10,7 +10,9 @@ use cu_core::{
 };
 
 use crate::glob::{Folded, Pattern, PatternSet};
-use crate::policy::{Policy, SensitiveMode};
+use crate::keys::{canonical_key, chord_forms, DeniedChord};
+use crate::policy::{KeyRules, Policy, SensitiveMode};
+use crate::url;
 
 /// The outcome of evaluating one operation against the policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +70,23 @@ pub enum ActionClass {
     Screenshot,
     /// An action kind this version of the guard does not know; always refused.
     Unknown,
+    /// Reading UI content (accessibility tree, elements, OCR). Never switched off by the
+    /// action toggles; see [`ReadRules`](crate::ReadRules).
+    Read,
+}
+
+/// What a read of UI content is aimed at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReadTarget<'a> {
+    /// The frontmost app (every window of it).
+    Frontmost,
+    App(Pid),
+    Window(WindowId),
+    /// Whatever window is under a point.
+    Point(Point),
+    Element(&'a ElementId),
+    /// No on-screen target, e.g. OCR of a frame the caller already holds.
+    None,
 }
 
 /// One requested operation in the form the guard evaluates: every pointer position resolved,
@@ -152,6 +171,12 @@ pub enum Op<'a> {
     Unknown {
         kind: &'static str,
     },
+    /// Reading UI content: `what` is `tree`, `element`, `element_at`, `focused_element` or
+    /// `ocr`.
+    Read {
+        what: &'static str,
+        target: ReadTarget<'a>,
+    },
 }
 
 impl<'a> Op<'a> {
@@ -211,6 +236,7 @@ impl<'a> Op<'a> {
             Op::Open { .. } => "open",
             Op::Capture => "capture",
             Op::Unknown { kind } => kind,
+            Op::Read { what, .. } => what,
         }
     }
 
@@ -234,6 +260,7 @@ impl<'a> Op<'a> {
             Op::Wait { .. } => ActionClass::Wait,
             Op::Capture => ActionClass::Screenshot,
             Op::Unknown { .. } => ActionClass::Unknown,
+            Op::Read { .. } => ActionClass::Read,
         }
     }
 
@@ -244,26 +271,46 @@ impl<'a> Op<'a> {
     }
 
     /// Whether the operation spends a rate-limit token and counts toward the session total.
+    /// Reads are metered separately, when [`ReadRules::rate_limited`](crate::ReadRules) asks.
     pub fn is_metered(&self) -> bool {
         !matches!(
             self,
-            Op::MouseUp { .. } | Op::KeyUp { .. } | Op::DragTo { .. } | Op::Wait { .. } | Op::Capture
+            Op::MouseUp { .. }
+                | Op::KeyUp { .. }
+                | Op::DragTo { .. }
+                | Op::Wait { .. }
+                | Op::Capture
+                | Op::Read { .. }
         )
     }
 
+    /// True for reads of UI content.
+    pub fn is_read(&self) -> bool {
+        matches!(self, Op::Read { .. })
+    }
+
     /// Whether performing it can change focus, window stacking or the set of windows, which
-    /// invalidates cached target information.
+    /// invalidates cached target information. Releasing a modifier counts: letting go of
+    /// `cmd` is what completes a `cmd+tab` switch.
     pub fn changes_focus(&self) -> bool {
-        !matches!(
-            self,
-            Op::MouseMove { .. }
-                | Op::DragTo { .. }
-                | Op::Scroll { .. }
-                | Op::TypeText { .. }
-                | Op::KeyUp { .. }
-                | Op::Wait { .. }
-                | Op::Capture
-        )
+        match self {
+            Op::KeyUp { key } => crate::keys::modifier_of(*key).is_some(),
+            _ => !matches!(
+                self,
+                Op::MouseMove { .. }
+                    | Op::DragTo { .. }
+                    | Op::Scroll { .. }
+                    | Op::TypeText { .. }
+                    | Op::Wait { .. }
+                    | Op::Capture
+                    | Op::Read { .. }
+            ),
+        }
+    }
+
+    /// Keyboard input aimed at the frontmost app.
+    pub(crate) fn is_keyboard_input(&self) -> bool {
+        matches!(self, Op::TypeText { .. } | Op::Key { .. } | Op::KeyDown { .. })
     }
 }
 
@@ -330,7 +377,7 @@ struct DomainPattern {
 
 impl DomainPattern {
     fn new(source: &str) -> Self {
-        let source = source.trim().trim_end_matches('.').to_ascii_lowercase();
+        let source = url::canonical_pattern(source);
         let pattern = Pattern::new(&source);
         let suffix = pattern.is_literal().then(|| format!(".{source}"));
         Self { pattern, suffix }
@@ -361,6 +408,14 @@ pub struct CompiledPolicy {
     sensitive_titles: PatternSet,
     allow_domains: Vec<DomainPattern>,
     deny_domains: Vec<DomainPattern>,
+    /// `keys.deny_chords` plus the built-in lists in force, with all their spellings.
+    denied_chords: Vec<DeniedChord>,
+    /// The wildcard-free entries of `apps.allow`.
+    explicit_allow: PatternSet,
+    terminal_apps: PatternSet,
+    element_titles: PatternSet,
+    /// `urls.deny_file_types`, lower-cased, without dots.
+    file_types: Vec<String>,
 }
 
 /// The target's names, case-folded once for all the pattern sets.
@@ -388,59 +443,6 @@ impl<'a> Names<'a> {
     fn title_in<'s>(&self, set: &'s PatternSet) -> Option<&'s Pattern> {
         set.find(self.title.as_ref()?.as_str())
     }
-}
-
-fn key_eq(a: Key, b: Key) -> bool {
-    match (a, b) {
-        (Key::Char(x), Key::Char(y)) => x == y || x.to_lowercase().eq(y.to_lowercase()),
-        _ => a == b,
-    }
-}
-
-fn holds_at_least(held: Modifiers, wanted: Modifiers) -> bool {
-    held.union(wanted) == held
-}
-
-/// The scheme (lower-cased) and host of an open target, or why it is malformed.
-fn split_target(target: &str) -> std::result::Result<(String, Option<&str>), &'static str> {
-    let target = target.trim();
-    if target.is_empty() {
-        return Err("empty target");
-    }
-    if target.chars().any(char::is_control) {
-        return Err("target contains control characters");
-    }
-    let scheme_len = target
-        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
-        .filter(|&i| i >= 2 && target[i..].starts_with(':') && target.as_bytes()[0].is_ascii_alphabetic());
-    let Some(scheme_len) = scheme_len else {
-        // No scheme: a file path.
-        return Ok(("file".to_string(), None));
-    };
-    let scheme = target[..scheme_len].to_ascii_lowercase();
-    let rest = &target[scheme_len + 1..];
-    let Some(after_slashes) = rest.strip_prefix("//") else {
-        // Browsers repair `https:host` and `https:/host` into real URLs, so a hierarchical
-        // scheme without `//` is an attempt to dodge host checks.
-        if matches!(scheme.as_str(), "http" | "https" | "ftp" | "ws" | "wss") || rest.starts_with(['/', '\\'])
-        {
-            return Err("malformed URL: missing // after scheme");
-        }
-        return Ok((scheme, None));
-    };
-    let authority_end = after_slashes.find(['/', '?', '#']).unwrap_or(after_slashes.len());
-    let authority = &after_slashes[..authority_end];
-    if authority.contains(['\\', ' ', '%']) {
-        return Err("malformed URL: illegal character in host");
-    }
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if let Some(v6) = host_port.strip_prefix('[') {
-        v6.split_once(']').map(|(h, _)| h).ok_or("malformed URL: unterminated IPv6 host")?
-    } else {
-        host_port.split_once(':').map_or(host_port, |(h, _)| h)
-    };
-    let host = host.trim_end_matches('.');
-    Ok((scheme, (!host.is_empty()).then_some(host)))
 }
 
 /// True if the segment `a`–`b` touches `rect`.
@@ -506,7 +508,42 @@ impl CompiledPolicy {
                 return Err(Error::InvalidArgument(format!("{name} contains an empty pattern")));
             }
         }
+        for (name, list) in [
+            ("terminals.apps", &policy.terminals.apps),
+            ("elements.deny_titles", &policy.elements.deny_titles),
+        ] {
+            if list.iter().any(|p| p.trim().is_empty()) {
+                return Err(Error::InvalidArgument(format!("{name} contains an empty pattern")));
+            }
+        }
+        let keys = &policy.keys;
+        let mut denied_chords: Vec<DeniedChord> =
+            keys.deny_chords.iter().map(|c| DeniedChord::new(*c, None)).collect();
+        let launchers = keys.deny_launchers.unwrap_or(!policy.apps.allow.is_empty());
+        let builtin =
+            [(keys.deny_system_shortcuts, KeyRules::SYSTEM_SHORTCUTS), (launchers, KeyRules::LAUNCHERS)];
+        for (_, list) in builtin.iter().filter(|(on, _)| *on) {
+            for (text, what) in list.iter() {
+                let chord: KeyChord = text.parse()?;
+                if !denied_chords.iter().any(|d| d.is(chord)) {
+                    denied_chords.push(DeniedChord::new(chord, Some(what)));
+                }
+            }
+        }
+        let literal: Vec<String> =
+            policy.apps.allow.iter().filter(|p| !p.contains(['*', '?'])).cloned().collect();
         Ok(Self {
+            denied_chords,
+            explicit_allow: PatternSet::new(&literal, Pattern::new),
+            terminal_apps: PatternSet::new(&policy.terminals.apps, Pattern::new),
+            element_titles: PatternSet::new(&policy.elements.deny_titles, Pattern::new),
+            file_types: policy
+                .urls
+                .deny_file_types
+                .iter()
+                .map(|t| t.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|t| !t.is_empty())
+                .collect(),
             app_allow: PatternSet::new(&policy.apps.allow, Pattern::new),
             app_deny: PatternSet::new(&policy.apps.deny, Pattern::new),
             title_deny: PatternSet::new(&policy.windows.deny_titles, Pattern::substring),
@@ -537,7 +574,22 @@ impl CompiledPolicy {
 
     /// True when evaluating an operation needs to know which app / window it targets.
     pub fn needs_target(&self) -> bool {
-        self.has_target_rules() || self.detects_sensitive()
+        self.has_target_rules() || self.detects_sensitive() || self.checks_terminals()
+    }
+
+    /// True when the terminal rule is in force.
+    pub fn checks_terminals(&self) -> bool {
+        self.policy.terminals.mode != SensitiveMode::Allow && !self.terminal_apps.is_empty()
+    }
+
+    /// Whether `op` needs its target resolved to be judged.
+    pub fn needs_target_for(&self, op: &Op<'_>) -> bool {
+        match op {
+            Op::Read { .. } => {
+                self.has_target_rules() || (self.detects_sensitive() && self.policy.reads.sensitive)
+            }
+            _ => self.needs_target(),
+        }
     }
 
     /// True when keyboard actions should look up the focused element (password-field check).
@@ -556,8 +608,24 @@ impl CompiledPolicy {
             ActionClass::Quit => t.quit,
             ActionClass::Open => t.open,
             ActionClass::Screenshot => t.screenshot,
-            ActionClass::Wait => true,
+            ActionClass::Wait | ActionClass::Read => true,
             ActionClass::Unknown => false,
+        }
+    }
+
+    /// Whether [`ConfirmRules`](crate::ConfirmRules) want this operation confirmed.
+    fn confirm_wanted(&self, op: &Op<'_>) -> bool {
+        let c = &self.policy.confirm;
+        match op {
+            Op::Click { .. } | Op::MouseDown { .. } | Op::Drag { .. } => c.clicks,
+            Op::Scroll { .. } => c.scroll,
+            Op::TypeText { .. } | Op::Key { .. } | Op::KeyDown { .. } => c.keyboard,
+            Op::Press { .. } | Op::SetValue { .. } | Op::Focus { .. } => c.element,
+            Op::Launch { .. } => c.launch,
+            Op::Activate { .. } | Op::FocusWindow { .. } => c.activate,
+            Op::Quit { .. } => c.quit,
+            Op::Open { .. } => c.open,
+            _ => false,
         }
     }
 
@@ -570,30 +638,54 @@ impl CompiledPolicy {
                 return Decision::Deny(format!("{what} is {chars} characters, over the limit of {max}"));
             }
         }
+        if !self.policy.keys.allow_text_control_chars {
+            if let Some(c) = text.chars().find(|&c| hidden_key_press(c)) {
+                return Decision::Deny(format!(
+                    "{what} contains control character U+{:04X}; send keys as key actions",
+                    u32::from(c)
+                ));
+            }
+        }
         Decision::Allow
     }
 
     fn check_chord(&self, chord: KeyChord) -> Decision {
-        if matches!(chord.key, Key::Raw(_)) && !self.policy.keys.allow_raw_keycodes {
+        let keys = &self.policy.keys;
+        if matches!(chord.key, Key::Raw(_)) && !keys.allow_raw_keycodes {
             return Decision::Deny(format!("raw keycode {} is not allowed", chord.key));
         }
-        if chord.key.is_modifier() {
+        let key = canonical_key(chord.key);
+        if key.is_modifier() {
             return Decision::Allow;
         }
-        match self
-            .policy
-            .keys
-            .deny_chords
-            .iter()
-            .find(|d| key_eq(d.key, chord.key) && holds_at_least(chord.modifiers, d.modifiers))
-        {
-            Some(denied) if *denied == chord => Decision::Deny(format!("key chord {chord} is denied")),
-            Some(denied) => Decision::Deny(format!("key chord {chord} is denied (matches {denied})")),
+        let m = chord.modifiers;
+        if keys.deny_non_ascii_shortcuts && (m.cmd || m.ctrl) {
+            if let Key::Char(c) = key {
+                if !c.is_ascii() {
+                    return Decision::Deny(format!(
+                        "key chord {chord} uses a non-ASCII key with cmd/ctrl, which macOS may match to a different shortcut"
+                    ));
+                }
+            }
+        }
+        if self.denied_chords.is_empty() {
+            return Decision::Allow;
+        }
+        let forms = chord_forms(chord);
+        match self.denied_chords.iter().find(|d| d.matches(&forms)) {
+            Some(denied) if denied.is(chord) => {
+                Decision::Deny(format!("key chord {} is denied", denied.label))
+            }
+            Some(denied) => Decision::Deny(format!("key chord {chord} is denied (matches {})", denied.label)),
             None => Decision::Allow,
         }
     }
 
     fn check_point(&self, p: Point) -> Decision {
+        if !finite(p) {
+            // Backends clamp such points to a screen edge, where an off-limits region may be.
+            return Decision::Deny(format!("point ({}, {}) is not finite", p.x, p.y));
+        }
         match self.policy.regions.deny.iter().find(|r| r.contains(p)) {
             Some(r) => Decision::Deny(format!(
                 "point ({}, {}) is inside off-limits region {}x{} at ({}, {})",
@@ -622,27 +714,67 @@ impl CompiledPolicy {
         Decision::Allow
     }
 
-    /// Rules for [`AppControl::open`](cu_core::AppControl::open) targets (scheme and domain).
+    /// Rules for [`AppControl::open`](cu_core::AppControl::open) targets: scheme, host and,
+    /// for files, the file type as written. The guard additionally resolves files on disk
+    /// (symlinks, execute permission) with [`check_file`](Self::check_file).
     pub fn check_open(&self, target: &str) -> Decision {
-        let (scheme, host) = match split_target(target) {
-            Ok(parts) => parts,
+        let parsed = match url::split(target.trim()) {
+            Ok(parsed) => parsed,
             Err(why) => return Decision::Deny(format!("refusing to open target: {why}")),
         };
+        let scheme = parsed.scheme.as_str();
         let urls = &self.policy.urls;
-        let listed = |list: &[String]| list.iter().any(|s| s.trim().eq_ignore_ascii_case(&scheme));
+        let listed = |list: &[String]| list.iter().any(|s| s.trim().eq_ignore_ascii_case(scheme));
         if listed(&urls.deny_schemes) {
             return Decision::Deny(format!("URL scheme {scheme:?} is denied"));
         }
         if !urls.allow_schemes.is_empty() && !listed(&urls.allow_schemes) {
             return Decision::Deny(format!("URL scheme {scheme:?} is not in the allowed schemes"));
         }
-        if let Some(host) = host {
+        if urls.deny_risky_schemes
+            && crate::UrlRules::RISKY_SCHEMES.contains(&scheme)
+            && !listed(&urls.allow_schemes)
+        {
+            return Decision::Deny(format!(
+                "URL scheme {scheme:?} can run code or change the system; list it in urls.allow_schemes to allow it"
+            ));
+        }
+        if let Some(host) = parsed.host.as_deref() {
             if self.deny_domains.iter().any(|d| d.matches(host)) {
                 return Decision::Deny(format!("domain {host:?} is denied"));
             }
-            if !self.allow_domains.is_empty() && !self.allow_domains.iter().any(|d| d.matches(host)) {
+            let allowed = self.allow_domains.iter().any(|d| d.matches(host));
+            if !self.allow_domains.is_empty() && !allowed {
                 return Decision::Deny(format!("domain {host:?} is not in the allowed domains"));
             }
+            if parsed.idn && urls.deny_idn && !allowed {
+                return Decision::Deny(format!(
+                    "internationalized domain {host:?} is refused (look-alike risk); add it to urls.allow_domains"
+                ));
+            }
+        }
+        match parsed.path.as_deref() {
+            Some(path) => self.check_file(path, None, false),
+            None => Decision::Allow,
+        }
+    }
+
+    /// File-type rules for a file about to be opened: `path` as given, `resolved` the file it
+    /// names after following symlinks (when it exists), `executable` whether that file has an
+    /// execute permission bit.
+    pub fn check_file(&self, path: &str, resolved: Option<&str>, executable: bool) -> Decision {
+        let urls = &self.policy.urls;
+        for candidate in std::iter::once(path).chain(resolved) {
+            if let Some(ext) = url::extension(candidate) {
+                if self.file_types.contains(&ext) {
+                    return Decision::Deny(format!(
+                        "opening .{ext} files is refused (they run code or open other targets): {candidate}"
+                    ));
+                }
+            }
+        }
+        if executable && !urls.allow_executable_files {
+            return Decision::Deny(format!("{path} is executable; opening it would run it"));
         }
         Decision::Allow
     }
@@ -658,14 +790,37 @@ impl CompiledPolicy {
                 _ => format!("{} actions are disabled by policy ({})", class_name(class), op.kind()),
             });
         }
-        match op {
+        let decision = match op {
+            Op::Click { at, count, .. } => {
+                let max = self.policy.limits.max_click_count;
+                if max != 0 && *count > max {
+                    return Decision::Deny(format!("click count {count} is over the limit of {max}"));
+                }
+                self.check_point(*at)
+            }
+            Op::Scroll { at, dx, dy } => {
+                if !(dx.is_finite() && dy.is_finite()) {
+                    return Decision::Deny("scroll delta is not a finite number".to_string());
+                }
+                self.check_point(*at)
+            }
             Op::MouseMove { to: p }
-            | Op::Click { at: p, .. }
             | Op::MouseDown { at: p, .. }
             | Op::MouseUp { at: p, .. }
-            | Op::DragTo { to: p, .. }
-            | Op::Scroll { at: p, .. } => self.check_point(*p),
-            Op::Drag { path, .. } => self.check_path(path),
+            | Op::DragTo { to: p, .. } => self.check_point(*p),
+            Op::Drag { path, .. } => {
+                let max = self.policy.limits.max_path_points;
+                if max != 0 && path.len() > max {
+                    return Decision::Deny(format!(
+                        "drag path has {} points, over the limit of {max}",
+                        path.len()
+                    ));
+                }
+                if let Some(p) = path.iter().find(|p| !finite(**p)) {
+                    return Decision::Deny(format!("drag path has a non-finite point ({}, {})", p.x, p.y));
+                }
+                self.check_path(path)
+            }
             Op::TypeText { text } => self.check_text("text", text),
             Op::SetValue { value, .. } => self.check_text("value", value),
             Op::Key { chord } | Op::KeyDown { chord } => self.check_chord(*chord),
@@ -679,7 +834,11 @@ impl CompiledPolicy {
             }
             Op::Open { target } => self.check_open(target),
             _ => Decision::Allow,
+        };
+        if decision.is_allow() && self.confirm_wanted(op) {
+            return Decision::Confirm(format!("policy asks for confirmation of every {} action", op.kind()));
         }
+        decision
     }
 
     /// App allow / deny rules. Returns the reason when the app is off-limits. The bundle id
@@ -753,22 +912,72 @@ impl CompiledPolicy {
         let mode = self.policy.sensitive.mode;
         let detect = mode != SensitiveMode::Allow
             && !op.is_release()
-            && !matches!(op, Op::MouseMove { .. } | Op::DragTo { .. });
-        if !detect && !self.has_target_rules() {
+            && !matches!(op, Op::MouseMove { .. } | Op::DragTo { .. })
+            && (!op.is_read() || self.policy.reads.sensitive);
+        let terminal = self.policy.terminals.mode != SensitiveMode::Allow
+            && !self.terminal_apps.is_empty()
+            && (op.is_keyboard_input() || matches!(op, Op::Press { .. } | Op::SetValue { .. }));
+        if !detect && !terminal && !self.has_target_rules() {
             return Decision::Allow;
         }
         let names = Names::of(target);
         if let Some(reason) = self.target_denied_in(target, &names) {
             return Decision::Deny(reason);
         }
-        if !detect {
-            return Decision::Allow;
+        let mut decision = Decision::Allow;
+        if terminal {
+            decision = self.terminal_in(target, &names);
+            if matches!(decision, Decision::Deny(_)) {
+                return decision;
+            }
         }
-        match self.sensitive_reason_in(target, &names) {
+        if !detect {
+            return decision;
+        }
+        decision.and(match self.sensitive_reason_in(target, &names) {
             Some(reason) if mode == SensitiveMode::Deny => Decision::Deny(reason),
             Some(reason) => Decision::Confirm(reason),
             None => Decision::Allow,
+        })
+    }
+
+    /// The terminal rule alone: what [`TerminalRules::mode`](crate::TerminalRules) says about
+    /// input that lands in `target` (keyboard input, pastes, drops), `Allow` when the target is
+    /// not a terminal-style app or is literally allow-listed.
+    pub fn check_terminal(&self, target: &TargetView<'_>) -> Decision {
+        if self.policy.terminals.mode == SensitiveMode::Allow || self.terminal_apps.is_empty() {
+            return Decision::Allow;
         }
+        self.terminal_in(target, &Names::of(target))
+    }
+
+    fn terminal_in(&self, target: &TargetView<'_>, names: &Names<'_>) -> Decision {
+        if !names.app_in(&self.terminal_apps) || names.app_in(&self.explicit_allow) {
+            return Decision::Allow;
+        }
+        let reason = format!("input to {} runs as code (terminal-style app)", target.describe_app());
+        match self.policy.terminals.mode {
+            SensitiveMode::Deny => Decision::Deny(reason),
+            _ => Decision::Confirm(reason),
+        }
+    }
+
+    /// [`ElementRules::deny_titles`](crate::ElementRules): why pressing an element with this
+    /// label (title, else description) is refused, if it is.
+    pub fn element_denied(&self, label: Option<&str>) -> Option<String> {
+        let label = label?.trim();
+        if self.element_titles.is_empty() || label.is_empty() {
+            return None;
+        }
+        let folded = Folded::new(label);
+        self.element_titles
+            .find(folded.as_str())
+            .map(|p| format!("element {label:?} matches denied element title {:?}", p.as_str()))
+    }
+
+    /// True when element titles are checked.
+    pub fn checks_element_titles(&self) -> bool {
+        !self.element_titles.is_empty()
     }
 
     /// Rules for launching an app named by bundle id, name or path. A path such as
@@ -791,6 +1000,17 @@ impl CompiledPolicy {
     }
 }
 
+fn finite(p: Point) -> bool {
+    p.x.is_finite() && p.y.is_finite()
+}
+
+/// A character in typed text that the backend delivers as a key press or that changes how
+/// the text reads: C0 controls other than newline / carriage return / tab, DEL, C1 controls,
+/// and zero-width / bidirectional-override characters.
+fn hidden_key_press(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\r' | '\t')) || url::is_invisible(c)
+}
+
 fn class_name(class: ActionClass) -> &'static str {
     match class {
         ActionClass::Mouse => "mouse",
@@ -803,6 +1023,7 @@ fn class_name(class: ActionClass) -> &'static str {
         ActionClass::Wait => "wait",
         ActionClass::Screenshot => "screenshot",
         ActionClass::Unknown => "unknown",
+        ActionClass::Read => "read",
     }
 }
 
@@ -1044,7 +1265,8 @@ mod tests {
             (&files, "http://example.com", Want::Deny),
             (&any_scheme, "slack://open", Want::Allow),
             (&any_scheme, "JavaScript:alert(1)", Want::Deny),
-            (&any_scheme, "C:relative", Want::Allow),
+            // With any scheme allowed, file paths still need `file` listed explicitly.
+            (&any_scheme, "C:relative", Want::Deny),
         ];
         for (policy, target, want) in cases {
             let d = policy.check_static(&Op::Open { target });

@@ -95,6 +95,14 @@ fn blocked<T: std::fmt::Debug>(result: cu_core::Result<T>) -> String {
     }
 }
 
+#[track_caller]
+fn cancelled<T: std::fmt::Debug>(result: cu_core::Result<T>) -> String {
+    match result {
+        Err(Error::Cancelled(reason)) => reason,
+        other => panic!("expected Error::Cancelled, got {other:?}"),
+    }
+}
+
 fn chord(s: &str) -> KeyChord {
     s.parse().unwrap()
 }
@@ -118,7 +126,8 @@ fn permitted_actions_pass_through_unchanged() {
     assert!(matches!(events[2], InputEvent::MouseUp { .. }));
     assert_eq!(events[3], InputEvent::TypeText("hello".into()));
     assert_eq!(events[4], InputEvent::KeyDown { key: Key::Char('c'), modifiers: Modifiers::CMD });
-    assert!(matches!(events[6], InputEvent::Scroll { at: None, .. }));
+    // A scroll "under the cursor" is delivered at the point that was checked.
+    assert!(matches!(events[6], InputEvent::Scroll { at: Some(SAFE), .. }));
     assert_eq!(
         events[7],
         InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }
@@ -167,7 +176,10 @@ fn denied_apps_are_off_limits_for_pointer_keyboard_and_reads() {
     backend.accessibility.focused_element().unwrap_err(); // nothing focused, but not blocked
                                                           // ... refused once the terminal is in front.
     mock.set_apps(apps(TERMINAL));
-    backend.perform(&Action::key(chord("tab"))).unwrap(); // a focus-changing action drops the cache
+    // The cached app list still says MockApp is in front, but the frontmost app is re-read
+    // right before delivery, so even this first key is refused.
+    let reason = blocked(backend.perform(&Action::key(chord("tab"))));
+    assert!(reason.starts_with("the target changed before delivery"), "{reason}");
     let reason = blocked(backend.perform(&Action::type_text("rm -rf ~")));
     assert!(reason.contains("Terminal"), "{reason}");
     blocked(backend.perform(&Action::key(chord("return"))));
@@ -175,7 +187,7 @@ fn denied_apps_are_off_limits_for_pointer_keyboard_and_reads() {
     blocked(backend.accessibility.focused_element());
     blocked(backend.accessibility.tree(&TreeOptions::default()));
     assert!(!mock.events().iter().any(|e| matches!(e, InputEvent::TypeText(t) if t.contains("rm"))));
-    assert!(guard.stats().denied >= 12);
+    assert!(guard.stats().denied >= 13);
 }
 
 #[test]
@@ -517,17 +529,17 @@ fn kill_switch_stops_everything_and_releases_held_input() {
         ]
     );
 
-    let reason = blocked(backend.perform(&Action::click(SAFE)));
+    let reason = cancelled(backend.perform(&Action::click(SAFE)));
     assert_eq!(reason, "aborted: user pressed escape");
-    blocked(backend.perform(&Action::type_text("x")));
-    blocked(backend.input.key_up(Key::Shift, Modifiers::NONE));
-    blocked(backend.accessibility.perform_action(&ElementId::new("mock:ok"), "AXPress"));
-    blocked(backend.apps.launch("MockApp"));
-    blocked(backend.apps.open("https://example.com"));
-    blocked(backend.screenshot());
-    blocked(backend.accessibility.tree(&TreeOptions::default()));
-    blocked(backend.accessibility.element(&ElementId::new("mock:ok")));
-    blocked(backend.perform(&Action::Wait { ms: 5 }));
+    cancelled(backend.perform(&Action::type_text("x")));
+    cancelled(backend.input.key_up(Key::Shift, Modifiers::NONE));
+    cancelled(backend.accessibility.perform_action(&ElementId::new("mock:ok"), "AXPress"));
+    cancelled(backend.apps.launch("MockApp"));
+    cancelled(backend.apps.open("https://example.com"));
+    cancelled(backend.screenshot());
+    cancelled(backend.accessibility.tree(&TreeOptions::default()));
+    cancelled(backend.accessibility.element(&ElementId::new("mock:ok")));
+    cancelled(backend.perform(&Action::Wait { ms: 5 }));
     assert!(mock.events().is_empty());
     assert_eq!(guard.stats().aborted, 7);
 
@@ -553,7 +565,7 @@ fn kill_switch_interrupts_a_wait() {
             std::thread::sleep(Duration::from_millis(40));
             abort.abort("stop");
         });
-        let reason = blocked(backend.perform(&Action::Wait { ms: 30_000 }));
+        let reason = cancelled(backend.perform(&Action::Wait { ms: 30_000 }));
         assert_eq!(reason, "aborted: stop");
     });
     assert!(started.elapsed() < Duration::from_secs(5));
@@ -1035,6 +1047,7 @@ fn target_cache_expires_and_is_dropped_after_focus_changes() {
         policy(|p| {
             p.apps.deny = vec!["com.apple.Terminal".into()];
             p.resolution.invalidate_on_action = false;
+            p.resolution.revalidate = false;
         }),
     )
     .clock(clock.clone())
@@ -1048,6 +1061,30 @@ fn target_cache_expires_and_is_dropped_after_focus_changes() {
     backend.perform(&Action::click(SAFE)).unwrap();
     clock.advance(Duration::from_millis(100));
     blocked(backend.perform(&Action::click(SAFE)));
+
+    // Revalidation (the default) closes that window for clicks: the window under the point is
+    // re-read before delivery whenever the decision came from the cache.
+    let guard = GuardedBackend::builder(
+        mock.backend(),
+        policy(|p| {
+            p.apps.deny = vec!["com.apple.Terminal".into()];
+            p.resolution.invalidate_on_action = false;
+        }),
+    )
+    .clock(clock.clone())
+    .build()
+    .unwrap();
+    let backend = guard.backend();
+    let mut windows = cu_core::AppControl::windows(&mock).unwrap();
+    windows[0].bounds = TERMINAL_BOUNDS;
+    mock.set_windows(windows.clone());
+    backend.perform(&Action::click(SAFE)).unwrap();
+    windows[0].bounds = Rect::new(400.0, 250.0, 300.0, 200.0);
+    mock.set_windows(windows);
+    let reason = blocked(backend.perform(&Action::click(SAFE)));
+    assert!(reason.starts_with("the target changed before delivery: app Terminal"), "{reason}");
+    // Hovering is not revalidated (it is harmless and frequent): the cache still applies.
+    backend.input.mouse_move(Point::new(250.0, 250.0)).unwrap();
 
     // cache_ms = 0 always looks.
     let (_guard, backend) = guarded(&mock, |p| {

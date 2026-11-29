@@ -27,6 +27,14 @@ pub struct Policy {
     pub screenshots: ScreenshotRules,
     pub resolution: Resolution,
     pub audit: AuditOptions,
+    /// Apps where typing is code execution (terminals, script editors).
+    pub terminals: TerminalRules,
+    /// Rules on the UI elements that accessibility actions and menu clicks land on.
+    pub elements: ElementRules,
+    /// How reads of UI content (accessibility tree, elements, OCR) are treated.
+    pub reads: ReadRules,
+    /// Classes of action that always need the [`Confirmer`](crate::Confirmer)'s approval.
+    pub confirm: ConfirmRules,
 }
 
 /// Coarse on/off switches per kind of action.
@@ -101,9 +109,64 @@ pub struct KeyRules {
     /// least* the listed modifiers, so `cmd+q` also covers `cmd+shift+q` (log out) and
     /// `ctrl+cmd+q` (lock screen). Modifiers held through separate key-down actions count.
     pub deny_chords: Vec<KeyChord>,
-    /// Raw virtual keycodes (`raw:NN`) bypass chord matching and can reach keys with no name
-    /// (power, eject), so they are refused unless this is set.
+    /// Raw virtual keycodes (`raw:NN`) can reach keys with no name (power, eject), so they are
+    /// refused unless this is set. Even when allowed, raw codes of US-ANSI keys are matched
+    /// against the denied chords as the keys they are (`cmd+raw:12` is `cmd+q`).
     pub allow_raw_keycodes: bool,
+    /// Also refuse the built-in list of system shortcuts no agent needs and that bypass other
+    /// rules: lock screen, log out, the force-quit dialog, emptying the trash, and the
+    /// screenshot shortcuts (which copy unredacted pixels to a file or the clipboard). See
+    /// [`KeyRules::SYSTEM_SHORTCUTS`].
+    pub deny_system_shortcuts: bool,
+    /// Refuse shortcuts that open system-wide launchers and switchers, which reach any app
+    /// regardless of the app rules: Spotlight, the app switcher, Mission Control and Spaces,
+    /// keyboard focus on the Dock / menu bar, and the Globe-key shortcuts. See
+    /// [`KeyRules::LAUNCHERS`]. Unset (the default) means "on when `apps.allow` is non-empty".
+    pub deny_launchers: Option<bool>,
+    /// Refuse `cmd` / `ctrl` chords whose key is a non-ASCII character. macOS matches
+    /// shortcuts by key position on non-Latin layouts, so `cmd+й` is `cmd+q` on a Russian
+    /// layout; no real shortcut needs this.
+    pub deny_non_ascii_shortcuts: bool,
+    /// Let typed text contain control characters other than newline, carriage return and
+    /// tab: escape, backspace, delete, the other C0 controls, and Unicode bidirectional
+    /// overrides. Off by default: each of these is a key press in disguise (escape dismisses
+    /// dialogs and hides the user's stop key) or a way to make text read differently than it
+    /// runs.
+    pub allow_text_control_chars: bool,
+}
+
+impl KeyRules {
+    /// Refused when [`deny_system_shortcuts`](Self::deny_system_shortcuts) is on, each with
+    /// what it does. A chord is refused if it holds *at least* these modifiers.
+    pub const SYSTEM_SHORTCUTS: &'static [(&'static str, &'static str)] = &[
+        ("ctrl+cmd+q", "lock screen"),
+        ("cmd+shift+q", "log out"),
+        ("cmd+alt+escape", "force quit dialog"),
+        ("cmd+shift+delete", "empty trash"),
+        ("cmd+shift+3", "screenshot"),
+        ("cmd+shift+4", "screenshot"),
+        ("cmd+shift+5", "screenshot"),
+        ("cmd+shift+6", "screenshot"),
+    ];
+
+    /// Refused when [`deny_launchers`](Self::deny_launchers) is in effect.
+    pub const LAUNCHERS: &'static [(&'static str, &'static str)] = &[
+        ("cmd+space", "Spotlight"),
+        ("cmd+alt+space", "Finder search"),
+        ("cmd+tab", "app switcher"),
+        ("ctrl+up", "Mission Control"),
+        ("ctrl+down", "application windows"),
+        ("ctrl+left", "switch Space"),
+        ("ctrl+right", "switch Space"),
+        ("ctrl+f2", "keyboard focus on the menu bar"),
+        ("ctrl+f3", "keyboard focus on the Dock"),
+        ("ctrl+f4", "cycle windows across apps"),
+        ("ctrl+f8", "keyboard focus on status menus"),
+        ("fn+a", "keyboard focus on the Dock"),
+        ("fn+c", "Control Center"),
+        ("fn+n", "Notification Center"),
+        ("fn+q", "Quick Note"),
+    ];
 }
 
 impl Default for KeyRules {
@@ -111,7 +174,14 @@ impl Default for KeyRules {
         // Quit / log out / lock, force quit, and empty trash.
         let deny_chords =
             ["cmd+q", "cmd+alt+escape", "cmd+shift+delete"].iter().filter_map(|s| s.parse().ok()).collect();
-        Self { deny_chords, allow_raw_keycodes: false }
+        Self {
+            deny_chords,
+            allow_raw_keycodes: false,
+            deny_system_shortcuts: true,
+            deny_launchers: None,
+            deny_non_ascii_shortcuts: true,
+            allow_text_control_chars: false,
+        }
     }
 }
 
@@ -131,6 +201,11 @@ pub struct Limits {
     pub max_actions: u64,
     /// Longest single wait action, in milliseconds.
     pub max_wait_ms: u32,
+    /// Highest click count (1 = single, 2 = double, ...) one click action may carry. Without
+    /// it one rate-limit token buys up to 255 clicks.
+    pub max_click_count: u8,
+    /// Most points one drag path may have.
+    pub max_path_points: usize,
 }
 
 impl Default for Limits {
@@ -142,6 +217,8 @@ impl Default for Limits {
             max_session_secs: 0,
             max_actions: 0,
             max_wait_ms: 60_000,
+            max_click_count: 3,
+            max_path_points: 1_000,
         }
     }
 }
@@ -160,6 +237,97 @@ pub struct UrlRules {
     /// When non-empty, a URL with a host must match one of these.
     pub allow_domains: Vec<String>,
     pub deny_domains: Vec<String>,
+    /// Refuse hosts with non-ASCII characters or punycode (`xn--`) labels unless an
+    /// `allow_domains` entry matches them: look-alike domains (`pаypal.com` with a Cyrillic
+    /// `а`) would otherwise slip past a deny list.
+    pub deny_idn: bool,
+    /// Refuse schemes that run code, mount shares or change settings (`javascript:`, `data:`,
+    /// `file:`, `x-apple.systempreferences:`, `smb:`, `ssh:`, `x-man-page:`, ...; see
+    /// [`UrlRules::RISKY_SCHEMES`]) unless `allow_schemes` names them explicitly. Matters when
+    /// `allow_schemes` is empty (any scheme).
+    pub deny_risky_schemes: bool,
+    /// File extensions (case-insensitive, without the dot) that are never opened, because
+    /// opening them runs code, installs something or opens another target: app bundles,
+    /// scripts, `.command` / `.terminal` / `.workflow` files, installers, configuration
+    /// profiles, `.webloc` / `.fileloc` shortcuts. Checked on the path as given and, when it
+    /// exists, on the file it resolves to through symlinks.
+    pub deny_file_types: Vec<String>,
+    /// Allow opening files that have an execute permission bit set. Off by default: macOS
+    /// runs an extensionless executable in Terminal when it is opened.
+    pub allow_executable_files: bool,
+}
+
+impl UrlRules {
+    /// Refused by [`deny_risky_schemes`](Self::deny_risky_schemes).
+    pub const RISKY_SCHEMES: &'static [&'static str] = &[
+        "javascript",
+        "vbscript",
+        "data",
+        "file",
+        "applescript",
+        "x-apple.systempreferences",
+        "x-apple-helpviewer",
+        "help",
+        "x-man-page",
+        "shortcuts",
+        "workflow",
+        "itms-services",
+        "ssh",
+        "telnet",
+        "vnc",
+        "smb",
+        "afp",
+        "nfs",
+        "cifs",
+        "ftp",
+        "sftp",
+        "vscode",
+        "vscode-insiders",
+    ];
+
+    /// The default [`deny_file_types`](Self::deny_file_types).
+    pub const RISKY_FILE_TYPES: &'static [&'static str] = &[
+        "app",
+        "command",
+        "tool",
+        "terminal",
+        "workflow",
+        "action",
+        "scpt",
+        "scptd",
+        "applescript",
+        "sh",
+        "bash",
+        "zsh",
+        "csh",
+        "tcsh",
+        "ksh",
+        "fish",
+        "py",
+        "pyw",
+        "pl",
+        "rb",
+        "jar",
+        "pkg",
+        "mpkg",
+        "dmg",
+        "mobileconfig",
+        "configprofile",
+        "prefpane",
+        "saver",
+        "kext",
+        "plugin",
+        "service",
+        "osax",
+        "xpc",
+        "systemextension",
+        "dylib",
+        "fileloc",
+        "webloc",
+        "inetloc",
+        "url",
+        "shortcut",
+    ];
 }
 
 impl Default for UrlRules {
@@ -169,6 +337,10 @@ impl Default for UrlRules {
             deny_schemes: Vec::new(),
             allow_domains: Vec::new(),
             deny_domains: Vec::new(),
+            deny_idn: true,
+            deny_risky_schemes: true,
+            deny_file_types: Self::RISKY_FILE_TYPES.iter().map(|s| s.to_string()).collect(),
+            allow_executable_files: false,
         }
     }
 }
@@ -314,11 +486,20 @@ pub struct Resolution {
     /// (clicks, key presses, element actions, app control), so the next action sees the
     /// result. Turning this off trades accuracy within `cache_ms` for speed.
     pub invalidate_on_action: bool,
+    /// Narrow the check-then-act race: when a decision was made from a cached window / app
+    /// list, re-read what it depended on immediately before delivery — the frontmost app for
+    /// keyboard input, the window under the pointer for clicks, presses, drags and scrolls —
+    /// and refuse if the target changed to one that is not plainly allowed. Long typed text is
+    /// delivered in chunks with the frontmost app re-checked between them.
+    pub revalidate: bool,
+    /// After delivering keyboard input, check the frontmost app again; if it changed while
+    /// the input was in flight, drop the target cache and say so in the audit record.
+    pub verify_after: bool,
 }
 
 impl Default for Resolution {
     fn default() -> Self {
-        Self { cache_ms: 100, invalidate_on_action: true }
+        Self { cache_ms: 100, invalidate_on_action: true, revalidate: true, verify_after: false }
     }
 }
 
@@ -345,6 +526,11 @@ pub struct AuditOptions {
     /// bytes are pending, trading durability on a crash for speed; refusals and aborts are
     /// always written at once, together with everything pending.
     pub buffer_bytes: usize,
+    /// Before each write, check that the log path still names the file being written (one
+    /// `stat`). If it was deleted, renamed or replaced, reopen the path and record an
+    /// `audit_gap` so the tampering is visible instead of records vanishing into an unlinked
+    /// file.
+    pub detect_tampering: bool,
 }
 
 impl Default for AuditOptions {
@@ -358,8 +544,122 @@ impl Default for AuditOptions {
             max_files: 5,
             required: true,
             buffer_bytes: 0,
+            detect_tampering: true,
         }
     }
+}
+
+/// Apps where typing is code execution: every keystroke into a terminal, script editor or
+/// automation tool may run a command as the user. Keyboard input, pasting, element value /
+/// press actions and drops into these apps follow [`mode`](Self::mode).
+///
+/// An app named by a literal (wildcard-free) entry of `apps.allow` is exempt: allow-listing
+/// a terminal by name says the agent is meant to drive it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TerminalRules {
+    /// Bundle id / name globs.
+    pub apps: Vec<String>,
+    /// `allow` turns the rule off; `confirm` (the default) asks the confirmer; `deny` refuses.
+    pub mode: SensitiveMode,
+}
+
+impl Default for TerminalRules {
+    fn default() -> Self {
+        let apps = [
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "dev.warp.Warp*",
+            "net.kovidgoyal.kitty",
+            "org.alacritty",
+            "io.alacritty",
+            "com.github.wez.wezterm",
+            "co.zeit.hyper",
+            "com.mitchellh.ghostty",
+            "com.apple.ScriptEditor2",
+            "com.apple.Automator",
+            "com.apple.shortcuts",
+            "Terminal",
+            "iTerm*",
+            "Script Editor",
+        ];
+        Self { apps: apps.iter().map(|s| s.to_string()).collect(), mode: SensitiveMode::Confirm }
+    }
+}
+
+/// Rules on the element an accessibility press or a menu click lands on. These close the
+/// route around denied chords through menus: pressing *Quit*, *Log Out* or *Shut Down* in a
+/// menu does what `cmd+q` or the power button would.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ElementRules {
+    /// Case-insensitive whole-label globs (title, else description). Matching elements may not
+    /// be pressed through accessibility, and clicks on matching menu items are refused.
+    /// English defaults; add your system language's spellings.
+    pub deny_titles: Vec<String>,
+}
+
+impl Default for ElementRules {
+    fn default() -> Self {
+        let titles = [
+            "Quit",
+            "Quit *",
+            "Force Quit*",
+            "Log Out*",
+            "Shut Down*",
+            "Restart*",
+            "Sleep",
+            "Lock Screen",
+            "Empty Trash*",
+            "Erase*",
+        ];
+        Self { deny_titles: titles.iter().map(|s| s.to_string()).collect() }
+    }
+}
+
+/// How reads of UI content are treated: [`Accessibility::tree`](cu_core::Accessibility::tree),
+/// `element`, `element_at`, `focused_element`, window captures and OCR. App and window deny
+/// rules always apply to reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ReadRules {
+    /// Apply the sensitive-context detector to targeted reads: reading the tree of a password
+    /// manager, a privacy pane or a banking window follows `sensitive.mode` like an action
+    /// would. Full-screen captures are governed by `screenshots.redact_sensitive_windows`.
+    pub sensitive: bool,
+    /// Reads spend rate-limit tokens (they never count toward `limits.max_actions`).
+    pub rate_limited: bool,
+    /// Write reads to the audit log (captures are always logged).
+    pub audited: bool,
+    /// Blank the titles of denied windows in [`AppControl::windows`](cu_core::AppControl::windows),
+    /// so window titles (mail subjects, document names) of off-limits apps are not read either.
+    pub hide_denied_titles: bool,
+}
+
+impl Default for ReadRules {
+    fn default() -> Self {
+        Self { sensitive: true, rate_limited: false, audited: false, hide_denied_titles: true }
+    }
+}
+
+/// Classes of action that need the [`Confirmer`](crate::Confirmer)'s approval every time,
+/// on top of whatever the other rules say. All off by default; [`Policy::supervised`] turns on
+/// everything consequential.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConfirmRules {
+    /// Typing and key presses.
+    pub keyboard: bool,
+    /// Clicks, button presses and drags (not hovering or scrolling).
+    pub clicks: bool,
+    pub scroll: bool,
+    /// Accessibility press / set-value / focus.
+    pub element: bool,
+    pub launch: bool,
+    /// Bringing an app or window to the front.
+    pub activate: bool,
+    pub quit: bool,
+    pub open: bool,
 }
 
 impl Policy {
@@ -372,7 +672,14 @@ impl Policy {
             apps: AppRules::default(),
             windows: WindowRules::default(),
             regions: RegionRules::default(),
-            keys: KeyRules { deny_chords: Vec::new(), allow_raw_keycodes: true },
+            keys: KeyRules {
+                deny_chords: Vec::new(),
+                allow_raw_keycodes: true,
+                deny_system_shortcuts: false,
+                deny_launchers: Some(false),
+                deny_non_ascii_shortcuts: false,
+                allow_text_control_chars: true,
+            },
             limits: Limits {
                 max_text_len: 0,
                 actions_per_second: 0.0,
@@ -380,12 +687,99 @@ impl Policy {
                 max_session_secs: 0,
                 max_actions: 0,
                 max_wait_ms: 0,
+                max_click_count: 0,
+                max_path_points: 0,
             },
-            urls: UrlRules { allow_schemes: Vec::new(), ..UrlRules::default() },
+            urls: UrlRules {
+                allow_schemes: Vec::new(),
+                deny_idn: false,
+                deny_risky_schemes: false,
+                deny_file_types: Vec::new(),
+                allow_executable_files: true,
+                ..UrlRules::default()
+            },
             sensitive: SensitiveRules { mode: SensitiveMode::Allow, ..SensitiveRules::default() },
             screenshots: ScreenshotRules { redact_denied_windows: false, ..ScreenshotRules::default() },
-            resolution: Resolution::default(),
+            resolution: Resolution { revalidate: false, ..Resolution::default() },
             audit: AuditOptions::default(),
+            terminals: TerminalRules { mode: SensitiveMode::Allow, ..TerminalRules::default() },
+            elements: ElementRules { deny_titles: Vec::new() },
+            reads: ReadRules { sensitive: false, hide_denied_titles: false, ..ReadRules::default() },
+            confirm: ConfirmRules::default(),
+        }
+    }
+
+    /// Observe but never act: screenshots, OCR and accessibility reads work (subject to the
+    /// default deny and sensitive rules); every input, element action, launch, activation,
+    /// quit and open is refused. Releasing held input stays possible.
+    pub fn read_only() -> Self {
+        Self {
+            actions: ActionToggles {
+                keyboard: false,
+                mouse: false,
+                element: false,
+                launch: false,
+                activate: false,
+                quit: false,
+                open: false,
+                screenshot: true,
+            },
+            ..Self::default()
+        }
+    }
+
+    /// Confine the agent to one app, the most useful real-world policy. Only windows of the
+    /// app matching `app` (bundle id or name glob) can be clicked, typed into, read or seen —
+    /// every other window is blacked out of screenshots. Launchers and app switchers are off,
+    /// as is `open` (its URL would land in another app). Sensitive contexts inside the app
+    /// still need confirmation. Allow-listing the app by a literal bundle id or name exempts it
+    /// from the terminal rule, so `single_app("com.apple.Terminal")` really drives Terminal.
+    pub fn single_app(app: impl Into<String>) -> Self {
+        let mut policy = Self::default();
+        policy.apps.allow = vec![app.into()];
+        policy.actions.open = false;
+        policy.keys.deny_launchers = Some(true);
+        policy
+    }
+
+    /// Confine the agent to the common web browsers, opening only `http(s)` URLs.
+    pub fn browser_only() -> Self {
+        let mut policy = Self::default();
+        let browsers = [
+            "com.apple.Safari",
+            "com.google.Chrome",
+            "com.google.Chrome.canary",
+            "org.chromium.Chromium",
+            "org.mozilla.firefox",
+            "company.thebrowser.Browser",
+            "com.microsoft.edgemac",
+            "com.brave.Browser",
+            "com.operasoftware.Opera",
+            "com.vivaldi.Vivaldi",
+        ];
+        policy.apps.allow = browsers.iter().map(|s| s.to_string()).collect();
+        policy.keys.deny_launchers = Some(true);
+        policy.actions.quit = false;
+        policy
+    }
+
+    /// The default rules, plus a human confirmation for everything consequential: typing,
+    /// clicks, drags, element actions, launching, activating and opening. Hovering, scrolling,
+    /// waiting and reading pass without asking. Needs a real [`Confirmer`](crate::Confirmer);
+    /// with the default one everything consequential is refused.
+    pub fn supervised() -> Self {
+        Self {
+            confirm: ConfirmRules {
+                keyboard: true,
+                clicks: true,
+                scroll: false,
+                element: true,
+                launch: true,
+                activate: true,
+                quit: true,
+                open: true,
+            },
+            ..Self::default()
         }
     }
 

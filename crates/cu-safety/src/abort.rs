@@ -108,6 +108,13 @@ impl AbortHandle {
         self.inner.watched.store(watched, Ordering::Relaxed);
     }
 
+    /// Whether a watcher asked for synthetic-input timestamps (see
+    /// [`set_watched`](Self::set_watched)). The guard then also refuses ways of hiding the
+    /// user's stop key: holding Escape down, or sending it more than about once a second.
+    pub fn is_watched(&self) -> bool {
+        self.inner.watched.load(Ordering::Relaxed)
+    }
+
     /// Record that the agent itself is injecting input right now, so a watcher can tell the
     /// agent's own mouse movement from the user's. Called by the guard around every action.
     #[inline]
