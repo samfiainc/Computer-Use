@@ -61,6 +61,9 @@ pub struct PruneOptions {
     pub merge_text: bool,
     /// Drop exact duplicate siblings and text that repeats its parent's label.
     pub dedupe: bool,
+    /// Use a text element immediately to the left of an unlabelled control (same row) as the
+    /// control's label, as settings panes and forms lay them out.
+    pub associate_labels: bool,
     /// Sort siblings into reading order.
     pub sort_reading_order: bool,
     /// Truncate text nodes to this many characters.
@@ -89,6 +92,7 @@ impl PruneOptions {
             collapse_single_child: true,
             merge_text: true,
             dedupe: true,
+            associate_labels: true,
             sort_reading_order: true,
             text_limit: Some(200),
             max_label_len: 160,
@@ -105,6 +109,7 @@ impl PruneOptions {
                 collapse_single_child: false,
                 merge_text: false,
                 dedupe: false,
+                associate_labels: false,
                 text_limit: None,
                 max_label_len: 1000,
                 ..base
@@ -186,7 +191,9 @@ impl Pruner<'_> {
             return false;
         }
         let zero = e.frame.is_some_and(|f| f.is_empty());
-        if let (Some(f), Some(c), false) = (e.frame, clip, zero) {
+        // Text inside a visible control still names it, even when its own frame is clipped.
+        let names_control = in_control && kind.is_text();
+        if let (Some(f), Some(c), false, false) = (e.frame, clip, zero, names_control) {
             if !f.intersects(&c) {
                 self.stats.offscreen += 1;
                 return false;
@@ -229,6 +236,12 @@ impl Pruner<'_> {
         if self.o.dedupe {
             self.dedupe(&mut kids);
         }
+        if self.o.associate_labels {
+            self.associate_labels(&mut kids);
+        }
+        if self.o.merge_text && kids.len() >= 2 {
+            self.merge_text_runs(&mut kids);
+        }
         let interactive = inter.is_some() || (kids_interactive && !kids.is_empty());
         let informative = inter.is_some() || kind.is_text() || node.label().is_some();
 
@@ -239,17 +252,6 @@ impl Pruner<'_> {
         }
         if kids.is_empty() && !informative {
             self.stats.empty += 1;
-            return false;
-        }
-        // A run of plain text inside an unlabelled layout container becomes one text node.
-        if self.o.merge_text
-            && kind.is_layout()
-            && !informative
-            && kids.len() >= 2
-            && kids.iter().all(is_leaf_text)
-        {
-            self.stats.merged += kids.len() - 1;
-            out.push(self.merge_texts(kids));
             return false;
         }
         let container = !kids.is_empty() && inter.is_none() && !kind.is_text();
@@ -268,7 +270,7 @@ impl Pruner<'_> {
                 return interactive;
             }
             // A labelled wrapper around one unlabelled control: hand the label down.
-            if only.label().is_none() && interaction_of(Kind::of(only), only).is_some() {
+            if name(only).is_none() && interaction_of(Kind::of(only), only).is_some() {
                 only.title = node.title.take().or_else(|| node.description.take());
                 self.stats.flattened += 1;
                 out.append(&mut kids);
@@ -319,7 +321,7 @@ impl Pruner<'_> {
             return;
         }
         let absorbs = interactive || matches!(kind, Kind::Row | Kind::Heading);
-        if let Some(label) = node.label().map(str::to_owned) {
+        if let Some(label) = name(node).map(str::to_owned) {
             // Children that only repeat the label carry nothing.
             let before = kids.len();
             kids.retain(|k| !(is_leaf_text(k) && k.label().is_some_and(|t| label_repeats(&label, t))));
@@ -335,6 +337,7 @@ impl Pruner<'_> {
             return;
         }
         let is_row = kind == Kind::Row;
+        let has_text = kids.iter().any(|k| k.children.is_empty() && Kind::of(k).is_text());
         let mut parts: Vec<String> = Vec::new();
         let before = kids.len();
         kids.retain_mut(|k| {
@@ -343,6 +346,9 @@ impl Pruner<'_> {
                 && (kk.is_text() || kk == Kind::Image || (is_row && kk.is_editable() && !k.focused));
             if !absorbable {
                 return true;
+            }
+            if kk == Kind::Image && has_text {
+                return false;
             }
             let text = if kk.is_editable() {
                 k.value.take().or_else(|| k.title.take())
@@ -393,32 +399,91 @@ impl Pruner<'_> {
         self.stats.deduped += before - kids.len();
     }
 
-    fn merge_texts(&self, kids: Vec<Element>) -> Element {
-        let mut frame: Option<Rect> = None;
-        let mut text = String::new();
-        for k in &kids {
-            if let Some(f) = k.frame {
-                frame = Some(frame.map_or(f, |u| u.union(&f)));
-            }
-            if let Some(t) = &k.title {
-                if !text.is_empty() {
-                    text.push(' ');
+    /// `[text "Volume", slider]` → `[slider "Volume"]` when the text sits just left of the
+    /// control on the same row.
+    fn associate_labels(&mut self, kids: &mut Vec<Element>) {
+        let mut i = 1;
+        while i < kids.len() {
+            let (a, b) = (&kids[i - 1], &kids[i]);
+            let target = Kind::of(b);
+            let labellable = (target.is_control()
+                || matches!(target, Kind::List | Kind::Table | Kind::Outline))
+                && name(b).is_none();
+            let pair = match (a.frame, b.frame) {
+                (Some(fa), Some(fb)) if labellable && is_leaf_text(a) => {
+                    let overlap = fa.bottom().min(fb.bottom()) - fa.y.max(fb.y);
+                    let gap = fb.x - fa.right();
+                    overlap >= fa.height.min(fb.height) * 0.5 && (-4.0..=MAX_LABEL_GAP).contains(&gap)
                 }
-                text.push_str(t);
+                _ => false,
+            };
+            if pair {
+                let text = kids.remove(i - 1);
+                kids[i - 1].description = text.title;
+                self.stats.merged += 1;
+            } else {
+                i += 1;
             }
         }
-        if let Some(limit) = self.o.text_limit {
-            truncate_in_place(&mut text, limit);
-        }
-        let mut merged = Element::new("AXStaticText");
-        merged.title = Some(text);
-        merged.frame = frame;
-        merged
     }
+
+    /// Merge consecutive plain-text siblings that read as one passage: runs on the same line,
+    /// or lines directly below one another.
+    fn merge_text_runs(&mut self, kids: &mut Vec<Element>) {
+        let plain = |e: &Element| e.children.is_empty() && Kind::of(e) == Kind::Text && e.frame.is_some();
+        let mut out: Vec<Element> = Vec::with_capacity(kids.len());
+        for k in kids.drain(..) {
+            if let Some(prev) = out.last_mut() {
+                if let (true, true, Some(a), Some(b)) = (plain(prev), plain(&k), prev.frame, k.frame) {
+                    if !continues(a, b) {
+                        out.push(k);
+                        continue;
+                    }
+                    let text = prev.title.get_or_insert_with(String::new);
+                    if let Some(t) = &k.title {
+                        if !text.is_empty() {
+                            text.push(' ');
+                        }
+                        text.push_str(t);
+                    }
+                    if let Some(limit) = self.o.text_limit {
+                        truncate_in_place(text, limit);
+                    }
+                    prev.frame = Some(a.union(&b));
+                    // A merged run no longer corresponds to one element.
+                    prev.id = None;
+                    self.stats.merged += 1;
+                    continue;
+                }
+            }
+            out.push(k);
+        }
+        *kids = out;
+    }
+}
+
+/// Whether text at `b` continues the text at `a`: same line with a small gap, or the next line.
+fn continues(a: Rect, b: Rect) -> bool {
+    let line = a.height.min(b.height).min(20.0).max(1.0);
+    let v_overlap = a.bottom().min(b.bottom()) - a.y.max(b.y);
+    let same_line = v_overlap >= a.height.min(b.height) * 0.5
+        && b.x >= a.right() - CUT_TOLERANCE
+        && b.x - a.right() <= line * 2.0;
+    let h_overlap = a.right().min(b.right()) - a.x.max(b.x);
+    let next_line = b.y >= a.bottom() - 1.0 && b.y - a.bottom() <= line * 0.5 && h_overlap > 0.0;
+    same_line || next_line
 }
 
 fn shallow(e: &Element) -> Element {
     Element { children: Vec::new(), ..e.clone() }
+}
+
+/// How far (in points) a text label may sit to the left of the control it names.
+const MAX_LABEL_GAP: f64 = 120.0;
+
+/// The element's own name (title or description), ignoring its value.
+fn name(e: &Element) -> Option<&str> {
+    e.title.as_deref().or(e.description.as_deref()).filter(|s| !s.is_empty())
 }
 
 fn is_leaf_text(e: &Element) -> bool {
@@ -427,7 +492,7 @@ fn is_leaf_text(e: &Element) -> bool {
 
 /// Whether child text `t` adds nothing to a parent labelled `label`.
 fn label_repeats(label: &str, t: &str) -> bool {
-    t.eq_ignore_ascii_case(label) || (t.len() >= 3 && label.to_lowercase().contains(&t.to_lowercase()))
+    t.eq_ignore_ascii_case(label) || crate::fuzzy::normalize(t) == crate::fuzzy::normalize(label)
 }
 
 fn identity_hash(e: &Element) -> u64 {
@@ -499,7 +564,77 @@ pub fn sort_reading_order(items: &mut [Element]) {
 }
 
 /// Reading order of `(original_index, rect)` pairs; returns original indices in order.
+///
+/// Uses recursive XY-cut: find the clean gaps that separate the items horizontally (rows) and
+/// vertically (columns), split along rows unless the column gutter is clearly wider, and recurse
+/// into each part
+/// (rows top to bottom, columns left to right); overlapping leftovers fall back to row banding.
+/// This keeps columns (sidebar, content) together instead of interleaving them line by line.
 pub(crate) fn reading_order(keyed: &mut [(usize, Rect)]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(keyed.len());
+    xy_cut(keyed, &mut out, 0);
+    out
+}
+
+/// Overlap (points) tolerated across a cut line.
+const CUT_TOLERANCE: f64 = 2.0;
+
+fn xy_cut(items: &mut [(usize, Rect)], out: &mut Vec<usize>, depth: u32) {
+    if items.len() <= 1 {
+        out.extend(items.iter().map(|(i, _)| *i));
+        return;
+    }
+    if depth < 64 {
+        let (rows, row_gap) = cut_points(items, false);
+        let (cols, col_gap) = cut_points(items, true);
+        let vertical = match (rows.is_empty(), cols.is_empty()) {
+            (true, true) => None,
+            (false, true) => Some(false),
+            (true, false) => Some(true),
+            // Rows are the natural reading unit; only a clearly wider column gutter wins.
+            (false, false) => Some(col_gap > 2.0 * row_gap.max(4.0)),
+        };
+        if let Some(vertical) = vertical {
+            // `cut_points` leaves the slice sorted along the last axis it examined.
+            let cuts = if vertical { cols } else { cut_points(items, false).0 };
+            let mut rest = items;
+            let mut taken = 0;
+            for c in cuts.into_iter().chain(std::iter::once(usize::MAX)) {
+                let len = c.min(taken + rest.len()) - taken;
+                let (part, tail) = rest.split_at_mut(len);
+                xy_cut(part, out, depth + 1);
+                taken += len;
+                rest = tail;
+            }
+            return;
+        }
+    }
+    out.extend(row_band(items));
+}
+
+/// Sort along one axis; return the indices where a clean gap starts a new part, and the widest
+/// gap.
+fn cut_points(items: &mut [(usize, Rect)], vertical: bool) -> (Vec<usize>, f64) {
+    let span = |r: &Rect| if vertical { (r.x, r.right()) } else { (r.y, r.bottom()) };
+    items.sort_by(|a, b| {
+        let (sa, sb) = (span(&a.1).0, span(&b.1).0);
+        sa.total_cmp(&sb).then(a.0.cmp(&b.0))
+    });
+    let mut cuts = Vec::new();
+    let mut widest = f64::NEG_INFINITY;
+    let mut max_end = span(&items[0].1).1;
+    for (i, (_, r)) in items.iter().enumerate().skip(1) {
+        let (start, end) = span(r);
+        if start >= max_end - CUT_TOLERANCE {
+            cuts.push(i);
+            widest = widest.max(start - max_end);
+        }
+        max_end = max_end.max(end);
+    }
+    (cuts, widest)
+}
+
+fn row_band(keyed: &mut [(usize, Rect)]) -> Vec<usize> {
     keyed.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)).then(a.0.cmp(&b.0)));
     let mut order = Vec::with_capacity(keyed.len());
     let mut row_start = 0;
@@ -690,6 +825,26 @@ mod tests {
         let (out, _) = prune(&window(vec![g]), &PruneOptions::default());
         assert_eq!(out.children[0].role, "AXTextField");
         assert_eq!(out.children[0].title.as_deref(), Some("Search"));
+    }
+
+    #[test]
+    fn associates_text_labels_with_unlabelled_controls() {
+        let mut popup = el("AXPopUpButton", (300.0, 6.0, 170.0, 26.0));
+        popup.value = Some("Medium".into());
+        let mut row = el("AXGroup", (0.0, 0.0, 500.0, 40.0));
+        row.children = vec![text("Sidebar icon size", (10.0, 12.0, 200.0, 16.0)), popup];
+        let mut far = el("AXGroup", (0.0, 100.0, 500.0, 40.0));
+        far.children =
+            vec![text("Below", (10.0, 100.0, 200.0, 16.0)), el("AXButton", (10.0, 130.0, 50.0, 20.0))];
+        let (out, _) = prune(&window(vec![row, far]), &PruneOptions::default());
+        let p = &out.children[0];
+        assert_eq!(
+            (p.role.as_str(), p.description.as_deref(), p.value.as_deref()),
+            ("AXPopUpButton", Some("Sidebar icon size"), Some("Medium"))
+        );
+        // Text above (not left of) the button stays separate.
+        assert_eq!(out.children.len(), 3);
+        assert_eq!(out.children[2].description, None);
     }
 
     #[test]

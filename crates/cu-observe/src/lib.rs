@@ -15,6 +15,7 @@
 //! → [`diff`] against the previous observation so follow-up turns send only what changed.
 //! [`observe`] runs the whole pipeline against a [`cu_core::Backend`].
 
+pub mod fixtures;
 pub mod fuzzy;
 pub mod marks;
 pub mod prune;
