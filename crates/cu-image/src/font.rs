@@ -120,11 +120,12 @@ pub(crate) fn glyph(c: char) -> &'static [u8; 7] {
 
 /// Width and height in pixels of `text` drawn on one line at integer `scale`.
 pub(crate) fn text_size(text: &str, scale: u32) -> (u32, u32) {
-    let n = text.chars().count() as u32;
+    let n = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
+    let height = GLYPH_H.saturating_mul(scale);
     if n == 0 {
-        return (0, GLYPH_H * scale);
+        return (0, height);
     }
-    ((n * ADVANCE - (ADVANCE - GLYPH_W)) * scale, GLYPH_H * scale)
+    (n.saturating_mul(ADVANCE).saturating_sub(ADVANCE - GLYPH_W).saturating_mul(scale), height)
 }
 
 #[cfg(test)]

@@ -252,16 +252,22 @@ impl Canvas {
     }
 
     /// Clip a rectangle to the canvas; `None` if nothing is left.
-    fn clip(&self, x: i32, y: i32, w: i32, h: i32) -> Option<(usize, usize, usize, usize)> {
-        let x0 = (x as i64).max(0);
-        let y0 = (y as i64).max(0);
-        let x1 = (x as i64 + w as i64).min(self.width as i64);
-        let y1 = (y as i64 + h as i64).min(self.height as i64);
+    fn clip(&self, x: i64, y: i64, w: i64, h: i64) -> Option<(usize, usize, usize, usize)> {
+        let x0 = x.max(0);
+        let y0 = y.max(0);
+        let x1 = x.saturating_add(w).min(self.width as i64);
+        let y1 = y.saturating_add(h).min(self.height as i64);
         (x1 > x0 && y1 > y0).then_some((x0 as usize, y0 as usize, x1 as usize, y1 as usize))
     }
 
     /// Fill a rectangle, blending by the colour's alpha. Clipped to the canvas.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        self.fill(x as i64, y as i64, width as i64, height as i64, color);
+    }
+
+    /// [`Canvas::fill_rect`] in 64-bit coordinates. Every drawing primitive funnels through
+    /// here with coordinates clamped by [`lim`], so their arithmetic cannot overflow.
+    fn fill(&mut self, x: i64, y: i64, width: i64, height: i64, color: Color) {
         let Some((x0, y0, x1, y1)) = self.clip(x, y, width, height) else { return };
         if color.a == 0 {
             return;
@@ -290,14 +296,19 @@ impl Canvas {
 
     /// Outline a rectangle with a border `thickness` pixels wide drawn inside its edges.
     pub fn stroke_rect(&mut self, x: i32, y: i32, width: i32, height: i32, thickness: i32, color: Color) {
+        self.stroke(x as i64, y as i64, width as i64, height as i64, thickness as i64, color);
+    }
+
+    fn stroke(&mut self, x: i64, y: i64, width: i64, height: i64, thickness: i64, color: Color) {
+        let (x, y, width, height, thickness) = (lim(x), lim(y), lim(width), lim(height), lim(thickness));
         if width <= 0 || height <= 0 || thickness <= 0 {
             return;
         }
         let t = thickness.min((width + 1) / 2).min((height + 1) / 2);
-        self.fill_rect(x, y, width, t, color);
-        self.fill_rect(x, y + height - t, width, t, color);
-        self.fill_rect(x, y + t, t, height - 2 * t, color);
-        self.fill_rect(x + width - t, y + t, t, height - 2 * t, color);
+        self.fill(x, y, width, t, color);
+        self.fill(x, y + height - t, width, t, color);
+        self.fill(x, y + t, t, height - 2 * t, color);
+        self.fill(x + width - t, y + t, t, height - 2 * t, color);
     }
 
     /// The pixel size of `text` at `scale` (see [`Canvas::text`]).
@@ -308,26 +319,33 @@ impl Canvas {
     /// Draw one line of text with its top-left corner at (`x`, `y`), using the embedded 5×7
     /// font magnified `scale` times. Non-ASCII characters render as `?`.
     pub fn text(&mut self, x: i32, y: i32, text: &str, scale: u32, color: Color) {
-        let s = scale.max(1) as i32;
-        let mut cx = x;
+        self.draw_text(x as i64, y as i64, text, scale, color);
+    }
+
+    fn draw_text(&mut self, x: i64, y: i64, text: &str, scale: u32, color: Color) {
+        let s = scale.max(1) as i64;
+        let (mut cx, y) = (lim(x), lim(y));
         for ch in text.chars() {
+            if cx >= self.width as i64 {
+                break; // everything further right is clipped anyway
+            }
             let glyph = font::glyph(ch);
             for (row, bits) in glyph.iter().enumerate() {
                 // Draw horizontal runs rather than single pixels.
                 let mut col = 0;
-                while col < font::GLYPH_W as i32 {
+                while col < font::GLYPH_W as i64 {
                     if bits >> (4 - col) & 1 == 1 {
                         let start = col;
-                        while col < font::GLYPH_W as i32 && bits >> (4 - col) & 1 == 1 {
+                        while col < font::GLYPH_W as i64 && bits >> (4 - col) & 1 == 1 {
                             col += 1;
                         }
-                        self.fill_rect(cx + start * s, y + row as i32 * s, (col - start) * s, s, color);
+                        self.fill(cx + start * s, y + row as i64 * s, (col - start) * s, s, color);
                     } else {
                         col += 1;
                     }
                 }
             }
-            cx += font::ADVANCE as i32 * s;
+            cx = lim(cx + font::ADVANCE as i64 * s);
         }
     }
 
@@ -342,35 +360,57 @@ impl Canvas {
         foreground: Color,
         background: Color,
     ) -> PixelRect {
+        self.draw_label(x as i64, y as i64, text, scale, foreground, background)
+    }
+
+    fn draw_label(
+        &mut self,
+        x: i64,
+        y: i64,
+        text: &str,
+        scale: u32,
+        foreground: Color,
+        background: Color,
+    ) -> PixelRect {
         let s = scale.max(1);
-        let pad = s as i32;
+        let pad = s as i64;
         let (tw, th) = font::text_size(text, s);
-        let (w, h) = (tw as i32 + 2 * pad, th as i32 + 2 * pad);
-        let x = x.min(self.width as i32 - w).max(0);
-        let y = y.min(self.height as i32 - h).max(0);
-        self.fill_rect(x, y, w, h, background);
-        self.text(x + pad, y + pad, text, s, foreground);
-        let (x1, y1) = ((x + w).min(self.width as i32), (y + h).min(self.height as i32));
+        let (w, h) = (lim(tw as i64 + 2 * pad), lim(th as i64 + 2 * pad));
+        let x = lim(x).min(self.width as i64 - w).max(0);
+        let y = lim(y).min(self.height as i64 - h).max(0);
+        self.fill(x, y, w, h, background);
+        self.draw_text(x + pad, y + pad, text, s, foreground);
+        let (x1, y1) = ((x + w).min(self.width as i64), (y + h).min(self.height as i64));
         PixelRect::new(x as u32, y as u32, (x1 - x).max(0) as u32, (y1 - y).max(0) as u32)
     }
 
     /// A plus-shaped marker centred on (`cx`, `cy`) with arms `radius` pixels long, drawn in
     /// `color` over a contrasting halo so it shows on any background.
     pub fn crosshair(&mut self, cx: i32, cy: i32, radius: i32, thickness: i32, color: Color) {
-        let t = thickness.max(1);
-        let r = radius.max(t);
+        self.draw_crosshair(cx as i64, cy as i64, radius as i64, thickness as i64, color);
+    }
+
+    fn draw_crosshair(&mut self, cx: i64, cy: i64, radius: i64, thickness: i64, color: Color) {
+        let (cx, cy) = (lim(cx), lim(cy));
+        let t = lim(thickness).max(1);
+        let r = lim(radius).max(t);
         let halo = color.contrasting();
         let o = t / 2;
-        self.fill_rect(cx - r - 1, cy - o - 1, 2 * r + 2 + t % 2, t + 2, halo);
-        self.fill_rect(cx - o - 1, cy - r - 1, t + 2, 2 * r + 2 + t % 2, halo);
-        self.fill_rect(cx - r, cy - o, 2 * r + t % 2, t, color);
-        self.fill_rect(cx - o, cy - r, t, 2 * r + t % 2, color);
+        self.fill(cx - r - 1, cy - o - 1, 2 * r + 2 + t % 2, t + 2, halo);
+        self.fill(cx - o - 1, cy - r - 1, t + 2, 2 * r + 2 + t % 2, halo);
+        self.fill(cx - r, cy - o, 2 * r + t % 2, t, color);
+        self.fill(cx - o, cy - r, t, 2 * r + t % 2, color);
     }
 
     /// An arrow pointer with its tip at (`x`, `y`), `scale` pixels per bitmap pixel
     /// (the arrow is 11×17 at scale 1), filled with `color` and outlined for contrast.
     pub fn cursor(&mut self, x: i32, y: i32, scale: u32, color: Color) {
-        let s = scale.max(1) as i32;
+        self.draw_cursor(x as i64, y as i64, scale, color);
+    }
+
+    fn draw_cursor(&mut self, x: i64, y: i64, scale: u32, color: Color) {
+        let s = scale.max(1) as i64;
+        let (x, y) = (lim(x), lim(y));
         let outline = color.contrasting();
         for (row, line) in ARROW.iter().enumerate() {
             for (col, ch) in line.bytes().enumerate() {
@@ -379,52 +419,63 @@ impl Canvas {
                     b'.' => color,
                     _ => continue,
                 };
-                self.fill_rect(x + col as i32 * s, y + row as i32 * s, s, s, c);
+                self.fill(x + col as i64 * s, y + row as i64 * s, s, s, c);
             }
         }
     }
 
-    fn rect_px(&self, rect: Rect) -> (i32, i32, i32, i32) {
+    fn rect_px(&self, rect: Rect) -> (i64, i64, i64, i64) {
         let (x0, y0) = self.point_to_pixel(rect.origin());
         let (x1, y1) = self.point_to_pixel(Point::new(rect.right(), rect.bottom()));
-        let (x0, y0) = (x0.round() as i32, y0.round() as i32);
-        (x0, y0, (x1.round() as i32 - x0).max(1), (y1.round() as i32 - y0).max(1))
+        let (x0, y0, x1, y1) = (px(x0), px(y0), px(x1), px(y1));
+        (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
     }
 
-    fn px_len(&self, points: f64) -> i32 {
-        ((points * self.scale_x().max(self.scale_y())).round() as i32).max(1)
+    /// Pixels per point used for lengths given in points: the larger axis, or 1 when the
+    /// bounds are degenerate (zero, infinite or NaN).
+    fn ppp(&self) -> f64 {
+        let s = self.scale_x().max(self.scale_y());
+        if s.is_finite() && s > 0.0 {
+            s
+        } else {
+            1.0
+        }
+    }
+
+    fn px_len(&self, points: f64) -> i64 {
+        px(points * self.ppp()).max(1)
     }
 
     /// Fill a rectangle given in global points.
     pub fn fill_rect_points(&mut self, rect: Rect, color: Color) {
         let (x, y, w, h) = self.rect_px(rect);
-        self.fill_rect(x, y, w, h, color);
+        self.fill(x, y, w, h, color);
     }
 
     /// Outline a rectangle given in global points; `thickness` is in points too.
     pub fn stroke_rect_points(&mut self, rect: Rect, thickness: f64, color: Color) {
         let (x, y, w, h) = self.rect_px(rect);
         let t = self.px_len(thickness);
-        self.stroke_rect(x, y, w, h, t, color);
+        self.stroke(x, y, w, h, t, color);
     }
 
     /// A crosshair at a global point, with arms `radius` points long.
     pub fn crosshair_at(&mut self, p: Point, radius: f64, color: Color) {
         let (x, y) = self.point_to_pixel(p);
         let (r, t) = (self.px_len(radius), self.px_len(1.0));
-        self.crosshair(x.round() as i32, y.round() as i32, r, t, color);
+        self.draw_crosshair(px(x), px(y), r, t, color);
     }
 
     /// An arrow pointer with its tip at a global point, sized like the system cursor.
     pub fn cursor_at(&mut self, p: Point, color: Color) {
         let (x, y) = self.point_to_pixel(p);
-        let s = self.scale_x().max(self.scale_y()).round().max(1.0) as u32;
-        self.cursor(x.round() as i32, y.round() as i32, s, color);
+        let s = self.ppp().round().clamp(1.0, 64.0) as u32;
+        self.draw_cursor(px(x), px(y), s, color);
     }
 
     fn auto_font_scale(&self) -> u32 {
         // 7 font pixels → roughly 14 points tall.
-        ((2.0 * self.scale_x().max(self.scale_y())).round() as u32).max(1)
+        (2.0 * self.ppp()).round().clamp(1.0, 256.0) as u32
     }
 
     /// Draw a set-of-marks overlay: each mark's rectangle is outlined in a colour from the
@@ -439,21 +490,36 @@ impl Canvas {
             let color = style.palette[i % style.palette.len()];
             let (x, y, w, h) = self.rect_px(mark.rect);
             if style.fill_alpha > 0 {
-                self.fill_rect(x, y, w, h, color.with_alpha(style.fill_alpha));
+                self.fill(x, y, w, h, color.with_alpha(style.fill_alpha));
             }
-            self.stroke_rect(x, y, w, h, t, color);
+            self.stroke(x, y, w, h, t, color);
         }
         let mut boxes = Vec::with_capacity(marks.len());
         for (i, mark) in marks.iter().enumerate() {
             let color = style.palette[i % style.palette.len()];
             let (x, y, _, _) = self.rect_px(mark.rect);
             let (_, th) = font::text_size(&mark.label, scale);
-            let lh = th as i32 + 2 * scale as i32;
+            let lh = lim(th as i64 + 2 * scale as i64);
             let ly = if y - lh >= 0 { y - lh } else { y };
-            boxes.push(self.label(x, ly, &mark.label, scale, color.contrasting(), color));
+            boxes.push(self.draw_label(x, ly, &mark.label, scale, color.contrasting(), color));
         }
         boxes
     }
+}
+
+/// Coordinates beyond this are far off any canvas; clamping to it keeps every sum of a few
+/// coordinates well inside `i64`.
+const LIMIT: i64 = 1 << 40;
+
+#[inline]
+fn lim(v: i64) -> i64 {
+    v.clamp(-LIMIT, LIMIT)
+}
+
+/// Round a pixel coordinate to an integer, mapping NaN to 0 and clamping infinities.
+#[inline]
+fn px(v: f64) -> i64 {
+    lim(v.round() as i64)
 }
 
 /// Draw a set-of-marks overlay on a copy of `frame`. See [`Canvas::draw_marks`].
@@ -510,6 +576,45 @@ mod tests {
         c.set_pixel(-1, 0, Color::RED);
         assert_eq!(art(&canvas(4, 4, PixelFormat::Bgra8), Color::WHITE), ["####"; 4]);
         assert_eq!(c.into_frame().data.len(), 64);
+    }
+
+    #[test]
+    fn extreme_coordinates_and_sizes_do_not_overflow() {
+        // Debug builds check arithmetic overflow, so any unchecked `x + w` here would panic.
+        let mut c = canvas(16, 16, PixelFormat::Bgra8);
+        let ends = [i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1, i32::MAX];
+        for &x in &ends {
+            for &w in &ends {
+                c.fill_rect(x, x, w, w, Color::RED);
+                c.stroke_rect(x, x, w, w, w, Color::RED);
+                c.stroke_rect(x, 0, w, 16, i32::MAX, Color::RED);
+                c.crosshair(x, x, w, w, Color::RED);
+                c.cursor(x, w, 3, Color::RED);
+                c.label(x, w, "ab", 2, Color::WHITE, Color::BLUE);
+                c.text(x, w, "xy", 1, Color::BLACK);
+            }
+        }
+        for scale in [0, 1, 1 << 20, u32::MAX] {
+            c.text(0, 0, "big", scale, Color::BLACK);
+            c.label(5, 5, "big", scale, Color::WHITE, Color::BLUE);
+            c.cursor(3, 3, scale, Color::BLACK);
+            let _ = Canvas::text_size(&"x".repeat(1000), scale);
+        }
+        let weird = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1e300, 1e300, 0.0];
+        for &v in &weird {
+            let r = Rect::new(v, v, v, v);
+            c.fill_rect_points(r, Color::GREEN);
+            c.stroke_rect_points(r, v, Color::GREEN);
+            c.crosshair_at(Point::new(v, v), v, Color::GREEN);
+            c.cursor_at(Point::new(v, v), Color::GREEN);
+            let marks = [Mark::new(r, "1"), Mark::new(Rect::new(1.0, 1.0, v, 3.0), "22")];
+            let style = MarkStyle { thickness: v, font_scale: Some(u32::MAX), ..MarkStyle::default() };
+            c.draw_marks(&marks, &style);
+            c.draw_marks(&marks, &MarkStyle::default());
+        }
+        // A canvas with degenerate bounds still draws.
+        let mut d = Canvas::new(8, 8, PixelFormat::Rgba8, Rect::new(0.0, 0.0, f64::NAN, 0.0), Color::WHITE);
+        d.draw_marks(&numbered_marks(&[Rect::new(1.0, 1.0, 2.0, 2.0)]), &MarkStyle::default());
     }
 
     #[test]
