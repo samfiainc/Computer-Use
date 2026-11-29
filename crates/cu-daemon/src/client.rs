@@ -27,8 +27,9 @@ use crate::codec::{decode, encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
 use crate::net::{default_socket_path, euid, write_all_vectored, Stream};
 use crate::proto::{
-    capability, code, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk,
-    OcrSource, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport, VersionInfo, WireError,
+    capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello,
+    HelloOk, Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport, VersionInfo,
+    WireError,
 };
 use crate::server::frame_from_parts;
 use crate::shm::ShmReader;
@@ -173,7 +174,14 @@ impl Connection {
             },
         };
         conn.queue(&ClientMessage::Hello(hello), 0);
-        conn.flush(None)?;
+        if let Err(e) = conn.flush(None) {
+            // A daemon that refuses the connection (limit reached, wrong user) says why and
+            // closes at once, possibly before our hello lands: prefer its reason to EPIPE.
+            return Err(match conn.recv() {
+                Ok((ServerMessage::Fatal { error }, _)) => error.into_error(),
+                _ => e.into(),
+            });
+        }
         match conn.recv() {
             Ok((ServerMessage::HelloOk(ok), _)) => conn.hello = ok,
             Ok((ServerMessage::Fatal { error }, _)) => return Err(error.into_error()),
@@ -437,6 +445,9 @@ impl Client {
             *slot = id;
             let (idempotent, method_timeout) = (call.is_idempotent(), self.timeout_error(call, extra));
             let (conn, fresh) = self.ensure_connected(state)?;
+            if let Some(missing) = missing_capability(call, &conn.hello) {
+                return Ok(Err(missing));
+            }
             let may_retry = self.options.reconnect && !fresh && !retried;
 
             conn.queue(&msg, blob.map_or(0, <[u8]>::len));
@@ -520,6 +531,13 @@ impl Client {
             state.next_id += messages.len() as u64;
             let (conn, fresh) = self.ensure_connected(&mut state)?;
             let may_retry = self.options.reconnect && !fresh && !retried && idempotent;
+            for msg in &messages {
+                if let ClientMessage::Request { call, .. } = msg {
+                    if let Some(missing) = missing_capability(call, &conn.hello) {
+                        return Err(missing.into_error());
+                    }
+                }
+            }
             for (i, msg) in messages.iter_mut().enumerate() {
                 if let ClientMessage::Request { id, .. } = msg {
                     *id = first_id + i as u64;
@@ -696,10 +714,47 @@ impl Client {
         }
     }
 
+    /// The common agent step in one round trip: run `step.actions` as a batch, wait inside
+    /// the daemon for `step.until` (if any), then capture. The frame, when one was asked for,
+    /// comes back as a [`FrameView`] (zero-copy when it is in shared memory). Needs the
+    /// `act_and_observe` capability; against an older daemon this returns
+    /// [`Error::Unsupported`].
+    pub fn act_and_observe(&self, step: ActAndObserve) -> Result<(Observation, Option<FrameView>)> {
+        let mut state = lock(&self.state);
+        let (mut observation, blob) = match self.request(&mut state, Call::ActAndObserve(step), None)? {
+            Ok((Reply::Observation(o), blob)) => (o, blob),
+            Ok((other, _)) => return Err(unexpected("act_and_observe", &other)),
+            Err(wire) => return Err(wire.into_error()),
+        };
+        let view = match observation.frame.take() {
+            Some(info) => {
+                let view = view(&mut state.maps, info, blob)?;
+                observation.frame = Some(view.info.clone());
+                Some(view)
+            }
+            None => None,
+        };
+        Ok((observation, view))
+    }
+
     /// Capture and recognize text entirely inside the daemon; no pixels cross the socket.
     pub fn recognize_screen(&self, options: &CaptureOptions) -> Result<Vec<TextRegion>> {
         self.text_reply(OcrSource::Capture(*options), None)?.map_err(WireError::into_error)
     }
+}
+
+/// The `unsupported` error for a call the connected daemon never granted the capability for
+/// (an older daemon would answer it with `invalid_request`).
+fn missing_capability(call: &Call, hello: &HelloOk) -> Option<WireError> {
+    let cap = call.required_capability()?;
+    if hello.capabilities.iter().any(|c| c == cap) {
+        return None;
+    }
+    Some(WireError::from(&Error::Unsupported(format!(
+        "{} needs the daemon capability {cap:?}, which {} does not offer",
+        call.method(),
+        hello.server
+    ))))
 }
 
 /// Extra time a call is entitled to beyond the base timeout: what its own waits and drags
@@ -716,6 +771,14 @@ fn declared_duration(call: &Call) -> Duration {
         Call::Batch { actions, .. } => actions.iter().map(of).sum(),
         Call::Perform { action } => of(action),
         Call::Drag { duration_ms, .. } => u64::from(*duration_ms),
+        Call::ActAndObserve(step) => {
+            let wait = match step.until {
+                Some(_) if step.timeout_ms == 0 => 5000,
+                Some(_) => u64::from(step.timeout_ms),
+                None => 0,
+            };
+            step.actions.iter().map(of).sum::<u64>() + wait
+        }
         _ => 0,
     })
 }
@@ -837,6 +900,12 @@ impl InputDriver for Client {
     fn perform(&self, action: &Action) -> Result<()> {
         self.unit(Call::Perform { action: action.clone() })
     }
+
+    /// Asks the daemon to release everything its input driver holds. Allowed while the kill
+    /// switch is engaged. [`Error::Unsupported`] from a daemon that predates the method.
+    fn release_all(&self) -> Result<()> {
+        self.unit(Call::ReleaseAll)
+    }
 }
 
 impl Accessibility for Client {
@@ -873,6 +942,16 @@ impl Accessibility for Client {
 
     fn focus(&self, id: &ElementId) -> Result<()> {
         self.unit(Call::Focus { id: id.clone() })
+    }
+
+    /// `None` when the daemon's backend cannot tell, or the daemon predates the method.
+    fn element_pid(&self, id: &ElementId) -> Result<Option<Pid>> {
+        match self.call(Call::ElementPid { id: id.clone() }) {
+            Ok(Reply::MaybePid(pid)) => Ok(pid),
+            Ok(other) => Err(unexpected("element_pid", &other)),
+            Err(Error::Unsupported(_)) if !self.has_capability(capability::ELEMENT_PID) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -919,6 +998,14 @@ impl AppControl for Client {
 
     fn open(&self, target: &str) -> Result<()> {
         self.unit(Call::Open { target: target.to_owned() })
+    }
+
+    fn hide(&self, pid: Pid) -> Result<()> {
+        self.unit(Call::Hide { pid })
+    }
+
+    fn unhide(&self, pid: Pid) -> Result<()> {
+        self.unit(Call::Unhide { pid })
     }
 }
 
