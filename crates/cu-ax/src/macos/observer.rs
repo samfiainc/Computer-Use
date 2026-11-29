@@ -353,6 +353,16 @@ impl Drop for ChangeTracker {
         }
         state.stop.store(true, Ordering::Release);
         if let (Some(run_loop), Some(thread)) = (state.run_loop.take(), state.thread.take()) {
+            if thread.thread().id() == std::thread::current().id() {
+                // Dropped by a change callback on the observer thread itself (one that held the
+                // last reference to the backend): it cannot wait for its own thread to end.
+                // Stopping takes effect once the callback returns, and the thread then ends
+                // detached. The observers are leaked rather than released under a callout of
+                // HIServices that may still be using one.
+                run_loop.0.stop();
+                std::mem::forget(std::mem::take(&mut state.retired));
+                return;
+            }
             // A stop issued before the thread entered its run loop is lost, so repeat it.
             while !thread.is_finished() {
                 run_loop.0.stop();
@@ -435,6 +445,47 @@ mod tests {
         assert_eq!(watched.since(watched.count() - 10).1.unwrap().len(), 10);
         assert_eq!(known_notification(&CFString::from_static_str("AXMoved")), "AXMoved");
         assert_eq!(known_notification(&CFString::from_static_str("AXBogus")), "AXUnknown");
+    }
+
+    #[test]
+    fn a_tracker_dropped_on_its_own_observer_thread_does_not_hang() {
+        use objc2_core_foundation::CFRunLoopTimerContext;
+        type Payload = (Mutex<Option<ChangeTracker>>, mpsc::Sender<()>);
+
+        unsafe extern "C-unwind" fn fire(_timer: *mut CFRunLoopTimer, info: *mut c_void) {
+            // SAFETY: `info` is the leaked box below, and a one-shot timer fires once.
+            let payload = unsafe { Box::from_raw(info.cast::<Payload>()) };
+            // What a callback holding the last reference to the backend does.
+            drop(payload.0.lock().unwrap().take());
+            let _ = payload.1.send(());
+        }
+
+        let tracker =
+            ChangeTracker::new(Arc::new(ChangeHub::new()), Arc::new(Mutex::new(Registry::new(16, 0))));
+        let pid = std::process::id() as Pid;
+        let _ = tracker.watch(pid, &AxElement::application(pid)); // starts the run-loop thread
+        let run_loop =
+            tracker.state.lock().unwrap().run_loop.as_ref().map(|r| r.0.clone()).expect("run loop");
+        let (tx, rx) = mpsc::channel();
+        let payload: Box<Payload> = Box::new((Mutex::new(Some(tracker)), tx));
+        let mut context = CFRunLoopTimerContext {
+            version: 0,
+            info: Box::into_raw(payload).cast(),
+            retain: None,
+            release: None,
+            copyDescription: None,
+        };
+        // SAFETY: a one-shot timer (interval 0) firing now; the context is copied by CF.
+        let timer = unsafe {
+            CFRunLoopTimer::new(None, CFAbsoluteTimeGetCurrent(), 0.0, 0, 0, Some(fire), &mut context)
+        };
+        // SAFETY: the mode constant is an immutable framework global.
+        run_loop.add_timer(timer.as_deref(), unsafe { kCFRunLoopDefaultMode });
+        run_loop.wake_up();
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(),
+            "dropping the tracker on its observer thread hung"
+        );
     }
 
     #[test]
