@@ -296,20 +296,20 @@ The `ci.yml` jobs, and how to run the same thing locally:
 | Job | Runner | What it runs |
 | --- | --- | --- |
 | rustfmt | `ubuntu-24.04` | `cargo fmt --all -- --check`, then `cargo fmt --manifest-path bindings/python/Cargo.toml -- --check` and the same for `bindings/node` (the bindings are outside the workspace, so `--all` does not reach them). |
-| `macos-26`, `macos-15` | each | `cargo clippy --workspace --all-targets --locked -- -D warnings`, then the tests with `--locked --no-fail-fast` in blocking steps (the workspace without `cu-ax` and `cu-ocr`, minus the tests named in `HOSTED_SKIP`; `cu-ax` without its in-process AppKit fixture; `cu-ocr`, whose Vision tests are advisory on `macos-15`), then advisory steps that run everything that was kept out and print what the runner is permitted to do. Tests run even when clippy fails. [ci-status.md](ci-status.md) explains each exclusion. |
+| `macos-26`, `macos-15` | each | `cargo clippy --workspace --all-targets --locked -- -D warnings`, then the tests with `--locked --no-fail-fast` in blocking steps (the workspace without `cu-ax` and `cu-ocr`, minus the tests named in `HOSTED_SKIP`; `cu-ax` without its in-process AppKit fixture; `cu-ocr`, whose Vision tests are advisory on `macos-15`), with `-A` for the four lints in `MSRV_LINTS` on the clippy step, then advisory steps that run everything that was kept out and print what the runner is permitted to do. Tests run even when clippy fails. [ci-status.md](ci-status.md) explains each exclusion. |
 | rustdoc | `macos-26` | `cargo doc --workspace --no-deps --locked --keep-going` with warnings denied. |
 | docs examples | `macos-26` | `scripts/doctest-docs.sh`. |
 | linux (compile only) | `ubuntu-24.04` | `cargo check --workspace --all-targets --locked`. From a Mac: `rustup target add x86_64-unknown-linux-gnu`, then the same command with `--target x86_64-unknown-linux-gnu`. |
 | msrv | `macos-26` | Checks that `rust-version` in the root manifest equals `RUST_MSRV`, then `cargo check --workspace --all-targets --locked` on that toolchain. |
 | latest stable (advisory) | `macos-26` | `cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings` on current stable. Not blocking. |
 | cu-ffi (header drift, C example) | `macos-26` | `cargo test -p cu-ffi --locked --test header`, then `cargo test -p cu-ffi --locked --test examples`. |
-| python binding | `macos-26`, Python 3.11 | In `bindings/python`: `maturin build --release --out dist`, install the wheel with `pytest`, `numpy` and `pillow`, `python -m pytest`, then `git diff --exit-code -- Cargo.lock` (the build must not have had to change the lock file). The suite uses the mock and a mock-backed in-process daemon only. |
+| python binding | `macos-26`, Python 3.11 and 3.13 | In `bindings/python`: `maturin build --release --out dist`, install the wheel with `pytest`, `numpy` and `pillow`, `python -m pytest`, then `git diff --exit-code -- Cargo.lock` (the build must not have had to change the lock file). The suite uses the mock and a mock-backed in-process daemon only. |
 | node binding | `macos-26`, Node 22 | In `bindings/node`: `npm ci --ignore-scripts`, `npm run build`, `git diff --exit-code -- lib/native.d.ts`, `node --test "test/*.test.mjs" "test/*.test.cjs"` (not `npm test`, whose `node --test test/` fails on Node 22), `npm run typecheck`, then `git diff --exit-code -- Cargo.lock`. |
 | fixture app | `macos-26`, `macos-15` | `testapp/build.sh --force`, then checks that the bundle is complete and signed. The app is never launched. |
 
 **CI never sets `CU_LIVE_TESTS`**, and every job that runs tests asserts that it is unset.
-Hosted runners are not permission-less: the runner process holds Accessibility on both
-images and Screen Recording on `macos-15`, so some read-only real-OS paths do execute there,
+Hosted runners are not permission-less: the runner process holds Screen Recording,
+Accessibility, event posting and Input Monitoring on both images, so some read-only real-OS paths do execute there,
 on a slow virtual machine with a virtual display. Tests that need a permission the runner
 lacks skip; the ones that fail under those conditions are advisory and listed in
 [ci-status.md](ci-status.md).

@@ -274,8 +274,8 @@ The checks are built on these calls.
 
 - Tests that need a permission check for it first and **skip** when it is absent. A missing
   grant must never turn the suite red, because that is the normal state on a fresh machine.
-- GitHub-hosted runners are not permission-less: the runner process holds Accessibility on
-  both `macos-26` and `macos-15`, and Screen Recording on `macos-15`. There is nobody to click
+- GitHub-hosted runners are not permission-less: the runner process holds Screen Recording,
+  Accessibility, event posting and Input Monitoring on both `macos-26` and `macos-15`. There is nobody to click
   a prompt and no way to grant more. CI never sets `CU_LIVE_TESTS`, and it builds the fixture
   app (`testapp/`) but never launches it. The tests that misbehave under those grants are
   listed in [ci-status.md](ci-status.md).

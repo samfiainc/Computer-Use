@@ -28,7 +28,8 @@ about what the checks cover, not about whether they are green today.
   launching, quitting or focusing applications.** Tests that do those are `#[ignore]`d and
   also require `CU_LIVE_TESTS=1`. CI never sets it, and they have not been run.
 - **GitHub's hosted runners also execute some real-OS paths**, which was not expected: the
-  runner process holds Accessibility on both images and Screen Recording on `macos-15`. Several
+  runner process holds Screen Recording, Accessibility, event posting and Input
+  Monitoring on both images. Several
   tests fail there (a Vision abort on `macos-15`, timing assumptions, the in-process AppKit
   fixture). [ci-status.md](ci-status.md) lists each one.
 - Everything that needs none of that has been executed throughout: unit tests, tests against
