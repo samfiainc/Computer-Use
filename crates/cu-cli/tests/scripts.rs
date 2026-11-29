@@ -164,3 +164,57 @@ fn session_ends_on_exit() {
     assert_eq!(rest, "", "nothing after exit");
     assert!(s.close().success());
 }
+
+#[test]
+fn steps_settle_and_observe() {
+    // Per step: flags on a command line, keys on an action object.
+    let input = concat!(
+        "click 1 2 --settle\n",
+        "{\"type\":\"click\",\"at\":{\"x\":3,\"y\":4},\"observe\":\"tree\",\"id\":\"a\"}\n",
+        "{\"type\":\"key\",\"chord\":\"return\",\"settle\":true}\n",
+        "move 1 1\n",
+    );
+    let answers = session(&["session"], input);
+    assert_eq!(answers.len(), 4);
+    assert_eq!(answers[0]["result"]["settle"]["effect"], "no_change");
+    assert_eq!(answers[1]["id"], "a");
+    assert_eq!(answers[1]["result"]["observation"]["mode"], "tree");
+    assert_eq!(answers[2]["result"]["changed"], false);
+    assert!(answers[3]["result"].get("settle").is_none(), "{}", answers[3]);
+
+    // Session-wide: `session --observe diff` applies to acting steps only, and a step can opt out.
+    let input =
+        "tree\nclick-element 2\nmove 1 1 --observe none\n{\"type\":\"wait\",\"ms\":0,\"observe\":\"none\"}\n";
+    let answers = session(&["session", "--observe", "diff", "--settle-timeout", "1000"], input);
+    assert!(answers[0]["result"].get("settle").is_none());
+    assert_eq!(answers[1]["result"]["observation"]["mode"], "diff");
+    assert_eq!(answers[1]["result"]["observation"]["empty"], true);
+    assert!(answers[2]["result"].get("settle").is_none(), "{}", answers[2]);
+    assert!(answers[3]["result"].get("settle").is_none(), "{}", answers[3]);
+
+    // And in a script file.
+    let dir = temp_dir("settle-script");
+    let script = write(&dir, "s.cu", "click 340 415\ntype hello\n");
+    let v = mock_json(&["run", script.to_str().unwrap(), "--settle"]);
+    assert_eq!(v["result"]["steps"][0]["result"]["settle"]["nothing_changed"], true);
+    assert_eq!(v["result"]["steps"][1]["result"]["settle"]["effect"], "no_change");
+    let o = mock(&["run", script.to_str().unwrap(), "--settle"]);
+    assert_eq!(stdout(&o).matches("nothing changed").count(), 2, "{}", stdout(&o));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Run `cu --mock <args>` with `input` on stdin and return one JSON answer per output line.
+fn session(args: &[&str], input: &str) -> Vec<Value> {
+    let mut child = command()
+        .arg("--mock")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    BufReader::new(&out.stdout[..]).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap()).collect()
+}

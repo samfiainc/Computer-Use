@@ -325,3 +325,220 @@ fn forced_daemon_without_one_fails_cleanly() {
     assert_eq!(json_of(&o)["ok"], false);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn settle_reports_nothing_changed_distinctly() {
+    // The mock screen never changes, so every action settles as "nothing changed".
+    let v = mock_json(&["click", "10", "20", "--settle", "--settle-timeout", "1500"]);
+    assert_eq!(v["result"]["actions"][0]["type"], "click");
+    assert_eq!(v["result"]["changed"], false);
+    let s = &v["result"]["settle"];
+    assert_eq!(
+        (s["effect"].clone(), s["nothing_changed"].clone(), s["stable"].clone(), s["via"].clone()),
+        (json!("no_change"), json!(true), json!(true), json!("local"))
+    );
+    assert!(s["elapsed_ms"].as_f64().unwrap() >= 100.0, "{s}");
+    assert!(events(&v).contains("MouseDown"), "the action was still performed");
+    let o = mock(&["click", "10", "20", "--settle"]);
+    assert!(stdout(&o).starts_with("nothing changed (waited "), "{}", stdout(&o));
+    // Without the flags an action stays silent and its result has no settle fields.
+    let v = mock_json(&["click", "10", "20"]);
+    assert!(v["result"].get("settle").is_none() && v["result"].get("changed").is_none(), "{v}");
+    assert_eq!(stdout(&mock(&["click", "10", "20"])), "");
+    // Every kind of acting command takes the flags.
+    for args in [
+        vec!["key", "return", "--settle"],
+        vec!["type", "hi", "--settle"],
+        vec!["scroll", "down", "--settle"],
+        vec!["move", "5", "5", "--settle"],
+        vec!["drag", "0", "0", "5", "5", "--settle"],
+        vec!["press", "2", "--settle"],
+        vec!["set-value", "1", "Sam", "--settle"],
+        vec!["focus-element", "1", "--settle"],
+        vec!["activate", "MockApp", "--settle"],
+        vec!["focus-window", "1", "--settle"],
+        vec!["find-text", "OK", "--click", "--settle"],
+    ] {
+        let v = mock_json(&args);
+        assert_eq!(v["result"]["settle"]["effect"], "no_change", "{args:?}: {v}");
+    }
+    assert_eq!(code(&mock(&["click", "1", "2", "--observe", "video"])), 2);
+    assert_eq!(code(&mock(&["tree", "--settle"])), 2, "reading commands do not take --settle");
+}
+
+#[test]
+fn observe_modes_after_acting() {
+    let v = mock_json(&["click-element", "2", "--observe", "tree"]);
+    assert_eq!(v["result"]["target"], "[2] button \"OK\"");
+    assert_eq!(v["result"]["observation"]["mode"], "tree");
+    assert!(v["result"]["observation"]["text"].as_str().unwrap().contains("[2] button \"OK\""));
+    assert_eq!(v["result"]["settle"]["effect"], "no_change");
+    let o = mock(&["click-element", "2", "--observe", "tree"]);
+    let text = stdout(&o);
+    assert!(text.starts_with("nothing changed") && text.contains("[1] textfield \"Name\""), "{text}");
+
+    let v = mock_json(&["key", "return", "--observe", "diff"]);
+    let obs = &v["result"]["observation"];
+    assert_eq!(
+        (obs["mode"].clone(), obs["empty"].clone(), obs["text"].clone()),
+        (json!("diff"), json!(true), json!("no changes"))
+    );
+
+    let dir = temp_dir("observe");
+    let png = dir.join("after.png");
+    let v = mock_json(&["type", "hi", "--observe", "screenshot", "--observe-output", png.to_str().unwrap()]);
+    assert_eq!(v["result"]["observation"]["path"], png.to_str().unwrap());
+    assert_eq!(&std::fs::read(&png).unwrap()[..8], b"\x89PNG\r\n\x1a\n");
+    let v = mock_json(&["type", "hi", "--observe", "screenshot"]);
+    assert!(v["result"]["observation"]["base64"].as_str().unwrap().starts_with("iVBOR"));
+    // In text mode a screenshot needs somewhere to go, and says so before acting.
+    let o = mock(&[
+        "--json",
+        "click",
+        "1",
+        "2",
+        "--observe",
+        "screenshot",
+        "--observe-output",
+        "/nonexistent/x.png",
+    ]);
+    assert_eq!(code(&o), 11);
+    assert_eq!(code(&mock(&["type", "hi", "--observe", "screenshot"])), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn background_delivery_targets() {
+    // The mock window is 200,200 600x400 with id 1.
+    let v = mock_json(&["click", "340", "415", "--window", "1"]);
+    let d = &v["result"]["delivery"];
+    assert_eq!(
+        (d["mode"].clone(), d["pid"].clone(), d["window"].clone()),
+        (json!("background"), json!(4242), json!(1))
+    );
+    assert!(events(&v).contains("MouseDown"));
+    let v = mock_json(&["type", "hello", "--app", "MockApp"]);
+    assert_eq!(v["result"]["delivery"]["app"], "MockApp");
+    assert!(v["result"]["delivery"]["window"].is_null());
+    // Outside the window: refused before anything is sent.
+    let o = mock(&["--json", "click", "10", "10", "--window", "1"]);
+    let v = json_of(&o);
+    assert_eq!((code(&o), v["error"]["code"].clone()), (7, json!("blocked")));
+    assert_eq!(events(&v), "");
+    assert_eq!(code(&mock(&["click", "340", "415", "--window", "99"])), 3);
+    assert_eq!(code(&mock(&["click", "340", "415", "--window", "1", "--app", "Safari"])), 3);
+    assert_eq!(code(&mock(&["key", "return", "--app", "Safari"])), 3);
+    let help = stdout(&raw(&["click", "--help"]));
+    assert!(
+        help.contains("--window ID") && help.contains("UNVERIFIED") && help.contains("--settle"),
+        "{help}"
+    );
+}
+
+#[test]
+fn waiting_on_cu_wait() {
+    let v = mock_json(&["wait", "--element", "button", "--state", "enabled"]);
+    assert_eq!((v["result"]["polls"].clone(), v["result"]["gone"].clone()), (json!(1), json!(false)));
+    // The mock's text field is empty: every value contains "", none contains "Sam".
+    let v = mock_json(&["wait", "--element", "textfield", "--value", ""]);
+    assert_eq!(v["result"]["condition"], "element `textfield`");
+    assert_eq!(code(&mock(&["wait", "--element", "textfield", "--value", "Sam", "--timeout", "40"])), 5);
+    let v = mock_json(&["wait", "--stable", "--timeout", "2000"]);
+    assert_eq!(
+        (v["result"]["changed"].clone(), v["result"]["condition"].clone()),
+        (json!(false), json!("screen stable"))
+    );
+    assert!(stdout(&mock(&["wait", "--stable"])).starts_with("stable: nothing changed"));
+    for args in [
+        vec!["wait", "--screen-change", "--timeout", "40"],
+        vec!["wait", "--focus-change", "--timeout", "40"],
+        vec!["wait", "--element", "button", "--gone", "--timeout", "40"],
+        vec!["wait", "--element", "button", "--state", "disabled", "--timeout", "40", "--interval", "5"],
+        vec!["wait", "--window", "nope", "--timeout", "40"],
+    ] {
+        let mut full = vec!["--json"];
+        full.extend_from_slice(&args);
+        let o = mock(&full);
+        assert_eq!((code(&o), json_of(&o)["error"]["code"].clone()), (5, json!("timeout")), "{args:?}");
+    }
+    let o = mock(&["wait", "--element", "button", "--gone", "--timeout", "30"]);
+    assert!(stderr(&o).contains("element `button` still present"), "{}", stderr(&o));
+    assert_eq!(code(&mock(&["wait", "--state", "enabled"])), 2);
+    assert_eq!(code(&mock(&["wait", "--element", "button", "--state", "shiny"])), 2);
+}
+
+#[test]
+fn policy_presets_lint_and_confirmation() {
+    // Presets by name, on the flag and in the environment.
+    assert_eq!(code(&mock(&["--policy", "read-only", "click", "1", "2"])), 7);
+    assert_eq!(code(&mock(&["--policy", "read-only", "tree"])), 0);
+    let o = command().args(["--mock", "key", "return"]).env("CU_POLICY", "read-only").output().unwrap();
+    assert_eq!(code(&o), 7);
+    assert_eq!(code(&mock(&["--policy", "single-app:com.example.MockApp", "click", "340", "415"])), 0);
+    assert_eq!(code(&mock(&["--policy", "single-app:com.apple.Notes", "click", "340", "415"])), 7);
+    assert_eq!(code(&mock(&["--policy", "single-app:", "click", "340", "415"])), 2);
+    assert_eq!(code(&mock(&["--policy", "browser-only", "click", "340", "415"])), 7);
+    // `supervised` asks a person; with stdin not a terminal that means "no".
+    let o = mock(&["--json", "--policy", "supervised", "click", "340", "415"]);
+    let v = json_of(&o);
+    assert_eq!((code(&o), v["error"]["code"].clone()), (7, json!("blocked")));
+    assert!(v["error"]["message"].as_str().unwrap().contains("confirmation"), "{v}");
+    assert_eq!(events(&v), "");
+    // Hovering and reading need no confirmation.
+    assert_eq!(code(&mock(&["--policy", "supervised", "move", "340", "415"])), 0);
+
+    let v = json_of(&raw(&["--json", "policy", "lint", "supervised"]));
+    assert_eq!((v["ok"].clone(), v["result"]["dangers"].clone()), (json!(true), json!(0)));
+    let v = json_of(&raw(&["--json", "policy", "presets"]));
+    assert_eq!(v["result"]["presets"].as_array().unwrap().len(), 4);
+    let v = json_of(&raw(&["--json", "policy", "show", "read-only"]));
+    assert_eq!(v["result"]["actions"]["mouse"], false);
+
+    let dir = temp_dir("lint");
+    let wide = write(&dir, "wide.json", r#"{"apps": {"allow": ["*"]}}"#);
+    let v = json_of(&raw(&["--json", "policy", "lint", wide.to_str().unwrap()]));
+    let lints = v["result"]["lints"].as_array().unwrap();
+    assert!(lints.iter().any(|l| l["field"] == "apps.allow" && l["level"] == "warning"), "{v}");
+    assert!(v["result"]["warnings"].as_u64().unwrap() >= 1);
+    let o = raw(&["policy", "lint", "--strict", wide.to_str().unwrap()]);
+    assert_eq!(code(&o), 7);
+    assert!(stderr(&o).contains("warning: apps.allow"), "{}", stderr(&o));
+    let bad = write(&dir, "bad.json", r#"{"nope": 1}"#);
+    assert_eq!(code(&raw(&["policy", "lint", bad.to_str().unwrap()])), 2);
+    assert_eq!(code(&raw(&["policy", "lint", dir.join("missing.toml").to_str().unwrap()])), 11);
+    assert_eq!(code(&raw(&["policy", "lint"])), 2);
+    assert_eq!(code(&raw(&["policy", "frobnicate", "x"])), 2);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn doctor_guides_and_bench_passes_through() {
+    let v = mock_json(&["doctor", "--iterations", "2"]);
+    assert_eq!(v["result"]["permission_scope"], "mock");
+    assert_eq!(v["result"]["grant"], json!([]));
+    assert!(v["result"]["build"] == "full" || v["result"]["build"] == "thin");
+    let o = mock(&["doctor", "--no-latency"]);
+    let text = stdout(&o);
+    assert!(text.contains("nothing to grant") && !text.contains("latency over"), "{text}");
+    let v = mock_json(&["permissions"]);
+    assert_eq!(v["result"]["scope"], "mock");
+    let v = mock_json(&["permissions", "explain", "accessibility"]);
+    assert_eq!(v["result"]["explanations"][0]["permission"], "accessibility");
+
+    // `bench` hands its arguments to a cu-bench found on PATH, and its exit code back.
+    let dir = temp_dir("bench");
+    let fake = write(&dir, "cu-bench", "#!/bin/sh\necho \"bench:$*\"\nexit 42\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let o = command().args(["bench", "--quick", "--json"]).env("PATH", &dir).output().unwrap();
+        assert_eq!((code(&o), stdout(&o).trim()), (42, "bench:--quick --json"));
+    }
+    let empty = temp_dir("nobench");
+    let o = command().args(["bench"]).env("PATH", &empty).output().unwrap();
+    assert_eq!(code(&o), 3);
+    assert!(stderr(&o).contains("cu-bench is not installed"), "{}", stderr(&o));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(empty);
+}
