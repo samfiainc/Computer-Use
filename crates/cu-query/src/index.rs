@@ -131,7 +131,7 @@ impl Candidates<'_> {
         }
     }
 
-    fn as_slice(&self) -> Option<&[u32]> {
+    pub(crate) fn as_slice(&self) -> Option<&[u32]> {
         match self {
             Candidates::All => None,
             Candidates::Some(l) => Some(l),
@@ -366,6 +366,16 @@ impl<'t> Index<'t> {
 
     pub(crate) fn parent_node(&self, node: u32) -> Option<u32> {
         Some(self.parent[node as usize]).filter(|&p| p != NONE)
+    }
+
+    /// One past the last node of `node`'s subtree.
+    pub(crate) fn subtree_end(&self, node: u32) -> u32 {
+        self.end[node as usize]
+    }
+
+    /// Node ids of the elements with this exact identifier.
+    pub(crate) fn with_identifier(&self, id: &str) -> &[u32] {
+        self.tables().ids.get(id).map_or(&[][..], Vec::as_slice)
     }
 
     /// Node ids of the elements whose role matches a canonical role name.
@@ -735,6 +745,10 @@ struct IndexHit<'a, 't> {
 impl<'t> Hit<'t> for IndexHit<'_, 't> {
     fn element(&self) -> &'t Element {
         self.index.nodes[self.node as usize]
+    }
+
+    fn node(&self) -> Option<u32> {
+        Some(self.node)
     }
 
     fn path(&self) -> ElementPath {

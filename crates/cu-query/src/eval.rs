@@ -58,6 +58,10 @@ pub(crate) trait Nav<'t>: Sized {
 pub(crate) trait Hit<'t> {
     fn element(&self) -> &'t Element;
     fn path(&self) -> ElementPath;
+    /// The node id, when the source is an index.
+    fn node(&self) -> Option<u32> {
+        None
+    }
 }
 
 /// A visitor over scan results; returning true stops the scan.

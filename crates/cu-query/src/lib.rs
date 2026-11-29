@@ -44,6 +44,7 @@ mod generate;
 mod index;
 mod lexer;
 mod literal;
+mod locator;
 mod parser;
 mod path;
 mod program;
@@ -59,6 +60,7 @@ pub use explain::{AlternativeReport, Explanation, Failure, NearMiss, StepReport}
 pub use fuzzy::{find_best, find_best_with, Candidate, FuzzyOptions};
 pub use generate::selector_for;
 pub use index::Index;
+pub use locator::{Locator, Resolution, Strategy};
 pub use parser::parse;
 pub use path::{AsRoot, ElementPath, Match};
 pub use selector::{describe, matches, select_all, select_first, select_one, Selector};
