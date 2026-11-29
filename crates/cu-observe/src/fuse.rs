@@ -266,6 +266,7 @@ pub fn fuse(
             source: Source::Ocr,
             confidence: Some(region.confidence),
             node: None,
+            weak: false,
         });
     }
 

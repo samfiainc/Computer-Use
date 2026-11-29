@@ -102,6 +102,10 @@ pub struct Mark {
     /// to place the mark in an outline). `None` for OCR marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<usize>,
+    /// Interactivity was inferred only from advertised actions on a generic element (see
+    /// [`Strength::Weak`]); such marks are shown with role `clickable`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub weak: bool,
 }
 
 impl Mark {
@@ -151,13 +155,15 @@ pub struct MarkOptions {
     /// Keep disabled controls (flagged `disabled`). Agents usually want to know a button exists
     /// even when it is greyed out.
     pub include_disabled: bool,
-    /// Keep weakly interactive generic elements that have no label.
+    /// Keep weakly interactive generic elements that have no label. They are usually icon-only
+    /// hit areas an agent can't identify; [`crate::observe()`] keeps them through OCR fusion (which
+    /// may label them) and then drops the ones still unlabelled.
     pub include_unlabelled_weak: bool,
 }
 
 impl Default for MarkOptions {
     fn default() -> Self {
-        Self { viewport: None, first_index: 1, include_disabled: true, include_unlabelled_weak: true }
+        Self { viewport: None, first_index: 1, include_disabled: true, include_unlabelled_weak: false }
     }
 }
 
@@ -193,7 +199,14 @@ fn walk(
         let keep = (o.include_disabled || e.enabled)
             && (strength == Strength::Strong || o.include_unlabelled_weak || e.label().is_some());
         if keep {
-            out.push(mark_from(e, kind, interaction, clip, here));
+            let mut m = mark_from(e, kind, interaction, clip, here);
+            if strength == Strength::Weak {
+                m.weak = true;
+                if matches!(kind, Kind::Group | Kind::Other | Kind::Text | Kind::Heading) {
+                    m.role = Cow::Borrowed("clickable");
+                }
+            }
+            out.push(m);
         }
     }
     let child_clip = match (kind.clips(), e.frame) {
@@ -265,6 +278,7 @@ fn mark_from(e: &Element, kind: Kind, interaction: Interaction, clip: Option<Rec
         source: Source::Ax,
         confidence: None,
         node: Some(node),
+        weak: false,
     }
 }
 
@@ -276,6 +290,22 @@ pub fn click_point(frame: Rect, clip: Option<Rect>) -> Option<Point> {
     match clip {
         Some(c) => frame.intersection(&c).map(|r| r.center()),
         None => Some(frame.center()),
+    }
+}
+
+/// Drop weak marks that still have no label and renumber densely from `first_index`, keeping
+/// order. Returns how many were dropped.
+pub fn drop_unlabelled_weak(marks: &mut Vec<Mark>, first_index: u32) -> usize {
+    let before = marks.len();
+    marks.retain(|m| !(m.weak && m.label.is_none()));
+    renumber(marks, first_index);
+    before - marks.len()
+}
+
+/// Renumber densely from `first_index`, keeping order.
+pub fn renumber(marks: &mut [Mark], first_index: u32) {
+    for (i, m) in marks.iter_mut().enumerate() {
+        m.index = first_index + i as u32;
     }
 }
 
@@ -442,7 +472,8 @@ mod tests {
         root.children = vec![button, inner];
         let marks = extract(&root, &MarkOptions { first_index: 0, ..Default::default() });
         let summary: Vec<_> = marks.iter().map(|m| (m.index, m.role.as_ref())).collect();
-        assert_eq!(summary, [(0, "button"), (1, "group")]);
+        assert_eq!(summary, [(0, "button"), (1, "clickable")]);
+        assert!(marks[1].weak && !marks[0].weak);
     }
 
     #[test]
