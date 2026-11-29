@@ -803,6 +803,12 @@ cu_status_t cu_mock_event_count(const cu_computer_t *computer, size_t *out);
 cu_status_t cu_mock_take_events_json(const cu_computer_t *computer, char **out);
 
 /**
+ * Mock only: discard every recorded input event (cheaper than `cu_mock_take_events_json`
+ * when the events are not needed). Thread-safe.
+ */
+cu_status_t cu_mock_clear_events(const cu_computer_t *computer);
+
+/**
  * Mock only: simulate the Accessibility permission being granted (`true`) or revoked, to
  * exercise `CU_ERR_PERMISSION_DENIED` handling. Thread-safe.
  */

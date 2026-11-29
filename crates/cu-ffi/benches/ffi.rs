@@ -37,15 +37,13 @@ fn bench(c: &mut Criterion) {
 
     c.bench_function("click_mock", |b| {
         let mut n = 0u32;
-        let mut events = std::ptr::null_mut();
         b.iter(|| {
-            // SAFETY: live handle; `events` is valid storage and each string is freed once.
+            // SAFETY: live handle.
             unsafe {
                 let status = cu_click(black_box(computer), 10.0, 20.0, CU_BUTTON_LEFT, 1, CU_MOD_NONE);
                 n += 1;
                 if n % DRAIN_EVERY == 0 {
-                    cu_mock_take_events_json(computer, &mut events);
-                    cu_string_free(events);
+                    cu_mock_clear_events(computer);
                 }
                 status
             }
@@ -70,15 +68,13 @@ fn bench(c: &mut Criterion) {
     c.bench_function("perform_json_click", |b| {
         let action = c"{\"type\":\"click\",\"at\":{\"x\":10,\"y\":20}}";
         let mut n = 0u32;
-        let mut events = std::ptr::null_mut();
         b.iter(|| {
-            // SAFETY: live handle, NUL-terminated string; each events string is freed once.
+            // SAFETY: live handle, NUL-terminated string.
             unsafe {
                 let status = cu_perform(black_box(computer), action.as_ptr());
                 n += 1;
                 if n % DRAIN_EVERY == 0 {
-                    cu_mock_take_events_json(computer, &mut events);
-                    cu_string_free(events);
+                    cu_mock_clear_events(computer);
                 }
                 status
             }

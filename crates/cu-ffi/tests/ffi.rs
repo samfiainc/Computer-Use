@@ -135,6 +135,7 @@ fn null_handles_are_invalid_arguments() {
             cu_mock_event_count(null(), &mut n),
             cu_mock_take_events_json(null(), &mut s),
             cu_mock_set_trusted(null(), true),
+            cu_mock_clear_events(null()),
             cu_mock_set_tree_json(null(), text.as_ptr()),
             cu_mock_set_text_json(null(), text.as_ptr()),
             cu_mock_set_frame(null(), null()),
@@ -1059,6 +1060,9 @@ fn mock_tree_and_frame_can_be_replaced() {
         assert_eq!(cu_element_press(pc.0, c"seven".as_ptr()), CU_OK);
         assert_eq!(cu_mock_event_count(pc.0, &mut events), CU_OK);
         assert_eq!(events, 1);
+        assert_eq!(cu_mock_clear_events(pc.0), CU_OK);
+        assert_eq!(cu_mock_event_count(pc.0, &mut events), CU_OK);
+        assert_eq!(events, 0);
 
         assert_eq!(cu_mock_set_frame(pc.0, frame), CU_OK);
         cu_frame_destroy(frame);
