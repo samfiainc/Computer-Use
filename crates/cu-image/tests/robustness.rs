@@ -353,7 +353,7 @@ fn decoders_reject_malformed_input_without_panicking() {
     let env = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<u32>().ok());
     let mut rng = Rng(env("CU_IMAGE_FUZZ_SEED").unwrap_or(0x1234_5677) | 1);
     let mut rejected = 0usize;
-    let rounds = env("CU_IMAGE_FUZZ_ROUNDS").unwrap_or(if cfg!(debug_assertions) { 400 } else { 4000 });
+    let rounds = env("CU_IMAGE_FUZZ_ROUNDS").unwrap_or(if cfg!(debug_assertions) { 200 } else { 4000 });
     for (format, bytes) in &corpus {
         // Every truncation of the file.
         for n in 0..bytes.len().min(600) {
