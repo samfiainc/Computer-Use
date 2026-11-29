@@ -24,12 +24,15 @@ impl PixelRect {
         self.width == 0 || self.height == 0
     }
 
+    /// `y + height`, saturating at `u32::MAX` (so a rectangle that would wrap still counts as
+    /// reaching past any frame instead of wrapping back inside it).
     pub fn bottom(&self) -> u32 {
-        self.y + self.height
+        self.y.saturating_add(self.height)
     }
 
+    /// `x + width`, saturating at `u32::MAX`; see [`bottom`](Self::bottom).
     pub fn right(&self) -> u32 {
-        self.x + self.width
+        self.x.saturating_add(self.width)
     }
 
     /// The part of this rectangle inside `outer` (empty, at `outer`'s origin, if none).
@@ -131,12 +134,14 @@ impl Mapper {
         cu_core::Point::new(self.bounds.x + px / self.scale_x, self.bounds.y + py / self.scale_y)
     }
 
-    /// A text height in points → Vision's `minimumTextHeight`, a fraction of the crop height.
+    /// A text height in points → Vision's `minimumTextHeight`, a fraction of the crop height
+    /// in `0.0..=1.0` (0, Vision's "no minimum", for a NaN height or an empty crop).
     pub fn min_text_height_fraction(&self, points: f64) -> f32 {
-        if self.crop.height == 0 {
+        let f = (points * self.scale_y) / self.crop.height as f64;
+        if self.crop.height == 0 || f.is_nan() {
             return 0.0;
         }
-        ((points * self.scale_y) / self.crop.height as f64).clamp(0.0, 1.0) as f32
+        f.clamp(0.0, 1.0) as f32
     }
 }
 
@@ -252,6 +257,14 @@ mod tests {
         let outer = PixelRect::new(10, 10, 100, 100);
         assert_eq!(PixelRect::new(0, 50, 30, 100).clamped_to(outer), PixelRect::new(10, 50, 20, 60));
         assert!(PixelRect::new(500, 500, 10, 10).clamped_to(outer).is_empty());
+        // Edges that would overflow saturate instead of wrapping back inside `outer`.
+        let wide = PixelRect::new(u32::MAX - 1, 20, 5, 5);
+        assert_eq!((wide.right(), wide.bottom()), (u32::MAX, 25));
+        assert!(wide.clamped_to(outer).is_empty());
+        assert_eq!(
+            PixelRect::new(50, 50, u32::MAX, u32::MAX).clamped_to(outer),
+            PixelRect::new(50, 50, 60, 60)
+        );
     }
 
     #[test]
@@ -260,6 +273,12 @@ mod tests {
         // 10 pt = 20 px of a 400 px tall crop.
         assert!((m.min_text_height_fraction(10.0) - 0.05).abs() < 1e-6);
         assert_eq!(m.min_text_height_fraction(10_000.0), 1.0);
+        // Never NaN: Vision would be handed a value outside its documented range.
+        assert_eq!(m.min_text_height_fraction(f64::NAN), 0.0);
+        assert_eq!(m.min_text_height_fraction(f64::INFINITY), 1.0);
+        assert_eq!(m.min_text_height_fraction(-5.0), 0.0);
+        let empty = Mapper::new(Rect::new(0.0, 0.0, 10.0, 10.0), 10, 10, PixelRect::new(0, 0, 0, 0));
+        assert_eq!(empty.min_text_height_fraction(10.0), 0.0);
     }
 
     #[test]

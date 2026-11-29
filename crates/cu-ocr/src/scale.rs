@@ -77,7 +77,7 @@ fn scaled_frame(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32, data: Ve
 
 fn check_area(frame: &Frame, area: PixelRect) {
     assert!(
-        !area.is_empty() && area.x + area.width <= frame.width && area.y + area.height <= frame.height,
+        !area.is_empty() && area.right() <= frame.width && area.bottom() <= frame.height,
         "area {area:?} outside {}x{} frame",
         frame.width,
         frame.height
@@ -278,5 +278,13 @@ mod tests {
         assert_eq!(scaled_size(&f, all, 3.0), None);
         assert_eq!(scaled_size(&f, all, 0.0), None);
         assert_eq!(scaled_size(&f, PixelRect::new(0, 0, 1, 1), 0.1), Some((1, 1)));
+    }
+
+    #[test]
+    #[should_panic(expected = "outside")]
+    fn wrapping_area_is_rejected() {
+        // `x + width` wraps to 1 in release arithmetic; it must still count as outside.
+        let f = frame(4, 4, 1.0, |_, _| 0);
+        downscale_box(&f, PixelRect::new(u32::MAX, 0, 2, 2), 1, 1);
     }
 }
