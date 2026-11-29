@@ -56,6 +56,38 @@ mod macos {
         (t[t.len() / 2], t[0])
     }
 
+    /// CPU time this process has used so far (all threads), in ms. Unlike wall time it does
+    /// not grow while the process waits for a core, so it stays meaningful on a busy machine
+    /// (it does not include work Vision hands to the GPU or the Neural Engine).
+    fn cpu_ms() -> f64 {
+        #[repr(C)]
+        struct Timespec {
+            sec: i64,
+            nsec: i64,
+        }
+        extern "C" {
+            fn clock_gettime(clock: i32, ts: *mut Timespec) -> i32;
+        }
+        const CLOCK_PROCESS_CPUTIME_ID: i32 = 12;
+        let mut ts = Timespec { sec: 0, nsec: 0 };
+        // SAFETY: a valid out-pointer and a clock id macOS defines.
+        unsafe { clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &mut ts) };
+        ts.sec as f64 * 1e3 + ts.nsec as f64 / 1e6
+    }
+
+    /// Median CPU ms per call over `runs` calls.
+    fn cpu_time<T>(runs: usize, mut f: impl FnMut() -> T) -> f64 {
+        let mut t: Vec<f64> = (0..runs)
+            .map(|_| {
+                let s = cpu_ms();
+                black_box(f());
+                cpu_ms() - s
+            })
+            .collect();
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    }
+
     fn load() -> String {
         std::process::Command::new("sysctl")
             .args(["-n", "vm.loadavg"])
@@ -104,20 +136,33 @@ mod macos {
         [("fast", fast()), ("accurate", accurate()), ("hybrid", OcrOptions::hybrid())]
     }
 
-    /// Recognise every scene with `opts`; total score, and median per-frame latency.
-    fn run_corpus(ocr: &VisionOcr, scenes: &[Rendered], opts: &OcrOptions, runs: usize) -> (Score, f64, f64) {
-        let mut total = Score::default();
-        let (mut med, mut min) = (Vec::new(), Vec::new());
+    struct CorpusRun {
+        score: Score,
+        /// Median over scenes of the per-scene median wall time, ms.
+        median: f64,
+        /// Median over scenes of the per-scene minimum wall time, ms.
+        min: f64,
+        /// Median over scenes of the per-scene median CPU time, ms.
+        cpu: f64,
+    }
+
+    /// Recognise every scene with `opts`: total score and per-frame latency.
+    fn run_corpus(ocr: &VisionOcr, scenes: &[Rendered], opts: &OcrOptions, runs: usize) -> CorpusRun {
+        let mut score_sum = Score::default();
+        let (mut med, mut min, mut cpu) = (Vec::new(), Vec::new(), Vec::new());
         for r in scenes {
             let result = ocr.recognize_uncached(&r.frame, opts).unwrap();
-            total.add(&score(&r.placed, &result.lines, |_| true));
+            score_sum.add(&score(&r.placed, &result.lines, |_| true));
             let (m, lo) = time(runs, || ocr.recognize_uncached(&r.frame, opts).unwrap());
             med.push(m);
             min.push(lo);
+            cpu.push(cpu_time(runs.min(3), || ocr.recognize_uncached(&r.frame, opts).unwrap()));
         }
-        med.sort_by(f64::total_cmp);
-        min.sort_by(f64::total_cmp);
-        (total, med[med.len() / 2], min[min.len() / 2])
+        let mid = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        CorpusRun { score: score_sum, median: mid(&mut med), min: mid(&mut min), cpu: mid(&mut cpu) }
     }
 
     fn env() {
@@ -152,14 +197,14 @@ mod macos {
     fn scale(ocr: &VisionOcr, retina: &[Rendered]) {
         println!("## Level x scale (Latin corpus, 9 screens of 1280x800 pt)\n");
         println!("Rendered at 2x (2560x1600 px) and downscaled by `max_scale`; the last rows are text");
-        println!("rendered natively at 1x. Latency is the median over scenes of the per-scene median.\n");
-        println!("| level | px/pt | pixels | median ms | min ms | char acc % | word acc % | labels found % | exact labels % | mean IoU | stray words |");
-        println!("|---|---|---|---|---|---|---|---|---|---|---|");
+        println!("rendered natively at 1x. Latency is per screen: the median over the 9 scenes of each scene's best (and median) of 7 runs.\n");
+        println!("| level | px/pt | pixels | best ms | median ms | CPU ms | char acc % | word acc % | labels found % | exact labels % | mean IoU | stray words |");
+        println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         let row = |name: &str, s: f64, scenes: &[Rendered], opts: &OcrOptions| {
-            let (sc, med, min) = run_corpus(ocr, scenes, opts, 5);
+            let CorpusRun { score: sc, median: med, min, cpu } = run_corpus(ocr, scenes, opts, 7);
             let px = format!("{}x{}", (corpus::WIDTH * s) as u32, (corpus::HEIGHT * s) as u32);
             println!(
-                "| {name} | {s} | {px} | {med:.1} | {min:.1} | {} | {} | {} | {} | {:.3} | {} |",
+                "| {name} | {s} | {px} | {min:.1} | {med:.1} | {cpu:.0} | {} | {} | {} | {} | {:.3} | {} |",
                 pct(sc.char_accuracy()),
                 pct(sc.word_accuracy()),
                 pct(sc.recall()),
@@ -218,7 +263,7 @@ mod macos {
             ("hybrid 2x", OcrOptions::hybrid()),
         ];
         println!("## Per scene\n");
-        println!("Character accuracy % / labels found % / median ms.\n");
+        println!("Character accuracy % / labels found % / best ms.\n");
         println!("| scene | labels | {} |", configs.iter().map(|c| c.0).collect::<Vec<_>>().join(" | "));
         println!("|---|---|{}", "---|".repeat(configs.len()));
         let mut results: Vec<Vec<OcrResult>> = Vec::new();
@@ -228,7 +273,7 @@ mod macos {
             for (_, opts) in &configs {
                 let res = ocr.recognize_uncached(&r.frame, opts).unwrap();
                 let sc = score(&r.placed, &res.lines, |_| true);
-                let (med, _) = time(3, || ocr.recognize_uncached(&r.frame, opts).unwrap());
+                let (_, med) = time(3, || ocr.recognize_uncached(&r.frame, opts).unwrap());
                 cells.push(format!("{} / {} / {med:.0}", pct(sc.char_accuracy()), pct(sc.recall())));
                 row.push(res);
             }
@@ -269,7 +314,7 @@ mod macos {
 
     fn compute(ocr: &VisionOcr) {
         println!("## Compute device (`setComputeDevice:forComputeStage:`), app-light 2560x1600\n");
-        println!("| level | device | supported | median ms | min ms | lines |");
+        println!("| level | device | supported | best ms | median ms | lines |");
         println!("|---|---|---|---|---|---|");
         let (frame, _) = app_frame();
         for (name, base, level) in
@@ -284,7 +329,7 @@ mod macos {
                 let n = ocr.recognize_uncached(&frame, &opts).unwrap().lines.len();
                 let (med, min) = time(7, || ocr.recognize_uncached(&frame, &opts).unwrap());
                 let ok = if ok { "yes" } else { "no (falls back to auto)" };
-                println!("| {name} | {device:?} | {ok} | {med:.1} | {min:.1} | {n} |");
+                println!("| {name} | {device:?} | {ok} | {min:.1} | {med:.1} | {n} |");
             }
         }
         println!();
@@ -292,13 +337,13 @@ mod macos {
 
     fn revision(ocr: &VisionOcr, retina: &[Rendered]) {
         println!("## Request revision (Latin corpus)\n");
-        println!("| level | revision | median ms | char acc % | word acc % | labels found % |");
+        println!("| level | revision | best ms | char acc % | word acc % | labels found % |");
         println!("|---|---|---|---|---|---|");
         let (revs, default) = VisionOcr::supported_revisions().unwrap();
         for (name, base) in [("fast", fast()), ("accurate", accurate())] {
             for &rev in &revs {
                 let opts = OcrOptions { revision: Some(rev), ..base.clone() };
-                let (sc, med, _) = run_corpus(ocr, retina, &opts, 3);
+                let CorpusRun { score: sc, min: med, .. } = run_corpus(ocr, retina, &opts, 3);
                 let tag = if rev == default { " (default)" } else { "" };
                 println!(
                     "| {name} | {rev}{tag} | {med:.1} | {} | {} | {} |",
@@ -330,12 +375,12 @@ mod macos {
                         ocr.recognize_uncached(&frame, &base.clone().with_region(*r)).unwrap().lines.len()
                     })
                     .sum();
-                let (seq, _) = time(5, || {
+                let (_, seq) = time(5, || {
                     for r in &regions {
                         black_box(ocr.recognize_uncached(&frame, &base.clone().with_region(*r)).unwrap());
                     }
                 });
-                let (par, _) = time(5, || {
+                let (_, par) = time(5, || {
                     std::thread::scope(|s| {
                         for r in &regions {
                             let base = &base;
@@ -350,7 +395,7 @@ mod macos {
                 });
                 let batch_lines: usize =
                     ocr.recognize_regions(&frame, &regions, &base).unwrap().iter().map(Vec::len).sum();
-                let (bat, _) = time(5, || ocr.recognize_regions(&frame, &regions, &base).unwrap());
+                let (_, bat) = time(5, || ocr.recognize_regions(&frame, &regions, &base).unwrap());
                 println!("| {name} | {n} | {seq:.1} | {par:.1} | {bat:.1} | {seq_lines} / {batch_lines} |");
             }
         }
@@ -409,7 +454,7 @@ mod macos {
                 for s in [2.0, 1.0] {
                     let opts = if s < 2.0 { base.clone().with_max_scale(s) } else { base.clone() };
                     let res = ocr.recognize_uncached(&r.frame, &opts).unwrap();
-                    let (med, _) = time(5, || ocr.recognize_uncached(&r.frame, &opts).unwrap());
+                    let (_, med) = time(5, || ocr.recognize_uncached(&r.frame, &opts).unwrap());
                     let cells: Vec<String> = ["sidebar", "menubar", "body", "aside", "title", "button"]
                         .iter()
                         .map(|g| pct(score(&r.placed, &res.lines, |p| p.group == *g).recall()))
@@ -508,8 +553,8 @@ mod macos {
                             .any(|b| b.intersection(&p.ink).is_some_and(|i| i.area() > 0.5 * p.ink.area()))
                     })
                     .count();
-                let (det, _) = time(5, || ocr.detect_text_boxes(&frame, None).unwrap());
-                let (rec, _) = time(5, || ocr.recognize_uncached(&frame, &fast()).unwrap());
+                let (_, det) = time(5, || ocr.detect_text_boxes(&frame, None).unwrap());
+                let (_, rec) = time(5, || ocr.recognize_uncached(&frame, &fast()).unwrap());
                 println!(
                     "| {} | {s} | {det:.1} | {} | {} | {rec:.1} |",
                     r.scene.name,
@@ -524,7 +569,7 @@ mod macos {
     /// Steady-state cost of the change-driven tracker on a mostly static screen.
     fn tracker(retina: &[Rendered]) {
         println!("## Change-driven tracking (`TextTracker`), app-light 2560x1600\n");
-        println!("| frame | what changed | ms | Vision calls | regions recognised | lines reused | lines re-read | text equals full pass |");
+        println!("| frame | what changed | ms | Vision calls | regions recognised | lines reused | lines re-read | lines only in tracker / only in a full pass |");
         println!("|---|---|---|---|---|---|---|---|");
         let scene = corpus::app_layout(false);
         let canvas = Canvas { background: scene.background, ..Canvas::retina(corpus::WIDTH, corpus::HEIGHT) };
@@ -572,10 +617,10 @@ mod macos {
                 let update = tracker.update(frame).unwrap();
                 let elapsed = ms(start.elapsed());
                 let full = ocr.recognize_uncached(frame, &opts).unwrap();
-                let mut a: Vec<&str> = update.result.lines.iter().map(|l| l.text.as_str()).collect();
-                let mut b: Vec<&str> = full.lines.iter().map(|l| l.text.as_str()).collect();
-                a.sort_unstable();
-                b.sort_unstable();
+                let texts = |r: &OcrResult| r.lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
+                let (a, b) = (texts(&update.result), texts(&full));
+                let only_tracker = a.iter().filter(|t| !b.contains(t)).count();
+                let only_full = b.iter().filter(|t| !a.contains(t)).count();
                 let st = update.stats;
                 println!(
                     "| {lname} | {what} | {elapsed:.2} | {} | {} | {} | {} | {} |",
@@ -583,7 +628,7 @@ mod macos {
                     st.regions,
                     st.lines_reused,
                     st.lines_recognized,
-                    if a == b { "yes" } else { "NO" }
+                    format_args!("{only_tracker} / {only_full}")
                 );
             }
         }
@@ -617,7 +662,7 @@ mod macos {
             "Zoom to fit",
             "Print",
         ];
-        let (build, _) = time(50, || TextIndex::new(&result));
+        let (_, build) = time(50, || TextIndex::new(&result));
         let idx = TextIndex::new(&result);
         println!(
             "{} lines, {} queries. Index build: {:.1} us.\n",
@@ -633,8 +678,8 @@ mod macos {
             ("fuzzy", FindOptions::fuzzy()),
         ] {
             let n = queries.len() as f64;
-            let (scan, _) = time(200, || queries.iter().filter(|q| result.find(q, &opts).is_some()).count());
-            let (indexed, _) = time(200, || queries.iter().filter(|q| idx.find(q, &opts).is_some()).count());
+            let (_, scan) = time(200, || queries.iter().filter(|q| result.find(q, &opts).is_some()).count());
+            let (_, indexed) = time(200, || queries.iter().filter(|q| idx.find(q, &opts).is_some()).count());
             let same = queries.iter().all(|q| result.find(q, &opts) == idx.find(q, &opts));
             println!(
                 "| {name} | {:.2} | {:.2} | {} |",
@@ -663,7 +708,7 @@ mod macos {
                     let opts = if s < 2.0 { base.clone().with_max_scale(s) } else { base.clone() };
                     let res = ocr.recognize_uncached(&r.frame, &opts).unwrap();
                     let sc = score(&r.placed, &res.lines, |_| true);
-                    let (med, _) = time(3, || ocr.recognize_uncached(&r.frame, &opts).unwrap());
+                    let (_, med) = time(3, || ocr.recognize_uncached(&r.frame, &opts).unwrap());
                     println!(
                         "| {} | {lname} | {s} | {med:.0} | {} | {} |",
                         r.scene.name,

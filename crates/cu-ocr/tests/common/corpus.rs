@@ -281,8 +281,7 @@ fn buttons() -> Scene {
     shapes.push(Shape::fill(Rect::new(0.0, 400.0, WIDTH, 400.0), hex(0x1e1e1e)));
     for half in 0..2 {
         let top = half as f64 * 400.0;
-        for row in 0..6 {
-            let (group, fill, fg) = fills[row];
+        for (row, &(group, fill, fg)) in fills.iter().enumerate() {
             let y = top + 16.0 + row as f64 * 44.0;
             for col in 0..9 {
                 let x = 24.0 + col as f64 * 138.0;

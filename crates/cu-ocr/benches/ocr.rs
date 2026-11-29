@@ -14,9 +14,15 @@ mod macos {
     use std::time::Duration;
 
     use criterion::Criterion;
-    use cu_core::{Frame, Rect};
-    use cu_ocr::{content_hash, FindOptions, OcrOptions, RecognitionLevel, VisionOcr};
+    use std::sync::Arc;
 
+    use cu_core::{Frame, Rect};
+    use cu_ocr::{
+        column_order, content_hash, downscale, sort_reading_order, FindOptions, OcrOptions, PixelRect,
+        RecognitionLevel, RegionTracker, TextIndex, TextTracker, TrackerOptions, VisionOcr,
+    };
+
+    use crate::common::corpus;
     use crate::common::{label, Canvas, Label};
 
     const WORDS: &[&str] = &[
@@ -92,6 +98,126 @@ mod macos {
         ]
     }
 
+    /// Second-pass options and pipelines, on the corpus app window (system font, sidebar,
+    /// body text; 1280x800 pt at 2x).
+    fn second_pass(c: &mut Criterion) {
+        let scene = corpus::app_layout(false);
+        let canvas = Canvas { background: scene.background, ..Canvas::retina(corpus::WIDTH, corpus::HEIGHT) };
+        let (frame, _) = canvas.render(&scene.labels, &scene.shapes);
+        let all = PixelRect::new(0, 0, frame.width, frame.height);
+        let ocr = Arc::new(VisionOcr::new().with_cache_capacity(0));
+
+        let mut g = c.benchmark_group("scale");
+        g.sample_size(12).measurement_time(Duration::from_secs(6)).warm_up_time(Duration::from_secs(1));
+        g.bench_function("downscale/2560x1600_to_1280x800", |b| {
+            b.iter(|| black_box(downscale(&frame, all, frame.width / 2, frame.height / 2)))
+        });
+        g.bench_function("downscale/2560x1600_to_1920x1200", |b| {
+            b.iter(|| black_box(downscale(&frame, all, frame.width * 3 / 4, frame.height * 3 / 4)))
+        });
+        for (lname, base) in [
+            ("fast", OcrOptions::fast()),
+            ("accurate", OcrOptions::accurate()),
+            ("hybrid", OcrOptions::hybrid()),
+        ] {
+            for (sname, scale) in [("2.0", None), ("1.5", Some(1.5)), ("1.0", Some(1.0))] {
+                let opts = OcrOptions { max_scale: scale, ..base.clone() };
+                g.bench_function(format!("{lname}/app/max_scale_{sname}"), |b| {
+                    b.iter(|| black_box(ocr.recognize_uncached(&frame, &opts).unwrap()))
+                });
+            }
+        }
+        g.finish();
+
+        let mut g = c.benchmark_group("regions");
+        g.sample_size(15).measurement_time(Duration::from_secs(5)).warm_up_time(Duration::from_secs(1));
+        let regions: Vec<Rect> = (0..8)
+            .map(|i| Rect::new(232.0 + (i % 2) as f64 * 320.0, 88.0 + (i / 2) as f64 * 84.0, 300.0, 60.0))
+            .collect();
+        let fast = OcrOptions::fast();
+        g.bench_function("fast/8_regions/separate_calls", |b| {
+            b.iter(|| {
+                for r in &regions {
+                    black_box(ocr.recognize_uncached(&frame, &fast.clone().with_region(*r)).unwrap());
+                }
+            })
+        });
+        g.bench_function("fast/8_regions/one_batched_call", |b| {
+            b.iter(|| black_box(ocr.recognize_regions(&frame, &regions, &fast).unwrap()))
+        });
+        g.finish();
+
+        // Change-driven tracking: what a frame costs once the screen has been read.
+        let mut g = c.benchmark_group("tracker");
+        g.sample_size(20).measurement_time(Duration::from_secs(5)).warm_up_time(Duration::from_secs(1));
+        let edited = |text: &str| {
+            let mut labels = scene.labels.clone();
+            labels[10].text = text.into();
+            canvas.render(&labels, &scene.shapes).0
+        };
+        let same = canvas.render(&scene.labels, &scene.shapes).0;
+        let tracker = TextTracker::new(ocr.clone(), TrackerOptions::default());
+        tracker.update(&frame).unwrap();
+        g.bench_function("unchanged_frame/2560x1600", |b| {
+            b.iter(|| black_box(tracker.update(&same).unwrap()))
+        });
+        let mut sequenced = frame.clone();
+        sequenced.sequence = 7;
+        tracker.update(&sequenced).unwrap();
+        g.bench_function("same_sequence", |b| b.iter(|| black_box(tracker.update(&sequenced).unwrap())));
+        // A label toggling between two states: both come from the region cache.
+        let (on, off) = (edited("Extensions"), frame.clone());
+        tracker.update(&on).unwrap();
+        tracker.update(&off).unwrap();
+        let mut flip = false;
+        g.bench_function("toggle_cached_region/2560x1600", |b| {
+            b.iter(|| {
+                flip = !flip;
+                black_box(tracker.update(if flip { &on } else { &off }).unwrap())
+            })
+        });
+        // A label changing to text never seen before: one small region goes to Vision.
+        let uncached =
+            TextTracker::new(ocr.clone(), TrackerOptions { region_cache: 0, ..TrackerOptions::default() });
+        uncached.update(&off).unwrap();
+        g.bench_function("one_label_changed/2560x1600", |b| {
+            b.iter(|| {
+                flip = !flip;
+                black_box(uncached.update(if flip { &on } else { &off }).unwrap())
+            })
+        });
+        g.finish();
+
+        // Platform-free helpers on a real result.
+        let result = ocr.recognize_uncached(&frame, &fast).unwrap();
+        let mut g = c.benchmark_group("text");
+        g.bench_function("index_build", |b| b.iter(|| black_box(TextIndex::new(&result))));
+        let index = TextIndex::new(&result);
+        let queries =
+            ["Network", "Apply", "Bluetooth", "Storage almost full", "Nonexistent label", "Sharing"];
+        for (name, opts) in [("exact", FindOptions::exact()), ("fuzzy", FindOptions::fuzzy())] {
+            g.bench_function(format!("find_6_queries/{name}/linear_scan"), |b| {
+                b.iter(|| queries.iter().filter(|q| black_box(result.find(q, &opts)).is_some()).count())
+            });
+            g.bench_function(format!("find_6_queries/{name}/indexed"), |b| {
+                b.iter(|| queries.iter().filter(|q| black_box(index.find(q, &opts)).is_some()).count())
+            });
+        }
+        let rects: Vec<Rect> = result.lines.iter().map(|l| l.bounds).collect();
+        g.bench_function("column_order", |b| b.iter(|| black_box(column_order(&rects))));
+        g.bench_function("row_order", |b| {
+            b.iter(|| {
+                let mut lines = result.lines.clone();
+                sort_reading_order(&mut lines);
+                black_box(lines)
+            })
+        });
+        let mut ids = RegionTracker::new();
+        ids.assign(&result.lines);
+        g.bench_function("region_ids_assign_unchanged", |b| b.iter(|| black_box(ids.assign(&result.lines))));
+        g.finish();
+    }
+
     pub fn bench(c: &mut Criterion) {
         let frames = frames();
         let ocr = VisionOcr::new().with_cache_capacity(0);
@@ -138,6 +264,8 @@ mod macos {
             b.iter(|| black_box(ocr.detect_text_boxes(big, None).unwrap()))
         });
         g.finish();
+
+        second_pass(c);
 
         let mut g = c.benchmark_group("cache");
         let cached = VisionOcr::new();

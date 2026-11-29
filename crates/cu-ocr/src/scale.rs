@@ -15,7 +15,7 @@ const ONE: u32 = 1 << 12;
 /// The output size for feeding `area` of a frame to Vision at no more than `max_scale` pixels
 /// per point, or `None` when the frame is already at or below that density (within 2%).
 pub fn scaled_size(frame: &Frame, area: PixelRect, max_scale: f64) -> Option<(u32, u32)> {
-    if !(max_scale > 0.0) || area.is_empty() {
+    if max_scale.is_nan() || max_scale <= 0.0 || area.is_empty() {
         return None;
     }
     let f = (max_scale / frame.scale_x().max(frame.scale_y())).min(1.0);
