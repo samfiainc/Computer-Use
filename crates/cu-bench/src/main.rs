@@ -32,6 +32,7 @@ usage:
                [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
                [--cold-gap-ms MS] [--record-app-names] [--raw] [--pack-limit N]
                [--cu PATH] [--cu-thin PATH] [--no-sim] [--sim-trials N]
+               [--wait-for-load L] [--wait-max-secs S]
   cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
                [--out DIR] [--label L] [--quick] [--resamples N] [--raw] [--pack-limit N]
                (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
@@ -164,6 +165,81 @@ fn raw_options(a: &mut Args) -> Result<RawOptions, String> {
     Ok(r)
 }
 
+/// Wait until the 1-minute load average is at most `limit` (checked every 10 s), for at most
+/// `max`. Returns a note for `env.json` saying what happened either way.
+fn wait_for_load(limit: f64, max: Duration) -> String {
+    let start = std::time::Instant::now();
+    let first = cu_bench::env::load_average().map(|l| l[0]);
+    loop {
+        let now = cu_bench::env::load_average().map(|l| l[0]);
+        match now {
+            Some(l) if l <= limit => {
+                return format!(
+                    "waited {:.0} s for the 1-minute load average to fall to ≤ {limit} (it was {:.1} when \
+                     waiting began, {l:.1} when the run started)",
+                    start.elapsed().as_secs_f64(),
+                    first.unwrap_or(f64::NAN)
+                )
+            }
+            None => return "load average unavailable; did not wait".into(),
+            Some(l) if start.elapsed() >= max => return format!(
+                "gave up waiting after {:.0} s for the 1-minute load average to fall to ≤ {limit} (it was \
+                     {:.1} when waiting began, {l:.1} when the run started)",
+                start.elapsed().as_secs_f64(),
+                first.unwrap_or(f64::NAN)
+            ),
+            Some(l) => {
+                eprintln!("cu-bench: 1-minute load {l:.1} > {limit}; waiting (up to {} s)…", max.as_secs());
+                std::thread::sleep(Duration::from_secs(10));
+            }
+        }
+    }
+}
+
+/// Samples the load average on a background thread for the duration of a run.
+struct LoadSampler {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: std::thread::JoinHandle<Vec<[f64; 3]>>,
+}
+
+impl LoadSampler {
+    fn start(every: Duration) -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let handle = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            let tick = Duration::from_millis(100);
+            let mut since = every;
+            while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                if since >= every {
+                    v.extend(cu_bench::env::load_average());
+                    since = Duration::ZERO;
+                }
+                std::thread::sleep(tick);
+                since += tick;
+            }
+            v
+        });
+        Self { stop, handle }
+    }
+
+    /// Stop sampling and describe the 1-minute load during the run.
+    fn finish(self) -> Option<String> {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let v = self.handle.join().ok()?;
+        let ones: Vec<f64> = v.iter().map(|l| l[0]).collect();
+        if ones.is_empty() {
+            return None;
+        }
+        let (min, max) = ones.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &x| (a.min(x), b.max(x)));
+        Some(format!(
+            "1-minute load average during the run: min {min:.1}, mean {:.1}, max {max:.1} ({} samples, every 5 s)",
+            cu_bench::stats::mean(&ones),
+            ones.len()
+        ))
+    }
+}
+
 fn default_out(label: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/cu-bench/results")
@@ -273,6 +349,8 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
         s.cold_gap = Duration::from_millis(ms);
     }
     let record_app_names = a.flag("--record-app-names");
+    let wait_load = a.parsed::<f64>("--wait-for-load")?;
+    let wait_max = Duration::from_secs(a.parsed::<u64>("--wait-max-secs")?.unwrap_or(900));
     let raw = raw_options(&mut a)?;
     let no_sim = a.flag("--no-sim");
     let sim_trials = a.parsed::<usize>("--sim-trials")?;
@@ -287,7 +365,11 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
         return Err(format!("unexpected arguments: {rest:?}"));
     }
 
+    let waited = wait_load.map(|limit| wait_for_load(limit, wait_max));
     let mut env = Env::collect(&EnvOptions { record_app_names });
+    if let Some(note) = waited {
+        env.notes.push(note);
+    }
     if s.baselines {
         env.tools = baselines::Context::detect(&env.permissions).versions();
     }
@@ -306,8 +388,10 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
         out.display()
     );
     env.notes.extend(p.notes.iter().cloned());
+    let sampler = LoadSampler::start(Duration::from_secs(5));
     let results = run(p.cases, &run_opts);
     drop(p.keep_alive);
+    env.notes.extend(sampler.finish());
     env.finish();
     if run_opts.scale < 1.0 {
         env.notes
