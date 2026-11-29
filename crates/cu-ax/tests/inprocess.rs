@@ -21,6 +21,10 @@ fn main() {
 mod support;
 
 #[cfg(target_os = "macos")]
+#[path = "support/rich.rs"]
+mod rich;
+
+#[cfg(target_os = "macos")]
 mod fixture {
     use std::collections::HashSet;
     use std::sync::Arc;
@@ -30,22 +34,54 @@ mod fixture {
     use cu_core::{Accessibility, Element, ElementId, Error, Pid, Tree, TreeOptions, TreeTarget, WindowId};
     use objc2::MainThreadMarker;
 
-    use super::support::{pump, Fixture, TITLE};
+    use super::support::{pump, Fixture, Layout, TITLE};
 
     const LABELS: usize = 1500;
 
     pub fn run() {
         let mtm = MainThreadMarker::new().expect("test main runs on the main thread");
-        let fixture = Fixture::build(mtm, LABELS);
         // Requests about our own process are answered synchronously on the calling thread, by
         // AppKit itself, so everything below stays on the main thread (and the backend walks
         // its own process single-threaded for the same reason).
+        let fixture = Fixture::build(mtm, LABELS);
+        if !window_is_exposed() {
+            // AppKit lists no windows for the process while the screen is locked or the
+            // displays are asleep (and then reports the application as its own child).
+            println!(
+                "inprocess: SKIPPED window checks: AppKit does not expose the fixture window \
+                 (screen locked or displays asleep?)"
+            );
+            drop(fixture);
+            let rich = Fixture::build_with(mtm, Layout { menu: true, ..Layout::default() });
+            super::rich::menu_checks(&rich, false);
+            super::rich::self_cycle_check(mtm);
+            println!("inprocess: ok (menu and cycle checks only)");
+            return;
+        }
         let result = std::panic::catch_unwind(|| checks(fixture.window_number));
         drop(fixture);
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
+        let mut rich = Fixture::build_with(
+            mtm,
+            Layout { labels: 60, table_rows: super::rich::TABLE_ROWS, scrolled_labels: 400, menu: true },
+        );
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::rich::checks(&mut rich)));
+        drop(rich);
         match result {
             Ok(()) => println!("inprocess: ok"),
             Err(panic) => std::panic::resume_unwind(panic),
         }
+    }
+
+    /// Whether AppKit currently lists the fixture window among the application's children.
+    fn window_is_exposed() -> bool {
+        let shallow = TreeOptions { max_depth: Some(1), ..everything() };
+        AxBackend::new().tree(&shallow).is_ok_and(|t| {
+            t.root.children.iter().any(|c| c.role == "AXWindow" && c.title.as_deref() == Some(TITLE))
+        })
     }
 
     fn me() -> Pid {

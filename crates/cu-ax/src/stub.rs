@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use cu_core::{Accessibility, Element, ElementId, Error, Pid, Point, Result, Tree, TreeOptions};
 
-use crate::AxConfig;
+use crate::change::{ChangeCallback, ChangeEvent, ChangeMask, ChangeSource, ChangeSubscription};
+use crate::{AxConfig, SnapshotStats, TreeDelta};
 
 fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported("the AXUIElement accessibility backend requires macOS".into()))
@@ -48,6 +49,45 @@ impl AxBackend {
     }
 
     pub fn enable_enhanced_ui(&self, _pid: Pid) -> Result<EnhancedUi> {
+        unsupported()
+    }
+
+    pub fn tree_with_stats(&self, _options: &TreeOptions) -> Result<(Arc<Tree>, SnapshotStats)> {
+        unsupported()
+    }
+
+    pub fn tree_delta(&self, _options: &TreeOptions) -> Result<TreeDelta> {
+        unsupported()
+    }
+
+    pub fn watch(&self, _pid: Pid, _mask: ChangeMask) -> Result<ChangeSubscription> {
+        unsupported()
+    }
+
+    pub fn on_change(
+        &self,
+        _pid: Pid,
+        _mask: ChangeMask,
+        _callback: impl Fn(&ChangeEvent) + Send + Sync + 'static,
+    ) -> Result<ChangeCallback> {
+        unsupported()
+    }
+
+    pub fn change_count(&self, _pid: Pid) -> Option<u64> {
+        None
+    }
+
+    pub fn is_unresponsive(&self, _pid: Pid) -> bool {
+        false
+    }
+
+    pub fn reset_unresponsive(&self, _pid: Pid) {}
+
+    pub fn locate(&self, _id: &ElementId) -> Result<ElementId> {
+        unsupported()
+    }
+
+    pub fn child_count(&self, _id: &ElementId) -> Result<usize> {
         unsupported()
     }
 
@@ -130,5 +170,11 @@ impl Accessibility for AxBackend {
     /// Ids are plain text, so this works on every platform.
     fn element_pid(&self, id: &ElementId) -> Result<Option<Pid>> {
         crate::id::pid_of(id).map(Some)
+    }
+}
+
+impl ChangeSource for AxBackend {
+    fn subscribe(&self, _pid: Pid, _mask: ChangeMask) -> Result<ChangeSubscription> {
+        unsupported()
     }
 }

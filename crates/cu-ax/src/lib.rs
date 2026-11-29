@@ -49,8 +49,11 @@ mod config;
 pub use change::{
     ChangeCallback, ChangeEvent, ChangeHub, ChangeKind, ChangeMask, ChangeSource, ChangeSubscription,
 };
-pub use config::{ActionMode, AttributeCost, AxConfig};
-pub use diff::TreeDiff;
+pub use config::{
+    ActionMode, AttributeCost, AttributeProfile, AxConfig, RoleClass, SnapshotSource, SnapshotStats,
+};
+pub use diff::{TreeDelta, TreeDiff};
+pub use walk::{Phases, WalkStats};
 
 #[cfg(target_os = "macos")]
 mod macos;

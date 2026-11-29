@@ -12,6 +12,9 @@ const NIL: u32 = u32::MAX;
 struct Entry<H> {
     handle: Option<H>,
     generation: u32,
+    /// What the owner remembers about the element (see [`Registry::note`]).
+    note: Option<Box<str>>,
+    tag: u8,
     /// Towards more recently used.
     prev: u32,
     /// Towards less recently used.
@@ -107,11 +110,20 @@ impl<H: Clone + Eq + Hash> Registry<H> {
                 self.index.remove(&old);
             }
             e.generation = e.generation.wrapping_add(1);
+            e.note = None;
+            e.tag = 0;
             victim
         } else if let Some(slot) = self.free.pop() {
             slot
         } else {
-            self.entries.push(Entry { handle: None, generation: self.base_generation, prev: NIL, next: NIL });
+            self.entries.push(Entry {
+                handle: None,
+                generation: self.base_generation,
+                note: None,
+                tag: 0,
+                prev: NIL,
+                next: NIL,
+            });
             (self.entries.len() - 1) as u32
         };
         self.entries[slot as usize].handle = Some(handle.clone());
@@ -131,6 +143,48 @@ impl<H: Clone + Eq + Hash> Registry<H> {
         self.entries[slot as usize].handle.clone()
     }
 
+    /// The `(slot, generation)` of a handle that is already registered, without registering it
+    /// and without counting as a use.
+    pub fn lookup(&self, handle: &H) -> Option<(u32, u32)> {
+        let slot = *self.index.get(handle)?;
+        Some((slot, self.entries[slot as usize].generation))
+    }
+
+    fn live(&self, slot: u32, generation: u32) -> Option<&Entry<H>> {
+        self.entries.get(slot as usize).filter(|e| e.generation == generation && e.handle.is_some())
+    }
+
+    /// Attach a note to a live entry, replacing any earlier one. The registry keeps it until
+    /// the entry is evicted or removed; this crate stores the element's last known id path.
+    pub fn set_note(&mut self, slot: u32, generation: u32, note: &str) {
+        if let Some(e) = self.entries.get_mut(slot as usize) {
+            if e.generation == generation && e.handle.is_some() && e.note.as_deref() != Some(note) {
+                e.note = Some(note.into());
+            }
+        }
+    }
+
+    /// The note attached to a live entry.
+    pub fn note(&self, slot: u32, generation: u32) -> Option<&str> {
+        self.live(slot, generation)?.note.as_deref()
+    }
+
+    /// Attach a small tag to a live entry (0 means "none"); this crate stores the element's
+    /// role class, so the next read can ask for only what such an element has.
+    pub fn set_tag(&mut self, slot: u32, generation: u32, tag: u8) {
+        if let Some(e) = self.entries.get_mut(slot as usize) {
+            if e.generation == generation && e.handle.is_some() {
+                e.tag = tag;
+            }
+        }
+    }
+
+    /// The tag of a registered handle (0 if it has none or is not registered). Does not count
+    /// as a use.
+    pub fn tag_of(&self, handle: &H) -> u8 {
+        self.index.get(handle).map_or(0, |&slot| self.entries[slot as usize].tag)
+    }
+
     /// Forget one entry (for example once its element is known to be dead).
     pub fn remove(&mut self, slot: u32, generation: u32) -> bool {
         let Some(e) = self.entries.get_mut(slot as usize) else { return false };
@@ -139,6 +193,8 @@ impl<H: Clone + Eq + Hash> Registry<H> {
         }
         let Some(old) = e.handle.take() else { return false };
         e.generation = e.generation.wrapping_add(1);
+        e.note = None;
+        e.tag = 0;
         self.index.remove(&old);
         self.unlink(slot);
         self.free.push(slot);
@@ -244,6 +300,34 @@ mod tests {
         assert!(r.is_empty());
         assert_eq!(r.get(b.0, b.1), None);
         assert_eq!(r.intern(&1).1, r.intern(&1).1);
+    }
+
+    #[test]
+    fn notes_and_tags_live_and_die_with_their_entry() {
+        let mut r = Registry::new(2, 0);
+        let a = r.intern(&"a");
+        assert_eq!(r.lookup(&"a"), Some(a));
+        assert_eq!(r.lookup(&"zzz"), None);
+        assert_eq!((r.note(a.0, a.1), r.tag_of(&"a")), (None, 0));
+        r.set_note(a.0, a.1, "/0/1");
+        r.set_tag(a.0, a.1, 3);
+        assert_eq!((r.note(a.0, a.1), r.tag_of(&"a")), (Some("/0/1"), 3));
+        r.set_note(a.0, a.1, "/0/2");
+        assert_eq!(r.note(a.0, a.1), Some("/0/2"));
+        // A stale generation neither reads nor writes.
+        r.set_note(a.0, a.1 + 1, "wrong");
+        r.set_tag(a.0, a.1 + 1, 9);
+        assert_eq!((r.note(a.0, a.1), r.note(a.0, a.1 + 1), r.tag_of(&"a")), (Some("/0/2"), None, 3));
+        // `lookup` and `tag_of` are not uses: "a" is still the eviction victim.
+        let _b = r.intern(&"b");
+        let _ = (r.lookup(&"a"), r.tag_of(&"a"));
+        let c = r.intern(&"c");
+        assert_eq!(c.0, a.0, "the slot is reused");
+        assert_eq!((r.note(c.0, c.1), r.tag_of(&"c"), r.tag_of(&"a")), (None, 0, 0));
+        r.set_note(c.0, c.1, "/9");
+        assert!(r.remove(c.0, c.1));
+        let d = r.intern(&"d");
+        assert_eq!((d.0, r.note(d.0, d.1)), (c.0, None));
     }
 
     #[test]

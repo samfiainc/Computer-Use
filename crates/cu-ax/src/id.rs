@@ -52,6 +52,21 @@ pub fn encode(pid: Pid, handle: Option<(u32, u32)>, path: Option<(u16, &str)>) -
     ElementId(s)
 }
 
+/// The part of an id from its `@` on (`@<rolehash>{/<index>}`), if it has one. This is what
+/// the registry remembers per element, so a later id for the same element can carry its path.
+pub fn tail_of(id: &str) -> Option<&str> {
+    id.find('@').map(|at| &id[at..])
+}
+
+/// Encode an id from a registry handle and a remembered [tail](tail_of).
+pub fn with_tail(pid: Pid, handle: (u32, u32), tail: Option<&str>) -> ElementId {
+    let mut id = encode(pid, Some(handle), None);
+    if let Some(tail) = tail {
+        id.0.push_str(tail);
+    }
+    id
+}
+
 /// Append one child index to a path suffix.
 pub fn push_index(path: &str, index: u32) -> String {
     use std::fmt::Write;
@@ -210,6 +225,11 @@ mod tests {
         assert_eq!(handle_of(handle_only.as_str()), Some((3, 4)));
         assert_eq!(path_of(handle_only.as_str()), None);
         assert_eq!(identity(handle_only.as_str()), "7.3.4");
+
+        assert_eq!(tail_of(full.as_str()), Some(format!("@{h:x}/0/3/12").as_str()));
+        assert_eq!(tail_of(handle_only.as_str()), None);
+        assert_eq!(with_tail(412, (0x1f, 0x9a3c_01d2), tail_of(full.as_str())), full);
+        assert_eq!(with_tail(7, (3, 4), None), handle_only);
 
         assert_eq!(identity("mock-3"), "mock-3");
         assert_eq!(handle_of("mock-3"), None);

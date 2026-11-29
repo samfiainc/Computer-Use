@@ -61,6 +61,16 @@ pub struct TreeDiff {
     pub unchanged: usize,
 }
 
+/// A snapshot and how it differs from the one before it; see
+/// [`AxBackend::tree_delta`](crate::AxBackend::tree_delta).
+#[derive(Debug, Clone)]
+pub struct TreeDelta {
+    pub tree: std::sync::Arc<cu_core::Tree>,
+    /// What changed since the previous snapshot of the same target; `None` for the first one.
+    pub diff: Option<TreeDiff>,
+    pub stats: crate::SnapshotStats,
+}
+
 impl TreeDiff {
     /// Whether the two snapshots were identical.
     pub fn is_empty(&self) -> bool {

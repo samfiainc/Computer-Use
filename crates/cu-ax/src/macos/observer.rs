@@ -1,12 +1,14 @@
 //! Change tracking with `AXObserver`: one background run loop, one observer per watched
-//! application, and a counter per application that moves whenever it posts a notification.
+//! application. Every notification is counted, logged (which element, which notification) for
+//! subtree-level cache invalidation, and published to the backend's [`ChangeHub`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use cu_core::Pid;
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
@@ -16,57 +18,89 @@ use objc2_core_foundation::{
 };
 
 use super::sys::{self, AxElement};
-
-/// Notifications that mean "a snapshot of this application may now be different".
-const NOTIFICATIONS: &[&str] = &[
-    "AXUIElementDestroyed",
-    "AXCreated",
-    "AXValueChanged",
-    "AXTitleChanged",
-    "AXFocusedUIElementChanged",
-    "AXFocusedWindowChanged",
-    "AXMainWindowChanged",
-    "AXWindowCreated",
-    "AXWindowMoved",
-    "AXWindowResized",
-    "AXWindowMiniaturized",
-    "AXWindowDeminiaturized",
-    "AXApplicationActivated",
-    "AXApplicationDeactivated",
-    "AXApplicationHidden",
-    "AXApplicationShown",
-    "AXSelectedChildrenChanged",
-    "AXSelectedRowsChanged",
-    "AXSelectedColumnsChanged",
-    "AXSelectedCellsChanged",
-    "AXSelectedTextChanged",
-    "AXRowCountChanged",
-    "AXRowExpanded",
-    "AXRowCollapsed",
-    "AXLayoutChanged",
-    "AXResized",
-    "AXMoved",
-    "AXMenuOpened",
-    "AXMenuClosed",
-    "AXMenuItemSelected",
-    "AXSheetCreated",
-    "AXDrawerCreated",
-    "AXElementBusyChanged",
-    "AXLoadComplete",
-    "AXLiveRegionChanged",
-    "AXLiveRegionCreated",
-    "AXExpandedChanged",
-    "AXEnabledChanged",
-];
+use crate::change::{ChangeEvent, ChangeHub, ChangeKind, NOTIFICATIONS};
+use crate::id;
+use crate::registry::Registry;
 
 struct SendPtr<T>(T);
 // SAFETY: used only for CFRunLoop / CFRunLoopSource / AXObserver references, which CoreFoundation
 // documents as safe to retain, release and (for run loops) operate on from other threads.
 unsafe impl<T> Send for SendPtr<T> {}
 
+/// Notifications kept per application for subtree invalidation. A cache that falls further
+/// behind than this walks the whole tree again.
+const LOG_LIMIT: usize = 512;
+
+/// One notification: its sequence number, the element it is about and its name.
+pub type Logged = (u64, AxElement, &'static str);
+
+#[derive(Default)]
+struct Log {
+    /// Sequence number of the newest notification (they start at 1).
+    newest: u64,
+    entries: VecDeque<Logged>,
+}
+
+/// What the observer callback shares with the rest of the backend, per application.
+pub struct Watched {
+    pid: Pid,
+    /// Mirrors `Log::newest` for lock-free reads.
+    counter: AtomicU64,
+    log: Mutex<Log>,
+    hub: Arc<ChangeHub>,
+    registry: Arc<Mutex<Registry<AxElement>>>,
+}
+
+impl Watched {
+    /// How many notifications the application has posted since it was first watched.
+    pub fn count(&self) -> u64 {
+        self.counter.load(Ordering::Acquire)
+    }
+
+    /// The notifications posted after sequence number `after`, and the newest sequence number.
+    /// `None` when some of them have already been dropped from the log.
+    pub fn since(&self, after: u64) -> (u64, Option<Vec<Logged>>) {
+        let log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        let wanted = log.newest.saturating_sub(after);
+        if wanted as usize > log.entries.len() {
+            return (log.newest, None);
+        }
+        let skip = log.entries.len() - wanted as usize;
+        (log.newest, Some(log.entries.iter().skip(skip).cloned().collect()))
+    }
+
+    fn record(&self, element: AxElement, notification: &'static str) {
+        {
+            let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+            log.newest += 1;
+            if log.entries.len() >= LOG_LIMIT {
+                log.entries.pop_front();
+            }
+            let sequence = log.newest;
+            log.entries.push_back((sequence, element.clone(), notification));
+            self.counter.store(sequence, Ordering::Release);
+        }
+        if self.hub.wants(self.pid) {
+            let id = {
+                let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+                let (slot, generation) = registry.intern(&element);
+                // Elements seen in a snapshot keep the path part of their id.
+                id::with_tail(self.pid, (slot, generation), registry.note(slot, generation))
+            };
+            self.hub.emit(&ChangeEvent {
+                pid: self.pid,
+                kind: ChangeKind::from_notification(notification),
+                notification,
+                element: Some(id),
+                at: Instant::now(),
+            });
+        }
+    }
+}
+
 struct Watch {
     /// `None` when no notification could be registered: the application cannot be tracked.
-    counter: Option<Arc<AtomicU64>>,
+    shared: Option<Arc<Watched>>,
     _observer: Option<SendPtr<CFRetained<AXObserver>>>,
     source: Option<SendPtr<CFRetained<CFRunLoopSource>>>,
 }
@@ -76,26 +110,38 @@ struct State {
     thread: Option<JoinHandle<()>>,
     stop: Arc<AtomicBool>,
     watches: HashMap<Pid, Watch>,
-    /// Counters stay allocated until the run-loop thread has stopped, because a callback that
-    /// is already executing may still write to one after its watch was removed.
-    retired: Vec<Arc<AtomicU64>>,
+    /// Shared state stays allocated until the run-loop thread has stopped, because a callback
+    /// that is already executing may still use it after its watch was removed.
+    retired: Vec<Arc<Watched>>,
 }
 
-/// Tracks, per application, how many accessibility notifications it has posted.
+/// Tracks, per application, the accessibility notifications it posts.
 pub struct ChangeTracker {
     state: Mutex<State>,
+    hub: Arc<ChangeHub>,
+    registry: Arc<Mutex<Registry<AxElement>>>,
+}
+
+/// The static name of a notification the observer registered for.
+fn known_notification(name: &CFString) -> &'static str {
+    let name = sys::string(name);
+    NOTIFICATIONS.iter().map(|(n, _)| *n).find(|n| *n == name).unwrap_or("AXUnknown")
 }
 
 unsafe extern "C-unwind" fn on_notification(
     _observer: NonNull<AXObserver>,
-    _element: NonNull<AXUIElement>,
-    _notification: NonNull<CFString>,
+    element: NonNull<AXUIElement>,
+    notification: NonNull<CFString>,
     refcon: *mut c_void,
 ) {
-    // SAFETY: `refcon` is the address of an `AtomicU64` kept alive (see `State::retired`) until
+    // SAFETY: `refcon` is the address of a `Watched` kept alive (see `State::retired`) until
     // the run loop delivering this callback has been stopped and joined.
-    if let Some(counter) = unsafe { refcon.cast::<AtomicU64>().as_ref() } {
-        counter.fetch_add(1, Ordering::Relaxed);
+    let Some(watched) = (unsafe { refcon.cast::<Watched>().as_ref() }) else { return };
+    // SAFETY: the observer passes live objects that stay valid for the duration of the call;
+    // `from_cf` retains the element for as long as the log keeps it.
+    let (element, notification) = unsafe { (element.as_ref(), notification.as_ref()) };
+    if let Some(element) = AxElement::from_cf(element.as_ref()) {
+        watched.record(element, known_notification(notification));
     }
 }
 
@@ -138,7 +184,7 @@ fn spawn_run_loop(stop: Arc<AtomicBool>) -> Option<(SendPtr<CFRetained<CFRunLoop
 }
 
 impl ChangeTracker {
-    pub fn new() -> Self {
+    pub fn new(hub: Arc<ChangeHub>, registry: Arc<Mutex<Registry<AxElement>>>) -> Self {
         Self {
             state: Mutex::new(State {
                 run_loop: None,
@@ -147,17 +193,25 @@ impl ChangeTracker {
                 watches: HashMap::new(),
                 retired: Vec::new(),
             }),
+            hub,
+            registry,
         }
     }
 
-    /// The change counter for an application, registering an observer on first use.
+    /// The notification state of an application that is already being observed.
+    pub fn watched(&self, pid: Pid) -> Option<Arc<Watched>> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.watches.get(&pid).and_then(|w| w.shared.clone())
+    }
+
+    /// The notification state of an application, registering an observer on first use.
     ///
     /// `None` means the application cannot be observed (no notification could be registered),
     /// so nothing about it may be cached.
-    pub fn counter(&self, pid: Pid, app: &AxElement) -> Option<Arc<AtomicU64>> {
+    pub fn watch(&self, pid: Pid, app: &AxElement) -> Option<Arc<Watched>> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(watch) = state.watches.get(&pid) {
-            return watch.counter.clone();
+            return watch.shared.clone();
         }
         // Drop watches of applications that have exited before adding another.
         let dead: Vec<Pid> = state.watches.keys().copied().filter(|&p| !sys::process_exists(p)).collect();
@@ -169,16 +223,23 @@ impl ChangeTracker {
             state.run_loop = Some(run_loop);
             state.thread = Some(thread);
         }
-        let watch = state.watch(pid, app);
-        let counter = watch.counter.clone();
+        let shared = Arc::new(Watched {
+            pid,
+            counter: AtomicU64::new(0),
+            log: Mutex::new(Log::default()),
+            hub: self.hub.clone(),
+            registry: self.registry.clone(),
+        });
+        let watch = state.watch(pid, app, shared);
+        let shared = watch.shared.clone();
         state.watches.insert(pid, watch);
-        counter
+        shared
     }
 }
 
 impl State {
-    fn watch(&mut self, pid: Pid, app: &AxElement) -> Watch {
-        let untracked = Watch { counter: None, _observer: None, source: None };
+    fn watch(&mut self, pid: Pid, app: &AxElement, shared: Arc<Watched>) -> Watch {
+        let untracked = Watch { shared: None, _observer: None, source: None };
         let Some(run_loop) = &self.run_loop else { return untracked };
         let mut raw: *mut AXObserver = std::ptr::null_mut();
         // SAFETY: valid callback and out pointer; on success `raw` holds a +1 observer.
@@ -187,20 +248,19 @@ impl State {
         // SAFETY: AXObserverCreate returned a +1 reference that we now own.
         let observer = unsafe { CFRetained::from_raw(raw) };
 
-        let counter = Arc::new(AtomicU64::new(0));
-        let refcon = Arc::as_ptr(&counter).cast_mut().cast::<c_void>();
+        let refcon = Arc::as_ptr(&shared).cast_mut().cast::<c_void>();
         let Some(element) = app.as_cf().downcast_ref::<AXUIElement>() else { return untracked };
         let mut registered = 0;
-        for name in NOTIFICATIONS {
+        for (name, _) in NOTIFICATIONS {
             let name = CFString::from_static_str(name);
-            // SAFETY: `refcon` points at the counter, which outlives the observer's run loop.
+            // SAFETY: `refcon` points at `shared`, which outlives the observer's run loop.
             if unsafe { observer.add_notification(element, &name, refcon) } == AXError::Success {
                 registered += 1;
             }
         }
-        // The counter may already be referenced by the application's registration; never free
-        // it before the run loop is gone.
-        self.retired.push(counter.clone());
+        // The shared state may already be referenced by the application's registration; never
+        // free it before the run loop is gone.
+        self.retired.push(shared.clone());
         if registered == 0 {
             return untracked;
         }
@@ -209,7 +269,7 @@ impl State {
         // SAFETY: the mode constant is an immutable framework global.
         run_loop.0.add_source(Some(&source), unsafe { kCFRunLoopDefaultMode });
         run_loop.0.wake_up();
-        Watch { counter: Some(counter), _observer: Some(SendPtr(observer)), source: Some(SendPtr(source)) }
+        Watch { shared: Some(shared), _observer: Some(SendPtr(observer)), source: Some(SendPtr(source)) }
     }
 
     fn unwatch(&mut self, pid: Pid) {
@@ -239,7 +299,7 @@ impl Drop for ChangeTracker {
             }
             let _ = thread.join();
         }
-        // Only now is it certain no callback can touch a counter.
+        // Only now is it certain no callback can touch the shared state.
         state.retired.clear();
     }
 }
@@ -250,20 +310,68 @@ mod tests {
 
     #[test]
     fn run_loop_thread_starts_and_stops_cleanly() {
+        let tracker =
+            || ChangeTracker::new(Arc::new(ChangeHub::new()), Arc::new(Mutex::new(Registry::new(16, 0))));
         for _ in 0..20 {
-            let tracker = ChangeTracker::new();
+            let tracker = tracker();
             let pid = std::process::id() as Pid;
             // This process has no accessibility server (and possibly no permission), so no
             // notification can be registered: it must report "cannot be tracked", and say so
             // again from its memo, without hanging on drop.
-            let first = tracker.counter(pid, &AxElement::application(pid));
-            let second = tracker.counter(pid, &AxElement::application(pid));
+            let first = tracker.watch(pid, &AxElement::application(pid));
+            let second = tracker.watch(pid, &AxElement::application(pid));
             assert_eq!(first.is_some(), second.is_some());
             if !sys::is_trusted() {
                 assert!(first.is_none());
             }
         }
         // Dropping a tracker that never started a thread is a no-op.
-        drop(ChangeTracker::new());
+        drop(tracker());
+    }
+
+    #[test]
+    fn the_log_hands_out_what_was_posted_since_a_sequence_number() {
+        let hub = Arc::new(ChangeHub::new());
+        let registry = Arc::new(Mutex::new(Registry::new(16, 0)));
+        let watched = Watched {
+            pid: 1,
+            counter: AtomicU64::new(0),
+            log: Mutex::new(Log::default()),
+            hub: hub.clone(),
+            registry: registry.clone(),
+        };
+        let (a, b) = (AxElement::application(1), AxElement::application(2));
+        assert_eq!(watched.since(0).0, 0);
+        assert!(watched.since(0).1.unwrap().is_empty());
+        watched.record(a.clone(), "AXValueChanged");
+        watched.record(b.clone(), "AXWindowMoved");
+        assert_eq!(watched.count(), 2);
+        let (newest, all) = watched.since(0);
+        let all = all.unwrap();
+        assert_eq!((newest, all.len()), (2, 2));
+        assert!(all[0].1 == a && all[0].2 == "AXValueChanged" && all[0].0 == 1);
+        let (_, tail) = watched.since(1);
+        let tail = tail.unwrap();
+        assert!(tail.len() == 1 && tail[0].1 == b && tail[0].2 == "AXWindowMoved");
+        assert!(watched.since(2).1.unwrap().is_empty());
+        // Nobody subscribed: nothing was interned for events.
+        assert_eq!(registry.lock().unwrap().len(), 0);
+
+        // With a subscriber, events carry an id that resolves through the registry.
+        let subscription = hub.subscribe(Some(1), crate::change::ChangeMask::ALL);
+        watched.record(a.clone(), "AXFocusedUIElementChanged");
+        let event = subscription.try_next().expect("event");
+        assert_eq!((event.pid, event.kind), (1, ChangeKind::FocusChanged));
+        let (slot, generation) = id::handle_of(event.element.unwrap().as_str()).unwrap();
+        assert!(registry.lock().unwrap().get(slot, generation) == Some(a.clone()));
+
+        // A reader that fell too far behind is told so instead of getting a partial list.
+        for _ in 0..LOG_LIMIT + 5 {
+            watched.record(a.clone(), "AXValueChanged");
+        }
+        assert!(watched.since(3).1.is_none());
+        assert_eq!(watched.since(watched.count() - 10).1.unwrap().len(), 10);
+        assert_eq!(known_notification(&CFString::from_static_str("AXMoved")), "AXMoved");
+        assert_eq!(known_notification(&CFString::from_static_str("AXBogus")), "AXUnknown");
     }
 }
