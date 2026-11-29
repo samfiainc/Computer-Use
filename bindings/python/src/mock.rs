@@ -299,7 +299,7 @@ impl MockDaemon {
     }
 
     /// Engage or release the daemon's kill switch: while engaged, requests that would change
-    /// the machine fail with `BlockedError` and `kill_switch` subscribers are notified.
+    /// the machine fail with `CancelledError` and `kill_switch` subscribers are notified.
     #[pyo3(signature = (engaged, reason=None))]
     fn set_kill_switch(&self, engaged: bool, reason: Option<&str>) {
         if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
