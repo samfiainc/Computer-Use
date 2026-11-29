@@ -18,6 +18,7 @@ use crate::events::{EventStatus, Events};
 use crate::permissions::{PermissionScope, PermissionState, Permissions};
 use crate::screenshot::Screenshot;
 use crate::settle::{SettleOptions, Settled};
+use crate::step::Watching;
 use crate::system::System;
 use crate::target::{AppRef, Found, IntoChord, Located, Target, TextHit};
 
@@ -47,10 +48,13 @@ pub(crate) struct Inner {
     pub(crate) recorder: Mutex<Option<cu_record::Recorder>>,
     #[cfg(feature = "wait")]
     pub(crate) waiter: cu_wait::Waiter,
+    /// Mirrors the kill switch for waits; see [`Computer::sync_events`].
+    #[cfg(all(feature = "wait", feature = "safety"))]
+    pub(crate) abort_flag: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The backend below the safety guard and the recording.
     pub(crate) base: Backend,
     pub(crate) events: Arc<Events>,
-    pub(crate) observer: Mutex<cu_observe::Observer>,
+    pub(crate) turns: Mutex<crate::step::Turns>,
     /// Input configuration for window-targeted delivery ([`Computer::for_window`]).
     pub(crate) background_input: cu_input::InputConfig,
     #[cfg(feature = "safety")]
@@ -851,7 +855,14 @@ impl Computer {
     /// Bring the real machine's event sources up to date before a wait: subscribe what is not
     /// subscribed, restart a stream that stopped, follow the frontmost application. Does
     /// nothing for a mock, a daemon client or a custom backend.
+    ///
+    /// Also brings the waits' view of the kill switch up to date: tripping it reaches them at
+    /// once, re-arming it is noticed here.
     pub(crate) fn sync_events(&self) {
+        #[cfg(all(feature = "wait", feature = "safety"))]
+        if let (Some(flag), Some(guard)) = (&self.inner.abort_flag, &self.inner.guard) {
+            flag.store(guard.abort_handle().is_aborted(), std::sync::atomic::Ordering::SeqCst);
+        }
         if let Some(system) = &self.inner.system {
             self.inner.events.connect(system, &self.inner.capture_options);
         }
@@ -1046,12 +1057,12 @@ impl Computer {
     /// Returns `Ok` whether or not the screen settled — check [`Settled::settled`]. Without
     /// Screen Recording the wait is a fixed pause ([`SettleOptions::blind_wait`]).
     pub fn settle(&self) -> Result<Settled> {
-        self.settle_from(None, &self.inner.settle, false, None)
+        self.settle_from(None, &self.inner.settle, false, Watching::Screen)
     }
 
     /// [`settle`](Self::settle) with explicit options.
     pub fn settle_with(&self, options: &SettleOptions) -> Result<Settled> {
-        self.settle_from(None, options, false, None)
+        self.settle_from(None, options, false, Watching::Screen)
     }
 
     /// Wait for one region of the screen (global points) to stop changing, whatever the rest
@@ -1063,7 +1074,7 @@ impl Computer {
     /// screen do not even wake the wait. Fails with [`Error::InvalidArgument`] when the
     /// region lies outside what is captured.
     pub fn settle_region(&self, region: Rect, options: &SettleOptions) -> Result<Settled> {
-        self.settle_from(None, options, false, Some(region))
+        self.settle_from(None, options, false, Watching::Region(region))
     }
 
     /// Act, then return the moment the screen is stable: run `action`, wait for the UI to
@@ -1090,7 +1101,7 @@ impl Computer {
         self.sync_events();
         let before = self.capture(&self.fresh_capture()).ok();
         let value = action(self)?;
-        let settled = self.settle_from(before, options, true, None)?;
+        let settled = self.settle_from(before, options, true, Watching::Screen)?;
         Ok((value, settled))
     }
 
@@ -1104,6 +1115,7 @@ impl Computer {
     /// [`event_status`](Self::event_status)) before relying on them here.
     #[cfg(feature = "wait")]
     pub fn waiter(&self) -> &cu_wait::Waiter {
+        self.sync_events();
         &self.inner.waiter
     }
 
@@ -1115,18 +1127,18 @@ impl Computer {
     /// failure to watch the screen must not turn its success into an error.
     fn settle_after_action(&self) {
         if self.inner.auto_settle {
-            let _ = self.settle_from(None, &self.inner.settle, true, None);
+            let _ = self.settle_from(None, &self.inner.settle, true, Watching::Screen);
         }
     }
 
     /// `after_action` applies the reaction window; `baseline` is the screen before whatever
-    /// is being settled; `region` limits what is watched.
+    /// is being settled, captured as `watching` is.
     pub(crate) fn settle_from(
         &self,
         baseline: Option<Frame>,
         options: &SettleOptions,
         after_action: bool,
-        region: Option<Rect>,
+        watching: Watching,
     ) -> Result<Settled> {
         let start = Instant::now();
         self.sync_events();
@@ -1134,7 +1146,7 @@ impl Computer {
         // A backend that knows capture is not permitted is not asked to try.
         let outcome = match self.inner.backend.screen.has_permission() {
             Some(false) => Err(Error::PermissionDenied(Permission::ScreenRecording)),
-            _ => self.settle_engine(baseline, options, reaction_window, region),
+            _ => self.settle_engine(baseline, options, reaction_window, watching),
         };
         match outcome {
             // The screen cannot be watched: pause instead, and say so.
@@ -1160,23 +1172,32 @@ impl Computer {
         baseline: Option<Frame>,
         options: &SettleOptions,
         reaction_window: Duration,
-        region: Option<Rect>,
+        watching: Watching,
     ) -> Result<Settled> {
+        let region = match watching {
+            Watching::Region(region) => Some(region),
+            Watching::Screen | Watching::Window(_) => None,
+        };
         let options = cu_wait::SettleOptions {
             quiet: options.quiet,
             min_wait: options.min_wait,
             max_wait: options.timeout,
             reaction_window,
             region,
-            capture: self.fresh_capture(),
+            capture: self.capture_for(watching),
             baseline,
             ..cu_wait::SettleOptions::default()
         };
-        // A region settle listens only to the frames whose dirty rectangles touch it.
-        let regional = region
-            .and_then(|region| self.inner.events.region_hub(region))
-            .map(|hub| self.inner.waiter.clone().with_hub(hub));
-        let report = regional.as_ref().unwrap_or(&self.inner.waiter).settle(&options)?;
+        let scoped = match watching {
+            Watching::Screen => None,
+            // A region settle listens only to the frames whose dirty rectangles touch it.
+            Watching::Region(region) => self.inner.events.region_hub(region),
+            // A window's own contents are not what the display's frames announce (it may be
+            // covered), so its capture is polled: a hub that pushes nothing.
+            Watching::Window(_) => Some(cu_wait::ChangeHub::new()),
+        }
+        .map(|hub| self.inner.waiter.clone().with_hub(hub));
+        let report = scoped.as_ref().unwrap_or(&self.inner.waiter).settle(&options)?;
         Ok(Settled {
             settled: report.is_stable(),
             changed: report.changed,
@@ -1195,7 +1216,7 @@ impl Computer {
         baseline: Option<Frame>,
         options: &SettleOptions,
         reaction_window: Duration,
-        region: Option<Rect>,
+        watching: Watching,
     ) -> Result<Settled> {
         /// The share of tiles a blinking caret or a ticking clock touches.
         const NOISE: f64 = 0.001;
@@ -1210,9 +1231,9 @@ impl Computer {
             }
         };
         let start = Instant::now();
-        let mut capture = self.fresh_capture();
+        let mut capture = self.capture_for(watching);
         // A baseline fixes the geometry; without one, a region is captured on its own.
-        if let (Some(region), None) = (region, &baseline) {
+        if let (Watching::Region(region), None) = (watching, &baseline) {
             capture.target = CaptureTarget::Region(region);
         }
         let mut previous = baseline;

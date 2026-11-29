@@ -524,17 +524,22 @@ impl ComputerBuilder {
                 Some(clock) => waiter.with_clock(clock),
                 None => waiter,
             };
-            #[cfg(feature = "safety")]
-            let waiter = match &guard {
-                Some(guard) => {
-                    let signal = cu_wait::AbortSignal::new();
-                    let tripped = signal.clone();
-                    guard.abort_handle().on_abort(move |reason| tripped.abort_with(reason));
-                    waiter.with_abort(signal)
-                }
-                None => waiter,
-            };
             waiter
+        };
+        // The kill switch can be re-armed, which a cu-wait signal cannot: waits watch a flag
+        // that mirrors the switch instead, and tripping it wakes whoever is asleep.
+        #[cfg(all(feature = "wait", feature = "safety"))]
+        let (waiter, abort_flag) = match &guard {
+            Some(guard) => {
+                let flag = Arc::new(std::sync::atomic::AtomicBool::new(guard.abort_handle().is_aborted()));
+                let (tripped, sleepers) = (flag.clone(), events.hub().notify().clone());
+                guard.abort_handle().on_abort(move |_| {
+                    tripped.store(true, std::sync::atomic::Ordering::SeqCst);
+                    sleepers.notify();
+                });
+                (waiter.with_abort(cu_wait::AbortSignal::from_flag(flag.clone())), Some(flag))
+            }
+            None => (waiter, None),
         };
 
         // Started last, so a build that fails for another reason never leaves it running.
@@ -549,7 +554,9 @@ impl ComputerBuilder {
         Ok(Computer::from_inner(Inner {
             base,
             events,
-            observer: Mutex::new(cu_observe::Observer::new(self.observe.clone())),
+            #[cfg(all(feature = "wait", feature = "safety"))]
+            abort_flag,
+            turns: Mutex::new(crate::step::Turns::new(self.observe.clone())),
             background_input,
             #[cfg(feature = "safety")]
             confirmer,

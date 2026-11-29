@@ -70,6 +70,7 @@ mod events;
 mod permissions;
 mod screenshot;
 mod settle;
+mod step;
 mod system;
 mod target;
 
@@ -133,6 +134,7 @@ pub use events::EventStatus;
 pub use permissions::{explain, permission_help, permissions, PermissionScope, PermissionState, Permissions};
 pub use screenshot::Screenshot;
 pub use settle::{SettleOptions, Settled};
+pub use step::{ObserveMode, StepEffect, StepFailure, StepResult, StepTimings};
 pub use system::{system_backend, System, SystemConfig};
 pub use target::{AppRef, Found, IntoChord, Located, Target, TextHit};
 
