@@ -8,15 +8,27 @@
 //! * [`codec`] — JSON and compact binary payload encodings.
 //! * [`framing`] — the 12-byte frame header and a buffered frame reader.
 
+#[cfg(unix)]
+pub mod client;
 pub mod codec;
 pub mod framing;
+#[cfg(unix)]
+mod net;
 pub mod proto;
+#[cfg(unix)]
+pub mod server;
 #[cfg(unix)]
 pub mod shm;
 
+#[cfg(unix)]
+pub use client::{connect, Client, ClientOptions, Endpoint, FrameView, Notification, Subscription};
 pub use codec::Encoding;
+#[cfg(unix)]
+pub use net::{default_socket_path, SOCKET_ENV};
 pub use proto::{
     capability, code, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello, HelloOk,
     OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic, Transport,
     VersionInfo, WireError, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 };
+#[cfg(unix)]
+pub use server::{RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};

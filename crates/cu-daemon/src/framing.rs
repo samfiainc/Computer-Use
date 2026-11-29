@@ -265,13 +265,18 @@ impl FrameReader {
             && self.header_at(self.start, limits).is_ok_and(|h| self.buffered() >= h.total())
     }
 
-    /// Pull whatever bytes the stream has ready (without blocking) and show every complete
-    /// frame not yet shown to `visit`, leaving them all queued for
-    /// [`read_frame`](Self::read_frame). Servers use this to notice `cancel` messages that
+    /// Show every complete buffered frame not yet shown to `visit`, leaving them all queued
+    /// for [`read_frame`](Self::read_frame). With `fd`, first pull in whatever bytes the
+    /// socket has ready, without blocking. Servers use this to notice `cancel` messages that
     /// arrive behind a request that is still running.
     #[cfg(unix)]
-    pub fn scan(&mut self, fd: std::os::fd::RawFd, limits: &Limits, mut visit: impl FnMut(Encoding, &[u8])) {
-        loop {
+    pub fn scan(
+        &mut self,
+        fd: Option<std::os::fd::RawFd>,
+        limits: &Limits,
+        mut visit: impl FnMut(Encoding, &[u8]),
+    ) {
+        while let Some(fd) = fd {
             if self.end == self.buf.len() {
                 self.compact();
                 if self.end == self.buf.len() {

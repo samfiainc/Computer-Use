@@ -96,20 +96,30 @@ pub fn decode<M: Message>(encoding: Encoding, bytes: &[u8]) -> Result<M, DecodeE
 /// Best-effort extraction of the request id from a payload that failed to decode, so the
 /// server can answer `invalid_request` instead of dropping the connection.
 pub fn request_id_hint(encoding: Encoding, bytes: &[u8]) -> Option<u64> {
+    id_hint(encoding, bytes, "request", CLIENT_REQUEST)
+}
+
+/// The id named by a `cancel` message, without decoding anything else. `None` for every
+/// other message.
+pub fn cancel_id_hint(encoding: Encoding, bytes: &[u8]) -> Option<u64> {
+    id_hint(encoding, bytes, "cancel", CLIENT_CANCEL)
+}
+
+fn id_hint(encoding: Encoding, bytes: &[u8], kind: &str, tag: u8) -> Option<u64> {
     match encoding {
         Encoding::Json => {
             #[derive(serde::Deserialize)]
-            struct Hint {
-                #[serde(rename = "type")]
-                kind: String,
+            struct Hint<'a> {
+                #[serde(rename = "type", borrow)]
+                kind: std::borrow::Cow<'a, str>,
                 id: u64,
             }
-            let hint: Hint = serde_json::from_slice(bytes).ok()?;
-            (hint.kind == "request").then_some(hint.id)
+            let hint: Hint<'_> = serde_json::from_slice(bytes).ok()?;
+            (hint.kind == kind).then_some(hint.id)
         }
         Encoding::Binary => {
             let mut r = Reader::new(bytes);
-            (r.u8().ok()? == CLIENT_REQUEST).then(|| r.varint().ok()).flatten()
+            (r.u8().ok()? == tag).then(|| r.varint().ok()).flatten()
         }
     }
 }
@@ -854,6 +864,7 @@ bin_enum!(Event {
 });
 
 const CLIENT_REQUEST: u8 = 2;
+const CLIENT_CANCEL: u8 = 3;
 
 bin_enum!(ClientMessage {
     unit {}
