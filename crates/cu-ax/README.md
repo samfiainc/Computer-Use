@@ -51,7 +51,7 @@ idle in the background; nothing was clicked, focused or written.
 | Finder, visible only, first snapshot | 382 | 27–33 ms (4 threads) |
 | Finder, visible only, repeat (actions remembered) | 382 | 21 ms |
 | Finder, visible only, repeat with `cache_max_age` | 382 | 9–20 µs (`Cached`) |
-| Finder, everything | 818–826 | 130–390 ms (see below) |
+| Finder, everything | 818–826 | 130–570 ms (unstable: see the observer-cache note below) |
 | Dia (Chromium), visible only, first / repeat | 1 881 | 146 / 90 ms |
 | Discord (Electron, tree already enabled), visible only, first / repeat | 1 883 | 124 / 99 ms |
 | System Settings, visible only | 141 | 40 ms |
@@ -103,7 +103,10 @@ costs what one without actions costs (Dia 146 → 90 ms, Discord 124 → 99 ms, 
 exception: walking *everything* in Finder (closed menus included) makes Finder rebuild menu items
 as they are read, and it posts 13–17 notifications per walk (`AXUIElementDestroyed` for menu items
 the snapshot never held, `AXValueChanged` on images), so that snapshot is walked again every time
-and its element count alternates 818 / 826. Visible-only snapshots do not touch closed menus and
+and its element count alternates 818 / 826. Its time also drifted from 130 ms to 380–570 ms over
+the session while visible-only snapshots of the same Finder stayed at 21–33 ms; Finder was idle
+(under 1 % CPU) between runs, so this is Finder's cost of rebuilding menus as they are read, not
+something left behind, but why it grew is not explained. Visible-only snapshots do not touch closed menus and
 cache normally. Control Center (the menu-bar clock and status items, 11 elements) polled every
 200 ms for 70 s: 319 `Cached`, 8 `Patched`, 3 `Walked` (two at the 30 s age bound, one after an
 element it never held was destroyed). Its patches re-read one subtree of 9 elements — a title
