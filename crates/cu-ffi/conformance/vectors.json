@@ -1,0 +1,3331 @@
+{
+  "cases": [
+    {
+      "about": "typed mouse calls produce the same event sequence everywhere",
+      "name": "pointer_primitives",
+      "steps": [
+        {
+          "op": "click",
+          "x": 10,
+          "y": 20
+        },
+        {
+          "button": "right",
+          "op": "click",
+          "x": 30.5,
+          "y": 40.25
+        },
+        {
+          "count": 2,
+          "modifiers": [
+            "cmd",
+            "shift"
+          ],
+          "op": "click",
+          "x": 5,
+          "y": 6
+        },
+        {
+          "button": "middle",
+          "count": 3,
+          "modifiers": [
+            "alt",
+            "ctrl",
+            "fn"
+          ],
+          "op": "click",
+          "x": 7,
+          "y": 8
+        },
+        {
+          "op": "mouse_move",
+          "x": 100,
+          "y": 200
+        },
+        {
+          "dx": 0,
+          "dy": 120,
+          "op": "scroll"
+        },
+        {
+          "at": {
+            "x": 50,
+            "y": 60
+          },
+          "dx": -15.5,
+          "dy": 0,
+          "op": "scroll"
+        },
+        {
+          "op": "drag",
+          "path": [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 25,
+              "y": 25
+            },
+            {
+              "x": 50,
+              "y": 10
+            }
+          ]
+        },
+        {
+          "button": "right",
+          "op": "drag",
+          "path": [
+            {
+              "x": 1,
+              "y": 1
+            },
+            {
+              "x": 2,
+              "y": 2
+            }
+          ]
+        },
+        {
+          "expect": 30,
+          "op": "event_count"
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "x": 10.0,
+                "y": 20.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 30.5,
+                "y": 40.25
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 30.5,
+                  "y": 40.25
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 30.5,
+                  "y": 40.25
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 5.0,
+                "y": 6.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 5.0,
+                  "y": 6.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {
+                  "cmd": true,
+                  "shift": true
+                }
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 5.0,
+                  "y": 6.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {
+                  "cmd": true,
+                  "shift": true
+                }
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 5.0,
+                  "y": 6.0
+                },
+                "button": "left",
+                "click_count": 2,
+                "modifiers": {
+                  "cmd": true,
+                  "shift": true
+                }
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 5.0,
+                  "y": 6.0
+                },
+                "button": "left",
+                "click_count": 2,
+                "modifiers": {
+                  "cmd": true,
+                  "shift": true
+                }
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 7.0,
+                "y": 8.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 1,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 1,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 2,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 2,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 3,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 7.0,
+                  "y": 8.0
+                },
+                "button": "middle",
+                "click_count": 3,
+                "modifiers": {
+                  "alt": true,
+                  "ctrl": true,
+                  "fn": true
+                }
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 100.0,
+                "y": 200.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": null,
+                "dx": 0.0,
+                "dy": 120.0
+              },
+              "event": "scroll"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 50.0,
+                  "y": 60.0
+                },
+                "dx": -15.5,
+                "dy": 0.0
+              },
+              "event": "scroll"
+            },
+            {
+              "data": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "button": "left",
+                "to": {
+                  "x": 25.0,
+                  "y": 25.0
+                }
+              },
+              "event": "mouse_drag"
+            },
+            {
+              "data": {
+                "button": "left",
+                "to": {
+                  "x": 50.0,
+                  "y": 10.0
+                }
+              },
+              "event": "mouse_drag"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 50.0,
+                  "y": 10.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 1.0,
+                "y": 1.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 1.0,
+                  "y": 1.0
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "button": "right",
+                "to": {
+                  "x": 2.0,
+                  "y": 2.0
+                }
+              },
+              "event": "mouse_drag"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 2.0,
+                  "y": 2.0
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            }
+          ],
+          "op": "take_events"
+        },
+        {
+          "expect": 0,
+          "op": "event_count"
+        },
+        {
+          "count": 4,
+          "expect_error": "invalid_argument",
+          "op": "click",
+          "x": 1,
+          "y": 1
+        },
+        {
+          "expect": [],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "text, chords, held keys and key-name errors",
+      "name": "keyboard_primitives",
+      "steps": [
+        {
+          "op": "type_text",
+          "text": "hello"
+        },
+        {
+          "op": "type_text",
+          "text": "naïve café — 日本語 🙂"
+        },
+        {
+          "op": "type_text",
+          "text": ""
+        },
+        {
+          "chord": "cmd+s",
+          "op": "key"
+        },
+        {
+          "chord": "ctrl+shift+tab",
+          "op": "key"
+        },
+        {
+          "chord": "Return",
+          "op": "key"
+        },
+        {
+          "chord": "f5",
+          "op": "key"
+        },
+        {
+          "chord": "esc",
+          "op": "key"
+        },
+        {
+          "key": "shift",
+          "op": "key_down"
+        },
+        {
+          "key": "a",
+          "modifiers": [
+            "shift"
+          ],
+          "op": "key_down"
+        },
+        {
+          "key": "a",
+          "modifiers": [
+            "shift"
+          ],
+          "op": "key_up"
+        },
+        {
+          "key": "shift",
+          "op": "key_up"
+        },
+        {
+          "chord": "cmd+nosuchkey",
+          "expect_error": "invalid_argument",
+          "op": "key"
+        },
+        {
+          "chord": "",
+          "expect_error": "invalid_argument",
+          "op": "key"
+        },
+        {
+          "expect_error": "invalid_argument",
+          "key": "nosuchkey",
+          "op": "key_down"
+        },
+        {
+          "expect": [
+            {
+              "data": "hello",
+              "event": "type_text"
+            },
+            {
+              "data": "naïve café — 日本語 🙂",
+              "event": "type_text"
+            },
+            {
+              "data": "",
+              "event": "type_text"
+            },
+            {
+              "data": {
+                "key": "s",
+                "modifiers": {
+                  "cmd": true
+                }
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "s",
+                "modifiers": {
+                  "cmd": true
+                }
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {
+                  "ctrl": true,
+                  "shift": true
+                }
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {
+                  "ctrl": true,
+                  "shift": true
+                }
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "return",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "return",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "f5",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "f5",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "escape",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "escape",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "shift",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "a",
+                "modifiers": {
+                  "shift": true
+                }
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "a",
+                "modifiers": {
+                  "shift": true
+                }
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "key": "shift",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "the JSON action vocabulary",
+      "name": "perform_actions",
+      "steps": [
+        {
+          "action": {
+            "at": {
+              "x": 10,
+              "y": 20
+            },
+            "type": "click"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "at": {
+              "x": 10,
+              "y": 20
+            },
+            "button": "right",
+            "count": 2,
+            "type": "click"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "to": {
+              "x": 3,
+              "y": 4
+            },
+            "type": "mouse_move"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "text": "hi",
+            "type": "type_text"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "chord": "cmd+c",
+            "type": "key"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "dy": 120,
+            "type": "scroll"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "duration_ms": 0,
+            "path": [
+              {
+                "x": 0,
+                "y": 0
+              },
+              {
+                "x": 50,
+                "y": 50
+              }
+            ],
+            "type": "drag"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "element": "mock:ok",
+            "type": "press"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "element": "mock:field",
+            "type": "set_value",
+            "value": "Sam"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "element": "mock:field",
+            "type": "focus"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "ms": 1,
+            "type": "wait"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "element": "no-such-element",
+            "type": "press"
+          },
+          "expect_error": "stale_element",
+          "op": "perform"
+        },
+        {
+          "action": {
+            "type": "teleport"
+          },
+          "expect_error": "invalid_argument",
+          "op": "perform"
+        },
+        {
+          "action": {
+            "type": "click"
+          },
+          "op": "perform"
+        },
+        {
+          "action": {
+            "chord": "cmd+nosuchkey",
+            "type": "key"
+          },
+          "expect_error": "invalid_argument",
+          "op": "perform"
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "x": 10.0,
+                "y": 20.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 10.0,
+                "y": 20.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "right",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "right",
+                "click_count": 2,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 10.0,
+                  "y": 20.0
+                },
+                "button": "right",
+                "click_count": 2,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "x": 3.0,
+                "y": 4.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": "hi",
+              "event": "type_text"
+            },
+            {
+              "data": {
+                "key": "c",
+                "modifiers": {
+                  "cmd": true
+                }
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "c",
+                "modifiers": {
+                  "cmd": true
+                }
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "at": null,
+                "dx": 0.0,
+                "dy": 120.0
+              },
+              "event": "scroll"
+            },
+            {
+              "data": {
+                "x": 0.0,
+                "y": 0.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 0.0,
+                  "y": 0.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "button": "left",
+                "to": {
+                  "x": 50.0,
+                  "y": 50.0
+                }
+              },
+              "event": "mouse_drag"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 50.0,
+                  "y": 50.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": {
+                "action": "AXPress",
+                "id": "mock:ok"
+              },
+              "event": "element_action"
+            },
+            {
+              "data": {
+                "id": "mock:field",
+                "value": "Sam"
+              },
+              "event": "set_value"
+            },
+            {
+              "data": "mock:field",
+              "event": "focus"
+            },
+            {
+              "data": {
+                "x": 50.0,
+                "y": 50.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 50.0,
+                  "y": 50.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 50.0,
+                  "y": 50.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "per-step status of a batch, with and without stop_on_error",
+      "name": "batches",
+      "steps": [
+        {
+          "actions": [
+            {
+              "text": "a",
+              "type": "type_text"
+            },
+            {
+              "chord": "tab",
+              "type": "key"
+            }
+          ],
+          "expect": {
+            "completed": 2,
+            "steps": [
+              {
+                "status": "ok"
+              },
+              {
+                "status": "ok"
+              }
+            ]
+          },
+          "op": "batch",
+          "stop_on_error": true
+        },
+        {
+          "actions": [
+            {
+              "text": "a",
+              "type": "type_text"
+            },
+            {
+              "element": "gone",
+              "type": "press"
+            },
+            {
+              "text": "b",
+              "type": "type_text"
+            }
+          ],
+          "expect": {
+            "completed": 1,
+            "steps": [
+              {
+                "status": "ok"
+              },
+              {
+                "code": "stale_element",
+                "status": "error"
+              },
+              {
+                "status": "skipped"
+              }
+            ]
+          },
+          "op": "batch",
+          "stop_on_error": true
+        },
+        {
+          "actions": [
+            {
+              "text": "a",
+              "type": "type_text"
+            },
+            {
+              "element": "gone",
+              "type": "press"
+            },
+            {
+              "text": "b",
+              "type": "type_text"
+            }
+          ],
+          "expect": {
+            "completed": 2,
+            "steps": [
+              {
+                "status": "ok"
+              },
+              {
+                "code": "stale_element",
+                "status": "error"
+              },
+              {
+                "status": "ok"
+              }
+            ]
+          },
+          "op": "batch",
+          "stop_on_error": false
+        },
+        {
+          "actions": [],
+          "expect": {
+            "completed": 0,
+            "steps": []
+          },
+          "op": "batch",
+          "stop_on_error": true
+        },
+        {
+          "expect": [
+            {
+              "data": "a",
+              "event": "type_text"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            },
+            {
+              "data": "a",
+              "event": "type_text"
+            },
+            {
+              "data": "a",
+              "event": "type_text"
+            },
+            {
+              "data": "b",
+              "event": "type_text"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "clear_events, release_all_count and the canonical event shape",
+      "name": "mock_helpers",
+      "steps": [
+        {
+          "expect": 0,
+          "op": "release_all_count"
+        },
+        {
+          "key": "shift",
+          "op": "key_down"
+        },
+        {
+          "op": "release_all"
+        },
+        {
+          "op": "release_all"
+        },
+        {
+          "expect": 2,
+          "op": "release_all_count"
+        },
+        {
+          "expect": 1,
+          "op": "event_count"
+        },
+        {
+          "op": "clear_events"
+        },
+        {
+          "expect": 0,
+          "op": "event_count"
+        },
+        {
+          "expect": [],
+          "op": "take_events"
+        },
+        {
+          "op": "type_text",
+          "text": "x"
+        },
+        {
+          "expect": [
+            {
+              "data": "x",
+              "event": "type_text"
+            }
+          ],
+          "op": "take_events"
+        },
+        {
+          "expect": [],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "selectors against the default mock tree and a replaced one",
+      "name": "queries",
+      "steps": [
+        {
+          "expect": [
+            {
+              "id": "mock:ok",
+              "label": "OK",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button[title=\"OK\"]"
+        },
+        {
+          "expect": [
+            {
+              "id": "mock:ok",
+              "label": "OK",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button"
+        },
+        {
+          "expect": [
+            {
+              "id": "mock:field",
+              "label": "Name",
+              "role": "AXTextField"
+            }
+          ],
+          "op": "query",
+          "selector": "textfield"
+        },
+        {
+          "expect": [
+            {
+              "id": "mock:field",
+              "label": "Name",
+              "role": "AXTextField"
+            },
+            {
+              "id": "mock:ok",
+              "label": "OK",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "window *"
+        },
+        {
+          "expect": [],
+          "op": "query",
+          "selector": "slider"
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "query",
+          "selector": "button["
+        },
+        {
+          "op": "set_tree",
+          "tree": {
+            "app_name": "MockApp",
+            "pid": 4242,
+            "root": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "description": "Name",
+                      "frame": {
+                        "height": 24,
+                        "width": 200,
+                        "x": 300,
+                        "y": 340
+                      },
+                      "id": "t:name",
+                      "role": "AXTextField",
+                      "value": ""
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 300,
+                        "y": 400
+                      },
+                      "id": "t:save",
+                      "role": "AXButton",
+                      "title": "Save"
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 400,
+                        "y": 400
+                      },
+                      "id": "t:cancel",
+                      "role": "AXButton",
+                      "title": "Cancel"
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 500,
+                        "y": 400
+                      },
+                      "id": "t:help",
+                      "role": "AXButton",
+                      "title": "Help"
+                    }
+                  ],
+                  "frame": {
+                    "height": 400,
+                    "width": 600,
+                    "x": 200,
+                    "y": 200
+                  },
+                  "id": "t:window",
+                  "role": "AXWindow",
+                  "title": "Mock Window"
+                }
+              ],
+              "id": "t:app",
+              "role": "AXApplication",
+              "title": "MockApp"
+            }
+          }
+        },
+        {
+          "expect": [
+            {
+              "id": "t:save",
+              "label": "Save",
+              "role": "AXButton"
+            },
+            {
+              "id": "t:cancel",
+              "label": "Cancel",
+              "role": "AXButton"
+            },
+            {
+              "id": "t:help",
+              "label": "Help",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button"
+        },
+        {
+          "expect": [
+            {
+              "id": "t:cancel",
+              "label": "Cancel",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button[title=\"Cancel\"]:enabled"
+        },
+        {
+          "expect": [
+            {
+              "id": "t:help",
+              "label": "Help",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button:nth(2)"
+        }
+      ]
+    },
+    {
+      "about": "a revoked Accessibility permission is an error for queries, not for observing",
+      "name": "permissions",
+      "steps": [
+        {
+          "op": "set_trusted",
+          "trusted": false
+        },
+        {
+          "expect_error": "permission_denied",
+          "op": "query",
+          "selector": "button"
+        },
+        {
+          "expect": {
+            "marks": [],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nnote: accessibility tree: Accessibility permission not granted; elements come from OCR only\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          }
+        },
+        {
+          "op": "click",
+          "x": 1,
+          "y": 2
+        },
+        {
+          "op": "set_trusted",
+          "trusted": true
+        },
+        {
+          "expect": [
+            {
+              "id": "mock:ok",
+              "label": "OK",
+              "role": "AXButton"
+            }
+          ],
+          "op": "query",
+          "selector": "button[title=\"OK\"]"
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "x": 1.0,
+                "y": 2.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 1.0,
+                  "y": 2.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 1.0,
+                  "y": 2.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "one-shot observations in every text format, and acting on marks",
+      "name": "observations",
+      "steps": [
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\" @400,352\n  [2] button \"OK\" @340,415\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "coords": "point",
+            "format": "outline"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n#\trole\tlabel\tvalue\tstate\n@ window \"Mock Window\"\n1\ttextfield\tName\n2\tbutton\tOK\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "compact"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n| # | role | label | value | state |\n|---|---|---|---|---|\n| | **window \"Mock Window\"** | | | |\n| 1 | textfield | Name |  |  |\n| 2 | button | OK |  |  |\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "markdown"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n[\n{\"i\":1,\"role\":\"textfield\",\"label\":\"Name\"},\n{\"i\":2,\"role\":\"button\",\"label\":\"OK\"}\n]\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "json"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n<window title=\"Mock Window\">\n  <input id=1>Name</input>\n  <button id=2>OK</button>\n</window>\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "html"
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n… 2 more elements not shown\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "outline",
+            "token_budget": 12
+          }
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "always"
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "format": "pdf"
+          }
+        },
+        {
+          "index": 2,
+          "op": "click_mark"
+        },
+        {
+          "index": 1,
+          "op": "click_mark"
+        },
+        {
+          "expect_error": "not_found",
+          "index": 99,
+          "op": "click_mark"
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "action": "AXPress",
+                "id": "mock:ok"
+              },
+              "event": "element_action"
+            },
+            {
+              "data": {
+                "x": 400.0,
+                "y": 352.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 400.0,
+                  "y": 352.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 400.0,
+                  "y": 352.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "stable mark numbers, deltas and reset across turns",
+      "name": "stateful_observer",
+      "steps": [
+        {
+          "expect_error": "invalid_argument",
+          "op": "observer_observe"
+        },
+        {
+          "op": "observer_new",
+          "options": {
+            "ocr": "off"
+          }
+        },
+        {
+          "expect": {
+            "delta": null,
+            "full": true,
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n",
+            "tokens": 33,
+            "turn": 1
+          },
+          "op": "observer_observe"
+        },
+        {
+          "expect": {
+            "delta": {
+              "appeared": [],
+              "changed": [],
+              "context": [],
+              "disappeared": [],
+              "focus": null,
+              "renumbered": [],
+              "text_appeared": [],
+              "text_disappeared": [],
+              "unchanged": 2
+            },
+            "full": false,
+            "marks": [
+              1,
+              2
+            ],
+            "text": "no changes\n",
+            "tokens": 3,
+            "turn": 2
+          },
+          "op": "observer_observe"
+        },
+        {
+          "op": "set_tree",
+          "tree": {
+            "app_name": "MockApp",
+            "pid": 4242,
+            "root": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "description": "Name",
+                      "frame": {
+                        "height": 24,
+                        "width": 200,
+                        "x": 300,
+                        "y": 340
+                      },
+                      "id": "t:name",
+                      "role": "AXTextField",
+                      "value": ""
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 300,
+                        "y": 400
+                      },
+                      "id": "t:ok",
+                      "role": "AXButton",
+                      "title": "OK"
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 400,
+                        "y": 400
+                      },
+                      "id": "t:cancel",
+                      "role": "AXButton",
+                      "title": "Cancel"
+                    }
+                  ],
+                  "frame": {
+                    "height": 400,
+                    "width": 600,
+                    "x": 200,
+                    "y": 200
+                  },
+                  "id": "t:window",
+                  "role": "AXWindow",
+                  "title": "Mock Window"
+                }
+              ],
+              "id": "t:app",
+              "role": "AXApplication",
+              "title": "MockApp"
+            }
+          }
+        },
+        {
+          "expect": {
+            "delta": {
+              "appeared": [
+                {
+                  "frame": {
+                    "height": 30.0,
+                    "width": 80.0,
+                    "x": 400.0,
+                    "y": 400.0
+                  },
+                  "id": "t:cancel",
+                  "index": 3,
+                  "interaction": "press",
+                  "kind": "button",
+                  "label": "Cancel",
+                  "node": 4,
+                  "point": {
+                    "x": 440.0,
+                    "y": 415.0
+                  },
+                  "pressable": true,
+                  "role": "button",
+                  "source": "ax"
+                }
+              ],
+              "changed": [],
+              "context": [],
+              "disappeared": [],
+              "focus": null,
+              "renumbered": [],
+              "text_appeared": [],
+              "text_disappeared": [],
+              "unchanged": 2
+            },
+            "full": false,
+            "marks": [
+              1,
+              2,
+              3
+            ],
+            "text": "+ [3] button \"Cancel\"\n",
+            "tokens": 8,
+            "turn": 3
+          },
+          "op": "observer_observe"
+        },
+        {
+          "op": "set_tree",
+          "tree": {
+            "app_name": "MockApp",
+            "pid": 4242,
+            "root": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "description": "Name",
+                      "frame": {
+                        "height": 24,
+                        "width": 200,
+                        "x": 300,
+                        "y": 340
+                      },
+                      "id": "t:name",
+                      "role": "AXTextField",
+                      "value": ""
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 300,
+                        "y": 400
+                      },
+                      "id": "t:cancel",
+                      "role": "AXButton",
+                      "title": "Cancel"
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 400,
+                        "y": 400
+                      },
+                      "id": "t:apply",
+                      "role": "AXButton",
+                      "title": "Apply"
+                    }
+                  ],
+                  "frame": {
+                    "height": 400,
+                    "width": 600,
+                    "x": 200,
+                    "y": 200
+                  },
+                  "id": "t:window",
+                  "role": "AXWindow",
+                  "title": "Mock Window"
+                }
+              ],
+              "id": "t:app",
+              "role": "AXApplication",
+              "title": "MockApp"
+            }
+          }
+        },
+        {
+          "expect": {
+            "delta": {
+              "appeared": [
+                {
+                  "frame": {
+                    "height": 30.0,
+                    "width": 80.0,
+                    "x": 400.0,
+                    "y": 400.0
+                  },
+                  "id": "t:apply",
+                  "index": 4,
+                  "interaction": "press",
+                  "kind": "button",
+                  "label": "Apply",
+                  "node": 4,
+                  "point": {
+                    "x": 440.0,
+                    "y": 415.0
+                  },
+                  "pressable": true,
+                  "role": "button",
+                  "source": "ax"
+                }
+              ],
+              "changed": [
+                {
+                  "after": {
+                    "frame": {
+                      "height": 30.0,
+                      "width": 80.0,
+                      "x": 300.0,
+                      "y": 400.0
+                    },
+                    "id": "t:cancel",
+                    "index": 3,
+                    "interaction": "press",
+                    "kind": "button",
+                    "label": "Cancel",
+                    "node": 3,
+                    "point": {
+                      "x": 340.0,
+                      "y": 415.0
+                    },
+                    "pressable": true,
+                    "role": "button",
+                    "source": "ax"
+                  },
+                  "before": {
+                    "frame": {
+                      "height": 30.0,
+                      "width": 80.0,
+                      "x": 400.0,
+                      "y": 400.0
+                    },
+                    "id": "t:cancel",
+                    "index": 3,
+                    "interaction": "press",
+                    "kind": "button",
+                    "label": "Cancel",
+                    "node": 4,
+                    "point": {
+                      "x": 440.0,
+                      "y": 415.0
+                    },
+                    "pressable": true,
+                    "role": "button",
+                    "source": "ax"
+                  },
+                  "moved": true
+                }
+              ],
+              "context": [],
+              "disappeared": [
+                {
+                  "frame": {
+                    "height": 30.0,
+                    "width": 80.0,
+                    "x": 300.0,
+                    "y": 400.0
+                  },
+                  "id": "t:ok",
+                  "index": 2,
+                  "interaction": "press",
+                  "kind": "button",
+                  "label": "OK",
+                  "node": 3,
+                  "point": {
+                    "x": 340.0,
+                    "y": 415.0
+                  },
+                  "pressable": true,
+                  "role": "button",
+                  "source": "ax"
+                }
+              ],
+              "focus": null,
+              "renumbered": [],
+              "text_appeared": [],
+              "text_disappeared": [],
+              "unchanged": 1
+            },
+            "full": true,
+            "marks": [
+              1,
+              3,
+              4
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\n#\trole\tlabel\tvalue\tstate\n@ window \"Mock Window\"\n1\ttextfield\tName\n3\tbutton\tCancel\n4\tbutton\tApply\n",
+            "tokens": 39,
+            "turn": 4
+          },
+          "op": "observer_observe",
+          "render": {
+            "format": "compact"
+          }
+        },
+        {
+          "index": 3,
+          "op": "click_mark"
+        },
+        {
+          "op": "observer_reset"
+        },
+        {
+          "expect": {
+            "delta": null,
+            "full": true,
+            "marks": [
+              1,
+              2,
+              3
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"Cancel\"\n  [3] button \"Apply\"\n",
+            "tokens": 41,
+            "turn": 1
+          },
+          "op": "observer_observe"
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "observer_new",
+          "options": {
+            "ocr": "sometimes"
+          }
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "action": "AXPress",
+                "id": "t:cancel"
+              },
+              "event": "element_action"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "settle, act-and-settle and wait-for conditions on a still screen",
+      "name": "settle_and_wait",
+      "steps": [
+        {
+          "expect": {
+            "changed": false,
+            "net_changed": false,
+            "outcome": "stable"
+          },
+          "op": "settle",
+          "options": {
+            "max_wait_ms": 500,
+            "poll_ms": 1,
+            "quiet_ms": 5,
+            "reaction_window_ms": 0
+          }
+        },
+        {
+          "expect": {
+            "changed": false,
+            "net_changed": false,
+            "outcome": "stable"
+          },
+          "op": "settle",
+          "options": {
+            "max_wait_ms": 500,
+            "poll_ms": 1,
+            "quiet_ms": 5,
+            "reaction_window_ms": 0,
+            "region": {
+              "height": 100,
+              "width": 100,
+              "x": 0,
+              "y": 0
+            }
+          }
+        },
+        {
+          "actions": [
+            {
+              "at": {
+                "x": 340,
+                "y": 415
+              },
+              "type": "click"
+            },
+            {
+              "text": "hi",
+              "type": "type_text"
+            }
+          ],
+          "expect": {
+            "effect": "no_change",
+            "performed": 2
+          },
+          "op": "act_and_settle",
+          "options": {
+            "max_wait_ms": 500,
+            "poll_ms": 1,
+            "quiet_ms": 5,
+            "reaction_window_ms": 0
+          }
+        },
+        {
+          "actions": [],
+          "expect": {
+            "effect": "no_change",
+            "performed": 0
+          },
+          "op": "act_and_settle",
+          "options": {
+            "max_wait_ms": 500,
+            "poll_ms": 1,
+            "quiet_ms": 5,
+            "reaction_window_ms": 0
+          }
+        },
+        {
+          "actions": [
+            {
+              "text": "never",
+              "type": "type_text"
+            }
+          ],
+          "expect_error": "invalid_argument",
+          "op": "act_and_settle",
+          "options": {
+            "quiet": 5
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "settle",
+          "options": {
+            "quiet_ms": -1
+          }
+        },
+        {
+          "condition": {
+            "selector": "button[title=\"OK\"]",
+            "state": "enabled",
+            "type": "element"
+          },
+          "expect": {
+            "value": {
+              "actions": [
+                "AXPress"
+              ],
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 30.0,
+                "width": 80.0,
+                "x": 300.0,
+                "y": 400.0
+              },
+              "id": "mock:ok",
+              "role": "AXButton",
+              "selected": false,
+              "title": "OK"
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "poll_ms": 1,
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "id": "mock:field",
+            "type": "element"
+          },
+          "expect": {
+            "value": {
+              "description": "Name",
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 24.0,
+                "width": 200.0,
+                "x": 300.0,
+                "y": 340.0
+              },
+              "id": "mock:field",
+              "role": "AXTextField",
+              "selected": false,
+              "value": ""
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "role": "AXButton",
+            "title": "OK",
+            "type": "element"
+          },
+          "expect": {
+            "value": {
+              "actions": [
+                "AXPress"
+              ],
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 30.0,
+                "width": 80.0,
+                "x": 300.0,
+                "y": 400.0
+              },
+              "id": "mock:ok",
+              "role": "AXButton",
+              "selected": false,
+              "title": "OK"
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "label": "Name",
+            "state": "value",
+            "type": "element",
+            "value": {
+              "exact": ""
+            }
+          },
+          "expect": {
+            "value": {
+              "description": "Name",
+              "enabled": true,
+              "focused": false,
+              "frame": {
+                "height": 24.0,
+                "width": 200.0,
+                "x": 300.0,
+                "y": 340.0
+              },
+              "id": "mock:field",
+              "role": "AXTextField",
+              "selected": false,
+              "value": ""
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "selector": "slider",
+            "state": "gone",
+            "type": "element"
+          },
+          "expect": {
+            "value": null
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "title": "mock",
+            "type": "window"
+          },
+          "expect": {
+            "value": {
+              "app_name": "MockApp",
+              "bounds": {
+                "height": 400.0,
+                "width": 600.0,
+                "x": 200.0,
+                "y": 200.0
+              },
+              "id": 1,
+              "layer": 0,
+              "on_screen": true,
+              "pid": 4242,
+              "title": "Mock Window"
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "state": "gone",
+            "title": {
+              "exact": "Nope"
+            },
+            "type": "window"
+          },
+          "expect": {
+            "value": null
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "name": "mockapp",
+            "state": "frontmost",
+            "type": "app"
+          },
+          "expect": {
+            "value": {
+              "active": true,
+              "bundle_id": "com.example.MockApp",
+              "hidden": false,
+              "name": "MockApp",
+              "path": "/Applications/MockApp.app",
+              "pid": 4242
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "bundle_id": "com.example.MockApp",
+            "type": "app"
+          },
+          "expect": {
+            "value": {
+              "active": true,
+              "bundle_id": "com.example.MockApp",
+              "hidden": false,
+              "name": "MockApp",
+              "path": "/Applications/MockApp.app",
+              "pid": 4242
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "text": "ok",
+            "type": "text"
+          },
+          "expect": {
+            "value": {
+              "bounds": {
+                "height": 14.0,
+                "width": 20.0,
+                "x": 330.0,
+                "y": 408.0
+              },
+              "confidence": 1.0,
+              "text": "OK"
+            }
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "gone": true,
+            "text": {
+              "exact": "Submit"
+            },
+            "type": "text"
+          },
+          "expect": {
+            "value": null
+          },
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 200
+          }
+        },
+        {
+          "condition": {
+            "ms": 2,
+            "type": "delay"
+          },
+          "expect": {
+            "value": null
+          },
+          "op": "wait_for"
+        },
+        {
+          "condition": {
+            "selector": "slider",
+            "type": "element"
+          },
+          "expect_error": "timeout",
+          "op": "wait_for",
+          "options": {
+            "poll_ms": 1,
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "type": "screen_change"
+          },
+          "expect_error": "timeout",
+          "op": "wait_for",
+          "options": {
+            "poll_ms": 1,
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "type": "focus_change"
+          },
+          "expect_error": "timeout",
+          "op": "wait_for",
+          "options": {
+            "poll_ms": 1,
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "selector": "button[",
+            "type": "element"
+          },
+          "expect_error": "invalid_argument",
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "type": "element"
+          },
+          "expect_error": "invalid_argument",
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "type": "weather"
+          },
+          "expect_error": "invalid_argument",
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
+            "ms": 1,
+            "type": "delay"
+          },
+          "expect_error": "invalid_argument",
+          "op": "wait_for",
+          "options": {
+            "timeout": 20
+          }
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "x": 340.0,
+                "y": 415.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 340.0,
+                  "y": 415.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 340.0,
+                  "y": 415.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": "hi",
+              "event": "type_text"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "act, settle, wait and observe in one call, with and without an observer",
+      "name": "steps",
+      "steps": [
+        {
+          "expect": {
+            "effect": "no_change",
+            "observation": {
+              "delta": null,
+              "full": true,
+              "marks": [
+                1,
+                2
+              ],
+              "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n",
+              "tokens": 33,
+              "turn": 1
+            },
+            "performed": 2,
+            "waited": {
+              "value": {
+                "actions": [
+                  "AXPress"
+                ],
+                "enabled": true,
+                "focused": false,
+                "frame": {
+                  "height": 30.0,
+                  "width": 80.0,
+                  "x": 300.0,
+                  "y": 400.0
+                },
+                "id": "mock:ok",
+                "role": "AXButton",
+                "selected": false,
+                "title": "OK"
+              }
+            }
+          },
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "at": {
+                  "x": 340,
+                  "y": 415
+                },
+                "type": "click"
+              },
+              {
+                "text": "hi",
+                "type": "type_text"
+              }
+            ],
+            "observe": {
+              "format": "outline",
+              "options": {
+                "ocr": "off"
+              }
+            },
+            "settle": {
+              "max_wait_ms": 500,
+              "poll_ms": 1,
+              "quiet_ms": 5,
+              "reaction_window_ms": 0
+            },
+            "wait": {
+              "timeout_ms": 200
+            },
+            "wait_for": {
+              "selector": "button[title=\"OK\"]",
+              "type": "element"
+            }
+          }
+        },
+        {
+          "expect": {
+            "effect": "performed",
+            "observation": null,
+            "performed": 1,
+            "waited": null
+          },
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "chord": "tab",
+                "type": "key"
+              }
+            ],
+            "settle": false
+          }
+        },
+        {
+          "expect": {
+            "effect": "performed",
+            "observation": {
+              "delta": null,
+              "full": true,
+              "marks": [
+                1,
+                2
+              ],
+              "text": "app: MockApp\nwindows: \"Mock Window\"\n#\trole\tlabel\tvalue\tstate\n@ window \"Mock Window\"\n1\ttextfield\tName\n2\tbutton\tOK\n",
+              "tokens": 35,
+              "turn": 1
+            },
+            "performed": 0,
+            "waited": null
+          },
+          "op": "step",
+          "request": {
+            "observe": {
+              "format": "compact",
+              "options": {
+                "ocr": "off"
+              }
+            },
+            "settle": false
+          }
+        },
+        {
+          "op": "observer_new",
+          "options": {
+            "ocr": "off"
+          }
+        },
+        {
+          "expect": {
+            "effect": "performed",
+            "observation": {
+              "delta": null,
+              "full": true,
+              "marks": [
+                1,
+                2
+              ],
+              "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n",
+              "tokens": 33,
+              "turn": 1
+            },
+            "performed": 0,
+            "waited": null
+          },
+          "observer": true,
+          "op": "step",
+          "request": {
+            "observe": true,
+            "settle": false
+          }
+        },
+        {
+          "op": "set_tree",
+          "tree": {
+            "app_name": "MockApp",
+            "pid": 4242,
+            "root": {
+              "children": [
+                {
+                  "children": [
+                    {
+                      "description": "Name",
+                      "frame": {
+                        "height": 24,
+                        "width": 200,
+                        "x": 300,
+                        "y": 340
+                      },
+                      "id": "t:name",
+                      "role": "AXTextField",
+                      "value": ""
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 300,
+                        "y": 400
+                      },
+                      "id": "t:ok",
+                      "role": "AXButton",
+                      "title": "OK"
+                    },
+                    {
+                      "actions": [
+                        "AXPress"
+                      ],
+                      "frame": {
+                        "height": 30,
+                        "width": 80,
+                        "x": 400,
+                        "y": 400
+                      },
+                      "id": "t:later",
+                      "role": "AXButton",
+                      "title": "Later"
+                    }
+                  ],
+                  "frame": {
+                    "height": 400,
+                    "width": 600,
+                    "x": 200,
+                    "y": 200
+                  },
+                  "id": "t:window",
+                  "role": "AXWindow",
+                  "title": "Mock Window"
+                }
+              ],
+              "id": "t:app",
+              "role": "AXApplication",
+              "title": "MockApp"
+            }
+          }
+        },
+        {
+          "expect": {
+            "effect": "no_change",
+            "observation": {
+              "delta": {
+                "appeared": [
+                  {
+                    "frame": {
+                      "height": 30.0,
+                      "width": 80.0,
+                      "x": 400.0,
+                      "y": 400.0
+                    },
+                    "id": "t:later",
+                    "index": 3,
+                    "interaction": "press",
+                    "kind": "button",
+                    "label": "Later",
+                    "node": 4,
+                    "point": {
+                      "x": 440.0,
+                      "y": 415.0
+                    },
+                    "pressable": true,
+                    "role": "button",
+                    "source": "ax"
+                  }
+                ],
+                "changed": [],
+                "context": [],
+                "disappeared": [],
+                "focus": null,
+                "renumbered": [],
+                "text_appeared": [],
+                "text_disappeared": [],
+                "unchanged": 2
+              },
+              "full": false,
+              "marks": [
+                1,
+                2,
+                3
+              ],
+              "text": "+ [3] button \"Later\"\n",
+              "tokens": 8,
+              "turn": 2
+            },
+            "performed": 1,
+            "waited": null
+          },
+          "observer": true,
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "element": "t:ok",
+                "type": "press"
+              }
+            ],
+            "observe": true,
+            "settle": {
+              "max_wait_ms": 500,
+              "poll_ms": 1,
+              "quiet_ms": 5,
+              "reaction_window_ms": 0
+            }
+          }
+        },
+        {
+          "index": 3,
+          "op": "click_mark"
+        },
+        {
+          "expect_error": "invalid_argument",
+          "observer": true,
+          "op": "step",
+          "request": {
+            "observe": {
+              "options": {
+                "ocr": "off"
+              }
+            },
+            "settle": false
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "text": "never",
+                "type": "type_text"
+              }
+            ],
+            "settle": {
+              "quiet": 1
+            }
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "text": "never",
+                "type": "type_text"
+              }
+            ],
+            "observ": true
+          }
+        },
+        {
+          "expect_error": "stale_element",
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "text": "once",
+                "type": "type_text"
+              },
+              {
+                "element": "gone",
+                "type": "press"
+              },
+              {
+                "text": "never",
+                "type": "type_text"
+              }
+            ],
+            "settle": false
+          }
+        },
+        {
+          "expect_error": "timeout",
+          "op": "step",
+          "request": {
+            "settle": false,
+            "wait": {
+              "poll_ms": 1,
+              "timeout_ms": 20
+            },
+            "wait_for": {
+              "selector": "slider",
+              "type": "element"
+            }
+          }
+        },
+        {
+          "expect": [
+            {
+              "data": {
+                "x": 340.0,
+                "y": 415.0
+              },
+              "event": "mouse_move"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 340.0,
+                  "y": 415.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_down"
+            },
+            {
+              "data": {
+                "at": {
+                  "x": 340.0,
+                  "y": 415.0
+                },
+                "button": "left",
+                "click_count": 1,
+                "modifiers": {}
+              },
+              "event": "mouse_up"
+            },
+            {
+              "data": "hi",
+              "event": "type_text"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {}
+              },
+              "event": "key_down"
+            },
+            {
+              "data": {
+                "key": "tab",
+                "modifiers": {}
+              },
+              "event": "key_up"
+            },
+            {
+              "data": {
+                "action": "AXPress",
+                "id": "t:ok"
+              },
+              "event": "element_action"
+            },
+            {
+              "data": {
+                "action": "AXPress",
+                "id": "t:later"
+              },
+              "event": "element_action"
+            },
+            {
+              "data": "once",
+              "event": "type_text"
+            }
+          ],
+          "op": "take_events"
+        }
+      ]
+    },
+    {
+      "about": "screenshot hashes, set-of-marks annotation and frame diffs",
+      "name": "frames",
+      "steps": [
+        {
+          "as": "a",
+          "expect": {
+            "height": 1600,
+            "width": 2560
+          },
+          "op": "capture"
+        },
+        {
+          "expect": "048a732aa68aac92",
+          "frame": "a",
+          "op": "hash"
+        },
+        {
+          "as": "a2",
+          "expect": {
+            "height": 1600,
+            "width": 2560
+          },
+          "op": "capture"
+        },
+        {
+          "expect": "048a732aa68aac92",
+          "frame": "a2",
+          "op": "hash"
+        },
+        {
+          "a": "a",
+          "b": "a2",
+          "expect": {
+            "bounding": null,
+            "bounds": null,
+            "changed_fraction": 0.0,
+            "changed_tiles": 0,
+            "identical": true,
+            "rects": [],
+            "total_tiles": 4000
+          },
+          "op": "diff"
+        },
+        {
+          "as": "b",
+          "frame": "a",
+          "marks": [
+            {
+              "label": "1",
+              "rect": {
+                "height": 30,
+                "width": 80,
+                "x": 300,
+                "y": 400
+              }
+            },
+            {
+              "label": "2",
+              "rect": {
+                "height": 24,
+                "width": 200,
+                "x": 300,
+                "y": 340
+              }
+            }
+          ],
+          "op": "annotate"
+        },
+        {
+          "expect": "43fc6fbde45bf7fc",
+          "frame": "b",
+          "op": "hash"
+        },
+        {
+          "a": "a",
+          "b": "b",
+          "expect": {
+            "bounding": {
+              "height": 224,
+              "width": 448,
+              "x": 576,
+              "y": 640
+            },
+            "bounds": {
+              "height": 112.0,
+              "width": 224.0,
+              "x": 288.0,
+              "y": 320.0
+            },
+            "changed_fraction": 0.0115,
+            "changed_tiles": 46,
+            "identical": false,
+            "rects": [
+              {
+                "height": 32,
+                "width": 64,
+                "x": 576,
+                "y": 640
+              },
+              {
+                "height": 64,
+                "width": 448,
+                "x": 576,
+                "y": 672
+              },
+              {
+                "height": 64,
+                "width": 64,
+                "x": 576,
+                "y": 736
+              },
+              {
+                "height": 64,
+                "width": 192,
+                "x": 576,
+                "y": 800
+              }
+            ],
+            "total_tiles": 4000
+          },
+          "op": "diff"
+        },
+        {
+          "a": "a",
+          "b": "b",
+          "expect": {
+            "bounding": {
+              "height": 256,
+              "width": 448,
+              "x": 576,
+              "y": 640
+            },
+            "bounds": {
+              "height": 128.0,
+              "width": 224.0,
+              "x": 288.0,
+              "y": 320.0
+            },
+            "changed_fraction": 0.02,
+            "changed_tiles": 20,
+            "identical": false,
+            "rects": [
+              {
+                "height": 256,
+                "width": 448,
+                "x": 576,
+                "y": 640
+              }
+            ],
+            "total_tiles": 1000
+          },
+          "op": "diff",
+          "options": {
+            "max_rects": 1,
+            "tile": 64
+          }
+        },
+        {
+          "as": "c",
+          "frame": "a",
+          "marks": [
+            {
+              "index": 7,
+              "rect": {
+                "height": 20,
+                "width": 50,
+                "x": 10,
+                "y": 10
+              }
+            }
+          ],
+          "op": "annotate",
+          "style": {
+            "fill_alpha": 60,
+            "font_scale": 2,
+            "palette": [
+              "#ff0000",
+              [
+                0,
+                0,
+                255
+              ]
+            ],
+            "thickness": 3
+          }
+        },
+        {
+          "expect": "e8030eec5f8eea3c",
+          "frame": "c",
+          "op": "hash"
+        },
+        {
+          "as": "d",
+          "frame": "a",
+          "marks": [],
+          "op": "annotate"
+        },
+        {
+          "a": "a",
+          "b": "d",
+          "expect": {
+            "bounding": null,
+            "bounds": null,
+            "changed_fraction": 0.0,
+            "changed_tiles": 0,
+            "identical": true,
+            "rects": [],
+            "total_tiles": 4000
+          },
+          "op": "diff"
+        },
+        {
+          "expect": {
+            "marks": [
+              1,
+              2
+            ],
+            "text": "app: MockApp\nwindows: \"Mock Window\"\nwindow \"Mock Window\"\n  [1] textfield \"Name\"\n  [2] button \"OK\"\n"
+          },
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          }
+        },
+        {
+          "as": "e",
+          "frame": "a",
+          "op": "annotate_observation"
+        },
+        {
+          "expect": "a99eddb4602d9c57",
+          "frame": "e",
+          "op": "hash"
+        },
+        {
+          "a": "a",
+          "b": "e",
+          "expect": {
+            "bounding": {
+              "height": 224,
+              "width": 448,
+              "x": 576,
+              "y": 640
+            },
+            "bounds": {
+              "height": 112.0,
+              "width": 224.0,
+              "x": 288.0,
+              "y": 320.0
+            },
+            "changed_fraction": 0.0115,
+            "changed_tiles": 46,
+            "identical": false,
+            "rects": [
+              {
+                "height": 32,
+                "width": 64,
+                "x": 576,
+                "y": 640
+              },
+              {
+                "height": 64,
+                "width": 448,
+                "x": 576,
+                "y": 672
+              },
+              {
+                "height": 64,
+                "width": 64,
+                "x": 576,
+                "y": 736
+              },
+              {
+                "height": 64,
+                "width": 192,
+                "x": 576,
+                "y": 800
+              }
+            ],
+            "total_tiles": 4000
+          },
+          "op": "diff"
+        },
+        {
+          "as": "x",
+          "expect_error": "invalid_argument",
+          "frame": "a",
+          "marks": [
+            {
+              "label": "1"
+            }
+          ],
+          "op": "annotate"
+        },
+        {
+          "as": "x",
+          "expect_error": "invalid_argument",
+          "frame": "a",
+          "marks": [
+            {
+              "rect": {
+                "height": 1,
+                "width": 1,
+                "x": 0,
+                "y": 0
+              }
+            }
+          ],
+          "op": "annotate",
+          "style": {
+            "palette": []
+          }
+        },
+        {
+          "a": "a",
+          "b": "b",
+          "expect_error": "invalid_argument",
+          "op": "diff",
+          "options": {
+            "tile": 0
+          }
+        },
+        {
+          "expect": 0,
+          "op": "event_count"
+        }
+      ]
+    }
+  ],
+  "version": 1
+}
