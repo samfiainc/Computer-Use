@@ -87,5 +87,51 @@ fn construction(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, actions, queries, screenshots, construction);
+/// The agent step on a virtual clock, so the numbers are the facade's bookkeeping (baseline,
+/// settle samples, observation, rendering) and not the quiet period it waits out.
+#[cfg(feature = "wait")]
+fn steps(c: &mut Criterion) {
+    use computer_use::wait::{ChangeEvent, ChangeKind, ChangeKinds, ManualClock};
+    use computer_use::{ObserveMode, Rect};
+    use std::sync::Arc;
+
+    let build = || {
+        let computer = Computer::builder().mock().clock(Arc::new(ManualClock::new())).build().unwrap();
+        // A small screen: the mock's default is a 16 MB frame, which would measure memcpy.
+        let frame = computer_use::core::mock::MockComputer::test_pattern(
+            320,
+            200,
+            Rect::new(0.0, 0.0, 1280.0, 800.0),
+        );
+        computer.mock_computer().unwrap().set_frame(frame);
+        computer
+    };
+    let click = [Action::click(Point::new(340.0, 415.0))];
+    let mut group = c.benchmark_group("step");
+
+    let polled = build();
+    group.bench_function("act+settle (polled)", |b| {
+        b.iter(|| polled.step(black_box(&click), ObserveMode::None).unwrap())
+    });
+    let driven = build();
+    driven.change_feed().declare(ChangeKinds::SCREEN);
+    group.bench_function("act+settle (event-driven)", |b| {
+        b.iter(|| driven.step(black_box(&click), ObserveMode::None).unwrap())
+    });
+    group.bench_function("act+settle+diff, nothing changed", |b| {
+        b.iter(|| driven.step(black_box(&click), ObserveMode::Diff).unwrap())
+    });
+    group.bench_function("act+settle+tree", |b| {
+        b.iter(|| driven.step(black_box(&click), ObserveMode::Tree).unwrap())
+    });
+    let feed = driven.change_feed();
+    let event = ChangeEvent::new(ChangeKind::Screen).with_rect(Rect::new(10.0, 10.0, 40.0, 20.0));
+    group.bench_function("change_feed.push", |b| b.iter(|| feed.push(black_box(event))));
+    group.finish();
+}
+
+#[cfg(not(feature = "wait"))]
+fn steps(_: &mut Criterion) {}
+
+criterion_group!(benches, actions, queries, screenshots, construction, steps);
 criterion_main!(benches);

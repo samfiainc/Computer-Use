@@ -161,6 +161,27 @@ fn a_step_acts_settles_and_observes_with_stable_marks() {
 }
 
 #[test]
+fn a_change_between_steps_is_not_reported_as_no_changes() {
+    let (backend, mock, _) = reacting();
+    let computer = quick(backend);
+    assert!(computer.step(&[], ObserveMode::Diff).unwrap().text.unwrap().full);
+
+    // The UI moves on while the agent is not looking (not caused by any step).
+    mock.set_frame(solid(200));
+    mock.set_tree(tree(&["OK", "Details"]));
+
+    // This step's (empty) batch changed nothing, and the screen holds still while it settles;
+    // but the outline the agent has is out of date, so it is read again and the delta sent.
+    let step = computer.step(&[], ObserveMode::Diff).unwrap();
+    assert_eq!(step.effect, StepEffect::NoChange, "nothing happened during the step itself");
+    let text = step.text.unwrap();
+    assert!(!text.full && text.text.contains("Details"), "{}", text.text);
+
+    // Now the screen is what the last observation saw: one line again.
+    assert_eq!(computer.step(&[], ObserveMode::Diff).unwrap().text.unwrap().text, "no changes\n");
+}
+
+#[test]
 fn modes_choose_what_comes_back() {
     let (backend, _, _) = reacting();
     let computer = quick(backend);

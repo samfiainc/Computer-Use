@@ -186,6 +186,22 @@ Accessibility, and because the project never injects input in tests:
   boxes: exercised only as far as "it is constructed and skipped without permission".
 - The kill-switch watcher (`watch_for_user`): compiled and linted, never started by a test.
 
+## What the facade costs
+
+Over the mock, on a virtual clock (so this is the facade's own bookkeeping, not the time a UI
+takes), `cargo bench -p computer-use --bench facade -- step` on an M-series Mac:
+
+| | |
+|---|---|
+| `step`: act + settle | 3.8 µs event-driven, 4.7 µs polled |
+| `step`: act + settle + diff, nothing changed | 4.0 µs |
+| `step`: act + settle + full outline | 10.8 µs |
+| `ChangeFeed::push` (one event to every consumer) | 22 ns |
+
+Subscribing to the real machine's notifications is a one-time cost of roughly 100 ms (debug
+build, measured: the app and window monitor's first snapshot), paid by the first wait or by
+`Computer::connect_events()`.
+
 ## Known gaps
 
 - A window scope's settle polls the window's own capture; it is not event-driven.

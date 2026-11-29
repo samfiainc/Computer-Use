@@ -1121,9 +1121,8 @@ impl Computer {
     /// focus moving, the screen changing in a region. It shares this computer's backend (so
     /// the safety guard and recording apply), its kill switch and its change events.
     ///
-    /// The real machine's event sources are subscribed by this computer's own waits; call
-    /// [`settle`](Self::settle) or any `wait_*` method once (or check
-    /// [`event_status`](Self::event_status)) before relying on them here.
+    /// Asking for the waiter brings the real machine's event sources up to date, like any
+    /// wait of this computer does, so waits run on it are event-driven where they can be.
     #[cfg(feature = "wait")]
     pub fn waiter(&self) -> &cu_wait::Waiter {
         self.sync_events();

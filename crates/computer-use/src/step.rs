@@ -20,7 +20,8 @@ pub enum ObserveMode {
     Tree,
     /// What changed since the previous step, when that is the smaller message; the whole
     /// outline on the first step, after an app switch, or when nearly everything changed.
-    /// A step that changed nothing costs one line and no tree walk.
+    /// A step that left the screen exactly as the previous step saw it costs one line and no
+    /// tree walk.
     #[default]
     Diff,
     /// The settled screen, encoded with the computer's
@@ -95,6 +96,7 @@ pub struct StepTimings {
 pub struct StepFailure {
     /// Index of the failed action in the batch. Later actions were not attempted.
     pub index: usize,
+    /// What went wrong: the backend's error, or the policy's refusal.
     pub error: Error,
 }
 
@@ -103,8 +105,10 @@ pub struct StepFailure {
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct StepResult {
-    /// What the actions did to the UI. [`nothing_changed`](Self::nothing_changed) is the
-    /// case worth branching on.
+    /// What the actions did to the UI, judged from the moment before they ran.
+    /// [`nothing_changed`](Self::nothing_changed) is the case worth branching on. (`text`, in
+    /// a diff mode, is relative to the previous step's observation instead, so it can list
+    /// changes that happened between the steps even when this step caused none.)
     pub effect: StepEffect,
     /// How many actions were performed.
     pub performed: usize,
@@ -134,6 +138,7 @@ pub struct StepResult {
     pub server_side: bool,
     /// What could not be done, and why (a missing permission, a frame that went away).
     pub notes: Vec<String>,
+    /// Where the time went.
     pub timings: StepTimings,
 }
 
@@ -182,11 +187,20 @@ const NO_CHANGES: &str = "no changes\n";
 pub(crate) struct Turns {
     observer: Observer,
     latest: Option<Arc<Observation>>,
+    /// The screen as it was when `latest` was observed, when it could be captured.
+    seen: Option<cu_core::Frame>,
+}
+
+/// Whether two frames show exactly the same pixels in the same place.
+fn same_pixels(a: &cu_core::Frame, b: &cu_core::Frame) -> bool {
+    (a.width, a.height, a.stride, a.format) == (b.width, b.height, b.stride, b.format)
+        && a.bounds == b.bounds
+        && (Arc::ptr_eq(&a.data, &b.data) || a.data == b.data)
 }
 
 impl Turns {
     pub(crate) fn new(options: cu_observe::ObserveOptions) -> Self {
-        Self { observer: Observer::new(options), latest: None }
+        Self { observer: Observer::new(options), latest: None, seen: None }
     }
 
     /// The observation of the most recent step.
@@ -197,6 +211,7 @@ impl Turns {
     fn reset(&mut self) {
         self.observer.reset();
         self.latest = None;
+        self.seen = None;
     }
 }
 
@@ -368,7 +383,8 @@ impl Computer {
         if effect != StepEffect::Cancelled {
             if let Some(diff) = plan.mode.text() {
                 let observing = Instant::now();
-                let (turn, seen) = self.observe_step(&plan, diff, &mut effect);
+                let frame = settled.as_ref().and_then(|s| s.frame.as_ref());
+                let (turn, seen) = self.observe_step(plan.turns, plan.remember, diff, &mut effect, frame);
                 text = Some(turn);
                 observation = Some(seen);
                 timings.observe = observing.elapsed();
@@ -408,18 +424,25 @@ impl Computer {
     }
 
     /// The text half of a step. Refines an [`StepEffect::Unknown`] from what the observation
-    /// shows, and skips the observation altogether when the screen is known not to have
-    /// changed and a one-line delta is all that was asked for.
+    /// shows, and skips the observation altogether when a one-line delta is all that was
+    /// asked for and the screen is pixel for pixel what it was at the previous observation.
+    /// `frame` is the screen the step settled on.
     fn observe_step(
         &self,
-        plan: &StepPlan<'_>,
+        turns: &Mutex<Turns>,
+        remember: bool,
         diff: bool,
         effect: &mut StepEffect,
+        frame: Option<&cu_core::Frame>,
     ) -> (TurnText, Arc<Observation>) {
         let render = RenderOptions::new(Format::Outline);
-        let mut turns = lock(plan.turns);
-        if let (true, StepEffect::NoChange, Some(previous)) = (diff, *effect, turns.latest()) {
-            // Identical pixels: the outline the agent already has is still right.
+        let mut turns = lock(turns);
+        // "Nothing changed during this step" is not enough: something may have changed
+        // between the steps. The outline the agent holds is still right only if the screen
+        // now is the screen it was read from.
+        let unchanged_since_seen = *effect == StepEffect::NoChange
+            && matches!((frame, &turns.seen), (Some(now), Some(then)) if same_pixels(now, then));
+        if let (true, true, Some(previous)) = (diff, unchanged_since_seen, turns.latest()) {
             let turn = TurnText {
                 tokens: render.estimator.estimate(NO_CHANGES),
                 text: NO_CHANGES.to_string(),
@@ -445,7 +468,8 @@ impl Computer {
         };
         let seen = Arc::new(turns.observer.last().cloned().unwrap_or_default());
         turns.latest = Some(seen.clone());
-        if plan.remember {
+        turns.seen = frame.cloned();
+        if remember {
             *lock(&self.inner.last_observation) = Some(seen.clone());
         }
         (turn, seen)
@@ -516,18 +540,8 @@ impl Computer {
         if effect != StepEffect::Cancelled {
             if let Some(diff) = mode.text() {
                 let observing = Instant::now();
-                let perform = |_: &Action| Ok(());
-                let plan = StepPlan {
-                    actions,
-                    mode,
-                    settle,
-                    watching: Watching::Screen,
-                    turns: &self.inner.turns,
-                    perform: &perform,
-                    remember: true,
-                };
                 let settled_or_not = effect;
-                let (turn, seen) = self.observe_step(&plan, diff, &mut effect);
+                let (turn, seen) = self.observe_step(&self.inner.turns, true, diff, &mut effect, None);
                 if settled_or_not == StepEffect::Unsettled {
                     effect = StepEffect::Unsettled;
                 }
