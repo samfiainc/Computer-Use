@@ -766,6 +766,9 @@ mod tests {
         fn capture(&self, _: &CaptureOptions) -> Result<Frame> {
             Err(Error::PermissionDenied(cu_core::Permission::ScreenRecording))
         }
+        fn has_permission(&self) -> Option<bool> {
+            Some(false)
+        }
     }
 
     #[test]

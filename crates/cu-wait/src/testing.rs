@@ -13,6 +13,9 @@ use cu_core::{
 
 use crate::clock::{Clock, ManualClock};
 
+pub mod forwarding;
+pub mod fuzz;
+
 /// A frame filled with one BGRA colour.
 pub fn solid(width: u32, height: u32, bounds: Rect, bgra: [u8; 4]) -> Frame {
     let data: Vec<u8> = bgra.iter().copied().cycle().take(width as usize * height as usize * 4).collect();
@@ -106,5 +109,10 @@ impl ScreenCapture for ScriptedScreen {
             self.clock.advance(self.capture_cost);
         }
         Ok(frame)
+    }
+
+    /// A scripted screen can always be captured.
+    fn has_permission(&self) -> Option<bool> {
+        Some(true)
     }
 }
