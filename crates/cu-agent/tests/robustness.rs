@@ -419,3 +419,39 @@ fn notes_reach_openai_as_a_message() {
     let input = &transport.requests()[0].body["input"];
     assert_eq!(input[1]["content"][0]["text"], "Heads up.");
 }
+
+#[test]
+fn unchanged_screens_are_not_resent_where_the_provider_allows() {
+    let config = ExecutorConfig { skip_unchanged: true, screenshot_after_actions: true, ..quiet_config() };
+    let (_mock, mut executor, _) = rig(config);
+    let shot = |id: &str| -> ToolCall {
+        ToolCall::Anthropic(
+            serde_json::from_value(json!({"type": "tool_use", "id": id, "name": "screenshot", "toolset_name": "computer", "input": {}}))
+                .unwrap(),
+        )
+    };
+    // The first screenshot is sent; the identical second one is replaced by a note.
+    let first = executor.execute_batch(&[shot("a")]);
+    assert_eq!(first[0].to_json()["content"][0]["type"], "image");
+    let second = executor.execute_batch(&[shot("b")]);
+    let content = second[0].to_json()["content"].clone();
+    assert_eq!(content, json!([{"type": "text", "text": cu_agent::exec::UNCHANGED_TEXT}]));
+    assert!(second[0].observation.as_ref().unwrap().change.is_unchanged());
+
+    // Gemini says so in the JSON instead of attaching the image.
+    let call = ToolCall::Gemini(
+        serde_json::from_value(json!({"id": "g", "name": "take_screenshot", "arguments": {}})).unwrap(),
+    );
+    let out = executor.execute_batch(&[call]);
+    let OutputPayload::Gemini(result) = &out[0].payload else { panic!() };
+    assert!(!result.has_image());
+    assert_eq!(out[0].to_json()["result"][0]["text"], r#"{"screen_unchanged":true}"#);
+
+    // OpenAI always needs the image.
+    let call = ToolCall::OpenAi(
+        serde_json::from_value(json!({"type": "computer_call", "call_id": "c", "pending_safety_checks": [], "actions": [{"type": "screenshot"}]}))
+            .unwrap(),
+    );
+    let out = executor.execute_batch(&[call]);
+    assert!(out[0].to_json()["output"]["image_url"].as_str().unwrap().len() > "data:image/png;base64,".len());
+}
