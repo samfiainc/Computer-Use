@@ -78,13 +78,7 @@ impl FrameEncoder for ImageEncoder {
 
     /// Decodes to RGBA order; use [`decode_as`](FrameEncoder::decode_as) for the captured order.
     fn decode(&self, bytes: &[u8]) -> Result<RawImage> {
-        let f = cu_image::decode::decode(bytes)
-            .map_err(|e| RecordError::Corrupt(format!("{}: {e}", self.name)))?;
-        let mut data = Vec::with_capacity(f.width as usize * f.height as usize * 4);
-        for y in 0..f.height {
-            data.extend_from_slice(f.row(y));
-        }
-        Ok(RawImage { width: f.width, height: f.height, data })
+        self.decode_rgba(bytes, cu_image::decode::DEFAULT_MAX_PIXELS)
     }
 
     fn dimensions(&self, bytes: &[u8]) -> Option<(u32, u32)> {
@@ -99,10 +93,29 @@ impl FrameEncoder for ImageEncoder {
     }
 
     fn decode_as(&self, bytes: &[u8], format: PixelFormat) -> Result<RawImage> {
-        let mut img = self.decode(bytes)?;
+        self.decode_limited(bytes, format, cu_image::decode::DEFAULT_MAX_PIXELS)
+    }
+
+    /// `cu-image` checks the header's dimensions against `max_pixels` before allocating, for
+    /// every format — WebP included, whose size [`dimensions`](FrameEncoder::dimensions)
+    /// does not parse.
+    fn decode_limited(&self, bytes: &[u8], format: PixelFormat, max_pixels: u64) -> Result<RawImage> {
+        let mut img = self.decode_rgba(bytes, max_pixels)?;
         if format == PixelFormat::Bgra8 {
             cu_image::convert::swap_rb_in_place(&mut img.data);
         }
         Ok(img)
+    }
+}
+
+impl ImageEncoder {
+    fn decode_rgba(&self, bytes: &[u8], max_pixels: u64) -> Result<RawImage> {
+        let f = cu_image::decode::decode_with_limit(bytes, max_pixels)
+            .map_err(|e| RecordError::Corrupt(format!("{}: {e}", self.name)))?;
+        let mut data = Vec::with_capacity(f.width as usize * f.height as usize * 4);
+        for y in 0..f.height {
+            data.extend_from_slice(f.row(y));
+        }
+        Ok(RawImage { width: f.width, height: f.height, data })
     }
 }

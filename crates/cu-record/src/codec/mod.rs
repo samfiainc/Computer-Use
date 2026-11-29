@@ -67,6 +67,21 @@ pub trait FrameEncoder: Send + Sync {
     fn decode_as(&self, bytes: &[u8], _format: cu_core::PixelFormat) -> Result<RawImage> {
         self.decode(bytes)
     }
+
+    /// [`decode_as`](Self::decode_as), refusing images of more than `max_pixels` pixels
+    /// before allocating them. [`Codecs::decode_checked`] calls this with its limit. The
+    /// default ignores the limit, which is safe for codecs whose
+    /// [`dimensions`](Self::dimensions) always answers (the limit is checked against it
+    /// first); codecs that cannot read their dimensions cheaply should override it.
+    fn decode_limited(
+        &self,
+        bytes: &[u8],
+        format: cu_core::PixelFormat,
+        max_pixels: u64,
+    ) -> Result<RawImage> {
+        let _ = max_pixels;
+        self.decode_as(bytes, format)
+    }
 }
 
 /// Uncompressed storage: an 8-byte header (`width`, `height` little-endian) plus tight pixels.
@@ -195,7 +210,7 @@ impl Codecs {
         if let Some((w, h)) = c.dimensions(bytes) {
             check(w, h)?;
         }
-        let img = c.decode_as(bytes, format)?;
+        let img = c.decode_limited(bytes, format, self.max_pixels)?;
         check(img.width, img.height)?;
         if img.data.len() as u64 != u64::from(img.width) * u64::from(img.height) * 4 {
             return Err(RecordError::Corrupt(format!("{codec} decoder returned a short pixel buffer")));

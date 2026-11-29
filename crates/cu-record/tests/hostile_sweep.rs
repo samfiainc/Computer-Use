@@ -70,6 +70,30 @@ fn frame_codecs_survive_mutated_blobs() {
     }
 }
 
+/// Regression: the `webp` codec cannot read its dimensions from the header, so the pixel
+/// limit used to be checked only after decoding — a 30-byte blob claiming 16383x16383 made
+/// the reader allocate a gigabyte. The limit now reaches the decoder itself.
+#[cfg(feature = "image-codecs")]
+#[test]
+fn webp_blobs_claiming_huge_sizes_are_refused_before_allocating() {
+    let bits: u32 = 16_382 | (16_382 << 14) | (1 << 28);
+    let mut blob = b"RIFF\0\0\0\0WEBPVP8L".to_vec();
+    blob.extend_from_slice(&64u32.to_le_bytes());
+    blob.push(0x2f);
+    blob.extend_from_slice(&bits.to_le_bytes());
+    blob.extend_from_slice(&[0u8; 59]);
+    let riff_len = (blob.len() - 8) as u32;
+    blob[4..8].copy_from_slice(&riff_len.to_le_bytes());
+    // The header really does claim 16383x16383 (so the old path would have allocated 1 GiB).
+    let claim = cu_image::decode::decode_with_limit(&blob, 1).unwrap_err().to_string();
+    assert!(claim.contains("16383x16383"), "{claim}");
+    let codecs = codecs();
+    let (result, stats) =
+        PeakAlloc::measure(|| codecs.decode_checked("webp", &blob, None, PixelFormat::Bgra8));
+    assert!(result.is_err());
+    assert!(stats.largest < 1 << 20, "allocated {} bytes", stats.largest);
+}
+
 fn recorded() -> Trajectory {
     record(Sink::Memory, plain()).1.expect("in-memory trajectory")
 }
