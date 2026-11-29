@@ -48,6 +48,21 @@ pub fn fmt_bytes(b: f64) -> String {
     }
 }
 
+/// Whether a case uses the `bytes` field for a count of items (its title says so) rather than
+/// a payload size.
+pub fn bytes_is_count(meta: &crate::schema::CaseMeta) -> bool {
+    let t = &meta.title;
+    ["items returned", "node count", "= matches", "= steps", "captures taken"].iter().any(|k| t.contains(k))
+}
+
+fn fmt_payload(c: &CaseSummary) -> String {
+    match c.bytes_p50 {
+        Some(b) if bytes_is_count(&c.meta) => format!("{b:.0} items"),
+        Some(b) => fmt_bytes(b),
+        None => "-".into(),
+    }
+}
+
 /// Human name of a bench group, from the first letter of the bench id.
 pub fn group_name(bench: &str) -> &'static str {
     match bench.chars().next() {
@@ -133,7 +148,7 @@ pub fn markdown(env: &Env, summary: &Summary, pending: &[Pending]) -> String {
                 get(|d| d.max),
                 pct(c.ok_rate),
                 pct(c.stale_rate),
-                c.bytes_p50.map_or("-".into(), fmt_bytes),
+                fmt_payload(c),
                 c.tokens_p50.map_or("-".into(), |t| format!("{t:.0}")),
             );
         }
@@ -437,7 +452,7 @@ section{background:var(--surface);border:1px solid var(--border);border-radius:1
 .sw{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 i.s0{background:var(--s0)}i.s1{background:var(--s1)}i.s2{background:var(--s2)}i.s3{background:var(--s3)}i.s4{background:var(--s4)}i.s5{background:var(--s5)}i.s6{background:var(--s6)}i.s7{background:var(--s7)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--ink2);font-size:12px;margin:4px 0 8px}
-figure{margin:16px 0 0}figcaption{font-weight:600;font-size:13px}
+figure{margin:16px 0 0}figure .chart{max-width:760px}figcaption{font-weight:600;font-size:13px}
 .tablewrap{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
 th,td{padding:4px 8px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap}
@@ -526,7 +541,7 @@ pub fn html(env: &Env, summary: &Summary, samples: Option<&[Sample]>, pending: &
                 f(|d| d.max),
                 pct(c.ok_rate),
                 pct(c.stale_rate),
-                c.bytes_p50.map_or("-".into(), fmt_bytes),
+                fmt_payload(c),
                 c.tokens_p50.map_or("-".into(), |t| format!("{t:.0}")),
             );
         }
@@ -636,6 +651,10 @@ mod tests {
         assert_eq!(fmt_bytes(3.0 * 1024.0 * 1024.0), "3.00 MiB");
         assert_eq!(group_name("C6"), "Capture, scaling and encoding");
         assert_eq!(group_name("zzz"), "Other");
+        let m = |t: &str| CaseMeta { title: t.into(), ..CaseMeta::default() };
+        assert!(bytes_is_count(&m("list windows (bytes column = items returned)")));
+        assert!(bytes_is_count(&m("10 steps; bytes = steps")));
+        assert!(!bytes_is_count(&m("JPEG q80 at Fit::CLAUDE")));
     }
 
     #[test]

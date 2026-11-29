@@ -320,7 +320,7 @@ fn pure_cases(b: &mut Builder<'_>) {
         b.push(Case::warm(
             Key::new("Q1", variant, "cu", Tier::T0, Mode::Warm),
             meta(
-                &format!("cu_query::select_all({sel:?}) on the Finder tree, parse included"),
+                &format!("cu_query::select_all({sel:?}) on the Finder tree, parse included; bytes column = matches"),
                 RUST_API,
                 "cu-observe Finder fixture",
             ),
@@ -345,7 +345,7 @@ fn pure_cases(b: &mut Builder<'_>) {
     b.push(Case::warm(
         Key::new("Q1", "fuzzy-find-best", "cu", Tier::T0, Mode::Warm),
         meta(
-            "cu_query::find_best(\"search\") ranking on the Finder tree",
+            "cu_query::find_best(\"search\") ranking on the Finder tree; bytes column = matches",
             RUST_API,
             "cu-observe Finder fixture",
         ),
@@ -380,7 +380,9 @@ fn pure_cases(b: &mut Builder<'_>) {
     b.push(Case::warm(
         Key::new("Q1", "select-button-10k", "cu", Tier::T0, Mode::Warm),
         meta(
-            &format!("cu_query::select_all(\"button:enabled\") on a {nodes}-node tree"),
+            &format!(
+                "cu_query::select_all(\"button:enabled\") on a {nodes}-node tree; bytes column = matches"
+            ),
             RUST_API,
             "synthetic 10k-node tree",
         ),
@@ -636,6 +638,12 @@ fn system_cases(b: &mut Builder<'_>, sys: &Backend, perms: &Permissions) {
             Box::new(move || Outcome::from_result(s.accessibility.element_at(c))),
             2000,
         ));
+    } else {
+        b.skip(
+            Key::new("A2", "element-at-centre", "cu", Tier::T0, Mode::Warm),
+            meta("AX element_at(centre of main display)", RUST_API, "live OS (read-only)"),
+            "no main display reported, so no point to hit-test",
+        );
     }
     let s = sys.clone();
     ax.push((
