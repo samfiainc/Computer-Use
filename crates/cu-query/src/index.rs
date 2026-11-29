@@ -140,12 +140,43 @@ impl Candidates<'_> {
     }
 }
 
-/// Reuse a vector's allocation for elements of a different lifetime.
-fn recycle<'b>(v: Vec<&Element>) -> Vec<&'b Element> {
-    // An in-place collect of an empty iterator keeps the allocation (same layout).
-    let mut v = v;
-    v.clear();
-    v.into_iter().map(|_| unreachable!("the vector is empty")).collect()
+/// The distinct indexed words of an element's text attributes.
+fn words_of(el: &Element, scratch: &mut String) -> Vec<Box<str>> {
+    let mut out: Vec<Box<str>> = Vec::new();
+    for text in [&el.title, &el.description, &el.value, &el.identifier].into_iter().flatten() {
+        if text.len() <= MAX_INDEXED_LEN {
+            for_each_token(text, scratch, |t| out.push(t.into()));
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// Move the elements in `changed` from the word lists of their old text to those of their new
+/// text, keeping every list sorted.
+fn patch_tokens(words: &mut FxMap<Box<str>, Vec<u32>>, changed: &[u32], old: &[&Element], new: &[&Element]) {
+    let mut scratch = String::new();
+    for &i in changed {
+        let before = words_of(old[i as usize], &mut scratch);
+        let after = words_of(new[i as usize], &mut scratch);
+        for w in before.iter().filter(|w| after.binary_search(w).is_err()) {
+            if let Some(list) = words.get_mut(w) {
+                if let Ok(at) = list.binary_search(&i) {
+                    list.remove(at);
+                }
+                if list.is_empty() {
+                    words.remove(w);
+                }
+            }
+        }
+        for w in after.into_iter().filter(|w| before.binary_search(w).is_err()) {
+            let list = words.entry(w).or_default();
+            if let Err(at) = list.binary_search(&i) {
+                list.insert(at, i);
+            }
+        }
+    }
 }
 
 impl<'t> Index<'t> {
@@ -173,20 +204,32 @@ impl<'t> Index<'t> {
         index
     }
 
-    /// Index a new snapshot, reusing this index's allocations.
+    /// Index a new snapshot of the same UI, reusing whatever still applies.
     ///
-    /// Equivalent to [`Index::new`] but cheaper when snapshots arrive in a stream (polling an
-    /// application's tree): the structural arrays are refilled in place rather than
-    /// reallocated, and lookup tables are rebuilt lazily as usual.
+    /// Equivalent to [`Index::new`], but cheaper when snapshots arrive in a stream (polling an
+    /// application's tree). The structure is rebuilt (a few nanoseconds per element) and
+    /// compared with the previous one. When the shape is unchanged — the common case between
+    /// two polls — the lookup tables already built are carried over: role and identifier
+    /// tables are re-pointed at the new strings, and the word index is patched for just the
+    /// elements whose text changed. When the shape changed, tables are rebuilt lazily as usual.
     pub fn update<'n>(self, tree: &'n (impl AsRoot + ?Sized)) -> Index<'n> {
-        let Index { nodes, mut parent, mut end, mut prev, mut child_idx, lookups, .. } = self;
-        parent.clear();
+        let Index {
+            nodes: old_nodes,
+            parent: old_parent,
+            mut end,
+            mut prev,
+            mut child_idx,
+            lookups,
+            roles,
+            tables,
+            tokens,
+        } = self;
         end.clear();
         prev.clear();
         child_idx.clear();
         let mut index = Index {
-            nodes: recycle(nodes),
-            parent,
+            nodes: Vec::with_capacity(old_nodes.len()),
+            parent: Vec::with_capacity(old_nodes.len()),
             end,
             prev,
             child_idx,
@@ -196,6 +239,49 @@ impl<'t> Index<'t> {
             tokens: OnceLock::new(),
         };
         index.build(tree.as_root());
+        if index.parent != old_parent {
+            return index; // a different shape: node ids moved, so nothing carries over
+        }
+        // Same shape: node `i` is the same position in both trees. Find what changed.
+        let mut role_changed = false;
+        let mut attrs_changed = false;
+        let mut text_changed: Vec<u32> = Vec::new();
+        for (i, (old, new)) in old_nodes.iter().zip(&index.nodes).enumerate() {
+            role_changed |= old.role != new.role;
+            attrs_changed |= old.subrole != new.subrole || old.identifier != new.identifier;
+            if old.title != new.title
+                || old.description != new.description
+                || old.value != new.value
+                || old.identifier != new.identifier
+            {
+                text_changed.push(i as u32);
+            }
+        }
+        let nodes = &index.nodes;
+        if let (false, Some(roles)) = (role_changed, roles.into_inner()) {
+            let rekeyed =
+                roles.into_iter().map(|(_, list)| (nodes[list[0] as usize].role.as_str(), list)).collect();
+            let _ = index.roles.set(rekeyed);
+        }
+        if let (false, Some(t)) = (attrs_changed, tables.into_inner()) {
+            let subroles = t
+                .subroles
+                .into_iter()
+                .filter_map(|(_, list)| Some((nodes[list[0] as usize].subrole.as_deref()?, list)))
+                .collect();
+            let ids = t
+                .ids
+                .into_values()
+                .filter_map(|list| Some((nodes[list[0] as usize].identifier.as_deref()?, list)))
+                .collect();
+            let _ = index.tables.set(Tables { subroles, ids });
+        }
+        if let Some(mut words) = tokens.into_inner() {
+            if text_changed.len() <= nodes.len() / 8 {
+                patch_tokens(&mut words, &text_changed, &old_nodes, nodes);
+                let _ = index.tokens.set(words);
+            }
+        }
         index
     }
 

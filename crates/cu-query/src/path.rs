@@ -82,21 +82,16 @@ impl FromStr for ElementPath {
     }
 }
 
-/// Anything with a root [`Element`]: an element itself or a [`cu_core::Tree`].
+/// Anything with a root [`Element`]: an element itself, a [`cu_core::Tree`], or any type that
+/// implements `AsRef<Element>` (references, boxes, your own snapshot types).
 pub trait AsRoot {
     /// The element queries start from.
     fn as_root(&self) -> &Element;
 }
 
-impl AsRoot for Element {
+impl<T: AsRef<Element> + ?Sized> AsRoot for T {
     fn as_root(&self) -> &Element {
-        self
-    }
-}
-
-impl AsRoot for cu_core::Tree {
-    fn as_root(&self) -> &Element {
-        &self.root
+        self.as_ref()
     }
 }
 

@@ -272,3 +272,60 @@ fn matches_on_paths_that_do_not_exist() {
         }
     }
 }
+
+#[test]
+fn index_update_patches_tables_when_only_text_changes() {
+    let mut rng = Rng::new(1717);
+    let words = ["Save", "Open File", "Cancel", "", "Don\u{2019}t", "école", "x y z", "Save As"];
+    let mut selectors: Vec<Selector> =
+        (0..40).map(|_| Selector::from_ast(random_selector(&mut rng))).collect();
+    for text in [
+        "\"Save\"",
+        "[title=\"Open File\"]",
+        "#save",
+        "button",
+        "[value=\"x y z\" i]",
+        "[subrole=\"AXCloseButton\"]",
+    ] {
+        selectors.push(Selector::parse(text).unwrap());
+    }
+    // A chain of snapshots with the same shape, each changing a few texts, roles or ids.
+    let first = random_tree(&mut rng, 150);
+    let mut trees = vec![first];
+    for round in 0..12 {
+        let mut next = trees.last().unwrap().clone();
+        let mut edits = 0;
+        fn edit(e: &mut Element, rng: &mut Rng, words: &[&str], round: usize, edits: &mut usize) {
+            if rng.chance(4) {
+                *edits += 1;
+                match rng.below(6) {
+                    0 => e.title = Some(rng.pick(words).to_string()),
+                    1 => e.value = None,
+                    2 => e.description = Some(rng.pick(words).to_string()),
+                    3 => e.identifier = Some(format!("id{round}")),
+                    4 if round % 4 == 3 => e.role = "AXSlider".into(),
+                    _ => e.subrole = rng.chance(50).then(|| "AXCloseButton".into()),
+                }
+            }
+            e.children.iter_mut().for_each(|c| edit(c, rng, words, round, edits));
+        }
+        edit(&mut next, &mut rng, &words, round, &mut edits);
+        trees.push(next);
+    }
+    let mut index = Index::new(&trees[0]);
+    for (round, tree) in trees.iter().enumerate().skip(1) {
+        // Build every lazy table so the update has something to carry over.
+        for s in &selectors {
+            let _ = index.select_all(s);
+        }
+        let _ = index.find_best("save");
+        index = index.update(tree);
+        let fresh = Index::new(tree);
+        for s in &selectors {
+            assert_eq!(index.select_all(s), fresh.select_all(s), "round {round}: `{s}`");
+        }
+        for q in ["save", "open file", "cancel button", "ecole", "x"] {
+            assert_eq!(index.find_best(q), fresh.find_best(q), "round {round}: find_best({q:?})");
+        }
+    }
+}
