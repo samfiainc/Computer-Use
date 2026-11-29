@@ -32,9 +32,10 @@ use cu_core::Element;
 use crate::ast::Combinator;
 use crate::index::Index;
 use crate::path::ElementPath;
-use crate::program::{Chain, Compound, HasStep, Link, Program, SlotDef, Test};
+use crate::program::{Chain, Compound, HasStep, Link, NthOf, NthTest, Program, SlotDef, Test};
 use crate::roles;
 use crate::spatial::Anchors;
+use crate::text::TextMatcher;
 
 /// Navigation around a cursor.
 pub(crate) trait Nav<'t>: Sized {
@@ -47,6 +48,9 @@ pub(crate) trait Nav<'t>: Sized {
     fn id(&self, c: Self::Cur) -> Option<u32>;
     /// Whether `c` satisfies a `:has` step.
     fn has(&self, step: &HasStep, c: Self::Cur, ctx: Ctx<'_, 't>) -> bool;
+    /// `c`'s index among its siblings and the number of siblings (including `c`). The root is
+    /// the only child of nothing: `(0, 1)`.
+    fn position(&self, c: Self::Cur) -> (u32, u32);
     fn path(&self, c: Self::Cur) -> ElementPath;
 }
 
@@ -68,20 +72,35 @@ pub(crate) trait Source<'t> {
     fn scan(&self, chains: &[Chain], ctx: Ctx<'_, 't>, f: &mut Visit<'_, 't>);
     /// Whether the element at `path` matches any of `chains`; `None` if there is no such element.
     fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool>;
+    /// For every element matching `source`, its nearest ancestor-or-self matching `target`, as
+    /// sorted, deduplicated element addresses. `memo` is a memo table the search may use.
+    fn closest(&self, source: &Chain, target: &[Chain], memo: u32, ctx: Ctx<'_, 't>) -> Vec<usize>;
 }
 
 /// The value a [`SlotDef`] resolved to for one evaluation.
 pub(crate) enum Slot<'t> {
     Element(Option<&'t Element>),
     Anchors(Anchors<'t>),
+    /// Element addresses, sorted.
+    Set(Vec<usize>),
+}
+
+/// An element's address, for set membership.
+#[inline]
+pub(crate) fn addr(el: &Element) -> usize {
+    el as *const Element as usize
 }
 
 /// One memo table: a byte per element, 0 meaning "not computed yet".
 type Table = OnceCell<Box<[Cell<u8>]>>;
+/// One counting table: a count per element, stored plus one (0 meaning "not computed yet").
+type CountTable = OnceCell<Box<[Cell<u32>]>>;
 
 /// Per-run memo tables and work accounting.
 pub(crate) struct Memo {
     tables: Box<[Table]>,
+    /// Counting tables (`:nth-child(... of S)`), same numbering as `tables`.
+    counts: Box<[CountTable]>,
     /// Elements in the source; 0 when it has no dense ids (no tables then).
     size: usize,
     /// Steps taken walking up or sideways along chains.
@@ -111,6 +130,7 @@ impl Memo {
     pub(crate) fn new(memos: u32, size: usize) -> Self {
         Self {
             tables: (0..memos).map(|_| OnceCell::new()).collect(),
+            counts: (0..memos).map(|_| OnceCell::new()).collect(),
             size,
             steps: Cell::new(0),
             limit: threshold_override().unwrap_or(4 * size as u64 + 4096),
@@ -123,13 +143,19 @@ impl Memo {
         self.tables[slot as usize].get_or_init(|| vec![Cell::new(0u8); self.size].into_boxed_slice())
     }
 
+    /// The counting table `slot`, allocated on first use. Only valid when `size > 0`.
+    #[inline]
+    pub(crate) fn counts(&self, slot: u32) -> &[Cell<u32>] {
+        self.counts[slot as usize].get_or_init(|| vec![Cell::new(0u32); self.size].into_boxed_slice())
+    }
+
     #[inline]
     pub(crate) fn steps(&self) -> u64 {
         self.steps.get()
     }
 
     #[inline]
-    fn step(&self) {
+    pub(crate) fn step(&self) {
         self.steps.set(self.steps.get() + 1);
     }
 
@@ -422,7 +448,131 @@ fn test_matches<'t, N: Nav<'t>>(
         },
         Test::Not(chains) => !chains.iter().any(|c| chain_matches(nav, c, cur, ctx)),
         Test::Has(steps) => steps.iter().any(|s| nav.has(s, cur, ctx)),
+        Test::InSet(slot) => match ctx.bound.get(*slot) {
+            Some(Slot::Set(set)) => set.binary_search(&addr(el)).is_ok(),
+            _ => false,
+        },
+        Test::Compare(cmp) => cmp.matches(el),
+        Test::VisibleIn(rect) => visible_frame(el).is_some_and(|f| f.intersection(rect).is_some()),
+        Test::NthChild(t) => nth_child(nav, t, cur, ctx),
+        Test::InWindow { title, memo } => in_window(nav, title, *memo, cur, ctx),
     }
+}
+
+/// Memo cell of table `slot` for `c`, when the navigator has ids.
+#[inline]
+fn cell<'a, 't, N: Nav<'t>>(nav: &N, slot: u32, c: N::Cur, memo: &'a Memo) -> Option<&'a Cell<u8>> {
+    let id = nav.id(c)?;
+    memo.table(slot).get(id as usize)
+}
+
+/// Whether `c` matches the `of S` list of an `:nth-child`. Memoized per element.
+fn of_matches<'t, N: Nav<'t>>(nav: &N, of: &NthOf, c: N::Cur, ctx: Ctx<'_, 't>) -> bool {
+    let cell = cell(nav, of.memo_match, c, ctx.memo);
+    if let Some(v) = cell.map(Cell::get).filter(|&v| v != 0) {
+        return v == 2;
+    }
+    let m = of.chains.iter().any(|chain| chain_matches(nav, chain, c, ctx));
+    if let Some(cell) = cell {
+        cell.set(1 + u8::from(m));
+    }
+    m
+}
+
+fn nth_child<'t, N: Nav<'t>>(nav: &N, t: &NthTest, c: N::Cur, ctx: Ctx<'_, 't>) -> bool {
+    let (idx, count) = nav.position(c);
+    let Some(of) = &t.of else {
+        let position = if t.last { count - idx } else { idx + 1 };
+        return t.matches_position(i64::from(position));
+    };
+    if !of_matches(nav, of, c, ctx) {
+        return false;
+    }
+    // Siblings matching S before `c` (after it, for :nth-last-child).
+    let back = |x: N::Cur| if t.last { nav.next(x) } else { nav.prev(x) };
+    let forward = |x: N::Cur| if t.last { nav.prev(x) } else { nav.next(x) };
+    let before = match nav.id(c) {
+        None => {
+            let mut n = 0i64;
+            let mut at = back(c);
+            while let Some(x) = at {
+                ctx.memo.step();
+                n += i64::from(of_matches(nav, of, x, ctx));
+                at = back(x);
+            }
+            n
+        }
+        Some(_) => {
+            // count(x) = count(back(x)) + matches(back(x)); stored as count + 1.
+            let table = ctx.memo.counts(of.memo_count);
+            let get = |x: N::Cur| nav.id(x).and_then(|i| table[i as usize].get().checked_sub(1));
+            let set = |x: N::Cur, v: u32| {
+                if let Some(i) = nav.id(x) {
+                    table[i as usize].set(v + 1);
+                }
+            };
+            let (mut y, mut walked) = (c, 0u32);
+            let mut count = loop {
+                if let Some(v) = get(y) {
+                    break v;
+                }
+                match back(y) {
+                    None => break 0,
+                    Some(p) => {
+                        y = p;
+                        walked += 1;
+                    }
+                }
+            };
+            set(y, count);
+            for _ in 0..walked {
+                count += u32::from(of_matches(nav, of, y, ctx));
+                y = forward(y).expect("walked back from here");
+                set(y, count);
+            }
+            i64::from(count)
+        }
+    };
+    t.matches_position(before + 1)
+}
+
+/// Inside (or is) a window whose title contains `title`. Memoized per element when possible.
+fn in_window<'t, N: Nav<'t>>(nav: &N, title: &TextMatcher, slot: u32, c: N::Cur, ctx: Ctx<'_, 't>) -> bool {
+    let is_window = |x: N::Cur| {
+        let el = nav.el(x);
+        roles::matches(&el.role, "window") && el.title.as_deref().is_some_and(|t| title.contained_in(t))
+    };
+    let known = |x: N::Cur| cell(nav, slot, x, ctx.memo).map(Cell::get).filter(|&v| v != 0).map(|v| v == 2);
+    let (mut y, mut walked) = (c, 0u32);
+    let found = loop {
+        if let Some(v) = known(y) {
+            break v;
+        }
+        if is_window(y) {
+            break true;
+        }
+        match nav.parent(y) {
+            None => break false,
+            Some(p) => {
+                ctx.memo.step();
+                y = p;
+                walked += 1;
+            }
+        }
+    };
+    if nav.id(c).is_some() {
+        let mut x = c;
+        for _ in 0..=walked {
+            if let Some(cell) = cell(nav, slot, x, ctx.memo) {
+                cell.set(1 + u8::from(found));
+            }
+            match nav.parent(x) {
+                Some(p) => x = p,
+                None => break,
+            }
+        }
+    }
+    found
 }
 
 /// `:has` without memo tables: look at the related elements directly.
@@ -499,6 +649,7 @@ pub(crate) fn bind<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program, memo:
                 });
                 Slot::Anchors(Anchors::new(items, *query))
             }
+            SlotDef::Closest { source, target, memo } => Slot::Set(src.closest(source, target, *memo, ctx)),
         };
         bound.push(slot);
     }
@@ -629,6 +780,14 @@ impl<'t> Nav<'t> for WalkNav<'t> {
         has_direct(self, step, c, ctx)
     }
 
+    #[inline]
+    fn position(&self, c: WalkCur<'t>) -> (u32, u32) {
+        match (c.depth as usize).checked_sub(1).and_then(|d| self.stack.get(d)) {
+            Some((parent, _)) => (c.idx, parent.children.len() as u32),
+            None => (0, 1),
+        }
+    }
+
     fn path(&self, c: WalkCur<'t>) -> ElementPath {
         if c.depth == 0 {
             return ElementPath::root();
@@ -690,7 +849,7 @@ impl<'t> Source<'t> for Walk<'t> {
             if ctx.memo.steps() - start > budget {
                 // Long searches along chains: finish through an index, whose memo tables make
                 // them linear. Node ids are pre-order positions, so the walk resumes exactly.
-                let index = self.fallback.get_or_init(|| Index::new(self.root));
+                let index = self.fallback.get_or_init(|| Index::structural(self.root));
                 let memo = Memo::new(ctx.memo.memos(), index.len());
                 index.scan_from(chains, Ctx { bound: ctx.bound, memo: &memo }, visited, f);
                 return;
@@ -711,6 +870,12 @@ impl<'t> Source<'t> for Walk<'t> {
                 cur = WalkCur { el: parent, depth: cur.depth - 1, idx: parent_idx };
             }
         }
+    }
+
+    fn closest(&self, source: &Chain, target: &[Chain], memo: u32, ctx: Ctx<'_, 't>) -> Vec<usize> {
+        let index = self.fallback.get_or_init(|| Index::structural(self.root));
+        let tables = Memo::new(ctx.memo.memos(), index.len());
+        index.closest(source, target, memo, Ctx { bound: ctx.bound, memo: &tables })
     }
 
     fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool> {

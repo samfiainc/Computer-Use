@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use cu_core::Element;
 
 use crate::ast::{Attr, Combinator};
-use crate::eval::{chain_matches, compound_matches, Ctx, Hit, Memo, Nav, Source, Visit};
+use crate::eval::{addr, chain_matches, compound_matches, Ctx, Hit, Memo, Nav, Source, Visit};
 use crate::path::{AsRoot, ElementPath};
 use crate::program::{exact_text, foldable_text, Chain, Compound, HasStep, Test};
 use crate::roles;
@@ -714,6 +714,14 @@ impl<'t> Nav<'t> for Index<'t> {
         self.has_memo(step, c, ctx)
     }
 
+    #[inline]
+    fn position(&self, c: u32) -> (u32, u32) {
+        match self.parent_node(c) {
+            Some(p) => (self.child_idx[c as usize], self.nodes[p as usize].children.len() as u32),
+            None => (0, 1),
+        }
+    }
+
     fn path(&self, c: u32) -> ElementPath {
         self.path_of(c)
     }
@@ -745,5 +753,31 @@ impl<'t> Source<'t> for Index<'t> {
 
     fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool> {
         self.node_at(path).map(|n| chains.iter().any(|chain| chain_matches(self, chain, n, ctx)))
+    }
+
+    fn closest(&self, source: &Chain, target: &[Chain], memo: u32, ctx: Ctx<'_, 't>) -> Vec<usize> {
+        // Each element's upward search runs once: a search reaching an element some earlier
+        // search passed through stops there, since it would find the same ancestor.
+        let done = ctx.memo.table(memo);
+        let mut out = Vec::new();
+        self.scan_chain(source, ctx, 0, &mut |d| {
+            let mut at = Some(d);
+            while let Some(n) = at {
+                let cell = &done[n as usize];
+                if cell.get() != 0 {
+                    break;
+                }
+                cell.set(1);
+                if target.iter().any(|t| chain_matches(self, t, n, ctx)) {
+                    out.push(addr(self.nodes[n as usize]));
+                    break;
+                }
+                at = self.parent_node(n);
+            }
+            false
+        });
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 }

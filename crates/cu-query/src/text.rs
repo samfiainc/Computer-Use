@@ -147,6 +147,24 @@ impl TextMatcher {
     }
 }
 
+/// Run `f` on the normalised form of `s` (see [`normalize_into`]), without allocating when `s`
+/// is already normal.
+pub(crate) fn with_normalized<R>(s: &str, f: impl FnOnce(&str) -> R) -> R {
+    if is_normal_ascii(s) {
+        return f(s);
+    }
+    let mut f = Some(f);
+    let mut run = |buf: &mut String| {
+        buf.clear();
+        normalize_into(s, false, buf);
+        (f.take().expect("called once"))(buf.as_str())
+    };
+    match SCRATCH.try_with(|cell| cell.try_borrow_mut().ok().map(|mut buf| run(&mut buf))) {
+        Ok(Some(r)) => r,
+        _ => run(&mut String::new()),
+    }
+}
+
 /// Case-insensitive substring search; `needle` must already be ASCII lowercase.
 fn ascii_icontains(hay: &[u8], needle: &[u8]) -> bool {
     let Some((&first, rest)) = needle.split_first() else { return true };

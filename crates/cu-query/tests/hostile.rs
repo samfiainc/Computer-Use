@@ -15,6 +15,24 @@ fn drop_iteratively(root: Element) {
     }
 }
 
+/// Owns a deep tree and dismantles it iteratively, also when a failed assertion unwinds.
+struct Deep(Option<Element>);
+
+impl Drop for Deep {
+    fn drop(&mut self) {
+        if let Some(root) = self.0.take() {
+            drop_iteratively(root);
+        }
+    }
+}
+
+impl std::ops::Deref for Deep {
+    type Target = Element;
+    fn deref(&self) -> &Element {
+        self.0.as_ref().expect("present until dropped")
+    }
+}
+
 /// A chain `depth` elements deep; every element gets `role`, the innermost gets `leaf`.
 fn chain(depth: usize, role: &str, leaf: &str) -> Element {
     let mut node = Element::new(leaf);
@@ -190,4 +208,33 @@ fn deep_trees_through_every_entry_point() {
         })
         .unwrap();
     handle.join().expect("deep-tree entry points panicked or overflowed");
+}
+
+#[test]
+fn newer_pseudo_classes_stay_linear() {
+    let n = scaled(100_000);
+    let list = wide(n, "AXRow");
+    for (selector, expected) in [
+        ("row:nth-child(2 of row)", 1),
+        ("row:nth-last-child(odd of :enabled)", n.div_ceil(2)),
+        ("row:nth-child(n+3)", n - 2),
+        ("row:closest(list)", 1),
+        ("row:closest(row)", n),
+        ("row:in-window(\"x\")", 0),
+    ] {
+        let sel = Selector::parse(selector).unwrap();
+        timed(selector, QUICK, || assert_eq!(sel.count(&list), expected, "{selector}"));
+    }
+    let deep = Deep(Some(chain(n, "AXGroup", "AXButton")));
+    for (selector, expected) in [
+        ("button:in-window(\"x\")", 0),
+        ("*:in-window(\"x\")", 0),
+        ("button:closest(slider)", 0),
+        ("*:closest(group)", n),
+        ("group:closest(button)", 0),
+        ("*:only-child", n + 1),
+    ] {
+        let sel = Selector::parse(selector).unwrap();
+        timed(selector, QUICK, || assert_eq!(sel.count(&*deep), expected, "{selector}"));
+    }
 }

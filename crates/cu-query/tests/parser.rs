@@ -101,7 +101,8 @@ fn ast_shape() {
             matcher: Some(AttrMatcher {
                 op: AttrOp::IContains,
                 value: "Settings".into(),
-                case_insensitive: false
+                case_insensitive: false,
+                normalize: false
             }),
         })
     );
@@ -191,8 +192,26 @@ const ERRORS: &[(&str, usize, &str, &str)] = &[
     ("   ", 1, "empty selector", ""),
     ("button:enabeld", 7, "unknown pseudo-class `:enabeld`", "did you mean `:enabled`?"),
     ("button:focus", 7, "unknown pseudo-class `:focus`", "`:focused`"),
-    ("li:first-child", 3, "unknown pseudo-class", "`:first`"),
-    ("a:nth-child(2)", 2, "unknown pseudo-class", "`:nth(n)`"),
+    ("li:first-of-type", 3, "unknown pseudo-class", "`:first-child`"),
+    ("a:nth-of-type(2)", 2, "unknown pseudo-class", "`:nth-child(An+B of button)`"),
+    ("a:eq(2)", 2, "unknown pseudo-class", "`:nth(n)`"),
+    ("a:nth-child(x)", 13, "expected `An+B`", "1-based"),
+    ("a:nth-child(2n+)", 13, "expected `An+B`", ""),
+    ("a:nth-child()", 13, "`:nth-child()` needs a position", "2n+1"),
+    (":nth-child(2 of)", 16, "expected a selector after `of`", ""),
+    (":nth-child(2 of :first)", 17, "positional pseudo-classes cannot be used inside `:nth-child(...)`", ""),
+    (":not(a:closest(b))", 7, "`:closest` cannot be used inside `:not(...)`", "apply it outside"),
+    (":has(a:closest(b))", 7, "`:closest` cannot be used inside `:has(...)`", ""),
+    ("a:closest(b):closest(c)", 13, "only one `:closest`", "chain them"),
+    ("[width>\"x\"]", 8, "expected a number", "[width>100]"),
+    ("[title>3]", 7, "`title` is text", "numeric properties"),
+    ("[width~=3]", 7, "compares text", ""),
+    ("[enabled=maybe]", 10, "expected `true` or `false`", ""),
+    ("[enabled>0]", 10, "compare it with `=` or `!=`", ""),
+    ("[widht>3]", 2, "unknown attribute `widht`", "did you mean `width`?"),
+    ("[title=x q]", 10, "unexpected `q` after the attribute value", "`n` (normalise"),
+    (":in-window()", 11, "`:in-window()` needs an argument", ""),
+    (":visible-in(1, 2, 3)", 20, "takes four numbers", ""),
     ("a:contains(\"x\")", 2, "unknown pseudo-class", ":text"),
     ("a:hidden", 2, "unknown pseudo-class", ":not(:visible)"),
     ("a:zzzzzz", 2, "unknown pseudo-class `:zzzzzz`", "pseudo-classes are"),

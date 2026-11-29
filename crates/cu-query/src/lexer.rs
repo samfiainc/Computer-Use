@@ -23,6 +23,12 @@ pub(crate) enum Tok<'s> {
     Plus,
     Tilde,
     Op(AttrOp),
+    /// `<`, `<=`, `>=` (`>` is [`Tok::Gt`]); only meaningful inside brackets.
+    Lt,
+    LtEq,
+    GtEq,
+    /// The raw `An+B` argument of `:nth-child(` / `:nth-last-child(`, up to `)` or ` of `.
+    AnB(&'s str),
     Eof,
 }
 
@@ -45,6 +51,10 @@ impl Tok<'_> {
             Tok::Plus => "`+`".into(),
             Tok::Tilde => "`~`".into(),
             Tok::Op(op) => format!("`{}`", op.symbol()),
+            Tok::Lt => "`<`".into(),
+            Tok::LtEq => "`<=`".into(),
+            Tok::GtEq => "`>=`".into(),
+            Tok::AnB(s) => format!("`{s}`"),
             Tok::Eof => "end of selector".into(),
         }
     }
@@ -104,7 +114,10 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, ParseError> {
             ')' => (Tok::RParen, 1),
             ':' => (Tok::Colon, 1),
             ',' => (Tok::Comma, 1),
+            '>' if next == Some(b'=') => (Tok::GtEq, 2),
             '>' => (Tok::Gt, 1),
+            '<' if next == Some(b'=') => (Tok::LtEq, 2),
+            '<' => (Tok::Lt, 1),
             '+' => (Tok::Plus, 1),
             '*' if next == Some(b'=') => (Tok::Op(AttrOp::Contains), 2),
             '*' => (Tok::Star, 1),
@@ -176,7 +189,7 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, ParseError> {
                     Some("select by role (`button`), identifier (`#id`), or attribute (`[subrole=\"...\"]`)"),
                 ));
             }
-            '|' | '&' | '/' | '@' | '{' | '}' | ';' | '<' | '%' | '?' | '\\' | '`' | '-' => {
+            '|' | '&' | '/' | '@' | '{' | '}' | ';' | '%' | '?' | '\\' | '`' | '-' => {
                 return Err(error(src, Span::new(i, i + 1), format!("unexpected character `{c}`"), None));
             }
             c => {
@@ -189,7 +202,37 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token<'_>>, ParseError> {
             }
         };
         i = start + len;
+        let nth_child = matches!(tok, Tok::Ident(name) if name.eq_ignore_ascii_case("nth-child")
+            || name.eq_ignore_ascii_case("nth-last-child"));
         out.push(Token { tok, span: Span::new(start, i), ws });
+        // `An+B` (`-n+3`, `2n+1`, `odd`) does not tokenize like the rest of the language, so the
+        // argument of `:nth-child(` is captured raw, up to `)` or a standalone word `of`.
+        let after_colon = out.len() >= 2 && matches!(out[out.len() - 2].tok, Tok::Colon);
+        if nth_child && after_colon && bytes.get(i) == Some(&b'(') {
+            out.push(Token { tok: Tok::LParen, span: Span::new(i, i + 1), ws: false });
+            i += 1;
+            let rest = &src[i..];
+            let mut end = rest.find(')').unwrap_or(rest.len());
+            let b = rest.as_bytes();
+            for (k, _) in rest.match_indices("of") {
+                if k >= end {
+                    break;
+                }
+                let before = k == 0 || b[k - 1].is_ascii_whitespace();
+                let after =
+                    b.get(k + 2).map_or(true, |c| c.is_ascii_whitespace() || matches!(c, b'(' | b')'));
+                if before && after {
+                    end = k;
+                    break;
+                }
+            }
+            let raw = &rest[..end];
+            let lead = raw.len() - raw.trim_start().len();
+            let trimmed = raw.trim();
+            let at = i + lead;
+            out.push(Token { tok: Tok::AnB(trimmed), span: Span::new(at, at + trimmed.len()), ws: lead > 0 });
+            i += end;
+        }
     }
 }
 

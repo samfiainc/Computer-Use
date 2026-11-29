@@ -128,6 +128,210 @@ pub enum PartKind {
     Attr(AttrTest),
     /// `:enabled`, `:has(...)`, …
     Pseudo(Pseudo),
+    /// `[width>100]`, `[enabled]`, `[children=0]` — a numeric or boolean property.
+    Compare(Comparison),
+}
+
+/// Numeric and boolean element properties, compared with `=`, `!=`, `<`, `<=`, `>`, `>=`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Prop {
+    /// Left edge of the frame.
+    X,
+    /// Top edge of the frame.
+    Y,
+    /// Frame width.
+    Width,
+    /// Frame height.
+    Height,
+    /// Right edge of the frame (`x + width`).
+    Right,
+    /// Bottom edge of the frame (`y + height`).
+    Bottom,
+    /// Horizontal centre of the frame.
+    CenterX,
+    /// Vertical centre of the frame.
+    CenterY,
+    /// Number of children.
+    Children,
+    /// `AXEnabled` (true / false).
+    Enabled,
+    /// `AXFocused` (true / false).
+    Focused,
+    /// `AXSelected` (true / false).
+    Selected,
+}
+
+impl Prop {
+    /// Every property, for error messages.
+    pub const ALL: [Prop; 12] = [
+        Prop::X,
+        Prop::Y,
+        Prop::Width,
+        Prop::Height,
+        Prop::Right,
+        Prop::Bottom,
+        Prop::CenterX,
+        Prop::CenterY,
+        Prop::Children,
+        Prop::Enabled,
+        Prop::Focused,
+        Prop::Selected,
+    ];
+
+    /// The canonical name used in selectors.
+    pub fn name(self) -> &'static str {
+        match self {
+            Prop::X => "x",
+            Prop::Y => "y",
+            Prop::Width => "width",
+            Prop::Height => "height",
+            Prop::Right => "right",
+            Prop::Bottom => "bottom",
+            Prop::CenterX => "center-x",
+            Prop::CenterY => "center-y",
+            Prop::Children => "children",
+            Prop::Enabled => "enabled",
+            Prop::Focused => "focused",
+            Prop::Selected => "selected",
+        }
+    }
+
+    /// Parse a property name (case-insensitive; accepts `w`, `h`, `cx`, `cy`).
+    pub fn from_name(name: &str) -> Option<Prop> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "x" | "left" => Prop::X,
+            "y" | "top" => Prop::Y,
+            "width" | "w" => Prop::Width,
+            "height" | "h" => Prop::Height,
+            "right" => Prop::Right,
+            "bottom" => Prop::Bottom,
+            "center-x" | "cx" => Prop::CenterX,
+            "center-y" | "cy" => Prop::CenterY,
+            "children" => Prop::Children,
+            "enabled" => Prop::Enabled,
+            "focused" => Prop::Focused,
+            "selected" => Prop::Selected,
+            _ => return None,
+        })
+    }
+
+    /// True for `enabled`, `focused` and `selected`, whose values are `true` / `false`.
+    pub fn is_boolean(self) -> bool {
+        matches!(self, Prop::Enabled | Prop::Focused | Prop::Selected)
+    }
+
+    /// Read this property from an element. Frame properties are `None` without a frame;
+    /// booleans read as 1.0 / 0.0.
+    #[inline]
+    pub fn get(self, el: &Element) -> Option<f64> {
+        let frame = || el.frame;
+        Some(match self {
+            Prop::X => frame()?.x,
+            Prop::Y => frame()?.y,
+            Prop::Width => frame()?.width,
+            Prop::Height => frame()?.height,
+            Prop::Right => frame()?.right(),
+            Prop::Bottom => frame()?.bottom(),
+            Prop::CenterX => frame()?.center().x,
+            Prop::CenterY => frame()?.center().y,
+            Prop::Children => el.children.len() as f64,
+            Prop::Enabled => f64::from(u8::from(el.enabled)),
+            Prop::Focused => f64::from(u8::from(el.focused)),
+            Prop::Selected => f64::from(u8::from(el.selected)),
+        })
+    }
+}
+
+/// Numeric comparison operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CmpOp {
+    /// `=`
+    Eq,
+    /// `!=` — also true when the property is absent (no frame).
+    Ne,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
+}
+
+impl CmpOp {
+    /// The operator as written.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            CmpOp::Eq => "=",
+            CmpOp::Ne => "!=",
+            CmpOp::Lt => "<",
+            CmpOp::Le => "<=",
+            CmpOp::Gt => ">",
+            CmpOp::Ge => ">=",
+        }
+    }
+
+    /// Apply the comparison. An absent value (`None`) satisfies only `!=`.
+    #[inline]
+    pub fn apply(self, actual: Option<f64>, value: f64) -> bool {
+        let Some(a) = actual else { return self == CmpOp::Ne };
+        match self {
+            CmpOp::Eq => a == value,
+            CmpOp::Ne => a != value,
+            CmpOp::Lt => a < value,
+            CmpOp::Le => a <= value,
+            CmpOp::Gt => a > value,
+            CmpOp::Ge => a >= value,
+        }
+    }
+}
+
+/// A property test: `[width>100]`, `[enabled=false]`. Without a comparison (`[width]`,
+/// `[enabled]`) a frame property tests that the element has a frame and a boolean that it is
+/// true.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comparison {
+    /// Which property.
+    pub prop: Prop,
+    /// The comparison, if any. Booleans compare against 1.0 (true) or 0.0 (false).
+    pub test: Option<(CmpOp, f64)>,
+}
+
+impl Comparison {
+    /// Whether an element passes this test.
+    #[inline]
+    pub fn matches(&self, el: &Element) -> bool {
+        let actual = self.prop.get(el);
+        match self.test {
+            Some((op, value)) => op.apply(actual, value),
+            None if self.prop.is_boolean() => actual == Some(1.0),
+            None => actual.is_some(),
+        }
+    }
+}
+
+/// `An+B` with an optional `of S` filter, as in CSS `:nth-child()`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NthChild {
+    /// Step (`A`); 0 selects exactly position `b`.
+    pub a: i64,
+    /// Offset (`B`).
+    pub b: i64,
+    /// `of S`: count only siblings matching this list (and require the element to match it).
+    pub of: Option<SelectorList>,
+}
+
+impl NthChild {
+    /// Whether 1-based `position` is `A·n + B` for some integer `n ≥ 0`.
+    pub fn matches_position(&self, position: i64) -> bool {
+        let d = position - self.b;
+        if self.a == 0 {
+            d == 0
+        } else {
+            d % self.a == 0 && d / self.a >= 0
+        }
+    }
 }
 
 /// The element properties attribute tests can read.
@@ -222,6 +426,9 @@ pub struct AttrMatcher {
     pub value: String,
     /// The trailing `i` flag: compare case-insensitively.
     pub case_insensitive: bool,
+    /// The trailing `n` flag: normalise whitespace, quotes, dashes and diacritics on both sides
+    /// before comparing (see SELECTORS.md).
+    pub normalize: bool,
 }
 
 /// Attribute comparison operators.
@@ -314,11 +521,40 @@ pub enum Pseudo {
         /// Height.
         height: f64,
     },
+    /// `:first-child` — the first of its parent's children.
+    FirstChild,
+    /// `:last-child` — the last of its parent's children.
+    LastChild,
+    /// `:only-child` — its parent's only child.
+    OnlyChild,
+    /// `:nth-child(An+B [of S])` — 1-based position among its siblings.
+    NthChild(NthChild),
+    /// `:nth-last-child(An+B [of S])` — 1-based position counted from the last sibling.
+    NthLastChild(NthChild),
+    /// `:closest(sel)` — selects, instead of each element matched so far, its nearest
+    /// ancestor-or-self matching `sel`.
+    Closest(SelectorList),
+    /// `:in-window("title")` — inside (or is) a window whose title contains this, ignoring case.
+    InWindow(String),
+    /// `:visible-in(x, y, w, h)` — the frame overlaps this rectangle by a positive area.
+    VisibleIn {
+        /// Left edge.
+        x: f64,
+        /// Top edge.
+        y: f64,
+        /// Width.
+        width: f64,
+        /// Height.
+        height: f64,
+    },
+    /// `:text("..." n)` — like `:text`, after normalising both sides (whitespace, quotes,
+    /// dashes, diacritics).
+    TextNormalized(String),
 }
 
 impl Pseudo {
     /// Every pseudo-class name, for error messages.
-    pub const NAMES: [&'static str; 19] = [
+    pub const NAMES: [&'static str; 27] = [
         "enabled",
         "disabled",
         "focused",
@@ -338,11 +574,25 @@ impl Pseudo {
         "left-of",
         "right-of",
         "within",
+        "first-child",
+        "last-child",
+        "only-child",
+        "nth-child",
+        "nth-last-child",
+        "closest",
+        "in-window",
+        "visible-in",
     ];
 
     /// True for `:nth`, `:first` and `:last`, which select by position in the result set.
     pub fn is_positional(&self) -> bool {
         matches!(self, Pseudo::Nth(_) | Pseudo::First | Pseudo::Last)
+    }
+
+    /// True for pseudo-classes that resolve against the whole result set or move the subject
+    /// (`:nth`, `:first`, `:last`, `:closest`); these are not allowed inside `:has` / `:not`.
+    pub fn is_set_level(&self) -> bool {
+        self.is_positional() || matches!(self, Pseudo::Closest(_))
     }
 }
 
@@ -451,7 +701,46 @@ impl fmt::Display for PartKind {
             PartKind::Label(label) => write_quoted(f, label),
             PartKind::Attr(test) => test.fmt(f),
             PartKind::Pseudo(pseudo) => pseudo.fmt(f),
+            PartKind::Compare(c) => c.fmt(f),
         }
+    }
+}
+
+impl fmt::Display for Comparison {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{}", self.prop.name())?;
+        match self.test {
+            None => {}
+            Some((op, v)) if self.prop.is_boolean() && (v == 0.0 || v == 1.0) => {
+                write!(f, "{}{}", op.symbol(), v == 1.0)?;
+            }
+            Some((op, v)) => write!(f, "{}{v}", op.symbol())?,
+        }
+        f.write_str("]")
+    }
+}
+
+impl fmt::Display for NthChild {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.a, self.b) {
+            (0, b) => write!(f, "{b}")?,
+            (a, b) => {
+                match a {
+                    1 => f.write_str("n")?,
+                    -1 => f.write_str("-n")?,
+                    a => write!(f, "{a}n")?,
+                }
+                match b {
+                    0 => {}
+                    b if b > 0 => write!(f, "+{b}")?,
+                    b => write!(f, "{b}")?,
+                }
+            }
+        }
+        if let Some(of) = &self.of {
+            write!(f, " of {of}")?;
+        }
+        Ok(())
     }
 }
 
@@ -461,8 +750,11 @@ impl fmt::Display for AttrTest {
         if let Some(m) = &self.matcher {
             f.write_str(m.op.symbol())?;
             write_quoted(f, &m.value)?;
-            if m.case_insensitive {
-                f.write_str(" i")?;
+            match (m.case_insensitive, m.normalize) {
+                (true, true) => f.write_str(" in")?,
+                (true, false) => f.write_str(" i")?,
+                (false, true) => f.write_str(" n")?,
+                (false, false) => {}
             }
         }
         f.write_str("]")
@@ -515,6 +807,25 @@ impl fmt::Display for Pseudo {
             Pseudo::LeftOf(list) => write!(f, ":left-of({list})"),
             Pseudo::RightOf(list) => write!(f, ":right-of({list})"),
             Pseudo::Within { x, y, width, height } => write!(f, ":within({x}, {y}, {width}, {height})"),
+            Pseudo::FirstChild => f.write_str(":first-child"),
+            Pseudo::LastChild => f.write_str(":last-child"),
+            Pseudo::OnlyChild => f.write_str(":only-child"),
+            Pseudo::NthChild(n) => write!(f, ":nth-child({n})"),
+            Pseudo::NthLastChild(n) => write!(f, ":nth-last-child({n})"),
+            Pseudo::Closest(list) => write!(f, ":closest({list})"),
+            Pseudo::InWindow(t) => {
+                f.write_str(":in-window(")?;
+                write_quoted(f, t)?;
+                f.write_str(")")
+            }
+            Pseudo::VisibleIn { x, y, width, height } => {
+                write!(f, ":visible-in({x}, {y}, {width}, {height})")
+            }
+            Pseudo::TextNormalized(t) => {
+                f.write_str(":text(")?;
+                write_quoted(f, t)?;
+                f.write_str(" n)")
+            }
         }
     }
 }

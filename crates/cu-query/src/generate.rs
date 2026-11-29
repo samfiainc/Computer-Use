@@ -105,6 +105,7 @@ impl Index<'_> {
                     op: AttrOp::Eq,
                     value: value.to_string(),
                     case_insensitive: false,
+                    normalize: false,
                 }),
             })
         };
@@ -185,7 +186,12 @@ fn role_compound(role: &str) -> CompoundSelector {
     }
     let test = AttrTest {
         attr: Attr::Role,
-        matcher: Some(AttrMatcher { op: AttrOp::Eq, value: role.to_string(), case_insensitive: false }),
+        matcher: Some(AttrMatcher {
+            op: AttrOp::Eq,
+            value: role.to_string(),
+            case_insensitive: false,
+            normalize: false,
+        }),
     };
     CompoundSelector { role: None, parts: vec![PartKind::Attr(test).into()], ..Default::default() }
 }

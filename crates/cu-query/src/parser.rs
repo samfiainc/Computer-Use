@@ -165,27 +165,46 @@ impl<'s> Parser<'s> {
                     let Tok::Str(s) = self.bump().tok else { unreachable!("peeked a string") };
                     PartKind::Label(s)
                 }
-                Tok::LBracket => PartKind::Attr(self.attr()?),
+                Tok::LBracket => self.attr()?,
                 Tok::Colon => PartKind::Pseudo(self.pseudo()?),
                 _ => break,
             };
             let span = Span::new(t.span.start, self.prev_end());
             if let PartKind::Pseudo(p) = &kind {
-                if p.is_positional() {
+                if p.is_set_level() {
                     if let Some(outer) = self.positional_ban {
+                        let (what, help) = if p.is_positional() {
+                            (
+                                "positional pseudo-classes",
+                                "apply the position outside it, e.g. `button:not(:disabled):first`",
+                            )
+                        } else {
+                            ("`:closest`", "apply it outside, e.g. `text:not(:disabled):closest(row)`")
+                        };
                         return Err(self.err(
                             span,
-                            format!("positional pseudo-classes cannot be used inside `{outer}(...)`"),
-                            Some("apply the position outside it, e.g. `button:not(:disabled):first`"),
+                            format!("{what} cannot be used inside `{outer}(...)`"),
+                            Some(help),
                         ));
                     }
-                    if parts.iter().any(|p| matches!(&p.kind, PartKind::Pseudo(q) if q.is_positional())) {
-                        return Err(self.err(
-                            span,
-                            "only one of `:nth`, `:first`, `:last` is allowed per compound selector",
-                            None,
-                        ));
-                    }
+                }
+                if p.is_positional()
+                    && parts.iter().any(|p| matches!(&p.kind, PartKind::Pseudo(q) if q.is_positional()))
+                {
+                    return Err(self.err(
+                        span,
+                        "only one of `:nth`, `:first`, `:last` is allowed per compound selector",
+                        None,
+                    ));
+                }
+                if matches!(p, Pseudo::Closest(_))
+                    && parts.iter().any(|p| matches!(&p.kind, PartKind::Pseudo(Pseudo::Closest(_))))
+                {
+                    return Err(self.err(
+                        span,
+                        "only one `:closest` is allowed per compound selector",
+                        Some("chain them with a combinator instead: `text:closest(row) *:closest(table)`"),
+                    ));
                 }
             }
             parts.push(Part { kind, span });
@@ -198,7 +217,7 @@ impl<'s> Parser<'s> {
         Ok(CompoundSelector { role, parts, span: Span::new(start, self.prev_end()) })
     }
 
-    fn attr(&mut self) -> PResult<AttrTest> {
+    fn attr(&mut self) -> PResult<PartKind> {
         let open = self.bump().span;
         let name_tok = self.bump();
         let Tok::Ident(name) = name_tok.tok else {
@@ -208,17 +227,26 @@ impl<'s> Parser<'s> {
                 Some("attributes are title, value, description, identifier, role, subrole and label"),
             ));
         };
+        if let Some(prop) = Prop::from_name(name).filter(|_| Attr::from_name(name).is_none()) {
+            return self.comparison(open, prop, name);
+        }
         let Some(attr) = Attr::from_name(name) else {
             let lower = name.to_ascii_lowercase();
             let suggestion = match lower.as_str() {
                 "name" | "text" | "aria-label" | "axlabel" => Some("did you mean `label`?".to_string()),
                 "class" | "type" | "kind" => Some("did you mean `role` or `subrole`?".to_string()),
                 "help" | "placeholder" => Some("did you mean `description`?".to_string()),
-                _ => closest(&lower, Attr::ALL.iter().map(|a| a.name()))
-                    .map(|s| format!("did you mean `{s}`?")),
+                _ => closest(
+                    &lower,
+                    Attr::ALL.iter().map(|a| a.name()).chain(Prop::ALL.iter().map(|p| p.name())),
+                )
+                .map(|s| format!("did you mean `{s}`?")),
             }
             .unwrap_or_else(|| {
-                "attributes are title, value, description, identifier, role, subrole and label".to_string()
+                "attributes are title, value, description, identifier, role, subrole and label; \
+                 numeric properties are x, y, width, height, right, bottom, center-x, center-y, children, \
+                 enabled, focused and selected"
+                    .to_string()
             });
             return Err(self.err(name_tok.span, format!("unknown attribute `{name}`"), Some(&suggestion)));
         };
@@ -228,10 +256,17 @@ impl<'s> Parser<'s> {
         let op = match self.peek().tok {
             Tok::RBracket => {
                 self.bump();
-                return Ok(AttrTest { attr, matcher: None });
+                return Ok(PartKind::Attr(AttrTest { attr, matcher: None }));
             }
             Tok::Op(op) => op,
             Tok::Eof => return Err(unclosed(self)),
+            Tok::Gt | Tok::GtEq | Tok::Lt | Tok::LtEq => {
+                return Err(self.err(
+                    self.peek().span,
+                    format!("`{}` is text; `<` and `>` compare numeric properties", attr.name()),
+                    Some("numeric properties are x, y, width, height, right, bottom, center-x, center-y and children"),
+                ))
+            }
             _ => {
                 return Err(self.err(
                     self.peek().span,
@@ -265,21 +300,7 @@ impl<'s> Parser<'s> {
                 ))
             }
         };
-        let mut case_insensitive = false;
-        if let Tok::Ident(flag) = self.peek().tok {
-            let flag_tok = self.bump();
-            match flag {
-                "i" | "I" => case_insensitive = true,
-                "s" | "S" => {}
-                _ => {
-                    return Err(self.err(
-                        flag_tok.span,
-                        format!("unexpected `{flag}` after the attribute value"),
-                        Some("quote values containing spaces; the only flags are `i` (ignore case) and `s`"),
-                    ))
-                }
-            }
-        }
+        let (case_insensitive, normalize) = self.flags("the attribute value")?;
         if op == AttrOp::Regex {
             let pattern = if case_insensitive { format!("(?i){value}") } else { value.clone() };
             if let Err(e) = regex_lite::Regex::new(&pattern) {
@@ -289,10 +310,156 @@ impl<'s> Parser<'s> {
         match self.peek().tok {
             Tok::RBracket => {
                 self.bump();
-                Ok(AttrTest { attr, matcher: Some(AttrMatcher { op, value, case_insensitive }) })
+                Ok(PartKind::Attr(AttrTest {
+                    attr,
+                    matcher: Some(AttrMatcher { op, value, case_insensitive, normalize }),
+                }))
             }
             _ => Err(unclosed(self)),
         }
+    }
+
+    /// Trailing comparison flags: any of `i` (ignore case), `n` (normalise) and `s` (the
+    /// default, case-sensitive), as separate words or run together (`in`).
+    fn flags(&mut self, after: &str) -> PResult<(bool, bool)> {
+        let (mut ci, mut norm) = (false, false);
+        while let Tok::Ident(flag) = self.peek().tok {
+            let flag_tok = self.bump();
+            for c in flag.chars() {
+                match c.to_ascii_lowercase() {
+                    'i' => ci = true,
+                    'n' => norm = true,
+                    's' => {}
+                    _ => {
+                        return Err(self.err(
+                            flag_tok.span,
+                            format!("unexpected `{flag}` after {after}"),
+                            Some(
+                                "quote values containing spaces; the flags are `i` (ignore case), `n` \
+                                 (normalise whitespace, quotes and accents) and `s`",
+                            ),
+                        ))
+                    }
+                }
+            }
+        }
+        Ok((ci, norm))
+    }
+
+    /// The rest of `[prop ...]` after the property name.
+    fn comparison(&mut self, open: Span, prop: Prop, name: &str) -> PResult<PartKind> {
+        let unclosed =
+            |p: &Self| p.err(open, "unclosed `[`", Some("add `]` after the test, e.g. `[width>100]`"));
+        let op = match self.peek().tok {
+            Tok::RBracket => {
+                self.bump();
+                return Ok(PartKind::Compare(Comparison { prop, test: None }));
+            }
+            Tok::Eof => return Err(unclosed(self)),
+            Tok::Op(AttrOp::Eq) => CmpOp::Eq,
+            Tok::Op(AttrOp::Ne) => CmpOp::Ne,
+            Tok::Gt => CmpOp::Gt,
+            Tok::GtEq => CmpOp::Ge,
+            Tok::Lt => CmpOp::Lt,
+            Tok::LtEq => CmpOp::Le,
+            Tok::Op(op) => {
+                return Err(self.err(
+                    self.peek().span,
+                    format!("`{}` compares text; `{name}` is a number", op.symbol()),
+                    Some("numeric properties take `=`, `!=`, `<`, `<=`, `>` and `>=`"),
+                ))
+            }
+            _ => {
+                return Err(self.err(
+                    self.peek().span,
+                    format!(
+                        "expected a comparison or `]` after `{name}`, found {}",
+                        self.peek().tok.describe()
+                    ),
+                    Some("for example `[width>100]` or `[enabled=false]`"),
+                ))
+            }
+        };
+        self.bump();
+        let value_tok = self.bump();
+        let value = match (&value_tok.tok, prop.is_boolean()) {
+            (Tok::Num(n), false) => *n,
+            (Tok::Num(n), true) if *n == 0.0 || *n == 1.0 => *n,
+            (Tok::Ident(b), true) if b.eq_ignore_ascii_case("true") => 1.0,
+            (Tok::Ident(b), true) if b.eq_ignore_ascii_case("false") => 0.0,
+            (Tok::Str(t), false) if t.trim().parse::<f64>().is_ok_and(f64::is_finite) => {
+                t.trim().parse::<f64>().unwrap_or_default()
+            }
+            (other, boolean) => {
+                return Err(self.err(
+                    value_tok.span,
+                    format!(
+                        "expected {} after `{}`, found {}",
+                        if boolean { "`true` or `false`" } else { "a number" },
+                        op.symbol(),
+                        other.describe()
+                    ),
+                    Some(if boolean { "for example `[enabled=false]`" } else { "for example `[width>100]`" }),
+                ))
+            }
+        };
+        if prop.is_boolean() && !matches!(op, CmpOp::Eq | CmpOp::Ne) {
+            return Err(self.err(
+                value_tok.span,
+                format!("`{name}` is true or false; compare it with `=` or `!=`"),
+                None,
+            ));
+        }
+        match self.peek().tok {
+            Tok::RBracket => {
+                self.bump();
+                Ok(PartKind::Compare(Comparison { prop, test: Some((op, value)) }))
+            }
+            _ => Err(unclosed(self)),
+        }
+    }
+
+    /// `An+B` from the raw argument of `:nth-child(`.
+    fn anb(&self, raw: &str, span: Span) -> PResult<(i64, i64)> {
+        let bad = || {
+            self.err(
+                span,
+                format!("expected `An+B` (like `2n+1`, `3`, `-n+2`, `odd`, `even`), found `{raw}`"),
+                Some("positions are 1-based: `:nth-child(1)` is the first child"),
+            )
+        };
+        let s: String = raw.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+        let num = |t: &str| -> Option<i64> {
+            let v: i64 = t.parse().ok()?;
+            (v.abs() <= 1_000_000_000).then_some(v)
+        };
+        match s.as_str() {
+            "odd" => return Ok((2, 1)),
+            "even" => return Ok((2, 0)),
+            "" => return Err(bad()),
+            _ => {}
+        }
+        let Some(npos) = s.find('n') else {
+            return num(s.strip_prefix('+').unwrap_or(&s)).map(|b| (0, b)).ok_or_else(bad);
+        };
+        let (a_part, b_part) = (&s[..npos], &s[npos + 1..]);
+        let a = match a_part {
+            "" | "+" => 1,
+            "-" => -1,
+            t => num(t.strip_prefix('+').unwrap_or(t)).ok_or_else(bad)?,
+        };
+        let b = match b_part {
+            "" => 0,
+            t if t.starts_with('+') || t.starts_with('-') => {
+                let digits = &t[1..];
+                if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+                    return Err(bad());
+                }
+                num(t.strip_prefix('+').unwrap_or(t)).ok_or_else(bad)?
+            }
+            _ => return Err(bad()),
+        };
+        Ok((a, b))
     }
 
     /// Run `f` one nesting level down, between `(` (already peeked) and `)`.
@@ -377,6 +544,9 @@ impl<'s> Parser<'s> {
             "actionable" => Some(Pseudo::Actionable),
             "first" => Some(Pseudo::First),
             "last" => Some(Pseudo::Last),
+            "first-child" => Some(Pseudo::FirstChild),
+            "last-child" => Some(Pseudo::LastChild),
+            "only-child" => Some(Pseudo::OnlyChild),
             _ => None,
         };
         if let Some(p) = simple {
@@ -401,13 +571,21 @@ impl<'s> Parser<'s> {
             "left-of" => ":left-of(\"Name\")",
             "right-of" => ":right-of(\"Name\")",
             "within" => ":within(0, 0, 800, 600)",
+            "nth-child" => ":nth-child(2n+1)",
+            "nth-last-child" => ":nth-last-child(1)",
+            "closest" => ":closest(row)",
+            "in-window" => ":in-window(\"Settings\")",
+            "visible-in" => ":visible-in(0, 0, 1280, 800)",
             _ => {
                 let suggestion = match lower.as_str() {
-                    "first-child" | "first-of-type" => "did you mean `:first`?".to_string(),
-                    "last-child" | "last-of-type" => "did you mean `:last`?".to_string(),
-                    "nth-child" | "nth-of-type" | "nth-match" | "eq" => {
-                        "did you mean `:nth(n)`? (0-based)".to_string()
+                    "first-of-type" => {
+                        "did you mean `:first-child`, or `:nth-child(1 of button)`?".to_string()
                     }
+                    "last-of-type" => {
+                        "did you mean `:last-child`, or `:nth-last-child(1 of button)`?".to_string()
+                    }
+                    "nth-of-type" => "did you mean `:nth-child(An+B of button)`?".to_string(),
+                    "nth-match" | "eq" => "did you mean `:nth(n)`? (0-based)".to_string(),
                     "contains" | "has-text" | "text-is" | "text-matches" => {
                         "did you mean `:text(\"...\")`? (or `[label=~\"regex\"]`)".to_string()
                     }
@@ -420,6 +598,13 @@ impl<'s> Parser<'s> {
                     }
                     "inside" | "in" => {
                         "did you mean `:within(x, y, w, h)`, or a descendant selector?".to_string()
+                    }
+                    "window" => "did you mean `:in-window(\"title\")`?".to_string(),
+                    "parent" | "ancestor" | "up" => {
+                        "did you mean `:closest(sel)`, or `:has(> sel)`?".to_string()
+                    }
+                    "viewport" | "on-screen" | "onscreen" | "in-viewport" => {
+                        "did you mean `:visible-in(x, y, w, h)`?".to_string()
                     }
                     _ => closest(&lower, Pseudo::NAMES)
                         .map(|s| format!("did you mean `:{s}`?"))
@@ -463,17 +648,90 @@ impl<'s> Parser<'s> {
             }
             "text" => {
                 let t = p.bump();
+                let text = match t.tok {
+                    Tok::Str(s) => s,
+                    Tok::Ident(_) | Tok::Num(_) => p.src[t.span.start..t.span.end].to_string(),
+                    other => {
+                        return Err(p.err(
+                            t.span,
+                            format!("expected a quoted string, found {}", other.describe()),
+                            Some("for example `:text(\"Save\")`"),
+                        ))
+                    }
+                };
+                // `:text` already ignores case; `n` adds normalisation.
+                let (_, normalize) = p.flags("the text")?;
+                Ok(if normalize { Pseudo::TextNormalized(text) } else { Pseudo::Text(text) })
+            }
+            "in-window" => {
+                let t = p.bump();
                 match t.tok {
-                    Tok::Str(s) => Ok(Pseudo::Text(s)),
+                    Tok::Str(s) => Ok(Pseudo::InWindow(s)),
                     Tok::Ident(_) | Tok::Num(_) => {
-                        Ok(Pseudo::Text(p.src[t.span.start..t.span.end].to_string()))
+                        Ok(Pseudo::InWindow(p.src[t.span.start..t.span.end].to_string()))
                     }
                     other => Err(p.err(
                         t.span,
-                        format!("expected a quoted string, found {}", other.describe()),
-                        Some("for example `:text(\"Save\")`"),
+                        format!("expected a window title, found {}", other.describe()),
+                        Some("for example `:in-window(\"Settings\")`"),
                     )),
                 }
+            }
+            "nth-child" | "nth-last-child" => {
+                let t = p.bump();
+                let Tok::AnB(raw) = t.tok else {
+                    return Err(p.err(t.span, "expected `An+B`", Some("for example `:nth-child(2n+1)`")));
+                };
+                if raw.is_empty() {
+                    return Err(p.err(
+                        t.span,
+                        format!("`:{name}()` needs a position"),
+                        Some("for example `2n+1` (odd), `3` (the third), `-n+2` (the first two)"),
+                    ));
+                }
+                let (a, b) = p.anb(raw, t.span)?;
+                let mut of = None;
+                if matches!(p.peek().tok, Tok::Ident(w) if w.eq_ignore_ascii_case("of")) {
+                    p.bump();
+                    if matches!(p.peek().tok, Tok::RParen | Tok::Eof) {
+                        return Err(p.err(
+                            p.peek().span,
+                            "expected a selector after `of`",
+                            Some("for example `:nth-child(2 of button)`"),
+                        ));
+                    }
+                    of = Some(p.nested_list(Some(":nth-child"))?);
+                }
+                let nth = NthChild { a, b, of };
+                Ok(if name == "nth-child" { Pseudo::NthChild(nth) } else { Pseudo::NthLastChild(nth) })
+            }
+            "closest" => p.nested_list(None).map(Pseudo::Closest),
+            "visible-in" | "within" => {
+                let mut v = [0.0; 4];
+                for (i, slot) in v.iter_mut().enumerate() {
+                    if i > 0 {
+                        let t = p.peek().clone();
+                        if !matches!(t.tok, Tok::Comma) {
+                            return Err(p.err(
+                                t.span,
+                                format!("`:{name}` takes four numbers (x, y, width, height); found {i}"),
+                                Some(&format!("for example `:{name}(0, 0, 800, 600)`")),
+                            ));
+                        }
+                        p.bump();
+                    }
+                    let t = p.peek().clone();
+                    *slot = p.number(["x", "y", "a width", "a height"][i])?;
+                    if i >= 2 && *slot < 0.0 {
+                        return Err(p.err(t.span, "width and height cannot be negative", None));
+                    }
+                }
+                let [x, y, width, height] = v;
+                Ok(if name == "within" {
+                    Pseudo::Within { x, y, width, height }
+                } else {
+                    Pseudo::VisibleIn { x, y, width, height }
+                })
             }
             "has" => {
                 let saved = p.positional_ban.replace(":has");
@@ -521,28 +779,6 @@ impl<'s> Parser<'s> {
                     distance = Some(d);
                 }
                 Ok(Pseudo::Near { anchor, distance })
-            }
-            "within" => {
-                let mut v = [0.0; 4];
-                for (i, slot) in v.iter_mut().enumerate() {
-                    if i > 0 {
-                        let t = p.peek().clone();
-                        if !matches!(t.tok, Tok::Comma) {
-                            return Err(p.err(
-                                t.span,
-                                format!("`:within` takes four numbers (x, y, width, height); found {i}"),
-                                Some("for example `:within(0, 0, 800, 600)`"),
-                            ));
-                        }
-                        p.bump();
-                    }
-                    let t = p.peek().clone();
-                    *slot = p.number(["x", "y", "a width", "a height"][i])?;
-                    if i >= 2 && *slot < 0.0 {
-                        return Err(p.err(t.span, "width and height cannot be negative", None));
-                    }
-                }
-                Ok(Pseudo::Within { x: v[0], y: v[1], width: v[2], height: v[3] })
             }
             _ => unreachable!("argument pseudo-classes are listed above"),
         })

@@ -73,6 +73,7 @@ impl<'t> Flat<'t> {
             })
             .collect();
         self.positional(&selector.first, &mut current);
+        self.closest(&selector.first, &mut current);
         for (comb, compound) in &selector.rest {
             let mut next: Vec<bool> = (0..self.len())
                 .map(|e| {
@@ -81,6 +82,7 @@ impl<'t> Flat<'t> {
                 })
                 .collect();
             self.positional(compound, &mut next);
+            self.closest(compound, &mut next);
             current = next;
         }
         current
@@ -101,6 +103,52 @@ impl<'t> Flat<'t> {
         for (e, slot) in set.iter_mut().enumerate() {
             *slot = Some(e) == keep;
         }
+    }
+
+    /// Apply `:closest(target)`: replace each member by its nearest ancestor-or-self in target.
+    fn closest(&self, compound: &CompoundSelector, set: &mut Vec<bool>) {
+        let target = compound.parts.iter().find_map(|p| match &p.kind {
+            PartKind::Pseudo(Pseudo::Closest(list)) => Some(list),
+            _ => None,
+        });
+        let Some(target) = target else { return };
+        let hits = self.list(target);
+        let mut out = vec![false; self.len()];
+        for e in (0..self.len()).filter(|&e| set[e]) {
+            let mut at = Some(e);
+            while let Some(a) = at {
+                if hits[a] {
+                    out[a] = true;
+                    break;
+                }
+                at = self.parent[a];
+            }
+        }
+        *set = out;
+    }
+
+    /// The siblings of `e` (including `e`), in order; the root is its own only sibling.
+    fn siblings(&self, e: usize) -> Vec<usize> {
+        match self.parent[e] {
+            None => vec![e],
+            Some(p) => (0..self.len()).filter(|&x| self.parent[x] == Some(p)).collect(),
+        }
+    }
+
+    fn nth_child(&self, nth: &NthChild, last: bool, e: usize) -> bool {
+        let mut sibs = self.siblings(e);
+        if let Some(of) = &nth.of {
+            let hits = self.list(of);
+            if !hits[e] {
+                return false;
+            }
+            sibs.retain(|&x| hits[x]);
+        }
+        if last {
+            sibs.reverse();
+        }
+        let position = sibs.iter().position(|&x| x == e).unwrap() as i64 + 1;
+        (0..=position + nth.b.abs() + 1).any(|n| nth.a * n + nth.b == position)
     }
 
     /// Everything about a compound except its positional pseudo-class.
@@ -146,6 +194,39 @@ impl<'t> Flat<'t> {
                     (Some(m), Some(actual)) => attr_matches(m, actual),
                 }
             }
+            PartKind::Compare(c) => {
+                let f = el.frame;
+                let bool_value = |b: bool| Some(if b { 1.0 } else { 0.0 });
+                let v = match c.prop {
+                    Prop::X => f.map(|f| f.x),
+                    Prop::Y => f.map(|f| f.y),
+                    Prop::Width => f.map(|f| f.width),
+                    Prop::Height => f.map(|f| f.height),
+                    Prop::Right => f.map(|f| f.x + f.width),
+                    Prop::Bottom => f.map(|f| f.y + f.height),
+                    Prop::CenterX => f.map(|f| f.x + f.width / 2.0),
+                    Prop::CenterY => f.map(|f| f.y + f.height / 2.0),
+                    Prop::Children => Some(el.children.len() as f64),
+                    Prop::Enabled => bool_value(el.enabled),
+                    Prop::Focused => bool_value(el.focused),
+                    Prop::Selected => bool_value(el.selected),
+                };
+                match (c.test, v) {
+                    (None, v) if matches!(c.prop, Prop::Enabled | Prop::Focused | Prop::Selected) => {
+                        v == Some(1.0)
+                    }
+                    (None, v) => v.is_some(),
+                    (Some((op, _)), None) => op == CmpOp::Ne,
+                    (Some((op, want)), Some(v)) => match op {
+                        CmpOp::Eq => v == want,
+                        CmpOp::Ne => v != want,
+                        CmpOp::Lt => v < want,
+                        CmpOp::Le => v <= want,
+                        CmpOp::Gt => v > want,
+                        CmpOp::Ge => v >= want,
+                    },
+                }
+            }
             PartKind::Pseudo(pseudo) => match pseudo {
                 Pseudo::Enabled => el.enabled,
                 Pseudo::Disabled => !el.enabled,
@@ -182,6 +263,42 @@ impl<'t> Flat<'t> {
                 Pseudo::Within { x, y, width, height } => frame.is_some_and(|f| {
                     f.x >= *x && f.y >= *y && f.x + f.width <= x + width && f.y + f.height <= y + height
                 }),
+                Pseudo::VisibleIn { x, y, width, height } => frame.is_some_and(|f| {
+                    let (x0, x1) = (f.x.max(*x), (f.x + f.width).min(x + width));
+                    let (y0, y1) = (f.y.max(*y), (f.y + f.height).min(y + height));
+                    x1 > x0 && y1 > y0
+                }),
+                Pseudo::TextNormalized(text) => {
+                    let needle = normalize(text, true);
+                    [&el.title, &el.value, &el.description]
+                        .into_iter()
+                        .flatten()
+                        .any(|s| normalize(s, true).contains(&needle))
+                }
+                Pseudo::InWindow(title) => {
+                    let mut at = Some(e);
+                    let mut found = false;
+                    while let Some(a) = at {
+                        let w = self.els[a];
+                        if same_name(&w.role, "window")
+                            && w.title
+                                .as_deref()
+                                .is_some_and(|t| fold(t, title).contains(&fold(title, title)))
+                        {
+                            found = true;
+                            break;
+                        }
+                        at = self.parent[a];
+                    }
+                    found
+                }
+                Pseudo::FirstChild => self.siblings(e).first() == Some(&e),
+                Pseudo::LastChild => self.siblings(e).last() == Some(&e),
+                Pseudo::OnlyChild => self.siblings(e) == [e],
+                Pseudo::NthChild(n) => self.nth_child(n, false, e),
+                Pseudo::NthLastChild(n) => self.nth_child(n, true, e),
+                // Applied to the whole set in `complex`.
+                Pseudo::Closest(_) => true,
             },
         }
     }
@@ -214,13 +331,53 @@ fn fold(s: &str, needle: &str) -> String {
     }
 }
 
+/// Normalisation as SELECTORS.md describes it, written independently of the engine for the
+/// characters the random generators use: whitespace collapsed and trimmed, zero-width
+/// characters and combining marks dropped, accents removed, curly quotes, dashes and the
+/// ellipsis replaced; optionally lowercased.
+pub fn normalize(s: &str, lower: bool) -> String {
+    let mut mapped = String::new();
+    for c in s.chars() {
+        let rep: String = match c {
+            c if c.is_whitespace() || c.is_control() => " ".into(),
+            '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' | '\u{AD}' => String::new(),
+            '\u{300}'..='\u{36F}' => String::new(),
+            '‘' | '’' | '‚' | '‛' => "'".into(),
+            '“' | '”' | '„' | '‟' | '«' | '»' => "\"".into(),
+            '‐' | '‑' | '‒' | '–' | '—' | '―' | '−' => "-".into(),
+            '…' => "...".into(),
+            'é' | 'è' | 'ê' | 'ë' => "e".into(),
+            'É' | 'È' | 'Ê' | 'Ë' => "E".into(),
+            'ï' | 'î' | 'í' => "i".into(),
+            'İ' => "I".into(),
+            'à' | 'á' | 'â' | 'ä' => "a".into(),
+            'ç' => "c".into(),
+            'ö' | 'ô' => "o".into(),
+            'ü' | 'û' => "u".into(),
+            'ñ' => "n".into(),
+            'ß' => "ss".into(),
+            c => c.to_string(),
+        };
+        mapped.push_str(&rep);
+    }
+    let joined = mapped.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    if lower {
+        joined.chars().flat_map(char::to_lowercase).collect()
+    } else {
+        joined
+    }
+}
+
 fn attr_matches(m: &AttrMatcher, actual: &str) -> bool {
     if m.op == AttrOp::Regex {
         let pattern = if m.case_insensitive { format!("(?i){}", m.value) } else { m.value.clone() };
-        return regex_lite::Regex::new(&pattern).unwrap().is_match(actual);
+        let hay = if m.normalize { normalize(actual, false) } else { actual.to_string() };
+        return regex_lite::Regex::new(&pattern).unwrap().is_match(&hay);
     }
     let ci = m.case_insensitive || m.op == AttrOp::IContains;
-    let (actual, value) = if ci {
+    let (actual, value) = if m.normalize {
+        (normalize(actual, ci), normalize(&m.value, ci))
+    } else if ci {
         (fold(actual, &m.value), fold(&m.value, &m.value))
     } else {
         (actual.to_string(), m.value.clone())

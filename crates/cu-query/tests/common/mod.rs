@@ -239,6 +239,7 @@ impl Rng {
 }
 
 pub const ROLES: &[&str] = &[
+    "AXWindow",
     "AXButton",
     "AXStaticText",
     "AXTextField",
@@ -270,6 +271,10 @@ pub const WORDS: &[&str] = &[
     "İstanbul",
     "tab\there",
     "OK",
+    "Don\u{2019}t Save",
+    "Save\u{a0}As\u{2026}",
+    "Settings \u{2014} Window",
+    "  spaced   out ",
 ];
 pub const IDENTS: &[&str] =
     &["save", "cancel", "main", "_NS:42", "a.b", "has space", "x-1", "é", "", "dup", "dup"];
@@ -346,6 +351,10 @@ const STRINGS: &[&str] = &[
     "1",
     "…",
     "'q'",
+    "Don't save",
+    "save as...",
+    "settings - window",
+    "spaced out",
 ];
 const REGEXES: &[&str] = &["^Sa", "e$", "[A-Z]\\w+", "a|b", "\\d+", "(?i)SAVE", "."];
 const ROLE_NAMES: &[&str] = &[
@@ -399,6 +408,11 @@ fn compound(rng: &mut Rng, depth: usize, positional: bool) -> CompoundSelector {
     };
     let n = if role.is_some() { rng.below(3) } else { 1 + rng.below(2) };
     let mut parts: Vec<Part> = (0..n).map(|_| part(rng, depth).into()).collect();
+    // `:closest` resolves against the whole tree, so (like positions) not inside `:has` / `:not`.
+    if positional && depth > 0 && rng.chance(6) {
+        let at = rng.below(parts.len() + 1);
+        parts.insert(at, PartKind::Pseudo(Pseudo::Closest(list(rng, depth - 1, true))).into());
+    }
     if positional && rng.chance(15) {
         let p = match rng.below(4) {
             0 => Pseudo::First,
@@ -411,7 +425,50 @@ fn compound(rng: &mut Rng, depth: usize, positional: bool) -> CompoundSelector {
     CompoundSelector { role, parts, span: Span::default() }
 }
 
+/// Parts added after the first generation of the language: properties, structural positions,
+/// window scoping, viewport intersection and normalised text.
+fn newer_part(rng: &mut Rng, depth: usize) -> PartKind {
+    match rng.below(if depth == 0 { 7 } else { 8 }) {
+        0 | 1 => {
+            let prop = Prop::ALL[rng.below(Prop::ALL.len())];
+            let test = if rng.chance(15) {
+                None
+            } else if prop.is_boolean() {
+                Some(([CmpOp::Eq, CmpOp::Ne][rng.below(2)], rng.below(2) as f64))
+            } else {
+                let op = [CmpOp::Eq, CmpOp::Ne, CmpOp::Lt, CmpOp::Le, CmpOp::Gt, CmpOp::Ge][rng.below(6)];
+                let value = match prop {
+                    Prop::Children => rng.below(4) as f64,
+                    _ => (rng.below(80) * 10) as f64 - 20.0,
+                };
+                Some((op, value))
+            };
+            PartKind::Compare(Comparison { prop, test })
+        }
+        2 => {
+            PartKind::Pseudo([Pseudo::FirstChild, Pseudo::LastChild, Pseudo::OnlyChild][rng.below(3)].clone())
+        }
+        3 | 7 => {
+            let (a, b) = [(0, 1), (0, 2), (2, 1), (2, 0), (-1, 3), (1, 0), (3, -1), (0, -1)][rng.below(8)];
+            let of = (depth > 0 && rng.chance(30)).then(|| list(rng, depth - 1, false));
+            let nth = NthChild { a, b, of };
+            PartKind::Pseudo(if rng.chance(50) { Pseudo::NthChild(nth) } else { Pseudo::NthLastChild(nth) })
+        }
+        4 => PartKind::Pseudo(Pseudo::InWindow(rng.pick(&["Save", "set", "", "WINDOW", "é"]).to_string())),
+        5 => PartKind::Pseudo(Pseudo::VisibleIn {
+            x: rng.below(600) as f64 - 50.0,
+            y: rng.below(400) as f64,
+            width: rng.below(400) as f64,
+            height: rng.below(300) as f64 + 0.5,
+        }),
+        _ => PartKind::Pseudo(Pseudo::TextNormalized(rng.pick(STRINGS).to_string())),
+    }
+}
+
 fn part(rng: &mut Rng, depth: usize) -> PartKind {
+    if rng.chance(18) {
+        return newer_part(rng, depth);
+    }
     match rng.below(if depth == 0 { 12 } else { 16 }) {
         0 => PartKind::Id(rng.pick(HASHES).to_string()),
         1 => PartKind::Label(rng.pick(STRINGS).to_string()),
@@ -431,7 +488,13 @@ fn part(rng: &mut Rng, depth: usize) -> PartKind {
                     AttrOp::Regex,
                 ][rng.below(8)];
                 let value = if op == AttrOp::Regex { rng.pick(REGEXES) } else { rng.pick(STRINGS) };
-                Some(AttrMatcher { op, value: value.to_string(), case_insensitive: rng.chance(30) })
+                let case_insensitive = rng.chance(30);
+                Some(AttrMatcher {
+                    op,
+                    value: value.to_string(),
+                    case_insensitive,
+                    normalize: rng.chance(15),
+                })
             };
             PartKind::Attr(AttrTest { attr, matcher })
         }

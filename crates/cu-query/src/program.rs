@@ -11,7 +11,7 @@ use cu_core::Rect;
 use crate::ast::*;
 use crate::literal::required_literals;
 use crate::roles;
-use crate::text::TextMatcher;
+use crate::text::{with_normalized, TextMatcher};
 
 /// A compiled selector list.
 #[derive(Debug, Clone)]
@@ -123,6 +123,47 @@ pub(crate) enum Test {
     Spatial(usize),
     Not(Vec<Chain>),
     Has(Vec<HasStep>),
+    /// The element is in the set a slot resolved to (`:closest`).
+    InSet(usize),
+    Compare(Comparison),
+    /// `:nth-child` and friends.
+    NthChild(Box<NthTest>),
+    /// Inside (or is) a window whose title contains the text. `memo` caches the answer per element.
+    InWindow {
+        title: TextMatcher,
+        memo: u32,
+    },
+    VisibleIn(Rect),
+}
+
+/// A compiled `:nth-child(An+B [of S])` / `:nth-last-child(...)`.
+#[derive(Debug, Clone)]
+pub(crate) struct NthTest {
+    pub a: i64,
+    pub b: i64,
+    /// Count from the last sibling.
+    pub last: bool,
+    pub of: Option<NthOf>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NthOf {
+    pub chains: Vec<Chain>,
+    /// Memo table: does the element match `chains`?
+    pub memo_match: u32,
+    /// Count table: matching siblings before (or after, for `last`) the element, plus one.
+    pub memo_count: u32,
+}
+
+impl NthTest {
+    pub(crate) fn matches_position(&self, position: i64) -> bool {
+        let d = position - self.b;
+        if self.a == 0 {
+            d == 0
+        } else {
+            d % self.a == 0 && d / self.a >= 0
+        }
+    }
 }
 
 impl Test {
@@ -148,6 +189,12 @@ impl Test {
             Test::Spatial(_) => 40,
             Test::Not(_) => 60,
             Test::Has(_) => 80,
+            Test::InSet(_) => 8,
+            Test::Compare(_) => 9,
+            Test::VisibleIn(_) => 12,
+            Test::NthChild(n) if n.of.is_none() => 9,
+            Test::NthChild(_) => 50,
+            Test::InWindow { .. } => 35,
         }
     }
 }
@@ -163,6 +210,8 @@ pub(crate) enum Direction {
 #[derive(Debug, Clone)]
 pub(crate) struct Matcher {
     pub op: AttrOp,
+    /// `n` flag: regular expressions run on the normalised text.
+    pub normalize: bool,
     pub text: TextMatcher,
     pub regex: Option<regex_lite::Regex>,
     /// Substrings every match of `regex` contains, checked first (see `literal.rs`).
@@ -185,7 +234,13 @@ impl Matcher {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
-        Self { op: m.op, text: TextMatcher::new(&m.value, ci, false), regex, prefilter }
+        Self {
+            op: m.op,
+            normalize: m.normalize,
+            text: TextMatcher::new(&m.value, ci, m.normalize),
+            regex,
+            prefilter,
+        }
     }
 
     /// `=` without case folding: selective, and indexable.
@@ -197,6 +252,9 @@ impl Matcher {
     pub(crate) fn matches(&self, actual: Option<&str>) -> bool {
         let Some(s) = actual else { return self.op == AttrOp::Ne };
         match self.op {
+            AttrOp::Regex if self.normalize => {
+                with_normalized(s, |h| self.regex.as_ref().is_some_and(|r| r.is_match(h)))
+            }
             AttrOp::Regex => {
                 self.prefilter.iter().all(|l| l.contained_in(s))
                     && self.regex.as_ref().is_some_and(|r| r.is_match(s))
@@ -220,6 +278,9 @@ pub(crate) enum SlotDef {
     Positional { chain: Chain, nth: Nth },
     /// The frames of every element matching any of `chains`, organised for `query`.
     Anchors { chains: Vec<Chain>, query: AnchorQuery },
+    /// For every element matching `source`, its nearest ancestor-or-self matching `target`.
+    /// `memo` marks elements whose upward search is done.
+    Closest { source: Chain, target: Vec<Chain>, memo: u32 },
 }
 
 /// What a set of anchors will be asked, which decides how it is organised.
@@ -263,13 +324,24 @@ impl Compiler {
         let items = std::iter::once((Combinator::Descendant, &sel.first))
             .chain(sel.rest.iter().map(|(c, s)| (*c, s)));
         for (comb, compound) in items {
-            let (mut compiled, positional) = self.compound(compound);
+            let (mut compiled, positional, closest) = self.compound(compound);
             if let Some(nth) = positional {
                 let mut prefix = done.clone();
                 prefix.push((comb, compiled.clone()));
                 let chain = self.chain_from(prefix);
                 self.slots.push(SlotDef::Positional { chain, nth });
                 compiled.tests.insert(0, Test::Is(self.slots.len() - 1));
+            }
+            if let Some(target) = closest {
+                // Everything so far describes the elements `:closest` starts from; the compound
+                // that continues the chain is "one of their nearest `target` ancestors".
+                let mut prefix = std::mem::take(&mut done);
+                prefix.push((comb, compiled));
+                let source = self.chain_from(prefix);
+                let memo = self.memo();
+                self.slots.push(SlotDef::Closest { source, target, memo });
+                self.looks_down = true;
+                compiled = Compound { role: None, tests: vec![Test::InSet(self.slots.len() - 1)] };
             }
             done.push((comb, compiled));
         }
@@ -298,7 +370,7 @@ impl Compiler {
         items.extend(sel.rest.iter().map(|(c, s)| (*c, s)));
         let mut inner: Option<HasStep> = None;
         while let Some((comb, compound)) = items.pop() {
-            let (mut compiled, _) = self.compound(compound);
+            let (mut compiled, _, _) = self.compound(compound);
             if let Some(step) = inner.take() {
                 compiled.tests.push(Test::Has(vec![step]));
             }
@@ -308,12 +380,15 @@ impl Compiler {
         inner.expect("a relative selector has at least one compound")
     }
 
-    fn compound(&mut self, c: &CompoundSelector) -> (Compound, Option<Nth>) {
+    /// Compile one compound: its tests, its positional pseudo-class and its `:closest` target.
+    fn compound(&mut self, c: &CompoundSelector) -> (Compound, Option<Nth>, Option<Vec<Chain>>) {
         let role = c.role.as_ref().and_then(RoleSelector::canonical).map(RoleAtom::new);
         let mut tests = Vec::with_capacity(c.parts.len());
         let mut positional = None;
+        let mut closest = None;
         for part in &c.parts {
-            tests.push(match &part.kind {
+            let test = match &part.kind {
+                PartKind::Compare(cmp) => Test::Compare(cmp.clone()),
                 PartKind::Id(id) => Test::Id(id.as_str().into()),
                 PartKind::Label(l) => Test::Label(l.as_str().into()),
                 PartKind::Attr(a) => Test::Attr(a.attr, a.matcher.as_ref().map(Matcher::new)),
@@ -364,12 +439,43 @@ impl Compiler {
                     Pseudo::Within { x, y, width, height } => {
                         Test::Within(Rect::new(*x, *y, *width, *height))
                     }
+                    Pseudo::VisibleIn { x, y, width, height } => {
+                        Test::VisibleIn(Rect::new(*x, *y, *width, *height))
+                    }
+                    Pseudo::TextNormalized(t) => Test::Text(TextMatcher::new(t, true, true)),
+                    Pseudo::InWindow(t) => {
+                        Test::InWindow { title: TextMatcher::new(t, true, false), memo: self.memo() }
+                    }
+                    Pseudo::FirstChild => nth_test(0, 1, false, None),
+                    Pseudo::LastChild => nth_test(0, 1, true, None),
+                    Pseudo::OnlyChild => {
+                        tests.push(nth_test(0, 1, false, None));
+                        nth_test(0, 1, true, None)
+                    }
+                    Pseudo::NthChild(n) | Pseudo::NthLastChild(n) => {
+                        let last = matches!(p, Pseudo::NthLastChild(_));
+                        let of = n.of.as_ref().map(|list| NthOf {
+                            chains: self.list(list),
+                            memo_match: self.memo(),
+                            memo_count: self.memo(),
+                        });
+                        nth_test(n.a, n.b, last, of)
+                    }
+                    Pseudo::Closest(list) => {
+                        closest = Some(self.list(list));
+                        continue;
+                    }
                 },
-            });
+            };
+            tests.push(test);
         }
         tests.sort_by_key(Test::rank);
-        (Compound { role, tests }, positional)
+        (Compound { role, tests }, positional, closest)
     }
+}
+
+fn nth_test(a: i64, b: i64, last: bool, of: Option<NthOf>) -> Test {
+    Test::NthChild(Box::new(NthTest { a, b, last, of }))
 }
 
 /// Re-exported for the index, which narrows candidates by exact text.
