@@ -75,6 +75,7 @@ name = "computer-use-node"
 version = "0.1.0"
 dependencies = [
  "computer-use",
+ "cu-bridge",
  "cu-core",
  "cu-daemon",
  "cu-image",
@@ -164,6 +165,19 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "serde",
+]
+
+[[package]]
+name = "cu-bridge"
+version = "0.1.0"
+dependencies = [
+ "cu-core",
+ "cu-daemon",
+ "cu-image",
+ "cu-observe",
+ "cu-wait",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -262,6 +276,16 @@ dependencies = [
  "cu-core",
  "memchr",
  "regex-lite",
+ "serde",
+]
+
+[[package]]
+name = "cu-wait"
+version = "0.1.0"
+dependencies = [
+ "cu-core",
+ "cu-image",
+ "cu-query",
  "serde",
 ]
 

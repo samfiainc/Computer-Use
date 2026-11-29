@@ -5,6 +5,7 @@
 //! keys; `lib/index.cjs` parses them and layers the public, typed API on top.
 
 use std::str::FromStr;
+use std::sync::Arc;
 
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
@@ -155,6 +156,13 @@ impl NativeObserveOptions {
 pub struct NativeObservation {
     json: String,
     frame: Option<cu_core::Frame>,
+    marks: Arc<cu_observe::Observation>,
+}
+
+/// The marks of one observation, kept native so a screenshot can be annotated with them.
+#[napi]
+pub struct NativeMarks {
+    pub(crate) observation: Arc<cu_observe::Observation>,
 }
 
 #[napi]
@@ -171,14 +179,21 @@ impl NativeObservation {
     pub fn frame(&self) -> Option<NativeFrame> {
         self.frame.clone().map(NativeFrame::from)
     }
+
+    /// A handle on the observation's marks, for `NativeFrame.annotateObservation`.
+    #[napi(catch_unwind)]
+    pub fn marks(&self) -> NativeMarks {
+        NativeMarks { observation: Arc::clone(&self.marks) }
+    }
 }
 
-fn observe(
-    backend: &Backend,
-    options: &(ObserveOptions, RenderOptions, bool),
+/// Render `observation` and package it the way the JavaScript `Observation` class reads it.
+pub(crate) fn pack_observation(
+    mut observation: cu_observe::Observation,
+    render: &RenderOptions,
+    frame: Option<cu_core::Frame>,
+    include_tree: bool,
 ) -> cu_core::Result<NativeObservation> {
-    let (observe, render, include_tree) = options;
-    let (mut observation, frame) = cu_observe::observe_with_frame(backend, observe);
     let rendered = observation.render(render);
     let actions: Vec<Option<Action>> = observation.marks.iter().map(|m| m.click_action()).collect();
     if !include_tree {
@@ -190,7 +205,16 @@ fn observe(
         to_json(&rendered)?,
         to_json(&actions)?
     );
-    Ok(NativeObservation { json: camel_keys(&json), frame })
+    Ok(NativeObservation { json: camel_keys(&json), frame, marks: Arc::new(observation) })
+}
+
+fn observe(
+    backend: &Backend,
+    options: &(ObserveOptions, RenderOptions, bool),
+) -> cu_core::Result<NativeObservation> {
+    let (observe, render, include_tree) = options;
+    let (observation, frame) = cu_observe::observe_with_frame(backend, observe);
+    pack_observation(observation, render, frame, *include_tree)
 }
 
 /// Which macOS privacy permissions the backend holds. `screenRecording` is null when it cannot
@@ -209,11 +233,11 @@ enum Kind {
     Daemon,
 }
 
-fn to_json<T: Serialize + ?Sized>(value: &T) -> cu_core::Result<String> {
+pub(crate) fn to_json<T: Serialize + ?Sized>(value: &T) -> cu_core::Result<String> {
     serde_json::to_string(value).map_err(|e| Error::other(format!("serialization failed: {e}")))
 }
 
-fn camel<T: Serialize + ?Sized>(value: &T) -> cu_core::Result<String> {
+pub(crate) fn camel<T: Serialize + ?Sized>(value: &T) -> cu_core::Result<String> {
     to_json(value).map(|json| camel_keys(&json))
 }
 
@@ -353,15 +377,34 @@ fn screen_recording_granted() -> Option<bool> {
 /// A computer to observe and control: the real machine, an in-memory mock, or a daemon.
 #[napi]
 pub struct NativeComputer {
-    backend: Backend,
+    pub(crate) backend: Backend,
     kind: Kind,
     mock: Option<MockComputer>,
+    /// The daemon connection behind `backend`, kept for subscriptions.
+    #[cfg(unix)]
+    pub(crate) client: Option<Arc<cu_daemon::Client>>,
 }
 
-type Task<T> = AsyncTask<Job<T>>;
+pub(crate) type Task<T> = AsyncTask<Job<T>>;
 
 impl NativeComputer {
-    fn job<T>(&self, work: impl FnOnce(&Backend) -> cu_core::Result<T> + Send + 'static) -> Task<T>
+    fn new(backend: Backend, kind: Kind, mock: Option<MockComputer>) -> Self {
+        Self {
+            backend,
+            kind,
+            mock,
+            #[cfg(unix)]
+            client: None,
+        }
+    }
+
+    #[cfg(unix)]
+    fn daemon(client: cu_daemon::Client) -> Self {
+        let client = Arc::new(client);
+        Self { backend: client.backend(), kind: Kind::Daemon, mock: None, client: Some(client) }
+    }
+
+    pub(crate) fn job<T>(&self, work: impl FnOnce(&Backend) -> cu_core::Result<T> + Send + 'static) -> Task<T>
     where
         T: napi::bindgen_prelude::ToNapiValue + napi::bindgen_prelude::TypeName + Send + 'static,
     {
@@ -429,7 +472,7 @@ impl NativeComputer {
         #[cfg(feature = "system")]
         {
             let backend = computer_use::system_backend().map_err(to_napi)?;
-            Ok(Self { backend, kind: Kind::System, mock: None })
+            Ok(Self::new(backend, Kind::System, None))
         }
         #[cfg(not(feature = "system"))]
         Err(to_napi(Error::Unsupported("built without the `system` feature".into())))
@@ -439,7 +482,7 @@ impl NativeComputer {
     #[napi(catch_unwind, factory)]
     pub fn mock() -> Self {
         let mock = MockComputer::new();
-        Self { backend: mock.backend(), kind: Kind::Mock, mock: Some(mock) }
+        Self::new(mock.backend(), Kind::Mock, Some(mock))
     }
 
     /// Connect to a running daemon over its Unix socket (default path when omitted).
@@ -451,7 +494,7 @@ impl NativeComputer {
                 Some(path) => cu_daemon::Client::connect(path),
                 None => cu_daemon::Client::connect_default(),
             };
-            Ok(Self { backend: client.map_err(to_napi)?.into_backend(), kind: Kind::Daemon, mock: None })
+            Ok(Self::daemon(client.map_err(to_napi)?))
         }
         #[cfg(not(unix))]
         {
@@ -466,8 +509,7 @@ impl NativeComputer {
         #[cfg(unix)]
         {
             let addr = address.parse().map_err(|_| invalid(format!("invalid socket address {address:?}")))?;
-            let client = cu_daemon::Client::connect_tcp(addr, token).map_err(to_napi)?;
-            Ok(Self { backend: client.into_backend(), kind: Kind::Daemon, mock: None })
+            Ok(Self::daemon(cu_daemon::Client::connect_tcp(addr, token).map_err(to_napi)?))
         }
         #[cfg(not(unix))]
         {
@@ -858,6 +900,28 @@ impl NativeComputer {
         Ok(())
     }
 
+    /// Replace the mock's accessibility tree. `tree` is JSON in the shape `tree()` returns
+    /// (camelCase or snake_case keys).
+    #[napi(catch_unwind)]
+    pub fn mock_set_tree(&self, tree: String) -> napi::Result<()> {
+        let mock = self.mock_ref()?;
+        let tree =
+            serde_json::from_str(&snake_keys(&tree)).map_err(|e| invalid(format!("invalid tree: {e}")))?;
+        mock.set_tree(tree);
+        Ok(())
+    }
+
+    /// Replace the text the mock's recognizer finds. `regions` is a JSON array of
+    /// `{text, bounds, confidence}`.
+    #[napi(catch_unwind)]
+    pub fn mock_set_text(&self, regions: String) -> napi::Result<()> {
+        let mock = self.mock_ref()?;
+        let regions = serde_json::from_str(&snake_keys(&regions))
+            .map_err(|e| invalid(format!("invalid text regions: {e}")))?;
+        mock.set_text(regions);
+        Ok(())
+    }
+
     /// Simulate granting or revoking the Accessibility permission on the mock.
     #[napi(catch_unwind)]
     pub fn mock_set_trusted(&self, trusted: bool) -> napi::Result<()> {
@@ -898,6 +962,43 @@ impl NativeDaemon {
     #[napi(catch_unwind, getter)]
     pub fn socket_path(&self) -> &str {
         &self.socket_path
+    }
+
+    /// Engage or release the daemon's kill switch: while engaged every request that would
+    /// change the machine fails with `blocked`, and `kill_switch` subscribers are told.
+    /// Does nothing once the daemon has stopped.
+    #[napi(catch_unwind)]
+    pub fn set_kill_switch(&self, engaged: bool, reason: Option<String>) {
+        #[cfg(unix)]
+        if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            server.handle().set_kill_switch(engaged, reason.as_deref());
+        }
+        #[cfg(not(unix))]
+        let _ = (engaged, reason);
+    }
+
+    /// Tell subscribers of `topic` (`frames`, `focus` or `apps`) to look now instead of at
+    /// their next poll. Does nothing once the daemon has stopped.
+    #[napi(catch_unwind)]
+    pub fn notify(&self, topic: String) -> napi::Result<()> {
+        #[cfg(unix)]
+        {
+            let change = match topic.as_str() {
+                "frames" => cu_daemon::Change::Frame,
+                "focus" => cu_daemon::Change::Focus,
+                "apps" => cu_daemon::Change::Apps,
+                other => return Err(invalid(format!("unknown topic {other:?} (frames, focus, apps)"))),
+            };
+            if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                server.handle().notify(change);
+            }
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = topic;
+            Ok(())
+        }
     }
 
     /// Shut down gracefully; resolves once the daemon has stopped. Safe to call twice.

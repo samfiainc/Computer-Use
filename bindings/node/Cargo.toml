@@ -28,6 +28,9 @@ cu-image = { path = "../../crates/cu-image" }
 cu-observe = { path = "../../crates/cu-observe" }
 cu-query = { path = "../../crates/cu-query" }
 cu-daemon = { path = "../../crates/cu-daemon" }
+# Settle, wait-for, the stateful observer, step, annotate, diff and daemon events: implemented
+# once for the C, Python and Node bindings.
+cu-bridge = { path = "../../crates/cu-ffi/bridge" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

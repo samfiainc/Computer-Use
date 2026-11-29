@@ -1,7 +1,8 @@
 //! Node.js bindings for the computer-use toolkit, built with napi-rs.
 //!
 //! This crate is the native half of the `computer-use-native` npm package. It exposes
-//! `NativeComputer`, `NativeFrame`, `NativeObservation` and `NativeDaemon`; the JavaScript half
+//! `NativeComputer`, `NativeFrame`, `NativeObservation`, `NativeObserver`, `NativeSubscription`
+//! and `NativeDaemon`; the JavaScript half
 //! (`lib/`) wraps them in the public `Computer` API, maps errors onto `Error` subclasses and
 //! adds the model-provider tool adapters.
 //!
@@ -12,8 +13,10 @@
 // The `#[napi]` registrations that reference exported functions are compiled out under test.
 #![cfg_attr(test, allow(dead_code))]
 
+mod bridge;
 mod computer;
 mod error;
+mod events;
 mod frame;
 mod json;
 mod num;

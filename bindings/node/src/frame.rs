@@ -12,6 +12,8 @@ use napi::bindgen_prelude::{AsyncTask, Buffer};
 use napi::{sys, Env, Unknown};
 use napi_derive::napi;
 
+use crate::bridge::value;
+use crate::computer::{camel, NativeMarks};
 use crate::error::{invalid, to_napi, Result};
 use crate::num::{limit_u32, opt_limit};
 use crate::task::Job;
@@ -252,6 +254,89 @@ impl NativeFrame {
     #[napi(catch_unwind)]
     pub fn encode_sync(&self, options: Option<NativeEncodeOptions>) -> napi::Result<NativeEncoded> {
         encode(&self.frame, &options.unwrap_or_default().resolve()?).map_err(to_napi)
+    }
+
+    // --- Set-of-marks annotation and comparison (cu-bridge) ---------------------------------
+
+    /// Draw a set-of-marks overlay on a copy of this frame, off the event loop. `marks` is a
+    /// JSON array of `{rect, label}`; `style` is the annotate style as JSON.
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeFrame>")]
+    pub fn annotate(
+        &self,
+        marks: String,
+        style: Option<String>,
+    ) -> napi::Result<AsyncTask<Job<NativeFrame>>> {
+        let (marks, style) = (value(Some(&marks), "marks")?, value(style.as_deref(), "style")?);
+        let frame = self.frame.clone();
+        Ok(Job::spawn(move || {
+            cu_bridge::annotate(&frame, &marks, &style).map(NativeFrame::from).map_err(to_napi)
+        }))
+    }
+
+    /// [`NativeFrame::annotate`] on the calling thread.
+    #[napi(catch_unwind)]
+    pub fn annotate_sync(&self, marks: String, style: Option<String>) -> napi::Result<NativeFrame> {
+        let (marks, style) = (value(Some(&marks), "marks")?, value(style.as_deref(), "style")?);
+        cu_bridge::annotate(&self.frame, &marks, &style).map(NativeFrame::from).map_err(to_napi)
+    }
+
+    /// Draw the marks of an observation on a copy of this frame, off the event loop.
+    #[napi(catch_unwind, ts_return_type = "Promise<NativeFrame>")]
+    pub fn annotate_observation(
+        &self,
+        marks: &NativeMarks,
+        style: Option<String>,
+    ) -> napi::Result<AsyncTask<Job<NativeFrame>>> {
+        let style = value(style.as_deref(), "style")?;
+        let (frame, observation) = (self.frame.clone(), Arc::clone(&marks.observation));
+        Ok(Job::spawn(move || {
+            cu_bridge::annotate_observation(&frame, &observation, &style)
+                .map(NativeFrame::from)
+                .map_err(to_napi)
+        }))
+    }
+
+    /// [`NativeFrame::annotate_observation`] on the calling thread.
+    #[napi(catch_unwind)]
+    pub fn annotate_observation_sync(
+        &self,
+        marks: &NativeMarks,
+        style: Option<String>,
+    ) -> napi::Result<NativeFrame> {
+        let style = value(style.as_deref(), "style")?;
+        cu_bridge::annotate_observation(&self.frame, &marks.observation, &style)
+            .map(NativeFrame::from)
+            .map_err(to_napi)
+    }
+
+    /// What changed between this frame and `other`, as JSON, computed off the event loop.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn diff(&self, other: &NativeFrame, options: Option<String>) -> napi::Result<AsyncTask<Job<String>>> {
+        let options = value(options.as_deref(), "diff options")?;
+        let (a, b) = (self.frame.clone(), other.frame.clone());
+        Ok(Job::spawn(move || {
+            cu_bridge::diff_frames(&a, &b, &options).and_then(|d| camel(&d)).map_err(to_napi)
+        }))
+    }
+
+    /// [`NativeFrame::diff`] on the calling thread.
+    #[napi(catch_unwind)]
+    pub fn diff_sync(&self, other: &NativeFrame, options: Option<String>) -> napi::Result<String> {
+        let options = value(options.as_deref(), "diff options")?;
+        cu_bridge::diff_frames(&self.frame, &other.frame, &options).and_then(|d| camel(&d)).map_err(to_napi)
+    }
+
+    /// A 64-bit hash of the pixels as 16 lowercase hex digits, computed off the event loop.
+    #[napi(catch_unwind, ts_return_type = "Promise<string>")]
+    pub fn content_hash(&self) -> AsyncTask<Job<String>> {
+        let frame = self.frame.clone();
+        Job::spawn(move || Ok(cu_bridge::content_hash_hex(&frame)))
+    }
+
+    /// [`NativeFrame::content_hash`] on the calling thread.
+    #[napi(catch_unwind)]
+    pub fn content_hash_sync(&self) -> String {
+        cu_bridge::content_hash_hex(&self.frame)
     }
 }
 
