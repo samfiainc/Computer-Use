@@ -12,11 +12,26 @@ about what the checks cover, not about whether they are green today.
 
 ## The overall picture
 
-- **The development environment had no Screen Recording and no Accessibility permission**, the
-  screen was often locked, and injecting input on the development machine was not allowed. So
-  the code paths that capture a real screen, read another application's accessibility tree, or
-  deliver input to a real application **have not been executed**.
-- What has been executed is everything that needs none of that: unit tests, tests against
+- **For most of development the environment had no Screen Recording and no Accessibility
+  permission**, the screen was often locked, and injecting input on the development machine
+  was not allowed. The crates' own documents, which the tables below quote, were written in
+  that state.
+- **Both permissions have since been granted, and the read paths have run for real.**
+  ScreenCaptureKit capture and cross-process accessibility reads executed on a real screen in
+  the first read-only run,
+  [the permissions report](benchmarks/results/2026-11-29-mac17-9-macos26.6-permissions/REPORT.md)
+  (one session, loaded machine). On that machine `cu-capture`'s live read-only tests passed 16
+  of 17 and `cu-ax`'s 13 of 14; both failures are being fixed. Where a row below still says a
+  capture or cross-process read "has never run", that is the crate document speaking and it is
+  out of date on that point.
+- **Still not executed: real input delivery** (mouse, keyboard, accessibility actions) **and
+  launching, quitting or focusing applications.** Tests that do those are `#[ignore]`d and
+  also require `CU_LIVE_TESTS=1`. CI never sets it, and they have not been run.
+- **GitHub's hosted runners also execute some real-OS paths**, which was not expected: the
+  runner process holds Accessibility on both images and Screen Recording on `macos-15`. Several
+  tests fail there (a Vision abort on `macos-15`, timing assumptions, the in-process AppKit
+  fixture). [ci-status.md](ci-status.md) lists each one.
+- Everything that needs none of that has been executed throughout: unit tests, tests against
   `cu_core::mock::MockComputer`, in-process fixtures (a process reading its own AppKit UI, text
   rendered into memory, synthetic frames and sample buffers), read-only OS calls that need no
   permission, fuzz and property tests, and benchmarks on synthetic data.
@@ -24,8 +39,6 @@ about what the checks cover, not about whether they are green today.
   [`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md) (it covers `cu-apps`,
   `cu-capture`, `cu-ax`, `cu-input` and `cu-ocr`). The live benchmark procedure is
   [`docs/benchmarks/RUNBOOK.md`](benchmarks/RUNBOOK.md).
-- Tests that inject input or control real apps are `#[ignore]`d and also require
-  `CU_LIVE_TESTS=1`. CI never sets it, and they have not been run.
 
 Terms used below:
 
@@ -40,9 +53,9 @@ Terms used below:
 
 | Crate | Verified, and how | Not verified, and why | Source |
 | --- | --- | --- | --- |
-| `cu-capture` | Routing, caching, freshness, idle-stop, back-off, reconfiguration, window-stream, composite-region, on-demand and change-notification logic, against a fake platform. The stream callback fed synthetic `CMSampleBuffer`s. Pixel-buffer handling against real `CVPixelBuffer`s, IOSurface-backed ones included. `CGImage` to frame conversion and cursor compositing on synthetic images; reading the system cursor; display enumeration; window bounds. The denied path end to end: every capture returns `PermissionDenied` without prompting. | "No ScreenCaptureKit stream or screenshot has ever run": the terminal had no Screen Recording permission. Not verified: that streams start, deliver frames and stop; frame timing and latency; idle samples on an unchanged screen; a first frame on a still screen; completion-handler queues; dirty-rectangle units on scaled streams; on-demand mode on real surfaces; window streams; composited regions on real multi-display setups; the CoreGraphics fallback; the reconfiguration callback. | [README](../crates/cu-capture/README.md#verification-status) |
+| `cu-capture` | Routing, caching, freshness, idle-stop, back-off, reconfiguration, window-stream, composite-region, on-demand and change-notification logic, against a fake platform. The stream callback fed synthetic `CMSampleBuffer`s. Pixel-buffer handling against real `CVPixelBuffer`s, IOSurface-backed ones included. `CGImage` to frame conversion and cursor compositing on synthetic images; reading the system cursor; display enumeration; window bounds. The denied path end to end: every capture returns `PermissionDenied` without prompting. | The README says "No ScreenCaptureKit stream or screenshot has ever run"; since then streams and screenshots have run on a real screen (16 of 17 live read-only tests pass; fresh capture measured at 149 ms p50, being fixed). Listed by the README as not verified, and not yet individually confirmed: that streams start, deliver frames and stop; frame timing and latency; idle samples on an unchanged screen; a first frame on a still screen; completion-handler queues; dirty-rectangle units on scaled streams; on-demand mode on real surfaces; window streams; composited regions on real multi-display setups; the CoreGraphics fallback; the reconfiguration callback. | [README](../crates/cu-capture/README.md#verification-status) |
 | `cu-input` | Planning, refusal rules, field stamping and symbol resolution, unit-tested by reading constructed events back through a recording sink. With `--features skylight`, SkyLight symbol resolution and stamping. | "None of this crate's automated tests post events." Actual delivery to real apps, on the public route and the private SkyLight route, needs the live tests against the fixture app (Accessibility, real input). | [README](../crates/cu-input/README.md) |
-| `cu-ax` | Unit tests of the walker, patching and diffs (random edits), the circuit breaker, change hub, ids, registry and attribute decoding. `tests/inprocess.rs` drives the real AX code path against windows the test process owns. `tests/live.rs` reads Finder, the Dock and the frontmost application when permitted, and skips otherwise. The stub builds on a non-macOS target. | Cross-process reads: they need the Accessibility permission, and "cross-process numbers ... have not been taken yet". The in-process window fixture could not be re-measured for the latest pass because the screen was locked (menus stayed readable). Writes to other applications (`perform_action`, `set_value`, `focus`, `enable_enhanced_ui`) are live tests. | [README](../crates/cu-ax/README.md) |
+| `cu-ax` | Unit tests of the walker, patching and diffs (random edits), the circuit breaker, change hub, ids, registry and attribute decoding. `tests/inprocess.rs` drives the real AX code path against windows the test process owns. `tests/live.rs` reads Finder, the Dock and the frontmost application when permitted, and skips otherwise. The stub builds on a non-macOS target. | The README says cross-process reads need the Accessibility permission and "cross-process numbers ... have not been taken yet"; since then they have run (13 of 14 live read-only tests pass; Finder tree numbers in the permissions report). The in-process window fixture could not be re-measured for the latest pass because the screen was locked (menus stayed readable). Writes to other applications (`perform_action`, `set_value`, `focus`, `enable_enhanced_ui`) are live tests. | [README](../crates/cu-ax/README.md) |
 | `cu-apps` | Unit tests over JSON fixtures, including real macOS 26 two-display and locked-screen window lists with names anonymised. Read-only live tests that list apps and windows, check permissions, and spawn `/bin/sleep` to check that process launch and exit are observed. | Launching, focusing, moving or quitting anything: those tests are live tests. Other apps' window titles need Screen Recording. `caveats(permission)` marks each version-specific behaviour as documented, measured or unverified. | [README](../crates/cu-apps/README.md), [VALIDATION](../crates/cu-apps/VALIDATION.md) |
 | `cu-ocr` | Latency and accuracy of every recognition option, measured with the real Vision framework on UI text drawn into memory with CoreText, with ground truth (nine Latin-script screens, four non-Latin). `tests/live.rs` checks that known rendered text is recognised at the right global coordinates. No permission is needed for either. | Recognition of frames captured from a real screen: "nothing touches the screen" in the corpus. Otherwise not stated. | [BENCHMARKS](../crates/cu-ocr/BENCHMARKS.md) |
 

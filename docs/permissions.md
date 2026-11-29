@@ -274,10 +274,11 @@ The checks are built on these calls.
 
 - Tests that need a permission check for it first and **skip** when it is absent. A missing
   grant must never turn the suite red, because that is the normal state on a fresh machine.
-- GitHub-hosted runners have neither Screen Recording nor Accessibility and nobody to click a
-  prompt, so CI covers platform-free code, mock-backed code, in-process fixtures and read-only
-  calls that need no permission. It never sets `CU_LIVE_TESTS`, and it builds the fixture app
-  (`testapp/`) but never launches it.
-- The development environment was in the same position, which is why the granted paths are
-  unverified; [status.md](status.md) has the per-crate detail.
+- GitHub-hosted runners are not permission-less: the runner process holds Accessibility on
+  both `macos-26` and `macos-15`, and Screen Recording on `macos-15`. There is nobody to click
+  a prompt and no way to grant more. CI never sets `CU_LIVE_TESTS`, and it builds the fixture
+  app (`testapp/`) but never launches it. The tests that misbehave under those grants are
+  listed in [ci-status.md](ci-status.md).
+- The development machine had neither permission for most of development and has both now;
+  [status.md](status.md) has what has and has not been run with them.
 - The permission-denied path itself is tested with the mock, as in the example above.

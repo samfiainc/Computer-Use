@@ -3,7 +3,8 @@
 This document describes how the toolkit is put together and why. Everything that names a type
 or method refers to the current API, and the Rust examples are compiled and run by
 `scripts/doctest-docs.sh`. What it cannot tell you is how the platform crates behave against
-the real OS: those paths have not been executed yet (see [status.md](status.md)).
+the real OS: capture and accessibility reads have had one real-screen run, and input delivery
+and app control have not been executed at all (see [status.md](status.md)).
 
 ## Layering
 
@@ -268,6 +269,7 @@ The trait boundary exists as much for testing as for portability.
   (locally or through the manual benchmark workflow). They are not part of the pass/fail gate.
 
 What this strategy cannot prove is that a platform crate behaves correctly against the real OS
-and real applications. That needs the live tests on a permitted machine, which have not been
-run: see [status.md](status.md) for what is and is not verified per crate, and
+and real applications. Capture and accessibility reads have been run once on a permitted
+machine; the live tests that deliver input or control apps have not been run. See
+[status.md](status.md) for what is and is not verified per crate, and
 [`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md) for the checklist.
