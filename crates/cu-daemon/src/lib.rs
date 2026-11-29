@@ -11,6 +11,8 @@
 pub mod codec;
 pub mod framing;
 pub mod proto;
+#[cfg(unix)]
+pub mod shm;
 
 pub use codec::Encoding;
 pub use proto::{
