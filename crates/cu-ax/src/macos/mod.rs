@@ -340,6 +340,26 @@ impl AxBackend {
         Ok(tree)
     }
 
+    /// Hit-test within one application: the deepest element of `pid` at a global point
+    /// (children are not populated). Unlike [`Accessibility::element_at`] this ignores other
+    /// applications' windows covering the point.
+    pub fn element_at_in_app(&self, pid: Pid, point: Point) -> Result<Element> {
+        self.ensure_trusted_for(pid)?;
+        let app = AxElement::application(pid);
+        app.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
+        let element = app.element_at(point.x as f32, point.y as f32).map_err(|c| self.hit_test_error(c, point))?;
+        self.read_single(&element, None)
+    }
+
+    fn hit_test_error(&self, code: AxCode, point: Point) -> Error {
+        match code {
+            code::NO_VALUE | code::FAILURE | code::ILLEGAL_ARGUMENT => {
+                Error::NotFound(format!("no accessibility element at ({}, {})", point.x, point.y))
+            }
+            c => self.error(c, "hit-test"),
+        }
+    }
+
     /// Ask an Electron / Chromium application to build its accessibility tree, which such apps
     /// skip until an assistive client announces itself.
     ///
@@ -348,7 +368,7 @@ impl AxBackend {
     /// when the returned guard is dropped. **This writes to the target application**, so it is
     /// strictly opt-in; the tree usually takes a moment to appear after enabling.
     pub fn enable_enhanced_ui(&self, pid: Pid) -> Result<EnhancedUi> {
-        self.ensure_trusted()?;
+        self.ensure_trusted_for(pid)?;
         if !sys::process_exists(pid) {
             return Err(Error::NotFound(format!("no running application with pid {pid}")));
         }
@@ -637,12 +657,8 @@ impl Accessibility for AxBackend {
 
     fn element_at(&self, point: Point) -> Result<Element> {
         self.ensure_trusted()?;
-        let element = self.system.element_at(point.x as f32, point.y as f32).map_err(|c| match c {
-            code::NO_VALUE | code::FAILURE | code::ILLEGAL_ARGUMENT => {
-                Error::NotFound(format!("no accessibility element at ({}, {})", point.x, point.y))
-            }
-            c => self.error(c, "hit-test"),
-        })?;
+        let element =
+            self.system.element_at(point.x as f32, point.y as f32).map_err(|c| self.hit_test_error(c, point))?;
         self.read_single(&element, None)
     }
 

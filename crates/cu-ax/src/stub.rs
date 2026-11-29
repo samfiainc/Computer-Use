@@ -20,6 +20,16 @@ pub struct AxBackend {
 #[derive(Debug)]
 pub struct EnhancedUi(());
 
+impl EnhancedUi {
+    pub fn attribute(&self) -> &'static str {
+        ""
+    }
+
+    pub fn restores_on_drop(&self) -> bool {
+        false
+    }
+}
+
 impl AxBackend {
     pub fn new() -> Self {
         Self::default()
@@ -38,6 +48,10 @@ impl AxBackend {
     }
 
     pub fn enable_enhanced_ui(&self, _pid: Pid) -> Result<EnhancedUi> {
+        unsupported()
+    }
+
+    pub fn element_at_in_app(&self, _pid: Pid, _point: Point) -> Result<Element> {
         unsupported()
     }
 

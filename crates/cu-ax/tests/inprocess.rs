@@ -185,6 +185,30 @@ mod fixture {
         let label_id = find(&tree, "AXStaticText", "label 0").id.as_ref().unwrap();
         assert!(matches!(backend.set_value(label_id, "x"), Err(Error::Unsupported(_))), "labels are read-only");
 
+        // --- Hit-testing within the application, keyboard focus, enhanced-UI guard. ---
+        let centre = ok.frame.unwrap().center();
+        match backend.element_at_in_app(me(), centre) {
+            Ok(hit) => {
+                println!("inprocess: hit-test at the button's centre -> {} {:?}", hit.role, hit.label());
+                assert_eq!(hit.role, "AXButton");
+                let (hit, known) = (id::parse(&hit.id.unwrap()).unwrap(), id::parse(ok.id.as_ref().unwrap()).unwrap());
+                assert_eq!(hit.handle, known.handle, "the same element keeps its registry handle");
+            }
+            // AppKit does not implement hit-testing for requests made from inside the process.
+            Err(e) => println!("inprocess: in-app hit-test not available in-process: {e}"),
+        }
+        match backend.focus(field_id) {
+            Ok(()) => println!("inprocess: focus accepted"),
+            Err(e) => println!("inprocess: focus declined by AppKit for a non-key window: {e}"),
+        }
+        match backend.enable_enhanced_ui(me()) {
+            Ok(guard) => {
+                println!("inprocess: enhanced UI via {} (restore on drop: {})", guard.attribute(), guard.restores_on_drop());
+                drop(guard);
+            }
+            Err(e) => println!("inprocess: enhanced UI not offered by this process: {e}"),
+        }
+
         // --- Action modes return the same tree; time the walk. In-process there is no IPC, so
         // this measures this crate's own per-element cost plus AppKit computing the attributes.
         let shape = |t: &Tree| t.root.iter().map(|(e, d)| (e.role.clone(), e.value.clone(), d)).collect::<Vec<_>>();
