@@ -169,8 +169,27 @@ pub fn front_window_owner() -> Option<cu_core::Pid> {
     ws.iter().find(|w| w.app_name != crate::window::WINDOW_SERVER_OWNER).map(|w| w.pid)
 }
 
-/// Bounds of the active displays in global points (no display-mode queries; ~µs).
+/// How long [`display_bounds`] reuses its answer (the display list query costs ~0.1–0.3 ms).
+const DISPLAY_TTL: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Bounds of the active displays in global points, cached for 500 ms.
 pub fn display_bounds() -> Vec<Rect> {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static CACHE: Mutex<Option<(Instant, Vec<Rect>)>> = Mutex::new(None);
+    if let Ok(c) = CACHE.lock() {
+        if let Some((_, b)) = c.as_ref().filter(|(at, _)| at.elapsed() < DISPLAY_TTL) {
+            return b.clone();
+        }
+    }
+    let b = display_bounds_uncached();
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((Instant::now(), b.clone()));
+    }
+    b
+}
+
+fn display_bounds_uncached() -> Vec<Rect> {
     const MAX: usize = 32;
     let mut ids = [0 as CGDirectDisplayID; MAX];
     let mut count = 0u32;

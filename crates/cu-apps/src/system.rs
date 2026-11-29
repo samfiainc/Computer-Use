@@ -71,7 +71,8 @@ pub struct SessionState {
     pub screen_locked: Option<bool>,
 }
 
-/// The current session state (`CGSessionCopyCurrentDictionary`, ~µs). Agents should check this
+/// The current session state (`CGSessionCopyCurrentDictionary`, a window-server round trip of
+/// ~0.3 ms). Agents should check this
 /// before acting: while the screen is locked or the session is switched out, nothing they do
 /// reaches the apps.
 pub fn session() -> Result<SessionState> {
