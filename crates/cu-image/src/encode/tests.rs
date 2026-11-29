@@ -584,6 +584,28 @@ fn fused_half_downscale_is_bit_identical_to_downscaling_first() {
 }
 
 #[test]
+fn frames_that_lie_about_their_buffer_are_errors_not_panics() {
+    let good = test_frame(8, 4, 0, PixelFormat::Bgra8, 1);
+    let short = Frame { data: good.data[..good.data.len() - 1].into(), ..good.clone() };
+    let narrow = Frame { stride: 31, ..good.clone() };
+    let huge = Frame { stride: usize::MAX / 2, ..good.clone() };
+    for bad in [&short, &narrow, &huge] {
+        for o in [EncodeOptions::png(), EncodeOptions::jpeg(80), EncodeOptions::qoi(), EncodeOptions::webp()]
+        {
+            assert!(encode(bad, &o).is_err());
+        }
+        assert!(crate::scale::resize(bad, 4, 2, Filter::Box).is_err());
+        assert!(crate::scale::downscale_2x(bad).is_err());
+        assert!(crate::diff::diff(bad, &good, &Default::default()).is_err());
+        assert!(crate::diff::diff(&good, bad, &Default::default()).is_err());
+        assert!(crate::util::crop_pixels(bad, crate::PixelRect::new(0, 0, 2, 2)).is_err());
+    }
+    // A buffer that is exactly long enough (no padding after the last row) is fine.
+    let exact = Frame::new(8, 4, 40, PixelFormat::Bgra8, Rect::default(), vec![0u8; 40 * 3 + 32]);
+    assert!(encode(&exact, &EncodeOptions::png()).is_ok());
+}
+
+#[test]
 fn encoder_stays_send_and_sync() {
     fn check<T: Send + Sync>() {}
     check::<Encoder>();

@@ -149,6 +149,28 @@ impl PixelRect {
     }
 }
 
+/// Check that a frame's buffer really holds `height` rows of `stride` bytes (the last row
+/// unpadded). `Frame`'s fields are public, so a frame built by hand can lie; the fallible
+/// entry points reject such frames with an error instead of panicking on an out-of-range
+/// slice (which, under `panic = "abort"`, would end the process).
+pub(crate) fn check_frame(frame: &Frame) -> Result<()> {
+    let row = frame.width as usize * 4;
+    let needed = match frame.height {
+        0 => Some(0),
+        h => frame.stride.checked_mul(h as usize - 1).and_then(|n| n.checked_add(row)),
+    };
+    if frame.stride < row || !matches!(needed, Some(n) if n <= frame.data.len()) {
+        return Err(Error::InvalidArgument(format!(
+            "malformed frame: {}x{} with stride {} needs more than its {} bytes",
+            frame.width,
+            frame.height,
+            frame.stride,
+            frame.data.len()
+        )));
+    }
+    Ok(())
+}
+
 /// Allocate a shared pixel buffer of `len` bytes and let `fill` write it.
 pub(crate) fn arc_bytes(len: usize, fill: impl FnOnce(&mut [u8])) -> Arc<[u8]> {
     let mut arc: Arc<[u8]> = std::iter::repeat(0u8).take(len).collect();
@@ -193,6 +215,7 @@ pub(crate) fn derive_frame(
 ///
 /// Errors if the rectangle is empty or not fully inside the frame.
 pub fn crop_pixels(frame: &Frame, rect: PixelRect) -> Result<Frame> {
+    check_frame(frame)?;
     if rect.is_empty() || rect.right() > frame.width || rect.bottom() > frame.height {
         return Err(Error::InvalidArgument(format!(
             "crop {rect:?} is empty or outside the {}x{} frame",

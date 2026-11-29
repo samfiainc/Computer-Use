@@ -321,6 +321,7 @@ impl Encoder {
         if frame.width == 0 || frame.height == 0 {
             return Err(Error::InvalidArgument("cannot encode an empty frame".into()));
         }
+        crate::util::check_frame(frame)?;
         let (w, h) = options.fit.map_or((frame.width, frame.height), |fit| fit.size_for(frame));
         let resized = (w, h) != (frame.width, frame.height);
         // An exact halving with the box filter (what `Fit::POINTS` asks of a Retina capture)

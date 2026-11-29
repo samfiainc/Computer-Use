@@ -13,7 +13,7 @@ use std::time::Duration;
 use cu_core::{Error, Frame, Result};
 use rayon::prelude::*;
 
-use crate::util::{crop_pixels, PixelRect, PAR_MIN_PIXELS};
+use crate::util::{check_frame, crop_pixels, PixelRect, PAR_MIN_PIXELS};
 
 /// Whether two frames show exactly the same pixels: same size, same format, identical bytes
 /// (row padding is ignored). Runs at memory speed and returns early at the first difference.
@@ -332,6 +332,8 @@ fn merge_tiles(
 /// The frames are compared tile by tile; changed tiles are merged into at most
 /// `options.max_rects` rectangles. Errors if the frames differ in size or pixel format.
 pub fn diff(a: &Frame, b: &Frame, options: &DiffOptions) -> Result<FrameDiff> {
+    check_frame(a)?;
+    check_frame(b)?;
     if a.width != b.width || a.height != b.height || a.format != b.format {
         return Err(Error::InvalidArgument(format!(
             "cannot diff {}x{} {:?} against {}x{} {:?}",

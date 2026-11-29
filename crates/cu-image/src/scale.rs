@@ -12,7 +12,7 @@
 use cu_core::{Error, Frame, Point, Result};
 use rayon::prelude::*;
 
-use crate::util::{arc_bytes, derive_frame, set_len, View, PAR_MIN_PIXELS};
+use crate::util::{arc_bytes, check_frame, derive_frame, set_len, View, PAR_MIN_PIXELS};
 
 /// Resampling kernel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -429,6 +429,7 @@ fn scaled_frame(frame: &Frame, width: u32, height: u32, data: std::sync::Arc<[u8
 ///
 /// Errors if either the source or the target has a zero dimension.
 pub fn resize(frame: &Frame, width: u32, height: u32, filter: Filter) -> Result<Frame> {
+    check_frame(frame)?;
     if frame.width == 0 || frame.height == 0 || width == 0 || height == 0 {
         return Err(Error::InvalidArgument(format!(
             "cannot resize {}x{} to {width}x{height}",
@@ -447,6 +448,7 @@ pub fn resize(frame: &Frame, width: u32, height: u32, filter: Filter) -> Result<
 /// Halve both dimensions with an exact 2×2 box average (odd trailing rows/columns are dropped).
 /// This is the fastest way to turn a Retina capture into a point-resolution image.
 pub fn downscale_2x(frame: &Frame) -> Result<Frame> {
+    check_frame(frame)?;
     let (w, h) = (frame.width / 2, frame.height / 2);
     if w == 0 || h == 0 {
         return Err(Error::InvalidArgument(format!(
