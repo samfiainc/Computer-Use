@@ -22,6 +22,7 @@ image-codecs = ["dep:cu-image"]
 [dev-dependencies]
 cu-image = { path = "../cu-image" }
 qoi = "0.4"
+cu-query = { path = "../cu-query" }
 cu-safety = { path = "../cu-safety", default-features = false }
 cu-wait = { path = "../cu-wait" }
 criterion = { version = "0.5", default-features = false }

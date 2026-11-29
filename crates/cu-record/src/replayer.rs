@@ -134,6 +134,23 @@ impl ElementDescriptor {
         }
         s += text(&self.title, &e.title, 4.0);
         s += text(&self.description, &e.description, 3.0);
+        // A label carried in a different field still conflicts: a field recorded with the title
+        // "Name" is not the field now described as "Email" (cu-query's `Locator` compares
+        // labels the same way). Same penalty as a differing title.
+        fn label<'a>(t: &'a Option<String>, d: &'a Option<String>) -> Option<&'a str> {
+            t.as_deref().filter(|s| !s.is_empty()).or(d.as_deref().filter(|s| !s.is_empty()))
+        }
+        let both = |a: &Option<String>, b: &Option<String>| {
+            a.as_deref().is_some_and(|s| !s.is_empty()) && b.as_deref().is_some_and(|s| !s.is_empty())
+        };
+        let compared = both(&self.title, &e.title) || both(&self.description, &e.description);
+        if let (Some(a), Some(b), false) =
+            (label(&self.title, &self.description), label(&e.title, &e.description), compared)
+        {
+            if a != b {
+                s -= 2.0;
+            }
+        }
         s += text(&self.subrole, &e.subrole, 0.5);
         if self.value.is_some() && self.value == e.value {
             s += 0.5;
