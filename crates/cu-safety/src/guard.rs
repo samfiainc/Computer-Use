@@ -1533,6 +1533,11 @@ impl ScreenCapture for GuardedScreen {
         self.0.inner.screen.displays()
     }
 
+    /// The wrapped backend's answer: the OS permission, not whether the policy allows capture.
+    fn has_permission(&self) -> Option<bool> {
+        self.0.inner.screen.has_permission()
+    }
+
     fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
         let s = &self.0;
         let started = s.audit.as_ref().map(|_| Instant::now());
