@@ -47,7 +47,7 @@ pub(crate) fn modal_range(root: &Element) -> Option<Modal> {
             matches!(kind, Kind::Sheet | Kind::Dialog) || (kind == Kind::Menu && !e.children.is_empty());
         // Children are visited first, so an inner surface is already recorded; only a later
         // (or first) surface replaces it.
-        if modal && best.as_ref().map_or(true, |b| b.nodes.start < here && b.nodes.end <= here) {
+        if modal && best.as_ref().is_none_or(|b| b.nodes.start < here && b.nodes.end <= here) {
             *best = Some(Modal { nodes: here..*node, kind, label: e.label().map(str::to_owned) });
         }
     }

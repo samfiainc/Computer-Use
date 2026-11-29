@@ -658,7 +658,7 @@ trait LimitExt {
 
 impl LimitExt for Option<usize> {
     fn is_none_or_ge(&self, n: usize) -> bool {
-        self.map_or(true, |m| m >= n)
+        self.is_none_or(|m| m >= n)
     }
 }
 

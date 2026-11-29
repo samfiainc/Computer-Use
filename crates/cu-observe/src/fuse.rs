@@ -180,7 +180,7 @@ pub fn fuse(
     let mut added: Vec<Mark> = Vec::new();
     'regions: for region in regions {
         let alnum = region.text.chars().filter(|c| c.is_alphanumeric()).count();
-        let in_view = options.viewport.map_or(true, |v| v.intersects(&region.bounds));
+        let in_view = options.viewport.is_none_or(|v| v.intersects(&region.bounds));
         if region.confidence < options.min_confidence
             || alnum < options.min_chars
             || !in_view

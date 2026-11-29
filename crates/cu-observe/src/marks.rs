@@ -372,7 +372,7 @@ pub fn find_by_text<'a>(marks: &'a [Mark], query: &str) -> Option<&'a Mark> {
     for m in marks {
         let full = format!("{} {}", label(m), m.role);
         let s = fuzzy::similarity(label(m), query).max(fuzzy::similarity(&full, query));
-        if s > 0.6 && best.map_or(true, |(_, b)| s > b) {
+        if s > 0.6 && best.is_none_or(|(_, b)| s > b) {
             best = Some((m, s));
         }
     }

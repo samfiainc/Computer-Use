@@ -363,7 +363,7 @@ impl Pruner<'_> {
         if self.o.drop_chrome && (kind.is_chrome() || decoration) {
             self.stats.chrome += 1;
             if kind == Kind::ScrollBar && e.enabled {
-                let vertical = e.frame.map_or(true, |f| f.height >= f.width);
+                let vertical = e.frame.is_none_or(|f| f.height >= f.width);
                 let value = e.value.as_deref().and_then(|v| v.trim().parse::<f64>().ok());
                 if let (true, Some(v)) = (vertical, value.filter(|v| (0.0..=1.0).contains(v))) {
                     self.bar = Some(v);
@@ -835,7 +835,7 @@ pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
