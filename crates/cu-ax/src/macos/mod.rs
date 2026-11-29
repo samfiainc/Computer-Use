@@ -43,6 +43,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// How far up `AXParent` an element is followed to find where it sits.
 const MAX_CLIMB: usize = 64;
+/// After failing to find where an element sits, how long `element_at` / `focused_element` give
+/// it an id without a path instead of trying again.
+const UNPLACED_RETRY: Duration = Duration::from_secs(5);
 
 /// A resolved [`TreeTarget`].
 struct Target {
@@ -826,11 +829,26 @@ impl AxBackend {
             let (slot, generation) = registry.lookup(element)?;
             registry.note(slot, generation).and_then(id::path_of).map(str::to_owned)
         };
+        let mut failed = None;
         let path = match path {
             Some(path) => Some(path.to_owned()),
-            None => known().or_else(|| self.climb(pid, element, Instant::now() + climb?)),
+            None => known().or_else(|| {
+                let budget = climb?;
+                let now = Instant::now();
+                // Some elements cannot be placed at all (an Electron text area is not among its
+                // parent's children); do not pay for the same failure on every read.
+                if lock(&self.registry).unplaced(element, UNPLACED_RETRY, now) {
+                    return None;
+                }
+                let found = self.climb(pid, element, now + budget);
+                failed = found.is_none().then_some(now);
+                found
+            }),
         };
         out.id = Some(self.mint_id(pid, element, &out.role, path.as_deref()));
+        if let Some(at) = failed {
+            lock(&self.registry).set_unplaced(element, at);
+        }
         // Always asked: a single read is how a caller checks what an element offers now.
         out.actions = self.actions_of(element, &out.role, None);
         Ok(out)

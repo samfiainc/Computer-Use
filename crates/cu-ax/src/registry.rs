@@ -26,6 +26,8 @@ struct Entry<H> {
     /// The element's action names, when they were read and the role hash they were read for
     /// (see [`Registry::set_actions`]).
     actions: Option<Actions>,
+    /// When finding out where the element sits last failed (see [`Registry::set_unplaced`]).
+    unplaced: Option<Instant>,
     /// Towards more recently used.
     prev: u32,
     /// Towards less recently used.
@@ -124,6 +126,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
             e.note = None;
             e.tag = 0;
             e.actions = None;
+            e.unplaced = None;
             victim
         } else if let Some(slot) = self.free.pop() {
             slot
@@ -134,6 +137,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
                 note: None,
                 tag: 0,
                 actions: None,
+                unplaced: None,
                 prev: NIL,
                 next: NIL,
             });
@@ -171,8 +175,11 @@ impl<H: Clone + Eq + Hash> Registry<H> {
     /// the entry is evicted or removed; this crate stores the element's last known id path.
     pub fn set_note(&mut self, slot: u32, generation: u32, note: &str) {
         if let Some(e) = self.entries.get_mut(slot as usize) {
-            if e.generation == generation && e.handle.is_some() && e.note.as_deref() != Some(note) {
-                e.note = Some(note.into());
+            if e.generation == generation && e.handle.is_some() {
+                e.unplaced = None;
+                if e.note.as_deref() != Some(note) {
+                    e.note = Some(note.into());
+                }
             }
         }
     }
@@ -215,6 +222,24 @@ impl<H: Clone + Eq + Hash> Registry<H> {
             .then(|| actions.names.clone())
     }
 
+    /// Remember that finding out where a registered handle sits (its path) failed at `at`, so
+    /// callers can avoid paying for the same failure on every read. Cleared by
+    /// [`set_note`](Self::set_note).
+    pub fn set_unplaced(&mut self, handle: &H, at: Instant) {
+        if let Some(&slot) = self.index.get(handle) {
+            self.entries[slot as usize].unplaced = Some(at);
+        }
+    }
+
+    /// Whether finding a registered handle's path failed within `within` before `now`. Does not
+    /// count as a use.
+    pub fn unplaced(&self, handle: &H, within: Duration, now: Instant) -> bool {
+        self.index
+            .get(handle)
+            .and_then(|&slot| self.entries[slot as usize].unplaced)
+            .is_some_and(|at| now.saturating_duration_since(at) <= within)
+    }
+
     /// Forget one entry (for example once its element is known to be dead).
     pub fn remove(&mut self, slot: u32, generation: u32) -> bool {
         let Some(e) = self.entries.get_mut(slot as usize) else { return false };
@@ -226,6 +251,7 @@ impl<H: Clone + Eq + Hash> Registry<H> {
         e.note = None;
         e.tag = 0;
         e.actions = None;
+        e.unplaced = None;
         self.index.remove(&old);
         self.unlink(slot);
         self.free.push(slot);
@@ -385,6 +411,26 @@ mod tests {
         assert!(r.remove(c.0, c.1));
         let d = r.intern(&"d");
         assert_eq!((d.0, r.actions(&"d", 7, age, t0)), (c.0, None), "and so does a freed one");
+    }
+
+    #[test]
+    fn failed_placements_expire_and_a_found_path_clears_them() {
+        let mut r = Registry::new(2, 0);
+        let t0 = Instant::now();
+        let within = Duration::from_secs(5);
+        r.set_unplaced(&"a", t0);
+        assert!(!r.unplaced(&"a", within, t0), "not registered: nothing stored");
+        let a = r.intern(&"a");
+        r.set_unplaced(&"a", t0);
+        assert!(r.unplaced(&"a", within, t0 + within));
+        assert!(!r.unplaced(&"a", within, t0 + within + Duration::from_millis(1)), "retried later");
+        r.set_note(a.0, a.1, "/0/1");
+        assert!(!r.unplaced(&"a", within, t0), "a known path wins");
+        r.set_unplaced(&"a", t0);
+        assert!(r.remove(a.0, a.1));
+        let b = r.intern(&"b");
+        assert_eq!(b.0, a.0);
+        assert!(!r.unplaced(&"b", within, t0), "a reused slot starts clean");
     }
 
     #[test]

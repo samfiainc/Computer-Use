@@ -57,7 +57,7 @@ idle in the background; nothing was clicked, focused or written.
 | System Settings, visible only | 141 | 40 ms |
 | Messages, visible only | 103 | 420 ms (≈ 4 ms per element: Messages is slow to answer) |
 | Any of the above, repeat with `cache_max_age` and an idle app | – | 10–55 µs (`Cached`) |
-| `focused_element`, after the first call | – | p50 90–120 µs |
+| `focused_element`, after the first call | – | p50 90–190 µs |
 | `focused_element`, first call in a process | – | 25–40 ms (opens the window-server connection, once) |
 
 **What one read costs.** Finder answers one batched read in 87 µs on one thread; a single
@@ -104,7 +104,13 @@ exception: walking *everything* in Finder (closed menus included) makes Finder r
 as they are read, and it posts 13–17 notifications per walk (`AXUIElementDestroyed` for menu items
 the snapshot never held, `AXValueChanged` on images), so that snapshot is walked again every time
 and its element count alternates 818 / 826. Visible-only snapshots do not touch closed menus and
-cache normally. Idle Dia, Discord, Spotify and Messages posted nothing; whether Chromium posts
+cache normally. Control Center (the menu-bar clock and status items, 11 elements) polled every
+200 ms for 70 s: 319 `Cached`, 8 `Patched`, 3 `Walked` (two at the 30 s age bound, one after an
+element it never held was destroyed). Its patches re-read one subtree of 9 elements — a title
+change that alters a button's width moves its frame, so everything below is re-read — and took
+17–82 ms against 12–29 ms for a full walk: the application answers slowly while it is busy
+posting the change. So the patch path saves reads, but on a tiny tree not time. Idle Dia,
+Discord, Spotify and Messages posted nothing; whether Chromium posts
 everything it should while in use was not measured (that needs interaction).
 
 **Elements under two parents.** Finder lists each sidebar section's header text and "Show All"
@@ -119,6 +125,15 @@ Spotify, System Settings, Messages: 45 µs–1.3 ms per call), so `TreeTarget::W
 answers `AXFocusedUIElement` and `AXFocusedApplication` with `kAXErrorCannotComplete` in under a
 microsecond, without asking anyone — every time. Hit-testing and any CoreGraphics window-list call
 open the connection; `focused_element` now does so itself on that error and asks again.
+Over 15 minutes of normal use (33 518 calls, connection open) the remaining failures were all
+legitimate: 166 "no focused element" where the focused application itself reports none
+(`kAXErrorNoValue`), 4 where focus was moving between applications, 1 timeout from an application
+busy on its main thread.
+
+**Ids for elements that cannot be placed.** `element_at` / `focused_element` climb `AXParent` to
+give the id a path. Some elements are not among their parent's children (T3 Code's Electron text
+area), so the climb fails — and used to fail again, for ~2.2 ms, on every call (p50 2.37 ms). A
+failed climb is now remembered for 5 s: p50 137 µs.
 
 ## Measured in-process
 
