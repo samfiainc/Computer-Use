@@ -78,8 +78,14 @@ pub struct DaemonChild {
 impl DaemonChild {
     /// Start `exe __daemon` on a fresh socket in the temp dir and connect to it.
     pub fn spawn(exe: &Path, kind: BackendKind) -> std::io::Result<DaemonChild> {
-        let socket =
-            std::env::temp_dir().join(format!("cu-bench-{}-{}.sock", std::process::id(), kind.as_str()));
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let socket = std::env::temp_dir().join(format!(
+            "cu-bench-{}-{}-{}.sock",
+            std::process::id(),
+            kind.as_str(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_file(&socket);
         let mut child = Command::new(exe)
             .arg("__daemon")
@@ -105,6 +111,11 @@ impl DaemonChild {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// The Unix socket the daemon listens on.
+    pub fn socket(&self) -> &Path {
+        &self.socket
     }
 
     /// The daemon as an ordinary `Backend` (each call is one round trip).

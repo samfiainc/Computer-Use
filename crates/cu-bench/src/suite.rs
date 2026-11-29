@@ -12,7 +12,7 @@ use cu_core::{Backend, CaptureOptions, CaptureTarget, Permission, Point, Rect, T
 use serde_json::json;
 
 use crate::baselines;
-use crate::child::{cold_outcome, spawn_once_outcome, BackendKind, DaemonChild, McpChild};
+use crate::child::{cold_outcome, BackendKind, DaemonChild, McpChild};
 use crate::env::Permissions;
 use crate::ops::{self, Need, OpCtx};
 use crate::runner::{Case, Outcome};
@@ -41,6 +41,8 @@ pub struct SuiteOptions {
     pub cold_gap: Duration,
     /// Only keep cases whose `bench/variant` contains one of these substrings (empty = all).
     pub filter: Vec<String>,
+    /// The `cu` binaries for the T2 process-per-call cases ([`crate::cli::locate`]).
+    pub cu: crate::cli::CuBinaries,
 }
 
 impl SuiteOptions {
@@ -57,6 +59,7 @@ impl SuiteOptions {
             ax_apps: vec!["Finder".into()],
             cold_gap: Duration::from_millis(200),
             filter: Vec::new(),
+            cu: crate::cli::CuBinaries::default(),
         }
     }
 }
@@ -119,6 +122,7 @@ pub fn plan(opts: &SuiteOptions, perms: &Permissions) -> Plan {
     let mut notes = Vec::new();
     if opts.pure {
         pure_cases(&mut b);
+        ffi_mock_cases(&mut b);
     }
     let system = if opts.system || opts.ipc || opts.spawn {
         match crate::safe::system_read_only() {
@@ -132,6 +136,9 @@ pub fn plan(opts: &SuiteOptions, perms: &Permissions) -> Plan {
         None
     };
     if opts.system {
+        if system.is_some() {
+            ffi_system_cases(&mut b);
+        }
         match &system {
             Some(sys) => system_cases(&mut b, sys, perms),
             None => b.skip(
@@ -146,6 +153,7 @@ pub fn plan(opts: &SuiteOptions, perms: &Permissions) -> Plan {
     }
     if opts.spawn {
         spawn_cases(&mut b, system.is_some(), perms);
+        cli_cases(&mut b, system.is_some(), &mut keep_alive, &mut notes);
     }
     if opts.baselines {
         let (cases, skipped) = baselines::cases(&baselines::Context::detect(perms));
@@ -309,6 +317,82 @@ fn pure_cases(b: &mut Builder<'_>) {
         },
     ));
 
+    // F2: an observation turn as a delta against the previous one (cu_observe::Observer), on the
+    // Finder fixture with one button title changing between turns.
+    {
+        let mut changed = finder.tree.clone();
+        fn retitle(e: &mut cu_core::Element) -> bool {
+            if e.role == "AXButton" && e.title.is_some() {
+                e.title = Some(format!("{} (renamed)", e.title.as_deref().unwrap_or("")));
+                return true;
+            }
+            e.children.iter_mut().any(retitle)
+        }
+        let did = retitle(&mut changed.root);
+        let a = finder.mock().backend();
+        let mb = finder.mock();
+        mb.set_tree(changed);
+        let bk = mb.backend();
+        let mut observer = cu_observe::Observer::new(ObserveOptions::default());
+        let ropts = RenderOptions::new(Format::Outline);
+        observer.render(&a, &ropts);
+        let mut flip = false;
+        b.push(Case::warm(
+            Key::new("F2", "observer-delta-finder", "cu", Tier::T0, Mode::Warm),
+            meta(
+                "Observer::render turn on the Finder fixture where one button title changed since the last \
+                 turn: observe + match + delta render (tokens = estimate; compare F1/observe+outline-finder)",
+                RUST_API,
+                "cu-observe Finder fixture on MockComputer",
+            ),
+            1000,
+            move || {
+                flip = !flip;
+                let t = observer.render(if flip { &bk } else { &a }, &ropts);
+                Outcome {
+                    ok: did && !t.full,
+                    bytes: Some(t.text.len() as u64),
+                    tokens: Some(t.tokens as u64),
+                    error: (t.full || !did).then(|| "expected a delta, got a full observation".to_string()),
+                    ..Outcome::default()
+                }
+            },
+        ));
+    }
+
+    // W1: CPU cost of the cu-wait settle algorithm itself, on 2560x1600 frames: a scripted screen
+    // on a virtual clock, so no time is spent waiting and capture cost is excluded.
+    {
+        use crate::settle_sim::{run_trial, strategies, Scene, SimOptions, World, PROFILES, REFERENCE};
+        let opts = SimOptions { jitter_sigma: 0.0, capture_ms: 5.0, ..SimOptions::default() };
+        let mock = cu_core::mock::MockComputer::new();
+        for name in ["120ms", "never"] {
+            let profile = PROFILES.iter().find(|p| p.name == name).expect("profile");
+            let scene = Arc::new(Scene::new(profile, (1280.0, 800.0)));
+            let world = World::draw(profile, &opts, &mut crate::stats::Rng::new(1));
+            let strategy = strategies()[REFERENCE].clone();
+            let (o, m) = (opts.clone(), mock.clone());
+            b.push(Case::single(
+                Key::new("W1", &format!("settle-cpu-{name}-2560x1600"), "cu", Tier::T0, Mode::Warm),
+                meta(
+                    &format!(
+                        "cu-wait act_and_settle CPU time, `{name}` profile, 2560x1600 BGRA frames (scripted \
+                         screen on a virtual clock: diffing and bookkeeping only, no waiting, capture cost \
+                         excluded); bytes column = frames compared"
+                    ),
+                    RUST_API,
+                    "scripted screen (cu_wait::testing::ScriptedScreen)",
+                ),
+                300,
+                move || match run_trial(&scene, world, &strategy, &o, &m) {
+                    Ok(t) if !t.stale => Outcome::bytes(t.captures as usize),
+                    Ok(t) => Outcome::err(format!("stale settle: {t:?}")),
+                    Err(e) => Outcome::err(e),
+                },
+            ));
+        }
+    }
+
     // Q: selectors, lookup and hit testing on fixture trees.
     let ftree = Arc::new(finder.tree.clone());
     for (variant, sel) in [
@@ -453,6 +537,107 @@ fn pure_cases(b: &mut Builder<'_>) {
         meta("cursor_position() through the Backend trait object (dispatch floor)", RUST_API, "mock backend"),
         10_000,
         move || Outcome::from_result(mb.input.cursor_position()),
+    ));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The C ABI (T0 through cu-ffi's extern "C" functions)
+
+const C_ABI: &str = "C ABI, in-process (cu-ffi extern \"C\" functions)";
+
+fn ffi_mock_cases(b: &mut Builder<'_>) {
+    use crate::ffi::{abi_version, null_handle_error, MockHandle};
+    b.push(Case::warm(
+        Key::new("X1", "ffi-abi-version", "cu", Tier::T0, Mode::Warm),
+        meta("cu_abi_version(): one call across the C boundary (the floor)", C_ABI, "none"),
+        10_000,
+        || Outcome::from_result(if abi_version() > 0 { Ok(()) } else { Err("zero ABI version") }),
+    ));
+    b.push(Case::warm(
+        Key::new("X1", "ffi-error-path", "cu", Tier::T0, Mode::Warm),
+        meta(
+            "cu_cursor_position(NULL): argument check, error formatting, thread-local error store",
+            C_ABI,
+            "none",
+        ),
+        10_000,
+        || Outcome::from_result(if null_handle_error() != 0 { Ok(()) } else { Err("NULL accepted") }),
+    ));
+    let mock = match MockHandle::new() {
+        Ok(m) => std::rc::Rc::new(std::cell::RefCell::new(m)),
+        Err(e) => {
+            b.skip(
+                Key::new("X1", "ffi-cursor-mock", "cu", Tier::T0, Mode::Warm),
+                meta("cu-ffi mock computer", C_ABI, "mock backend"),
+                e,
+            );
+            return;
+        }
+    };
+    let m = mock.clone();
+    b.push(Case::warm(
+        Key::new("X1", "ffi-cursor-mock", "cu", Tier::T0, Mode::Warm),
+        meta(
+            "cu_cursor_position on the mock: handle check + backend call + struct out-parameter \
+             (compare X1/trait-call-mock)",
+            C_ABI,
+            "mock backend",
+        ),
+        10_000,
+        move || Outcome::from_result(m.borrow().cursor()),
+    ));
+    let m = mock.clone();
+    b.push(Case::warm(
+        Key::new("X1", "ffi-click-mock", "cu", Tier::T0, Mode::Warm),
+        meta("cu_click on the mock (3 recorded events; compare I0/click)", C_ABI, "mock backend"),
+        5000,
+        move || Outcome::from_result(m.borrow_mut().click(10.0, 20.0)),
+    ));
+    let m = mock;
+    b.push(Case::warm(
+        Key::new("X1", "ffi-perform-json-mock", "cu", Tier::T0, Mode::Warm),
+        meta(
+            "cu_perform with a JSON click on the mock (compare X1/action-json-dispatch-mock)",
+            C_ABI,
+            "mock backend",
+        ),
+        5000,
+        move || {
+            Outcome::from_result(
+                m.borrow_mut().perform_json(c"{\"type\":\"click\",\"at\":{\"x\":10,\"y\":20}}"),
+            )
+        },
+    ));
+}
+
+/// Read-only queries on the real computer through the C ABI. The system handle type exposes
+/// no input or app-control call at all.
+fn ffi_system_cases(b: &mut Builder<'_>) {
+    let key = Key::new("I1", "ffi-cursor-system", "cu", Tier::T0, Mode::Warm);
+    let m =
+        meta("cu_cursor_position on the system computer (compare I1/cursor)", C_ABI, "live OS (read-only)");
+    let sys = match crate::ffi::SystemHandle::new() {
+        Ok(s) => std::rc::Rc::new(s),
+        Err(e) => {
+            b.skip(key, m, e);
+            return;
+        }
+    };
+    let s = sys.clone();
+    b.push(Case::warm(key, m, 10_000, move || Outcome::from_result(s.cursor())));
+    let s = sys;
+    b.push(Case::single(
+        Key::new("P1", "ffi-windows-json-system", "cu", Tier::T0, Mode::Warm),
+        meta(
+            "cu_windows_json + cu_string_free on the system computer (compare P1/windows); bytes = JSON",
+            C_ABI,
+            "live OS (read-only)",
+        ),
+        2000,
+        move || match s.windows_json_len() {
+            Ok(n) => Outcome::bytes(n),
+            Err(e) => Outcome::err(e),
+        },
     ));
 }
 
@@ -885,17 +1070,6 @@ fn spawn_cases(b: &mut Builder<'_>, system: bool, perms: &Permissions) {
         "capture-fresh",
         "ax-tree-frontmost",
     ];
-    let t2_ops = [
-        "noop",
-        "displays",
-        "running-apps",
-        "windows",
-        "cursor",
-        "ocr-fast",
-        "encode-jpeg-claude",
-        "observe-mock",
-        "capture-fresh",
-    ];
     let usable = |spec: &ops::OpSpec| -> Result<(), String> {
         match spec.need {
             Need::Nothing => Ok(()),
@@ -923,21 +1097,70 @@ fn spawn_cases(b: &mut Builder<'_>, system: bool, perms: &Permissions) {
             Err(r) => b.skip(key, m, r),
         }
     }
-    for op in t2_ops {
-        let spec = ops::spec(op).expect("known op");
-        let key = Key::new(spec.bench, &format!("spawn-{op}"), "cu", Tier::T2, Mode::Warm);
-        let m = CaseMeta {
-            title: format!("{} — whole process per call: spawn, backend setup, op, exit", spec.title),
-            via: "process spawn (cu-bench __once; stands in for the cu CLI until it lands)".into(),
-            source: spec.source.into(),
-            command: Some(format!("cu-bench __once {op}")),
-        };
-        match usable(spec) {
-            Ok(()) => {
-                let exe = exe.clone();
-                b.push(Case::single(key, m, 50, move || spawn_once_outcome(&exe, op)).with_gap(gap / 4));
+}
+
+// ---------------------------------------------------------------------------------------------
+// T2: the `cu` binary, one process per call
+
+fn cli_cases(
+    b: &mut Builder<'_>,
+    system: bool,
+    keep: &mut Vec<Box<dyn std::any::Any>>,
+    notes: &mut Vec<String>,
+) {
+    use crate::cli::{self, Build};
+    let wanted = [Build::Default, Build::Thin].into_iter().any(|bd| b.opts.cu.get(bd).is_some());
+    // A read-only system daemon of our own for the `--daemon` cases (never the owner's).
+    let daemon = if system && wanted {
+        match DaemonChild::spawn(&b.opts.exe, BackendKind::System) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                notes.push(format!("read-only daemon for the cu --daemon cases failed to start: {e}"));
+                None
             }
-            Err(r) => b.skip(key, m, r),
         }
+    } else {
+        None
+    };
+    let socket = daemon.as_ref().map(|d| d.socket().to_path_buf());
+    let no_daemon = Arc::new(cli::no_daemon_socket());
+    let gap = b.opts.cold_gap / 4;
+    for build in [Build::Default, Build::Thin] {
+        let bin = b.opts.cu.get(build).map(|p| p.to_path_buf());
+        for call in cli::calls(build, socket.as_deref()) {
+            let key = Key::new(call.bench, &cli::variant(build, &call), "cu", Tier::T2, Mode::Warm);
+            let route = match call.route {
+                cli::Route::None => "no backend",
+                cli::Route::Mock => "mock backend",
+                cli::Route::InProcess => "live OS (read-only commands), in-process backend",
+                cli::Route::Daemon(_) => "live OS (read-only) via the suite's read-only daemon child",
+            };
+            let via = format!("process spawn: `cu` CLI, {} build", build.as_str());
+            match &bin {
+                Some(cu) => {
+                    let argv = cli::argv(cu, &call);
+                    let m = CaseMeta {
+                        title: format!("{} — whole process per call", call.title),
+                        via,
+                        source: route.into(),
+                        command: Some(cli::display(&argv)),
+                    };
+                    let nd = no_daemon.clone();
+                    b.push(Case::single(key, m, 50, move || cli::run_once(&argv, &nd)).with_gap(gap));
+                }
+                None => b.skip(
+                    key,
+                    meta(call.title, &via, route),
+                    format!(
+                        "cu ({}) binary not found; build it with: {}",
+                        build.as_str(),
+                        build.build_command()
+                    ),
+                ),
+            }
+        }
+    }
+    if let Some(d) = daemon {
+        keep.push(Box::new(d));
     }
 }

@@ -192,8 +192,8 @@ pub fn compare_summaries(
             (Some(x), Some(y)) => (y.p50 - x.p50).abs(),
             _ => 0.0,
         };
-        let significant_up = ratio_ci.map_or(true, |c| c.lo > 1.0);
-        let significant_down = ratio_ci.map_or(true, |c| c.hi < 1.0);
+        let significant_up = ratio_ci.is_none_or(|c| c.lo > 1.0);
+        let significant_down = ratio_ci.is_none_or(|c| c.hi < 1.0);
         let mut verdict = Verdict::Unchanged;
         if let Some(r) = ratio {
             if r > 1.0 + options.max_p50_regression && significant_up && delta > options.noise_floor_ns {

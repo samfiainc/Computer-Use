@@ -193,7 +193,7 @@ impl Default for SimOptions {
     fn default() -> Self {
         Self {
             trials: 1000,
-            seed: 0x5E77_1E,
+            seed: 0x005E_771E,
             capture_ms: 5.0,
             jitter_sigma: 0.3,
             refresh_hz: 60.0,
@@ -923,7 +923,7 @@ mod tests {
                 assert!(t.return_ns >= t.completion_ns, "{name}: returned before the UI was done: {t:?}");
                 // Quiet period (100 ms) plus sampling granularity (≤ 64 ms poll + one capture).
                 let over = t.return_ns - t.completion_ns;
-                assert!(over >= 100 * MS && over <= 190 * MS, "{name} seed {seed}: overhead {over}");
+                assert!((100 * MS..=190 * MS).contains(&over), "{name} seed {seed}: overhead {over}");
             }
         }
         // No effect: concluded after the 250 ms reaction window.

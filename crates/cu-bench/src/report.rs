@@ -52,7 +52,9 @@ pub fn fmt_bytes(b: f64) -> String {
 /// a payload size.
 pub fn bytes_is_count(meta: &crate::schema::CaseMeta) -> bool {
     let t = &meta.title;
-    ["items returned", "node count", "= matches", "= steps", "captures taken"].iter().any(|k| t.contains(k))
+    ["items returned", "node count", "= matches", "= steps", "captures taken", "= frames compared"]
+        .iter()
+        .any(|k| t.contains(k))
 }
 
 fn fmt_payload(c: &CaseSummary) -> String {
@@ -74,6 +76,7 @@ pub fn group_name(bench: &str) -> &'static str {
         Some('F') => "Observation build and render",
         Some('Q') => "Selectors, lookup and hit testing",
         Some('X') => "Round trips and process overhead",
+        Some('W') => "Settling (cu-wait)",
         Some('S') | Some('L') => "Live end-to-end scenarios",
         _ => "Other",
     }

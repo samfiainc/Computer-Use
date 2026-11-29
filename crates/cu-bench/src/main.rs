@@ -30,6 +30,7 @@ usage:
                [--no-pure] [--no-system] [--no-ipc] [--no-spawn] [--no-baselines] [--no-5k]
                [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
                [--cold-gap-ms MS] [--record-app-names] [--raw] [--pack-limit N]
+               [--cu PATH] [--cu-thin PATH]
   cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
                [--out DIR] [--label L] [--quick] [--resamples N] [--raw] [--pack-limit N]
                (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
@@ -237,6 +238,19 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
         s.ax_apps = apps;
     }
     s.filter = a.values("--filter")?;
+    let cu = a.value("--cu")?.map(PathBuf::from);
+    let cu_thin = a.value("--cu-thin")?.map(PathBuf::from);
+    s.cu = cu_bench::cli::locate(cu.as_deref(), cu_thin.as_deref(), &s.exe);
+    for build in [cu_bench::cli::Build::Default, cu_bench::cli::Build::Thin] {
+        match s.cu.get(build) {
+            Some(p) => eprintln!("cu-bench: cu ({}) = {}", build.as_str(), p.display()),
+            None => eprintln!(
+                "cu-bench: cu ({}) not found; build with: {}",
+                build.as_str(),
+                build.build_command()
+            ),
+        }
+    }
     if let Some(ms) = a.parsed::<u64>("--cold-gap-ms")? {
         s.cold_gap = Duration::from_millis(ms);
     }
@@ -475,6 +489,15 @@ fn cmd_list() -> Result<(), String> {
             c.tier.to_string(),
             c.display()
         );
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bins = cu_bench::cli::locate(None, None, &exe);
+    println!("cu binaries (T2 cases):");
+    for build in [cu_bench::cli::Build::Default, cu_bench::cli::Build::Thin] {
+        match bins.get(build) {
+            Some(p) => println!("  {:<8} {}", build.as_str(), p.display()),
+            None => println!("  {:<8} not found -> {}", build.as_str(), build.build_command()),
+        }
     }
     println!("named ops (cu-bench __once OP):");
     for o in ops::OPS {

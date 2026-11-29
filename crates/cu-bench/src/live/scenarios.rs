@@ -169,7 +169,7 @@ fn click_push_button(c: &Shared) -> Outcome {
 fn type_char(c: &Shared, count: &mut u32) -> Outcome {
     outcome((|| {
         let mut c = c.borrow_mut();
-        if *count % 50 == 0 {
+        if count.is_multiple_of(50) {
             io(c.fx.reset())?;
             let at = c.centre("text_field")?;
             c.click(at)?;
@@ -253,7 +253,7 @@ fn probe_pixels(c: &Shared) -> Outcome {
         // something else.
         let stale =
             draw.is_some_and(|d| captures.iter().any(|&(t, col)| t > d + 33_400_000 && col != expected));
-        let ok = journal_colour.map_or(true, |j| j == expected);
+        let ok = journal_colour.is_none_or(|j| j == expected);
         Ok(Outcome {
             ok,
             stale,

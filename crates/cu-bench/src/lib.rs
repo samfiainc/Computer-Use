@@ -9,8 +9,8 @@
 //! * [`env`] — machine metadata (model, OS, load, permissions) and the uptime clock;
 //! * [`results`], [`report`], [`compare`] — result directories, Markdown / HTML reports and
 //!   CI-ready regression checks;
-//! * [`suite`], [`ops`], [`child`] — the non-live cases at every tier (in-process, daemon and
-//!   MCP children, process per call, cold first call);
+//! * [`suite`], [`ops`], [`child`], [`cli`] — the non-live cases at every tier (in-process, C ABI,
+//!   daemon and MCP children, the `cu` binary per call, cold first call);
 //! * [`baselines`] — other tools invoked fairly, auto-skipped when absent or not permitted;
 //! * [`safe`] — the read-only backend wrapper every non-live system case goes through;
 //! * `live` — scripted scenarios against the fixture app behind a safety interlock.
@@ -20,8 +20,10 @@
 
 pub mod baselines;
 pub mod child;
+pub mod cli;
 pub mod compare;
 pub mod env;
+pub mod ffi;
 #[cfg(unix)]
 pub mod live;
 pub mod ops;

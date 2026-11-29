@@ -14,6 +14,7 @@ computer-use = { path = "../computer-use", version = "0.1.0" }
 cu-apps = { path = "../cu-apps", version = "0.1.0" }
 cu-capture = { path = "../cu-capture", version = "0.1.0" }
 cu-daemon = { path = "../cu-daemon", version = "0.1.0" }
+cu-ffi = { path = "../cu-ffi", version = "0.1.0" }
 cu-image = { path = "../cu-image", version = "0.1.0" }
 cu-input = { path = "../cu-input", version = "0.1.0" }
 cu-mcp = { path = "../cu-mcp", version = "0.1.0" }
