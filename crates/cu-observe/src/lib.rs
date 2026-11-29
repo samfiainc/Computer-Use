@@ -15,6 +15,7 @@
 //! → [`diff`] against the previous observation so follow-up turns send only what changed.
 //! [`observe`] runs the whole pipeline against a [`cu_core::Backend`].
 
+pub mod diff;
 pub mod fixtures;
 pub mod fuse;
 pub mod fuzzy;
@@ -24,6 +25,7 @@ pub mod render;
 pub mod role;
 pub mod tokens;
 
+pub use diff::{diff_marks, match_marks, stabilize, Delta, DeltaRenderOptions, MatchOptions};
 pub use fuse::{fuse, FuseOptions, FuseStats};
 pub use marks::{Mark, MarkOptions, OverlayBox, Source, States, Target};
 pub use prune::{prune, prune_tree, sort_reading_order, Profile, PruneOptions, PruneStats};
