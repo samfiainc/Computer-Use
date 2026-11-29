@@ -301,7 +301,9 @@ fn kill_switch_blocks_input_and_notifies() {
     assert_eq!(n.event, Event::KillSwitch { engaged: true, reason: Some("panic hotkey".into()) });
 
     // Everything that changes the machine is refused; observation still works.
-    let blocked = |r: cu_core::Result<()>| matches!(r, Err(Error::Blocked(m)) if m.contains("panic hotkey"));
+    // `blocked` on the wire, `Cancelled` in Rust: a kill switch is cancellation in cu-core.
+    let blocked =
+        |r: cu_core::Result<()>| matches!(r, Err(Error::Cancelled(m)) if m.contains("panic hotkey"));
     assert!(blocked(client.mouse_move(Point::new(2.0, 2.0))));
     assert!(blocked(client.type_text("x")));
     assert!(blocked(client.perform(&Action::click(Point::new(1.0, 1.0)))));

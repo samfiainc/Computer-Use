@@ -276,10 +276,7 @@ impl Shared {
 
     fn blocked_by_kill_switch(&self) -> WireError {
         let reason = lock(&self.kill_reason).clone();
-        WireError::from(&Error::Blocked(match reason {
-            Some(r) => format!("kill switch engaged: {r}"),
-            None => "kill switch engaged".to_string(),
-        }))
+        WireError::kill_switch(reason.as_deref())
     }
 
     /// The frame ring, created on first use.

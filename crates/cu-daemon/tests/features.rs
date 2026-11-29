@@ -225,7 +225,7 @@ fn new_methods_reach_the_backend() {
     // The kill switch blocks hide but not release_all, and engaging it releases everything.
     server.handle().set_kill_switch(true, Some("test"));
     assert_eq!(spy.released.load(Ordering::SeqCst), 2, "engaging the kill switch releases held input");
-    assert!(matches!(client.hide(1), Err(Error::Blocked(_))));
+    assert!(matches!(client.hide(1), Err(Error::Cancelled(_))));
     client.release_all().unwrap();
     assert_eq!(spy.released.load(Ordering::SeqCst), 3);
     server.handle().set_kill_switch(false, None);
@@ -321,7 +321,7 @@ fn act_and_observe_acts_waits_and_captures_in_one_round_trip() {
     daemon.handle().set_kill_switch(true, None);
     assert!(matches!(
         client.act_and_observe(ActAndObserve::new(vec![Action::click(Point::new(1.0, 1.0))])),
-        Err(Error::Blocked(_))
+        Err(Error::Cancelled(_))
     ));
     client.act_and_observe(ActAndObserve::new(vec![])).unwrap();
     daemon.handle().set_kill_switch(false, None);

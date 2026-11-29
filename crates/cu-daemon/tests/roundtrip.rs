@@ -364,6 +364,13 @@ fn errors_rebuild_the_original_variant() {
         assert_eq!(back.to_string(), e.to_string());
     }
     // A `cancel` message's error (no detail) also becomes `Error::Cancelled`.
+    // The daemon's kill-switch refusal is `blocked` on the wire and Cancelled in Rust; a
+    // backend's own Blocked with the same words is not.
+    let kill = WireError::kill_switch(Some("hotkey"));
+    assert_eq!(kill.code, "blocked");
+    assert!(matches!(kill.into_error(), Error::Cancelled(m) if m == "kill switch engaged: hotkey"));
+    let policy = WireError::from(&Error::Blocked("kill switch engaged".into()));
+    assert!(matches!(policy.into_error(), Error::Blocked(_)));
     let cancelled = WireError::new("cancelled", "request 4 was cancelled").into_error();
     assert!(matches!(&cancelled, Error::Cancelled(m) if m == "request 4 was cancelled"), "{cancelled:?}");
 }

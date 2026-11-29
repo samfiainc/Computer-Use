@@ -60,6 +60,10 @@ pub mod capability {
     ];
 }
 
+/// How the `detail` of the daemon's kill-switch refusal begins (code `blocked`, optionally
+/// followed by `": <reason>"`).
+pub const KILL_SWITCH_DETAIL: &str = "kill switch engaged";
+
 /// Error codes the protocol adds on top of [`cu_core::Error::code`].
 pub mod code {
     /// The request was cancelled by a `cancel` message before or while it ran.
@@ -908,10 +912,34 @@ impl WireError {
         WireError { code: code.to_string(), message: message.into(), ..Default::default() }
     }
 
+    /// The daemon's own kill-switch refusal ([`WireError::kill_switch`]): code `blocked` (the
+    /// wire contract), a detail starting with [`KILL_SWITCH_DETAIL`], and that same text as the
+    /// message. A backend's `Error::Blocked` always carries the `blocked by policy: ` prefix in
+    /// its message, so it is never mistaken for one.
+    pub fn is_kill_switch(&self) -> bool {
+        self.code == "blocked"
+            && self.detail.as_deref().is_some_and(|d| d.starts_with(KILL_SWITCH_DETAIL) && d == self.message)
+    }
+
+    /// The error the daemon answers with while its kill switch is engaged.
+    pub fn kill_switch(reason: Option<&str>) -> WireError {
+        let text = match reason {
+            Some(r) => format!("{KILL_SWITCH_DETAIL}: {r}"),
+            None => KILL_SWITCH_DETAIL.to_string(),
+        };
+        WireError { detail: Some(text.clone()), ..WireError::new("blocked", text) }
+    }
+
     /// Rebuild the [`cu_core::Error`] this was made from. `cancelled` (whether raised by the
-    /// backend or by a `cancel` message) becomes [`Error::Cancelled`]; other protocol-level
-    /// codes become [`Error::Other`] with the code as a prefix.
+    /// backend or by a `cancel` message) becomes [`Error::Cancelled`], and so does the daemon's
+    /// kill-switch refusal ([`is_kill_switch`](Self::is_kill_switch)): `cu_core` defines a kill
+    /// switch as cancellation, which is what cu-safety's guard returns too, so a frontend stops
+    /// its loop the same way whichever kill switch tripped. Other protocol-level codes become
+    /// [`Error::Other`] with the code as a prefix.
     pub fn into_error(self) -> Error {
+        if self.is_kill_switch() {
+            return Error::Cancelled(self.detail.unwrap_or(self.message));
+        }
         let WireError { code, message, detail, permission, timeout_ms, platform_code } = self;
         let text = |detail: Option<String>, message: String| detail.unwrap_or(message);
         match (code.as_str(), permission) {

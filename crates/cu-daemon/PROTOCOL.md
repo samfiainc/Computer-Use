@@ -179,7 +179,10 @@ The first ten, and `cancelled`, are exactly `cu_core::Error::code()`.
 ## 5. Methods
 
 `B` is the method's code in the binary encoding. "Changes the machine" methods (marked ✎) are
-serialized daemon-wide and refused with `blocked` while the kill switch is engaged.
+serialized daemon-wide and refused with `blocked` while the kill switch is engaged; that
+error's `detail` begins with `kill switch engaged`. The Rust client reports it as
+`cu_core::Error::Cancelled` — the variant `cu_core` (and cu-safety's guard) use for a kill
+switch — so an agent loop stops instead of treating it as one refused action.
 
 ### Daemon
 
