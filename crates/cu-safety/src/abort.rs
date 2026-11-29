@@ -21,7 +21,7 @@ struct Inner {
 /// A cloneable kill switch. Give one clone to whatever should be able to stop the agent (a
 /// hotkey watcher, a UI button, a signal handler) and build the
 /// [`GuardedBackend`](crate::GuardedBackend) with another: once [`abort`](Self::abort) is
-/// called, every later action through that guard returns `Error::Blocked` without touching the
+/// called, every later action through that guard returns `Error::Cancelled` without touching the
 /// backend, and any mouse buttons or keys the guard is holding down are released.
 ///
 /// Checking the flag is a single atomic load.
