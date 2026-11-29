@@ -4,24 +4,31 @@
 #
 #   scripts/doctest-docs.sh
 #
-# Works by generating a throwaway crate under target/ whose crate docs are the Markdown
+# Works by generating a throwaway crate under $CARGO_TARGET_DIR whose crate docs are the Markdown
 # files, then running `cargo test --doc` on it. Rules for authors:
 #   * a block that must compile and run is fenced as ```rust
 #   * anything else needs an explicit language (```sh, ```text, ```toml, ...) — rustdoc
 #     treats an unlabelled block as Rust.
 #
-# DEPS lists what the examples may use. Add the facade crate here when it exists.
+# DEPS lists what the examples may use: the facade (with its default features, so every
+# frontend it re-exports is reachable) and the crates people depend on directly. Examples
+# must run against `Computer::mock()` / `MockComputer`, or be marked `no_run`: this script
+# runs in CI and on developer machines, and must never touch the real screen or input.
 
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-gen="$root/target/doc-snippets"
 : "${CARGO_TARGET_DIR:=$root/target}"
 export CARGO_TARGET_DIR
+gen="$CARGO_TARGET_DIR/doc-snippets"
 unset CU_LIVE_TESTS
 
-DEPS='cu-core = { path = "../../crates/cu-core" }
-serde_json = "1"'
+DEPS="computer-use = { path = \"$root/crates/computer-use\" }
+cu-core = { path = \"$root/crates/cu-core\" }
+cu-image = { path = \"$root/crates/cu-image\" }
+cu-observe = { path = \"$root/crates/cu-observe\" }
+cu-query = { path = \"$root/crates/cu-query\" }
+serde_json = \"1\""
 
 mkdir -p "$gen/src"
 cat >"$gen/Cargo.toml" <<TOML
