@@ -405,3 +405,48 @@ fn tracker_with_detection_gate_skips_textless_changes() {
     assert_eq!(upd.ids, first.ids);
     assert!(upd.diff.is_empty());
 }
+
+#[test]
+fn everything_is_safe_from_many_threads() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<TextTracker>();
+    assert_send_sync::<TextIndex>();
+    assert_send_sync::<VisionOcr>();
+    let (frame, placed) = corpus::app_layout(true).render(1.0);
+    let ocr = Arc::new(VisionOcr::new());
+    let tracker = Arc::new(TextTracker::new(ocr.clone(), TrackerOptions::default()));
+    let want = score(&placed, &ocr.recognize_uncached(&frame, &OcrOptions::fast()).unwrap().lines, |_| true);
+    let regions = [Rect::new(232.0, 88.0, 700.0, 60.0), Rect::new(0.0, 36.0, 200.0, 120.0)];
+    // Not the main thread: the test harness runs each test on its own thread, and every
+    // worker below is another one.
+    std::thread::scope(|s| {
+        for t in 0..6 {
+            let (ocr, tracker, frame, placed) = (&ocr, &tracker, &frame, &placed);
+            s.spawn(move || {
+                for _ in 0..2 {
+                    match t % 3 {
+                        0 => {
+                            let upd = tracker.update(frame).unwrap();
+                            assert_eq!(upd.ids.len(), upd.result.lines.len());
+                            let got = score(placed, &upd.result.lines, |_| true);
+                            assert_eq!(got.found, want.found);
+                        }
+                        1 => {
+                            let r = ocr
+                                .recognize_uncached(frame, &OcrOptions::hybrid().with_max_scale(1.0))
+                                .unwrap();
+                            assert!(!r.lines.is_empty());
+                            let m =
+                                ocr.find_relative(frame, "Cancel", Direction::Right, &FindOptions::default());
+                            assert_eq!(m.unwrap().unwrap().neighbor.unwrap().text, "Apply");
+                        }
+                        _ => {
+                            let batch = ocr.recognize_regions(frame, &regions, &OcrOptions::fast()).unwrap();
+                            assert!(batch.iter().all(|lines| !lines.is_empty()));
+                        }
+                    }
+                }
+            });
+        }
+    });
+}

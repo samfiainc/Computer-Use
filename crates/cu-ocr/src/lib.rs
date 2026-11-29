@@ -11,6 +11,24 @@
 //!   ([`VisionOcr::recognize_dirty`]), and tall frames can be banded and recognised in
 //!   parallel ([`Tiling`]).
 //!
+//! * accuracy on real UI: [`OcrOptions::hybrid`] runs both levels and unions them, which
+//!   recovers sidebars of short stacked labels that the accurate level misreads as vertical
+//!   text; lines come back in column-aware reading order ([`ReadingOrder`]); rotated text
+//!   carries its corner [`Quad`];
+//! * change-driven recognition: [`TextTracker`] hashes frames in tiles and sends only what
+//!   changed to Vision — an unchanged 2560x1600 frame costs about a millisecond — and gives
+//!   every line a stable [`RegionId`] with a per-frame [`TextDiff`];
+//! * lookups for agents: [`TextIndex`] answers many `find` queries on one frame, hit-tests
+//!   points, and resolves text-anchored requests such as "the field right of 'Email'"
+//!   ([`TextIndex::relative`], [`VisionOcr::find_relative`]);
+//! * knobs with measured trade-offs (see `BENCHMARKS.md`): [`OcrOptions::max_scale`] to
+//!   downscale Retina frames, [`ComputeDevice`], request revision, and
+//!   [`VisionOcr::recognize_regions`] for several regions in one Vision call.
+//!
+//! Nothing here needs the main thread or a run loop: every call runs synchronously on the
+//! calling thread (plus short-lived scoped worker threads for banding and the hybrid level),
+//! and [`VisionOcr`], [`TextTracker`] and [`TextIndex`] are `Send + Sync`.
+//!
 //! All coordinates are global logical points (top-left origin, y down), derived from
 //! `Frame::bounds`, whatever the frame's pixel scale.
 //!
