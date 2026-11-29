@@ -275,12 +275,12 @@ pub fn fuse(
     let mut keyed: Vec<(usize, Rect)> =
         added.iter().map(|m| m.frame.unwrap_or_default()).enumerate().collect();
     let order = reading_order(&mut keyed);
-    let mut next = marks.iter().map(|m| m.index + 1).max().unwrap_or(1);
+    let mut next = marks.iter().map(|m| m.index.saturating_add(1)).max().unwrap_or(1);
     let mut slots: Vec<Option<Mark>> = added.into_iter().map(Some).collect();
     for i in order {
         if let Some(mut m) = slots[i].take() {
             m.index = next;
-            next += 1;
+            next = next.saturating_add(1);
             marks.push(m);
         }
     }

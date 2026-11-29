@@ -450,7 +450,9 @@ fn renumber_runs(pairs: &[(u32, u32)]) -> Vec<(u32, u32, u32)> {
     let mut runs: Vec<(u32, u32, u32)> = Vec::new();
     for (a, b) in sorted {
         match runs.last_mut() {
-            Some((ra, rb, len)) if *ra + *len == a && *rb + *len == b => *len += 1,
+            Some((ra, rb, len)) if ra.checked_add(*len) == Some(a) && rb.checked_add(*len) == Some(b) => {
+                *len += 1
+            }
             _ => runs.push((a, b, 1)),
         }
     }
@@ -462,7 +464,8 @@ fn renumber_runs(pairs: &[(u32, u32)]) -> Vec<(u32, u32, u32)> {
 /// indices may no longer be ascending. Returns the number of marks that kept an index.
 pub fn stabilize(prev: &[Mark], next: &mut [Mark], options: &MatchOptions) -> usize {
     let pairs = match_marks(prev, next, options);
-    let mut fresh = prev.iter().map(|m| m.index).max().map_or(1, |m| m + 1);
+    // Saturating: indices may come from a deserialized observation, up to `u32::MAX`.
+    let mut fresh = prev.iter().map(|m| m.index).max().map_or(1, |m| m.saturating_add(1));
     let mut kept = vec![None; next.len()];
     for &(p, n) in &pairs {
         kept[n] = Some(prev[p].index);
@@ -472,7 +475,7 @@ pub fn stabilize(prev: &[Mark], next: &mut [Mark], options: &MatchOptions) -> us
             Some(i) => m.index = *i,
             None => {
                 m.index = fresh;
-                fresh += 1;
+                fresh = fresh.saturating_add(1);
             }
         }
     }

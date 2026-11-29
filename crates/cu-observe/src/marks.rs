@@ -184,7 +184,7 @@ pub fn extract_into(root: &Element, options: &MarkOptions, out: &mut Vec<Mark>) 
     let cx = Ctx { clip: options.viewport, in_control: false, in_row: false, parent: Kind::Other };
     walk(root, options, cx, &mut node, out);
     for (i, m) in out.iter_mut().enumerate() {
-        m.index = options.first_index + i as u32;
+        m.index = options.first_index.saturating_add(i as u32);
     }
 }
 
@@ -329,7 +329,7 @@ pub fn drop_unlabelled_weak(marks: &mut Vec<Mark>, first_index: u32) -> usize {
 /// Renumber densely from `first_index`, keeping order.
 pub fn renumber(marks: &mut [Mark], first_index: u32) {
     for (i, m) in marks.iter_mut().enumerate() {
-        m.index = first_index + i as u32;
+        m.index = first_index.saturating_add(i as u32);
     }
 }
 

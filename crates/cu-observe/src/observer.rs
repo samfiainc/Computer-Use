@@ -113,7 +113,7 @@ impl Observer {
             }
             None => {
                 self.delta = None;
-                let top = obs.marks.iter().map(|m| m.index + 1).max();
+                let top = obs.marks.iter().map(|m| m.index.saturating_add(1)).max();
                 self.next_index = self.next_index.max(top.unwrap_or(0));
             }
         }
@@ -135,7 +135,7 @@ impl Observer {
                 Some((p, _)) => m.index = prev.marks[p].index,
                 None => {
                     m.index = next;
-                    next += 1;
+                    next = next.saturating_add(1);
                 }
             }
         }
