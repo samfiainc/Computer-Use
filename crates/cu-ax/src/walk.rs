@@ -1363,8 +1363,10 @@ mod tests {
         let rushed = walk(&fake, tree, &p).unwrap();
         assert!(rushed.truncated && rushed.timed_out);
         let got = titles(&rushed.root);
-        assert!(got.iter().any(|t| t.starts_with("w2g2b")), "{got:?}");
-        assert!(!got.iter().any(|t| t.starts_with("w0g0b")), "{got:?}");
+        // However far it got (that depends on the machine), it went for the focus first.
+        let read = |prefix: &str| got.iter().filter(|t| t.starts_with(prefix)).count();
+        assert!(read("w0g0b") == 0 || read("w2g2b") == 30, "{got:?}");
+        assert!(read("w2g0b") == 0 || read("w2g2b") >= 25, "{got:?}");
 
         // Without limits prioritisation changes nothing about the result.
         let full =

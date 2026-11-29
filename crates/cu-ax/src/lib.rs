@@ -34,7 +34,10 @@
 //!
 //! Everything compiles and returns [`Error::Unsupported`](cu_core::Error).
 
+pub mod breaker;
+pub mod change;
 pub mod cull;
+pub mod diff;
 pub mod error;
 pub mod id;
 pub mod registry;
@@ -42,7 +45,11 @@ pub mod value;
 pub mod walk;
 
 mod config;
-pub use config::{ActionMode, AxConfig};
+pub use change::{
+    ChangeCallback, ChangeEvent, ChangeHub, ChangeKind, ChangeMask, ChangeSource, ChangeSubscription,
+};
+pub use config::{ActionMode, AttributeCost, AxConfig};
+pub use diff::TreeDiff;
 
 #[cfg(target_os = "macos")]
 mod macos;

@@ -103,6 +103,17 @@ impl AxConfig {
     }
 }
 
+/// What reading one attribute of one element costs; see
+/// [`AxBackend::profile_attributes`](crate::AxBackend::profile_attributes).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttributeCost {
+    pub attribute: String,
+    /// Whether the element has the attribute at all (an unsupported one still costs a round trip).
+    pub supported: bool,
+    /// Mean time of one read.
+    pub mean: Duration,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

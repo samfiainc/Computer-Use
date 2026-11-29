@@ -51,6 +51,38 @@ impl AxBackend {
         unsupported()
     }
 
+    pub fn subtree(&self, _root: &ElementId, _options: &TreeOptions) -> Result<Tree> {
+        unsupported()
+    }
+
+    /// # Safety
+    /// Nothing is dereferenced on this platform.
+    pub unsafe fn adopt_element(&self, _element: *const std::ffi::c_void) -> Result<ElementId> {
+        unsupported()
+    }
+
+    pub fn attribute_names(&self, _id: &ElementId) -> Result<Vec<String>> {
+        unsupported()
+    }
+
+    pub fn profile_attributes(
+        &self,
+        _id: &ElementId,
+        _attributes: &[&str],
+        _iterations: u32,
+    ) -> Result<Vec<crate::AttributeCost>> {
+        unsupported()
+    }
+
+    pub fn profile_batch(
+        &self,
+        _id: &ElementId,
+        _attributes: &[&str],
+        _iterations: u32,
+    ) -> Result<std::time::Duration> {
+        unsupported()
+    }
+
     pub fn element_at_in_app(&self, _pid: Pid, _point: Point) -> Result<Element> {
         unsupported()
     }

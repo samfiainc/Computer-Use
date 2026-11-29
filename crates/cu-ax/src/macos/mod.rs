@@ -16,8 +16,8 @@ use objc2_core_foundation::{CFArray, CFBoolean, CFNumber, CFRetained, CFString, 
 use crate::error::{ax_error, code};
 use crate::registry::Registry;
 use crate::value::{parse_for_kind, truncate_chars, AxValue, TypedValue};
-use crate::walk::{self, Child, Fetched, Source, WalkParams};
-use crate::{cull, id, AxConfig};
+use crate::walk::{self, Child, Fetched, Source, WalkParams, Walked};
+use crate::{cull, id, AttributeCost, AxConfig};
 
 use observer::ChangeTracker;
 use sys::{AxCode, AxElement};
@@ -296,37 +296,12 @@ impl AxBackend {
             }
         }
 
-        let source = AxSource { backend: self, pid: target.pid, visible_only: options.visible_only };
-        let params = WalkParams {
-            max_depth: options.max_depth,
-            max_nodes: options.max_nodes,
-            deadline,
-            visible_only: options.visible_only,
-            screens: if options.visible_only { sys::screens() } else { Vec::new() },
-            // Requests about our own process are served on the calling thread by AppKit, which
-            // is not thread-safe; only cross-process walks (real IPC) may fan out.
-            threads: if is_own_process(target.pid) { 1 } else { self.config.effective_threads() },
-            root_path: target.root_path,
-            hang_threshold: Some(self.config.messaging_timeout.mul_f32(0.8)),
-            ..WalkParams::default()
-        };
-        let walked = walk::walk(&source, target.root.clone(), &params).map_err(|e| match e {
-            // A dead pid answers like a dead element; say what actually happened.
-            Error::StaleElement(_) | Error::Timeout(..) if !sys::process_exists(target.pid) => {
-                Error::NotFound(format!("no running application with pid {}", target.pid))
-            }
-            e => e,
-        })?;
+        let walked = self.walk_from(target.pid, &target.root, target.root_path.clone(), options, deadline)?;
 
         let app_name = match target.app_name {
             Some(name) => name,
             None if walked.root.role == "AXApplication" => walked.root.title.clone().unwrap_or_default(),
-            None => AxElement::application(target.pid)
-                .copy_attribute(&names().title)
-                .ok()
-                .and_then(|v| sys::decode(&v))
-                .map(AxValue::into_string)
-                .unwrap_or_default(),
+            None => self.app_name(target.pid),
         };
         let tree =
             Arc::new(Tree { pid: target.pid, app_name, root: walked.root, truncated: walked.truncated });
@@ -342,6 +317,139 @@ impl AxBackend {
             cache.push(CacheEntry { key, changes, taken: Instant::now(), tree: tree.clone() });
         }
         Ok(tree)
+    }
+
+    /// Walk the tree below `root`, an element of process `pid`.
+    fn walk_from(
+        &self,
+        pid: Pid,
+        root: &AxElement,
+        root_path: Option<String>,
+        options: &TreeOptions,
+        deadline: Option<Instant>,
+    ) -> Result<Walked> {
+        let source = AxSource { backend: self, pid, visible_only: options.visible_only };
+        let params = WalkParams {
+            max_depth: options.max_depth,
+            max_nodes: options.max_nodes,
+            deadline,
+            visible_only: options.visible_only,
+            screens: if options.visible_only { sys::screens() } else { Vec::new() },
+            // Requests about our own process are served on the calling thread by AppKit, which
+            // is not thread-safe; only cross-process walks (real IPC) may fan out.
+            threads: if is_own_process(pid) { 1 } else { self.config.effective_threads() },
+            root_path,
+            hang_threshold: Some(self.config.messaging_timeout.mul_f32(0.8)),
+            ..WalkParams::default()
+        };
+        walk::walk(&source, root.clone(), &params).map_err(|e| match e {
+            // A dead pid answers like a dead element; say what actually happened.
+            Error::StaleElement(_) | Error::Timeout(..) if !sys::process_exists(pid) => {
+                Error::NotFound(format!("no running application with pid {pid}"))
+            }
+            e => e,
+        })
+    }
+
+    /// The name of an application, read from its application element.
+    fn app_name(&self, pid: Pid) -> String {
+        AxElement::application(pid)
+            .copy_attribute(&names().title)
+            .ok()
+            .and_then(|v| sys::decode(&v))
+            .map(AxValue::into_string)
+            .unwrap_or_default()
+    }
+
+    /// Snapshot the subtree below one element instead of a whole application or window.
+    ///
+    /// `options.target` is ignored; depth, node and time limits and `visible_only` apply, with
+    /// depth counted from `root`. Culling only knows the clip rectangles inside the subtree:
+    /// something scrolled out of a container *above* `root` is still reported. Ids in the
+    /// result carry a path when `root`'s id does.
+    pub fn subtree(&self, root: &ElementId, options: &TreeOptions) -> Result<Tree> {
+        let pid = id::pid_of(root)?;
+        let deadline = (options.timeout_ms > 0)
+            .then(|| Instant::now() + Duration::from_millis(u64::from(options.timeout_ms)));
+        let walked = self.with_element(root, |element, path| {
+            self.walk_from(pid, element, path.map(str::to_owned), options, deadline)
+        })?;
+        Ok(Tree { pid, app_name: self.app_name(pid), root: walked.root, truncated: walked.truncated })
+    }
+
+    /// The names of every attribute an element supports. Read-only; one round trip.
+    pub fn attribute_names(&self, id: &ElementId) -> Result<Vec<String>> {
+        self.with_element(id, |element, _| {
+            element.attribute_names().map_err(|c| self.error(c, "read attribute names"))
+        })
+    }
+
+    /// Measure what reading attributes of one element costs: each of `attributes` on its own,
+    /// averaged over `iterations` reads. Read-only. This is the tool for finding out where an
+    /// application spends its time answering — the walker's attribute sets were chosen with it.
+    pub fn profile_attributes(
+        &self,
+        id: &ElementId,
+        attributes: &[&str],
+        iterations: u32,
+    ) -> Result<Vec<AttributeCost>> {
+        let iterations = iterations.max(1);
+        self.with_element(id, |element, _| {
+            element.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
+            let mut costs = Vec::with_capacity(attributes.len());
+            for attribute in attributes {
+                let name = CFString::from_str(attribute);
+                let mut supported = false;
+                let started = Instant::now();
+                for _ in 0..iterations {
+                    match element.copy_attribute(&name) {
+                        Ok(_) | Err(code::NO_VALUE) => supported = true,
+                        Err(code::ATTRIBUTE_UNSUPPORTED) => {}
+                        Err(c) => return Err(self.error(c, "profile attribute")),
+                    }
+                }
+                costs.push(AttributeCost {
+                    attribute: (*attribute).to_owned(),
+                    supported,
+                    mean: started.elapsed() / iterations,
+                });
+            }
+            Ok(costs)
+        })
+    }
+
+    /// Measure reading `attributes` of one element together in a single batched request,
+    /// averaged over `iterations`. Read-only.
+    pub fn profile_batch(&self, id: &ElementId, attributes: &[&str], iterations: u32) -> Result<Duration> {
+        let iterations = iterations.max(1);
+        let strings: Vec<CFRetained<CFString>> = attributes.iter().map(|a| CFString::from_str(a)).collect();
+        let refs: Vec<&CFString> = strings.iter().map(|s| &**s).collect();
+        let request = CFArray::from_objects(&refs);
+        self.with_element(id, |element, _| {
+            element.set_messaging_timeout(self.config.messaging_timeout.as_secs_f32());
+            let started = Instant::now();
+            for _ in 0..iterations {
+                element.copy_multiple(request.as_ref()).map_err(|c| self.error(c, "profile batch"))?;
+            }
+            Ok(started.elapsed() / iterations)
+        })
+    }
+
+    /// Mint an id for an `AXUIElementRef` obtained elsewhere (an embedding application that
+    /// already holds one, or AppKit's own element for a view in this process). The element is
+    /// retained by the id registry like any other; the id carries no path.
+    ///
+    /// # Safety
+    /// `element` must be null or point to a live CoreFoundation object for the duration of the
+    /// call. Anything that is not an `AXUIElement` is rejected with `Error::InvalidArgument`.
+    pub unsafe fn adopt_element(&self, element: *const std::ffi::c_void) -> Result<ElementId> {
+        // SAFETY: guaranteed by the caller.
+        let element = unsafe { AxElement::from_borrowed_raw(element) }
+            .ok_or_else(|| Error::InvalidArgument("not an AXUIElement reference".into()))?;
+        let pid = element.pid().map_err(|c| self.error(c, "read element pid"))?;
+        self.ensure_trusted_for(pid)?;
+        let handle = lock(&self.registry).intern(&element);
+        Ok(id::encode(pid, Some(handle), None))
     }
 
     /// Hit-test within one application: the deepest element of `pid` at a global point
