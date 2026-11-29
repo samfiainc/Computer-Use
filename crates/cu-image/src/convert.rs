@@ -139,15 +139,46 @@ mod neon {
     }
 }
 
+/// `pshufb` control masks. They live outside the x86 module so a portable test can check
+/// them against the scalar reference on any machine.
+#[cfg(any(target_arch = "x86_64", test))]
+mod masks {
+    /// BGRA↔RGBA: swap bytes 0 and 2 of each pixel.
+    pub const SWAP: [i8; 16] = [2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15];
+    /// Four BGRA pixels → 12 bytes of RGB (then 4 zero bytes).
+    pub const TO_RGB_SWAP: [i8; 16] = [2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1];
+    /// Four RGBA pixels → 12 bytes of RGB (then 4 zero bytes).
+    pub const TO_RGB_KEEP: [i8; 16] = [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1];
+    /// 12 bytes of RGB → four BGRx pixels (alpha is OR-ed in afterwards).
+    pub const FROM_RGB_SWAP: [i8; 16] = [2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1];
+    /// 12 bytes of RGB → four RGBx pixels.
+    pub const FROM_RGB_KEEP: [i8; 16] = [0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1];
+    /// `vpermd` control packing two 12-byte lanes together: dwords 0,1,2 then 4,5,6.
+    pub const PACK_LANES: [i32; 8] = [0, 1, 2, 4, 5, 6, 3, 7];
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86 {
+    use super::masks;
     use std::arch::x86_64::*;
+
+    #[inline(always)]
+    unsafe fn mask128(m: &[i8; 16]) -> __m128i {
+        _mm_loadu_si128(m.as_ptr() as *const __m128i)
+    }
+
+    /// The same 16-byte mask in both 128-bit lanes.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn mask256(m: &[i8; 16]) -> __m256i {
+        _mm256_broadcastsi128_si256(mask128(m))
+    }
 
     /// # Safety
     /// Requires SSSE3. Pointer contract as for the NEON `swap_rb`.
     #[target_feature(enable = "ssse3")]
     pub unsafe fn swap_rb_ssse3(src: *const u8, dst: *mut u8, n: usize) -> usize {
-        let idx = _mm_setr_epi8(2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15);
+        let idx = mask128(&masks::SWAP);
         let mut i = 0;
         while i + 4 <= n {
             let v = _mm_loadu_si128(src.add(i * 4) as *const __m128i);
@@ -161,10 +192,7 @@ mod x86 {
     /// Requires AVX2. Pointer contract as for the NEON `swap_rb`.
     #[target_feature(enable = "avx2")]
     pub unsafe fn swap_rb_avx2(src: *const u8, dst: *mut u8, n: usize) -> usize {
-        let idx = _mm256_setr_epi8(
-            2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13,
-            12, 15,
-        );
+        let idx = mask256(&masks::SWAP);
         let mut i = 0;
         while i + 8 <= n {
             let v = _mm256_loadu_si256(src.add(i * 4) as *const __m256i);
@@ -178,11 +206,7 @@ mod x86 {
     /// Requires SSSE3. `src` readable for `n * 4` bytes, `dst` writable for `n * 3`.
     #[target_feature(enable = "ssse3")]
     pub unsafe fn to_rgb_ssse3(src: *const u8, dst: *mut u8, n: usize, swap: bool) -> usize {
-        let idx = if swap {
-            _mm_setr_epi8(2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1)
-        } else {
-            _mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1)
-        };
+        let idx = mask128(if swap { &masks::TO_RGB_SWAP } else { &masks::TO_RGB_KEEP });
         let mut i = 0;
         // Each step stores 16 bytes but only 12 are payload, so stop while 16 still fit.
         while (n - i) * 3 >= 16 {
@@ -197,19 +221,8 @@ mod x86 {
     /// Requires AVX2. `src` readable for `n * 4` bytes, `dst` writable for `n * 3`.
     #[target_feature(enable = "avx2")]
     pub unsafe fn to_rgb_avx2(src: *const u8, dst: *mut u8, n: usize, swap: bool) -> usize {
-        let idx = if swap {
-            _mm256_setr_epi8(
-                2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1, -1, -1, -1, 2, 1, 0, 6, 5, 4, 10, 9, 8, 14, 13, 12, -1,
-                -1, -1, -1,
-            )
-        } else {
-            _mm256_setr_epi8(
-                0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1, 0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1,
-                -1, -1, -1,
-            )
-        };
-        // Pack the two 12-byte lanes together: dwords 0,1,2 then 4,5,6.
-        let pack = _mm256_setr_epi32(0, 1, 2, 4, 5, 6, 3, 7);
+        let idx = mask256(if swap { &masks::TO_RGB_SWAP } else { &masks::TO_RGB_KEEP });
+        let pack = _mm256_loadu_si256(masks::PACK_LANES.as_ptr() as *const __m256i);
         let mut i = 0;
         // Each step stores 32 bytes but only 24 are payload.
         while (n - i) * 3 >= 32 {
@@ -225,11 +238,7 @@ mod x86 {
     /// Requires SSSE3. `src` readable for `n * 3` bytes, `dst` writable for `n * 4`.
     #[target_feature(enable = "ssse3")]
     pub unsafe fn from_rgb_ssse3(src: *const u8, dst: *mut u8, n: usize, swap: bool) -> usize {
-        let idx = if swap {
-            _mm_setr_epi8(2, 1, 0, -1, 5, 4, 3, -1, 8, 7, 6, -1, 11, 10, 9, -1)
-        } else {
-            _mm_setr_epi8(0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11, -1)
-        };
+        let idx = mask128(if swap { &masks::FROM_RGB_SWAP } else { &masks::FROM_RGB_KEEP });
         let alpha = _mm_set1_epi32(0xFF00_0000u32 as i32);
         let mut i = 0;
         // Each step loads 16 bytes but only consumes 12.
@@ -599,6 +608,53 @@ mod tests {
                 let done = unsafe { x86::swap_rb_avx2(src4.as_ptr(), got.as_mut_ptr(), n) };
                 assert_eq!(&got[..done * 4], &want[..done * 4]);
             }
+        }
+    }
+
+    /// What `pshufb` does to one 16-byte lane.
+    fn pshufb(v: &[u8], mask: &[i8; 16]) -> [u8; 16] {
+        std::array::from_fn(|i| if mask[i] < 0 { 0 } else { v[(mask[i] & 15) as usize] })
+    }
+
+    /// The x86 kernels cannot run on every development machine, but their shuffle masks can
+    /// be checked anywhere by emulating the instructions.
+    #[test]
+    fn x86_shuffle_masks_match_scalar_under_emulation() {
+        let src4 = bytes(32, 11); // 8 pixels
+        let src3 = bytes(16, 12); // 4 pixels + the 4 over-read bytes
+
+        let mut want = [0u8; 16];
+        scalar::swap_rb(&src4[..16], &mut want);
+        assert_eq!(pshufb(&src4, &masks::SWAP), want);
+
+        for (mask, swap) in [(&masks::TO_RGB_SWAP, true), (&masks::TO_RGB_KEEP, false)] {
+            let mut want = [0u8; 24];
+            if swap {
+                scalar::bgra_to_rgb(&src4, &mut want)
+            } else {
+                scalar::rgba_to_rgb(&src4, &mut want)
+            }
+            // SSSE3: one lane, 12 payload bytes then zeros.
+            let lane = pshufb(&src4, mask);
+            assert_eq!(&lane[..12], &want[..12]);
+            assert_eq!(&lane[12..], &[0; 4]);
+            // AVX2: both lanes shuffled, then dwords gathered by PACK_LANES.
+            let lanes = [pshufb(&src4[..16], mask), pshufb(&src4[16..], mask)].concat();
+            let packed: Vec<u8> =
+                masks::PACK_LANES.iter().flat_map(|&d| lanes[d as usize * 4..d as usize * 4 + 4].to_vec()).collect();
+            assert_eq!(&packed[..24], &want[..]);
+        }
+
+        for (mask, swap) in [(&masks::FROM_RGB_SWAP, true), (&masks::FROM_RGB_KEEP, false)] {
+            let mut want = [0u8; 16];
+            if swap {
+                scalar::rgb_to_bgra(&src3[..12], &mut want)
+            } else {
+                scalar::rgb_to_rgba(&src3[..12], &mut want)
+            }
+            let mut got = pshufb(&src3, mask);
+            got.chunks_exact_mut(4).for_each(|p| p[3] |= 0xFF);
+            assert_eq!(got, want);
         }
     }
 
