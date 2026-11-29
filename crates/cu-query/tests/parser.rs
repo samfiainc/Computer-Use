@@ -313,6 +313,11 @@ fn nesting_is_bounded() {
     let err = parse(&deep(33)).unwrap_err();
     assert!(err.message.contains("deeper than 32"), "{err}");
     assert!(parse(&deep(5000)).is_err());
+
+    assert_eq!(parse(&"a ".repeat(256)).unwrap().selectors[0].rest.len(), 255);
+    let err = parse("a > ".repeat(300).trim_end_matches("> ")).unwrap_err();
+    assert!(err.message.contains("more than 256 compound selectors"), "{err}");
+    assert!(parse(&"a ".repeat(100_000)).is_err());
 }
 
 #[test]

@@ -60,7 +60,22 @@ impl<'a, 't> Ctx<'a, 't> {
 
 #[inline]
 pub(crate) fn chain_matches<'t, N: Nav<'t>>(nav: &N, chain: &Chain, cur: N::Cur, ctx: Ctx<'_, 't>) -> bool {
-    compound_matches(nav, &chain.subject, cur, ctx) && left_matches(nav, &chain.left, cur, ctx)
+    compound_matches(nav, &chain.subject, cur, ctx)
+        && left_matches(nav, &chain.left, cur, ctx) == Outcome::Matched
+}
+
+/// The result of matching the part of a chain to the left of some element. The failures say
+/// how much of the remaining search is futile, which keeps chains of descendant combinators
+/// from backtracking exponentially (the scheme browsers use for CSS).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Matched,
+    /// This candidate failed; an earlier sibling or a higher ancestor may still work.
+    Retry,
+    /// Failed in a way no sibling of the candidate can fix; a higher ancestor may still work.
+    RetryAbove,
+    /// Failed in a way no candidate further left or further up can fix.
+    GiveUp,
 }
 
 fn left_matches<'t, N: Nav<'t>>(
@@ -68,32 +83,31 @@ fn left_matches<'t, N: Nav<'t>>(
     left: &[(Combinator, Compound)],
     cur: N::Cur,
     ctx: Ctx<'_, 't>,
-) -> bool {
-    let Some(((combinator, compound), rest)) = left.split_first() else { return true };
-    let step = |c: N::Cur| compound_matches(nav, compound, c, ctx) && left_matches(nav, rest, c, ctx);
-    match combinator {
-        Combinator::Child => nav.parent(cur).is_some_and(step),
-        Combinator::NextSibling => nav.prev(cur).is_some_and(step),
-        Combinator::Descendant => {
-            let mut at = nav.parent(cur);
-            while let Some(c) = at {
-                if step(c) {
-                    return true;
-                }
-                at = nav.parent(c);
-            }
-            false
+) -> Outcome {
+    let Some(((combinator, compound), rest)) = left.split_first() else { return Outcome::Matched };
+    let sideways = matches!(combinator, Combinator::NextSibling | Combinator::SubsequentSibling);
+    let step = |c: N::Cur| if sideways { nav.prev(c) } else { nav.parent(c) };
+    let mut at = step(cur);
+    loop {
+        let Some(candidate) = at else {
+            // Ran out of siblings: only elements with other siblings can help. Ran out of
+            // ancestors: every remaining candidate has a subset of them, so nothing can.
+            return if sideways { Outcome::RetryAbove } else { Outcome::GiveUp };
+        };
+        let outcome = if compound_matches(nav, compound, candidate, ctx) {
+            left_matches(nav, rest, candidate, ctx)
+        } else {
+            Outcome::Retry
+        };
+        match (outcome, combinator) {
+            (Outcome::Matched | Outcome::GiveUp, _) | (_, Combinator::NextSibling) => return outcome,
+            // There is exactly one parent; siblings of `cur` share it.
+            (_, Combinator::Child) => return Outcome::RetryAbove,
+            // Earlier siblings have the same ancestors as this one.
+            (Outcome::RetryAbove, Combinator::SubsequentSibling) => return outcome,
+            (_, Combinator::SubsequentSibling | Combinator::Descendant) => {}
         }
-        Combinator::SubsequentSibling => {
-            let mut at = nav.prev(cur);
-            while let Some(c) = at {
-                if step(c) {
-                    return true;
-                }
-                at = nav.prev(c);
-            }
-            false
-        }
+        at = step(candidate);
     }
 }
 

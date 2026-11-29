@@ -51,7 +51,7 @@ pub(crate) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// A flattened, cross-referenced view of a tree.
 ///
-/// Building one costs a single pass over the tree (roughly 50–100 ns per element); afterwards
+/// Building one costs a single pass over the tree (roughly 150–250 ns per element); afterwards
 /// selectors whose subject names a role, an identifier or an exact label only look at the
 /// elements that can possibly match, instead of walking everything. Build it once per
 /// accessibility snapshot and run every query for that snapshot through it.

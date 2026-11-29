@@ -7,6 +7,8 @@ use crate::roles;
 
 /// How deeply `:has(...)`, `:not(...)` and the spatial pseudo-classes may nest.
 pub(crate) const MAX_DEPTH: usize = 32;
+/// How many compound selectors one complex selector may chain.
+pub(crate) const MAX_COMPOUNDS: usize = 256;
 
 /// Parse selector text into its syntax tree.
 pub fn parse(src: &str) -> Result<SelectorList, ParseError> {
@@ -120,6 +122,13 @@ impl<'s> Parser<'s> {
                         Some("add a selector after it (`a > b`) or remove it"),
                     ));
                 }
+            }
+            if rest.len() + 1 == MAX_COMPOUNDS {
+                return Err(self.err(
+                    self.peek().span,
+                    format!("selector chains more than {MAX_COMPOUNDS} compound selectors"),
+                    None,
+                ));
             }
             rest.push((combinator, self.compound()?));
         }
