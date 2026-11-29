@@ -419,3 +419,26 @@ fn symlinked_blobs_are_not_followed() {
     assert!(matches!(Trajectory::open(&weird), Err(RecordError::NotATrajectory(_))));
     assert!(matches!(Trajectory::open("/dev/zero"), Err(RecordError::NotATrajectory(_))));
 }
+
+#[cfg(unix)]
+#[test]
+fn recording_into_a_directory_does_not_write_through_planted_links() {
+    // Someone left a symlink where a blob's temporary file will be written.
+    let dir = scratch("planted");
+    let run = dir.join("run");
+    std::fs::create_dir_all(run.join("frames")).unwrap();
+    let victim = dir.join("victim.txt");
+    std::fs::write(&victim, b"precious").unwrap();
+    let frame = MockComputer::test_pattern(32, 20, MockComputer::DISPLAY);
+    let hash = cu_record::ContentHash::of_frame(&frame);
+    std::os::unix::fs::symlink(&victim, run.join(format!("frames/{hash}.tmp"))).unwrap();
+    let mock = MockComputer::new();
+    mock.set_frame(frame);
+    let (b, rec) =
+        RecordingBackend::wrap(mock.backend(), Sink::Dir(run.clone()), RecordOptions::default()).unwrap();
+    b.screenshot().unwrap();
+    rec.finish().unwrap();
+    assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+    let t = Trajectory::open(&run).unwrap();
+    assert!(t.frames().all(|f| f.frame.is_ok()));
+}

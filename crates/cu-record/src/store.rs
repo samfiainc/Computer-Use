@@ -88,7 +88,12 @@ impl DirWriter {
             return Ok(());
         }
         let tmp = path.with_extension("tmp");
-        fs::write(&tmp, bytes)?;
+        // Never write through something already sitting at the temporary name (a leftover from
+        // a crash, or a planted symlink): remove it, then insist on creating the file.
+        let _ = fs::remove_file(&tmp);
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(bytes)?;
+        drop(f);
         fs::rename(tmp, path)
     }
 }

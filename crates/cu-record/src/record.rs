@@ -71,6 +71,9 @@ pub struct RecordOptions {
     pub min_frame_interval: Duration,
     /// Stop storing frame pixels after this many frames.
     pub max_stored_frames: Option<u64>,
+    /// How much of each accessibility tree to keep. Secure fields are recognised from the trees
+    /// and element results that pass through the recorder, so with [`TreeCapture::Off`] only
+    /// element results can mark a field as secure.
     pub trees: TreeCapture,
     /// Record observation calls (capture, tree, windows...). When false only actions are
     /// recorded, plus any before/after frames.
@@ -352,7 +355,11 @@ impl Drop for Shared {
         }
         let worker = self.worker.get_mut().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(handle) = worker {
-            let _ = handle.join();
+            // If the last handle was owned by something living on the writer thread itself (an
+            // encoder or redaction callback that captured the backend), it cannot wait for itself.
+            if handle.thread().id() != std::thread::current().id() {
+                let _ = handle.join();
+            }
         }
     }
 }
