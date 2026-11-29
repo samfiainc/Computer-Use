@@ -118,7 +118,9 @@ pub fn downscale_box(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> 
         // Exact 2:1 (Retina to 1x): a rounded 2x2 box average.
         for (y, dst) in out.chunks_exact_mut(out_w as usize * 4).enumerate() {
             let (a, b) = (src_row(y as u32 * 2), src_row(y as u32 * 2 + 1));
-            for ((d, a), b) in dst.chunks_exact_mut(4).zip(a.chunks_exact(8)).zip(b.chunks_exact(8)) {
+            for ((d, a), b) in
+                dst.as_chunks_mut::<4>().0.iter_mut().zip(a.as_chunks::<8>().0).zip(b.as_chunks::<8>().0)
+            {
                 for c in 0..4 {
                     d[c] = ((a[c] as u32 + a[c + 4] as u32 + b[c] as u32 + b[c + 4] as u32 + 2) >> 2) as u8;
                 }
@@ -138,11 +140,11 @@ pub fn downscale_box(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> 
                 }
                 let src = src_row(first + k);
                 // Horizontal pass for this source row, then fold it into the vertical sum.
-                for (h, &(sx, off, taps)) in hrow.chunks_exact_mut(4).zip(&tx.spans) {
+                for (h, &(sx, off, taps)) in hrow.as_chunks_mut::<4>().0.iter_mut().zip(&tx.spans) {
                     let mut s = [0u32; 4];
                     let px = &src[sx as usize * 4..(sx + taps) as usize * 4];
                     let ws = &tx.weights[off as usize..(off + taps) as usize];
-                    for (p, &w) in px.chunks_exact(4).zip(ws) {
+                    for (p, &w) in px.as_chunks::<4>().0.iter().zip(ws) {
                         s[0] += p[0] as u32 * w;
                         s[1] += p[1] as u32 * w;
                         s[2] += p[2] as u32 * w;
@@ -202,7 +204,7 @@ mod tests {
         let s = downscale(&f, PixelRect::new(0, 0, 8, 4), 4, 2);
         assert_eq!((s.width, s.height, s.stride), (4, 2, 16));
         assert_eq!(s.bounds, f.bounds);
-        assert!(s.data.chunks_exact(4).all(|p| p == [128, 128, 128, 255]));
+        assert!(s.data.as_chunks::<4>().0.iter().all(|p| *p == [128, 128, 128, 255]));
         assert_eq!(s.scale_x(), 1.0);
     }
 
@@ -210,16 +212,16 @@ mod tests {
     fn general_ratio_preserves_flat_areas_and_mean() {
         let flat = frame(30, 20, 2.0, |_, _| 200);
         let s = downscale_box(&flat, PixelRect::new(0, 0, 30, 20), 22, 15);
-        assert!(s.data.chunks_exact(4).all(|p| p == [200, 200, 200, 255]));
+        assert!(s.data.as_chunks::<4>().0.iter().all(|p| *p == [200, 200, 200, 255]));
         // A gradient keeps its mean brightness (area averaging conserves energy).
         let grad = frame(300, 20, 2.0, |x, _| (x * 255 / 299) as u8);
         let s = downscale_box(&grad, PixelRect::new(0, 0, 300, 20), 225, 15);
         let mean = |f: &Frame| {
-            f.data.chunks_exact(4).map(|p| p[0] as f64).sum::<f64>() / (f.width * f.height) as f64
+            f.data.as_chunks::<4>().0.iter().map(|p| p[0] as f64).sum::<f64>() / (f.width * f.height) as f64
         };
         assert!((mean(&grad) - mean(&s)).abs() < 0.6, "{} vs {}", mean(&grad), mean(&s));
         // Monotone left to right, like the source.
-        let row: Vec<u8> = s.row(0).chunks_exact(4).map(|p| p[0]).collect();
+        let row: Vec<u8> = s.row(0).as_chunks::<4>().0.iter().map(|p| p[0]).collect();
         assert!(row.windows(2).all(|w| w[0] <= w[1]));
     }
 
@@ -235,7 +237,7 @@ mod tests {
         let p = Frame::new(40, 40, 40 * 4 + 12, PixelFormat::Bgra8, f.bounds, padded);
         let s = downscale_box(&p, PixelRect::new(20, 20, 20, 20), 15, 15);
         assert_eq!(s.bounds, Rect::new(110.0, 60.0, 10.0, 10.0));
-        assert!(s.data.chunks_exact(4).all(|px| px == [255, 255, 255, 255]));
+        assert!(s.data.as_chunks::<4>().0.iter().all(|px| *px == [255, 255, 255, 255]));
     }
 
     #[test]
@@ -262,7 +264,7 @@ mod tests {
         let flat = frame(300, 200, 2.0, |_, _| 77);
         let s = downscale(&flat, PixelRect::new(0, 0, 300, 200), 225, 150);
         assert!(
-            s.data.chunks_exact(4).all(|px| px[0].abs_diff(77) <= 1 && px[3] >= 254),
+            s.data.as_chunks::<4>().0.iter().all(|px| px[0].abs_diff(77) <= 1 && px[3] >= 254),
             "{:?}",
             &s.data[..8]
         );

@@ -164,7 +164,7 @@ impl Query {
 
     /// Whether `line` passes the confidence and region filters.
     pub(crate) fn admits(&self, line: &TextLine, opts: &FindOptions) -> bool {
-        line.confidence >= opts.min_confidence && opts.region.map_or(true, |r| line.bounds.intersects(&r))
+        line.confidence >= opts.min_confidence && opts.region.is_none_or(|r| line.bounds.intersects(&r))
     }
 
     /// Append every match in one line. `chars` are the line's `(byte offset, char)` pairs and

@@ -132,7 +132,7 @@ pub fn column_order(rects: &[Rect]) -> Vec<usize> {
         let mut reach = rects[set[0]].right();
         for k in 1..set.len() {
             let gap = rects[set[k]].x - reach;
-            let wide = gap >= (1.5 * h).max(10.0) && best.map_or(true, |(g, ..)| gap > g);
+            let wide = gap >= (1.5 * h).max(10.0) && best.is_none_or(|(g, ..)| gap > g);
             if wide && k >= 2 && set.len() - k >= 2 && !rows_line_up(rects, &set[..k], &set[k..]) {
                 best = Some((gap, k, reach + gap / 2.0));
             }
@@ -160,7 +160,7 @@ pub fn column_order(rects: &[Rect]) -> Vec<usize> {
         let mut reach = rects[set[0]].bottom();
         for k in 1..set.len() {
             let gap = rects[set[k]].y - reach;
-            if gap > 0.0 && best.map_or(true, |(g, _)| gap > g) {
+            if gap > 0.0 && best.is_none_or(|(g, _)| gap > g) {
                 best = Some((gap, k));
             }
             reach = reach.max(rects[set[k]].bottom());

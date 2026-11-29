@@ -640,7 +640,9 @@ fn has_ink(frame: &Frame, strip: Rect) -> bool {
     let first = &frame.row(p.y)[x.start..x.start + 3];
     (p.y..p.bottom()).any(|y| {
         frame.row(y)[x.clone()]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .any(|px| (0..3).map(|c| px[c].abs_diff(first[c]) as u32).sum::<u32>() > 24)
     })
 }
