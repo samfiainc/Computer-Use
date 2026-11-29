@@ -173,6 +173,7 @@ dependencies = [
  "objc2-core-media",
  "objc2-core-video",
  "objc2-foundation",
+ "objc2-io-surface",
  "objc2-screen-capture-kit",
 ]
 
@@ -215,6 +216,7 @@ name = "cu-input"
 version = "0.1.0"
 dependencies = [
  "cu-core",
+ "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-graphics",
@@ -250,6 +252,7 @@ name = "cu-query"
 version = "0.1.0"
 dependencies = [
  "cu-core",
+ "memchr",
  "regex-lite",
  "serde",
 ]
