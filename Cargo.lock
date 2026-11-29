@@ -355,6 +355,7 @@ dependencies = [
  "cu-observe",
  "cu-wait",
  "miniz_oxide 0.8.9",
+ "png",
  "proptest",
  "serde",
  "serde_json",
@@ -417,6 +418,20 @@ dependencies = [
  "cu-wait",
  "flate2",
  "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cu-bridge"
+version = "0.1.0"
+dependencies = [
+ "cu-core",
+ "cu-daemon",
+ "cu-image",
+ "cu-observe",
+ "cu-query",
+ "cu-wait",
  "serde",
  "serde_json",
 ]
@@ -493,6 +508,7 @@ dependencies = [
  "cbindgen",
  "computer-use",
  "criterion 0.5.1",
+ "cu-bridge",
  "cu-core",
  "cu-daemon",
  "cu-image",
