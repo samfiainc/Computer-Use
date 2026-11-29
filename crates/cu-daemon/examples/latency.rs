@@ -16,7 +16,9 @@ use cu_core::{
     Action, CaptureOptions, DisplayInfo, Frame, InputDriver, Key, Modifiers, MouseButton, Point, Result,
     ScreenCapture,
 };
-use cu_daemon::{Call, Client, ClientOptions, Encoding, Server, ServerConfig, Transport};
+use cu_daemon::{
+    ActAndObserve, Call, Client, ClientOptions, Encoding, NonBlockingClient, Server, ServerConfig, Transport,
+};
 
 struct NullInput;
 
@@ -129,6 +131,21 @@ fn main() -> Result<()> {
     measure("100 pings pipelined (total)", 500, || drop(client.pipeline(vec![Call::Ping; 100])));
     measure("batch of 10 clicks (total)", 5_000, || drop(client.batch(vec![Action::click(at); 10], true)));
     println!("    (divide the two rows above by 100 and 10 for the per-call cost)\n");
+
+    println!("one agent step: click, then look (shared memory, unchanged frame)");
+    measure("batch + capture_view (2 round trips)", 5_000, || {
+        drop(client.batch(vec![Action::click(at)], true));
+        drop(client.capture_view(&unchanged));
+    });
+    measure("act_and_observe (1 round trip)", 5_000, || {
+        let step = ActAndObserve { capture: Some(unchanged), ..ActAndObserve::new(vec![Action::click(at)]) };
+        drop(client.act_and_observe(step));
+    });
+    let mut nonblocking = NonBlockingClient::connect(&ClientOptions::unix(&path))?;
+    measure("ping, non-blocking client (submit + poll)", 20_000, || {
+        drop(nonblocking.call(Call::Ping, Duration::from_secs(5)));
+    });
+    println!();
 
     println!("2560x1600 BGRA frame, 16.4 MB");
     measure("in process (Arc clone)", 2_000, || drop(direct.screen.capture(&fresh)));
