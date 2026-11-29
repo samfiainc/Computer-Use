@@ -5,15 +5,40 @@ for commits. Automated agents working in this tree must also follow [`AGENTS.md`
 which takes precedence where the two differ.
 
 > No licence has been chosen for this project yet. Until one is added, be aware that the terms
-> under which contributions would be distributed are undecided.
+> under which contributions would be distributed are undecided. Do not add a licence file or
+> `license` metadata; that is the owner's decision. (`bindings/python/pyproject.toml` and
+> `bindings/node/package.json` currently carry licence strings the owner has not confirmed.)
+
+## Where things are
+
+- `crates/` — the Cargo workspace, 19 crates: `cu-core`; the platform crates `cu-capture`,
+  `cu-input`, `cu-ax`, `cu-apps`, `cu-ocr`; the services `cu-image`, `cu-query`, `cu-observe`,
+  `cu-wait`, `cu-safety`, `cu-record`; the frontends `cu-mcp`, `cu-daemon`, `cu-agent`; the
+  entry points `computer-use` (facade), `cu-cli` (the `cu` binary), `cu-ffi` (C ABI); and
+  `cu-bench`. See [architecture.md](architecture.md).
+- `bindings/python`, `bindings/node` — separate packages, excluded from the workspace, each
+  with its own `Cargo.lock`.
+- `testapp/` — the Swift fixture app that live tests and live benchmarks drive. Not a crate.
+- `docs/` — these pages, `docs/research/`, and `docs/benchmarks/` (results and methodology).
+- `scripts/` — `check.sh`, `doctest-docs.sh`, `loc.sh`, `live-tests.sh`.
 
 ## Prerequisites
 
-- A recent stable Rust toolchain with `rustfmt` and `clippy` (`rustup component add rustfmt
-  clippy`). The workspace declares `rust-version = "1.80"`; CI currently builds with the latest
-  stable only, so the declared minimum is not yet verified.
+- A stable Rust toolchain with `rustfmt` and `clippy` (`rustup component add rustfmt clippy`).
+  Three versions matter:
+  - **Minimum: 1.88**, the workspace's `rust-version`. The floor is set by dependencies in
+    `Cargo.lock`, not by this code: `proptest` 1.12 needs 1.88 (tests), `jpeg-encoder` 0.7.1
+    needs 1.87 and `criterion` 0.8 needs 1.86 (benches). The `msrv` CI job proves it with
+    `cargo check --workspace --all-targets --locked` on that toolchain.
+  - **Pinned: 1.98.1**, `RUST_PINNED` in `.github/workflows/ci.yml`. Every blocking CI job uses
+    it, so a new stable release with new lints cannot turn `main` red on a commit that changed
+    nothing. It is bumped deliberately. Use it locally if you want exactly CI's lints.
+  - **Latest stable**: a non-blocking "latest stable (advisory)" job runs clippy with whatever
+    stable is current, so what the next bump will need is visible beforehand.
 - macOS for the real backends. The workspace also has to compile on Linux, where platform
   crates return `Error::Unsupported`.
+- For the bindings: Python 3.11 or later with `maturin`; Node.js 18.17 or later (CI uses 22).
+- For the fixture app and the `cu-ffi` Swift example: the Xcode command-line tools.
 - Optional: [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) for the dependency
   audit.
 
@@ -21,11 +46,13 @@ which takes precedence where the two differ.
 
 ```sh
 cargo build --workspace
-scripts/check.sh              # what CI runs, in the same order
+scripts/check.sh              # the workspace checks CI runs, in the same order
 scripts/check.sh cu-core      # the same, limited to one or more crates
 ```
 
-`scripts/check.sh` runs, and CI enforces:
+`scripts/check.sh` clears `CU_LIVE_TESTS`, runs every step even if an earlier one fails, and
+exits non-zero if any failed. Its header comment lists its current steps and options; at the
+time of writing they are:
 
 | Step | Command |
 | --- | --- |
@@ -33,12 +60,11 @@ scripts/check.sh cu-core      # the same, limited to one or more crates
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Tests | `cargo test --workspace` |
 | API docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
-| Examples in Markdown | `scripts/doctest-docs.sh` |
+| Examples in Markdown (whole-workspace runs only) | `scripts/doctest-docs.sh` |
 | Dependency audit (if `cargo-deny` is installed) | `cargo deny check advisories bans sources` |
 
-CI additionally runs `cargo check --workspace --all-targets` on Linux. To reproduce that from a
-Mac: `rustup target add x86_64-unknown-linux-gnu`, then
-`cargo check --workspace --all-targets --target x86_64-unknown-linux-gnu`.
+CI adds `--locked` to these and runs more jobs than the script; the full list, with the command
+to reproduce each one locally, is under [Continuous integration](#continuous-integration).
 
 When several people or agents build in the same checkout, give each its own target directory
 so they do not wait on each other's cargo lock, and build one crate at a time:
@@ -61,20 +87,50 @@ cargo clippy -p <your-crate> --all-targets -- -D warnings
   `// SAFETY:` comment.
 - Platform code is behind `#[cfg(target_os = "macos")]`, with an `Error::Unsupported` fallback
   so the crate builds everywhere.
-- Depend on `cu-core` and the shared workspace dependencies with `*.workspace = true`. New
-  third-party dependencies should be justified by what they save; the audit workflow rejects
-  git and non-crates.io sources.
+- New third-party dependencies should be justified by what they save; the audit workflow
+  rejects git and non-crates.io sources.
+
+### Dependencies and the lock file
+
+- `[workspace.dependencies]` in the root `Cargo.toml` offers, for `name.workspace = true`:
+  `cu-core`, `serde`, `serde_json` and `thiserror` (shared by every crate); the sibling crates
+  that something depends on (`computer-use`, `cu-agent`, `cu-apps`, `cu-ax`, `cu-capture`,
+  `cu-daemon`, `cu-image`, `cu-input`, `cu-mcp`, `cu-observe`, `cu-ocr`, `cu-query`,
+  `cu-record`, `cu-safety`, `cu-wait`; the leaves `cu-bench`, `cu-cli` and `cu-ffi` are not
+  listed); and the third-party crates that more than one crate declares with the same version
+  requirement (`block2`, `jpeg-encoder`, `libc`, `objc2`, `png`, `proptest`, `xxhash-rust`).
+  Features stay with the member: `png = { workspace = true, features = [...] }` adds to the
+  shared entry. `criterion` and the `objc2` framework crates are not shared because their
+  users ask for different versions.
+- Platform crates depend on `cu-core` only, not on each other. A service or frontend crate
+  that can use a sibling makes it an optional feature.
+- **`Cargo.lock` is committed and CI builds with `--locked`.** If you change a dependency, the
+  updated lock file has to land in the same push, or every job fails at resolution. During a
+  multi-agent wave, agents do not edit the root manifest or the lock file (see `AGENTS.md`);
+  the coordinator or CI owner refreshes the lock.
+- `bindings/python` and `bindings/node` have their own `Cargo.lock` files (and Node its
+  `package-lock.json`), also committed. The Node job fails if building changes `Cargo.lock` or
+  the generated `lib/native.d.ts`.
 
 ### Examples in documentation
 
-Rust code blocks in `README.md` and `docs/*.md` are compiled and run by
-`scripts/doctest-docs.sh`. Fence a block as `rust` only if it should compile and pass; give
-every other block an explicit language (`sh`, `text`, `toml`), because rustdoc treats an
-unlabelled block as Rust. Do not show code that has not been compiled.
+Rust code blocks in `README.md` and the top-level `docs/*.md` are compiled and run by
+`scripts/doctest-docs.sh` (it honours `CARGO_TARGET_DIR`), and by the "docs examples" CI job.
+
+- A block fenced as `rust` is compiled **and run**. It may use `computer_use` (the facade with
+  its default features, which re-exports the sibling crates), `cu_core`, `cu_image`,
+  `cu_observe`, `cu_query` and `serde_json`. It must run against `Computer::mock()` or
+  `cu_core::mock::MockComputer` and must never touch the real screen or input.
+- A snippet that has to show the real backend (`Computer::new()`, `system_backend()`) is fenced
+  as `rust,no_run`: compiled, not executed.
+- Every other block needs an explicit language (`sh`, `text`, `toml`, `json`, `python`, `js`,
+  `c`), because rustdoc treats an unlabelled block as Rust.
+- Do not show code that has not been compiled. For other languages, copy from an example or
+  test that CI runs and link to it.
 
 ## Tests
 
-There are four kinds, and it matters which one you are writing.
+There are five kinds, and it matters which one you are writing.
 
 1. **Unit tests** for anything that does not need the OS. This should be most of them.
 2. **Mock-backed tests** for anything written against `cu_core::Backend`. Use
@@ -84,7 +140,15 @@ There are four kinds, and it matters which one you are writing.
    displays, windows and apps, checking permissions, reading an accessibility tree, capturing
    a frame in memory. These run in a normal `cargo test`, so they must **skip, not fail**, when
    a permission is missing — check first and return early with a message.
-4. **Live tests** — see below.
+4. **In-process fixture tests** that run real OS code against something the test process
+   itself owns and that needs no permission: `cu-ax` reading its own transparent, never-key
+   windows; `cu-ocr` recognising text drawn into memory; `cu-capture` feeding its callback
+   synthetic sample buffers. They must not activate the process or take focus.
+5. **Live tests** — see below.
+
+Tests of a built artefact follow the same rule as the rest: `cu-cli` runs the `cu` binary with
+`--mock`, `cu-ffi` builds and runs its examples against the mock, and the Python and Node
+suites use `Computer.mock()` and a mock-backed daemon.
 
 Tests must never write screenshots outside `target/` or a temporary directory, never send
 screen contents anywhere, and never trigger a permission prompt.
@@ -134,12 +198,29 @@ focus. Before running it: save your work, close anything you would not want type
 the terminal the permissions described in [permissions.md](permissions.md), and keep your hands
 off the mouse and keyboard until it finishes.
 
-CI never sets `CU_LIVE_TESTS`; the workflow asserts that it is unset before running tests.
-Automated agents must not run live tests.
+CI never sets `CU_LIVE_TESTS`; every job that runs tests asserts that it is unset first.
+Automated agents must not run live tests, and `scripts/live-tests.sh` is for humans only.
 
-When writing a live test, make it act only on something it created (its own window or a
-dedicated test app), restore what it changed, and release every button and key it pressed even
-when an assertion fails.
+When writing a live test, make it act only on something it created or on the fixture app,
+restore what it changed, and release every button and key it pressed even when an assertion
+fails.
+
+### The fixture app
+
+`testapp/` is CUTestApp, a native app with a known UI: every control has a stable accessibility
+identifier and a fixed frame, and every interaction goes into a journal served over a Unix
+socket ([`testapp/README.md`](../testapp/README.md),
+[`testapp/PROTOCOL.md`](../testapp/PROTOCOL.md)). Live tests and `cu-bench live` drive it
+instead of real apps.
+
+```sh
+testapp/build.sh            # -> testapp/build/CUTestApp.app
+testapp/smoke.sh            # build, launch in the background, check the socket protocol, quit
+```
+
+`smoke.sh` launches an app, so automated agents working under `AGENTS.md` must not run it;
+`build.sh` only compiles. The owner's step-by-step procedure for the live paths is
+[`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md).
 
 ## Benchmarks
 
@@ -151,16 +232,22 @@ Speed is the point of the project, so claims about it need measurements.
   with the release profile (fat LTO, one codegen unit), so the first build is slow.
 - A bench that needs a permission, or the real screen, must skip cleanly when it cannot run.
   A bench must never inject input unless `CU_LIVE_TESTS=1`, exactly like a test.
+- `cu-bench` is the cross-crate latency suite; `cargo run -p cu-bench --release -- run` runs
+  everything that is safe on any machine (no input, no permission prompts) and writes a result
+  directory. Results, labels and methodology are in
+  [docs/benchmarks/README.md](benchmarks/README.md); the procedure for the live scenarios is
+  [docs/benchmarks/RUNBOOK.md](benchmarks/RUNBOOK.md).
 - The **Benchmarks** workflow in GitHub Actions is triggered manually and takes an optional
-  crate and filter. Hosted runners are shared virtual machines without Screen Recording or
-  Accessibility: use that workflow to compare two commits on the same image, not as a source
-  of absolute numbers.
+  crate, a filter and a runner image. Hosted runners are shared virtual machines without
+  Screen Recording or Accessibility: use that workflow to compare two commits on the same
+  image, not as a source of absolute numbers.
 - Do not put a number in documentation, a commit message or a comment unless you measured it,
-  and say on what hardware and macOS version. Do not write comparisons with other tools that
-  you have not run.
+  and say on what hardware and macOS version, under what load, and on what data (mock,
+  fixture, synthetic or the live OS). Do not write comparisons with other tools that you have
+  not run on the same machine in the same session.
 
-`scripts/loc.sh` prints a per-crate line count, which is occasionally useful for seeing where
-the code is.
+`scripts/loc.sh` prints a line count per crate, which is occasionally useful for seeing where
+the code is; its header comment says what it counts.
 
 ## Commits
 
@@ -183,11 +270,35 @@ requests with a read-only token.
 
 ## Continuous integration
 
+[ci-status.md](ci-status.md) describes every job, what is skipped on hosted runners and why,
+and the current state. The summary:
+
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| `ci.yml` | push to `main`, pull requests | rustfmt; clippy, tests and Markdown examples on `macos-26` and `macos-15`; rustdoc with warnings denied; compile-only check on Linux. |
-| `bench.yml` | manual | Runs criterion benches for one crate or the workspace and uploads the results as an artifact. |
-| `audit.yml` | weekly, and when manifests change | `cargo deny check` for advisories, banned crates and sources. |
+| `ci.yml` | push to `main`, pull requests, manual | The jobs in the next table. A newer push supersedes a run in progress; a manually dispatched run is not cancelled by the next push. |
+| `bench.yml` | manual | Runs criterion benches for one crate or the workspace on `macos-26` or `macos-15` and uploads the results as an artifact. For comparing two commits on the same image, not for quoting. |
+| `audit.yml` | weekly, when a manifest, a lock file or `deny.toml` changes, manual | `cargo deny check` against `deny.toml`, as a matrix of three packages (workspace, Python binding, Node binding) by two check sets (`advisories`; `bans sources`), with `--all-features --locked`. |
+
+The `ci.yml` jobs, and how to run the same thing locally:
+
+| Job | Runner | What it runs |
+| --- | --- | --- |
+| rustfmt | `ubuntu-24.04` | `cargo fmt --all -- --check`, then `cargo fmt --manifest-path bindings/python/Cargo.toml -- --check` and the same for `bindings/node` (the bindings are outside the workspace, so `--all` does not reach them). |
+| `macos-26`, `macos-15` | each | `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked --no-fail-fast`. Tests run even when clippy fails. |
+| rustdoc | `macos-26` | `cargo doc --workspace --no-deps --locked --keep-going` with warnings denied. |
+| docs examples | `macos-26` | `scripts/doctest-docs.sh`. |
+| linux (compile only) | `ubuntu-24.04` | `cargo check --workspace --all-targets --locked`. From a Mac: `rustup target add x86_64-unknown-linux-gnu`, then the same command with `--target x86_64-unknown-linux-gnu`. |
+| msrv | `macos-26` | Checks that `rust-version` in the root manifest equals `RUST_MSRV`, then `cargo check --workspace --all-targets --locked` on that toolchain. |
+| latest stable (advisory) | `macos-26` | `cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings` on current stable. Not blocking. |
+| cu-ffi (header drift, C example) | `macos-26` | `cargo test -p cu-ffi --locked --test header`, then `cargo test -p cu-ffi --locked --test examples`. |
+| python binding | `macos-26`, Python 3.11 | In `bindings/python`: `maturin build --release --locked --out dist`, install the wheel with `pytest`, `numpy` and `pillow`, then `python -m pytest`. The suite uses the mock and a mock-backed in-process daemon only. |
+| node binding | `macos-26`, Node 22 | In `bindings/node`: `npm ci --ignore-scripts`, `npm run build`, `git diff --exit-code -- Cargo.lock lib/native.d.ts` (lock file and generated typings must be up to date), `npm test`, `npm run typecheck`. |
+| fixture app | `macos-26`, `macos-15` | `testapp/build.sh --force`, then checks that the bundle is complete and signed. The app is never launched. |
+
+**CI never sets `CU_LIVE_TESTS`**, and every job that runs tests asserts that it is unset.
+Hosted runners have neither Screen Recording nor Accessibility, so CI exercises platform-free
+code, mock-backed code, in-process fixtures and read-only OS calls; tests that need a
+permission skip.
 
 Actions are pinned to commit SHAs and updated by Dependabot. Workflows run with a read-only
 token. There is no release or publish automation.
