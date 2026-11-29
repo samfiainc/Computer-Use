@@ -100,6 +100,23 @@ impl Timing {
     };
 }
 
+/// Auto-repeat schedule for [`Driver::hold_key`](crate::Driver::hold_key): the first repeat
+/// after `initial_delay`, then one every `interval`. Match the user's System Settings >
+/// Keyboard values if an app's behaviour depends on the exact rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyRepeat {
+    pub initial_delay: Duration,
+    /// Zero disables repeating.
+    pub interval: Duration,
+}
+
+impl Default for KeyRepeat {
+    /// 400 ms, then every 40 ms — within the range of macOS's keyboard repeat settings.
+    fn default() -> Self {
+        Self { initial_delay: Duration::from_millis(400), interval: Duration::from_millis(40) }
+    }
+}
+
 /// How `type_text` turns text into events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextOptions {

@@ -341,3 +341,24 @@ fn live_noop_mouse_move() {
     let after = input.cursor_position().unwrap();
     assert!((after.x - here.x).abs() < 1.0 && (after.y - here.y).abs() < 1.0);
 }
+
+#[test]
+fn autorepeat_marker_sets_the_field_and_never_reaches_the_flags() {
+    let s = private_sink();
+    for repeat in [false, true] {
+        let flags = if repeat { Flags::SHIFT | Flags::AUTOREPEAT } else { Flags::SHIFT };
+        let e = s
+            .construct(&SynthEvent::Key(KeyEvent {
+                kind: EventType::KeyDown,
+                keycode: kvk::ANSI_A,
+                down: true,
+                flags,
+                unicode: None,
+            }))
+            .unwrap();
+        assert_eq!(int(&e, CGEventField::KeyboardEventAutorepeat), i64::from(repeat));
+        let cg = CGEvent::flags(Some(&e)).0;
+        assert_eq!(cg & Flags::AUTOREPEAT.0, 0, "pseudo flag stripped");
+        assert_eq!(cg & Flags::MANAGED.0, Flags::SHIFT.0);
+    }
+}

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use cu_core::{Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Point, Result};
 
-use crate::config::InputConfig;
+use crate::config::{InputConfig, KeyRepeat};
 use crate::event::{
     EventType, Flags, KeyEvent, MediaEvent, MouseEvent, ScrollEvent, SynthEvent, UnicodeChunk,
 };
@@ -624,6 +624,49 @@ impl<S: EventSink> Ctx<'_, S> {
         self.key_up(chord.key, mods)
     }
 
+    /// Press `chord`, keep it down for `duration` (sending auto-repeat key-downs on the
+    /// `repeat` schedule, as the keyboard driver does for a held key), then release it.
+    fn hold_key(&mut self, chord: KeyChord, duration: Duration, repeat: Option<KeyRepeat>) -> Result<()> {
+        let mods = ModMask::from(chord.modifiers);
+        self.key_down(chord.key, mods)?;
+        let held = self.st.keys.last().copied();
+        let repeating = match (repeat, held) {
+            (Some(r), Some(HeldKey { kind: HeldKind::Key { unicode }, code, .. }))
+                if !r.interval.is_zero() =>
+            {
+                Some((r, code, unicode))
+            }
+            _ => None,
+        };
+        match repeating {
+            Some((r, code, unicode)) if duration > r.initial_delay => {
+                self.sleep(r.initial_delay);
+                let mut left = duration - r.initial_delay;
+                loop {
+                    let flags = self.st.modifier_flags() | implicit_flags(code) | Flags::AUTOREPEAT;
+                    self.post(SynthEvent::Key(KeyEvent {
+                        kind: EventType::KeyDown,
+                        keycode: code,
+                        down: true,
+                        flags,
+                        unicode,
+                    }))?;
+                    if left < r.interval {
+                        self.sleep(left);
+                        break;
+                    }
+                    self.sleep(r.interval);
+                    left -= r.interval;
+                    if left.is_zero() {
+                        break;
+                    }
+                }
+            }
+            _ => self.sleep(duration),
+        }
+        self.key_up(chord.key, mods)
+    }
+
     /// Press and release one key with an optional Unicode payload and extra modifier keys.
     fn tap(
         &mut self,
@@ -788,6 +831,17 @@ impl<S: EventSink> Driver<S> {
     /// modifiers it needs, otherwise a Unicode event.
     pub fn type_char(&self, c: char) -> Result<()> {
         self.key_chord(KeyChord::new(Key::Char(c), Modifiers::NONE))
+    }
+
+    /// Hold `chord` down for `duration`, then release it — for games, "hold arrow to scroll",
+    /// press-and-hold UI. With `repeat`, auto-repeat key-downs (`kCGKeyboardEventAutorepeat`
+    /// = 1) follow the initial delay at the given interval, the way a held physical key
+    /// behaves; with `None` only the initial press is sent. Modifier and media keys never
+    /// repeat. One transaction: an error or [`Driver::release_all`] mid-hold releases the key.
+    ///
+    /// This blocks the calling thread for `duration` (through [`EventSink::sleep`]).
+    pub fn hold_key(&self, chord: KeyChord, duration: Duration, repeat: Option<KeyRepeat>) -> Result<()> {
+        self.op(|cx| cx.hold_key(chord, duration, repeat))
     }
 }
 

@@ -53,7 +53,7 @@ mod macos;
 #[cfg(not(target_os = "macos"))]
 mod unsupported;
 
-pub use config::{InputConfig, PostOptions, PostTarget, SourceState, TextOptions, Timing};
+pub use config::{InputConfig, KeyRepeat, PostOptions, PostTarget, SourceState, TextOptions, Timing};
 pub use driver::{Driver, HeldInputs};
 pub use event::{EventType, Flags, SynthEvent};
 pub use motion::{EasedMotion, Motion};

@@ -162,6 +162,9 @@ impl CgSink {
                 if CGEvent::r#type(Some(&e)).0 != k.kind.raw() {
                     CGEvent::set_type(Some(&e), CGEventType(k.kind.raw()));
                 }
+                if k.flags.contains(Flags::AUTOREPEAT) {
+                    CGEvent::set_integer_value_field(Some(&e), CGEventField::KeyboardEventAutorepeat, 1);
+                }
                 if let Some(text) = &k.unicode {
                     let units = text.units();
                     // SAFETY: `units` is a valid UTF-16 buffer of the given length.
@@ -189,7 +192,8 @@ impl CgSink {
             SynthEvent::Media(m) => return self.media_event(m),
         };
         let current = CGEvent::flags(Some(&cg)).0;
-        CGEvent::set_flags(Some(&cg), CGEventFlags((current & !Flags::MANAGED.0) | flags.0));
+        let ours = flags.0 & !Flags::AUTOREPEAT.0;
+        CGEvent::set_flags(Some(&cg), CGEventFlags((current & !Flags::MANAGED.0) | ours));
         Ok(cg)
     }
 

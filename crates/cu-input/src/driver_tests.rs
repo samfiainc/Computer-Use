@@ -1058,3 +1058,86 @@ fn keypad_keys_carry_the_numeric_pad_flag() {
     d.key_chord(KeyChord::new(crate::keycode::keypad_key('*').unwrap(), Modifiers::NONE)).unwrap();
     assert_eq!(flags_of(&d.sink().take_events()[0]), F::NUMERIC_PAD);
 }
+
+// ---- held keys / auto-repeat ---------------------------------------------------------------
+
+#[test]
+fn hold_key_repeats_on_schedule_then_releases() {
+    let d = driver();
+    let r = KeyRepeat { initial_delay: Duration::from_millis(300), interval: Duration::from_millis(50) };
+    d.hold_key(chord("shift+right"), Duration::from_millis(420), Some(r)).unwrap();
+    let steps = d.sink().take();
+    let rendered: Vec<String> = steps
+        .iter()
+        .map(|s| match s {
+            Step::Event(e) => {
+                let rep = if flags_of(e).contains(F::AUTOREPEAT) { "*" } else { "" };
+                format!("{}{rep}", show(e))
+            }
+            Step::Sleep(d) => format!("sleep{}", d.as_millis()),
+        })
+        .collect();
+    assert_eq!(
+        rendered,
+        [
+            "FlagsChanged v0x38",
+            "KeyDown v0x7c",
+            "sleep300",
+            "KeyDown v0x7c*",
+            "sleep50",
+            "KeyDown v0x7c*",
+            "sleep50",
+            "KeyDown v0x7c*",
+            "sleep20",
+            "KeyUp^0x7c",
+            "FlagsChanged^0x38",
+        ]
+    );
+    // Repeats carry the held modifiers and the key's implicit flags like the first press.
+    let SynthEvent::Key(first) = steps
+        .iter()
+        .find_map(|s| match s {
+            Step::Event(e) if flags_of(e).contains(F::AUTOREPEAT) => Some(*e),
+            _ => None,
+        })
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(first.flags, SHIFT | F::NUMERIC_PAD | F::SECONDARY_FN | F::AUTOREPEAT);
+    assert!(d.held().is_empty());
+}
+
+#[test]
+fn hold_key_without_repeat_or_shorter_than_delay_sends_one_press() {
+    let d = driver();
+    d.hold_key(chord("a"), Duration::from_millis(100), None).unwrap();
+    assert_eq!(d.sink().take().len(), 3, "down, sleep, up");
+    d.hold_key(chord("a"), Duration::from_millis(100), Some(KeyRepeat::default())).unwrap();
+    let ev = d.sink().take_events();
+    assert_eq!(ev.len(), 2);
+    assert!(!flags_of(&ev[0]).contains(F::AUTOREPEAT));
+}
+
+#[test]
+fn modifier_and_unicode_holds() {
+    let d = driver();
+    // Modifiers never auto-repeat.
+    d.hold_key(chord("shift"), Duration::from_secs(2), Some(KeyRepeat::default())).unwrap();
+    assert_eq!(shown(&d), ["FlagsChanged v0x38", "FlagsChanged^0x38"]);
+    // A character with no key on the layout repeats its Unicode payload.
+    let r = KeyRepeat { initial_delay: Duration::from_millis(10), interval: Duration::from_millis(10) };
+    d.hold_key(KeyChord::new(Key::Char('é'), Modifiers::NONE), Duration::from_millis(25), Some(r)).unwrap();
+    assert_eq!(shown(&d), ["KeyDown v0x0\"é\"", "KeyDown v0x0\"é\"", "KeyDown v0x0\"é\"", "KeyUp^0x0\"é\""]);
+}
+
+#[test]
+fn hold_key_failure_mid_repeat_releases() {
+    let d = driver();
+    let r = KeyRepeat { initial_delay: Duration::from_millis(10), interval: Duration::from_millis(10) };
+    d.sink().fail_post_after(3); // cmd down, 'a' down, repeat, [repeat fails]
+    assert!(d.hold_key(chord("cmd+a"), Duration::from_millis(100), Some(r)).is_err());
+    assert!(d.held().is_empty());
+    let ev = shown(&d);
+    assert_eq!(&ev[ev.len() - 2..], ["KeyUp^0x0", "FlagsChanged^0x37"]);
+}
