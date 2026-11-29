@@ -68,9 +68,23 @@ impl std::fmt::Debug for AxElement {
     }
 }
 
-extern "C" {
-    /// Private but long-stable HIServices call mapping a window element to its `CGWindowID`.
-    fn _AXUIElementGetWindow(element: &AXUIElement, window: *mut u32) -> AXError;
+/// `AXError _AXUIElementGetWindow(AXUIElementRef, CGWindowID *)`.
+type GetWindowFn = unsafe extern "C" fn(*const AXUIElement, *mut u32) -> AXError;
+
+/// The private but long-stable HIServices call mapping a window element to its `CGWindowID`,
+/// looked up at run time: linking it directly would make the whole binary fail to load on a
+/// macOS that dropped it. `None` there, and callers fall back to matching geometry.
+fn get_window_fn() -> Option<GetWindowFn> {
+    static FUNCTION: OnceLock<Option<GetWindowFn>> = OnceLock::new();
+    *FUNCTION.get_or_init(|| {
+        // SAFETY: a NUL-terminated symbol name searched in every loaded image (HIServices is
+        // loaded: this crate links ApplicationServices). dlsym takes the C name without the
+        // leading underscore the compiler adds.
+        let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementGetWindow".as_ptr()) };
+        // SAFETY: the symbol, where it exists, is a function with exactly this C signature
+        // (unchanged since Mac OS X 10.5).
+        (!symbol.is_null()).then(|| unsafe { std::mem::transmute::<*mut libc::c_void, GetWindowFn>(symbol) })
+    })
 }
 
 impl AxElement {
@@ -236,9 +250,10 @@ impl AxElement {
 
     /// The `CGWindowID` behind a window element, if the private lookup knows it.
     pub fn window_id(&self) -> Option<u32> {
+        let get_window = get_window_fn()?;
         let mut id: u32 = 0;
-        // SAFETY: `id` is a valid out pointer; the function only reads the element.
-        let error = unsafe { _AXUIElementGetWindow(&self.0, &mut id) };
+        // SAFETY: a live element and a valid out pointer; the function only reads the element.
+        let error = unsafe { get_window(CFRetained::as_ptr(&self.0).as_ptr(), &mut id) };
         (error == AXError::Success && id != 0).then_some(id)
     }
 }
@@ -612,6 +627,9 @@ mod tests {
         assert_eq!(set.len(), 2, "and hash alike");
         assert_eq!(a.pid(), Ok(me));
         assert_eq!(a.window_id(), None, "an application element is not a window");
+        // Resolved at run time; present on every macOS this crate supports (a failure here
+        // means the name passed to dlsym is wrong, or Apple finally removed the call).
+        assert!(get_window_fn().is_some(), "_AXUIElementGetWindow not found by dlsym");
         assert!(AxElement::from_cf(a.as_cf()).is_some());
         assert!(AxElement::from_cf(&cf(CFString::from_str("x"))).is_none());
         assert!(elements(&cf(CFString::from_str("x"))).is_none());
