@@ -9,7 +9,9 @@ repository.workspace = true
 [dependencies]
 cu-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `unbounded_depth`: deep accessibility trees (see `codec::MAX_JSON_NESTING`).
+# `float_roundtrip`: JSON coordinates decode to exactly the f64 that was sent.
+serde_json = { workspace = true, features = ["unbounded_depth", "float_roundtrip"] }
 libc = "0.2"
 
 [dev-dependencies]

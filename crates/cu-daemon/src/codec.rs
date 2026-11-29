@@ -59,10 +59,86 @@ fn err<T>(msg: impl Into<String>) -> Result<T, DecodeError> {
 /// Deepest element nesting the binary decoder accepts.
 pub const MAX_ELEMENT_DEPTH: u32 = 512;
 
+/// Deepest JSON nesting [`decode`] accepts: an element tree [`MAX_ELEMENT_DEPTH`] levels deep
+/// (two JSON levels per element) plus the message around it. serde_json's own limit of 128
+/// levels would refuse any tree deeper than about 60 elements, which real web content exceeds.
+pub const MAX_JSON_NESTING: usize = 2 * MAX_ELEMENT_DEPTH as usize + 64;
+
+/// Stack for decoding JSON nested deeper than serde_json's default limit. Its derived
+/// deserializers take several KiB of stack per element level in unoptimised builds.
+const DEEP_JSON_STACK: usize = 32 << 20;
+
 /// A message that exists in both encodings.
-pub trait Message: Serialize + DeserializeOwned + Bin {}
+pub trait Message: Serialize + DeserializeOwned + Bin {
+    /// Decode JSON nested deeper than serde_json's default recursion limit (but within
+    /// [`MAX_JSON_NESTING`]). The default refuses; [`ServerMessage`] overrides it.
+    #[doc(hidden)]
+    fn decode_deep_json(_bytes: &[u8]) -> Result<Self, DecodeError> {
+        err("JSON nested too deeply")
+    }
+}
+// Client messages never carry trees, so deep JSON from a client is refused outright.
 impl Message for ClientMessage {}
-impl Message for ServerMessage {}
+// Server messages carry accessibility trees.
+impl Message for ServerMessage {
+    fn decode_deep_json(bytes: &[u8]) -> Result<Self, DecodeError> {
+        deep_json(bytes)
+    }
+}
+
+/// Maximum nesting of `[`/`{` in a JSON text, ignoring brackets inside strings. Linear, no
+/// allocation.
+pub fn json_nesting(bytes: &[u8]) -> usize {
+    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for &b in bytes {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+/// The slow path for deep JSON: check the nesting first, then decode without serde_json's
+/// recursion limit on a thread with a stack large enough for [`MAX_JSON_NESTING`].
+fn deep_json<T: DeserializeOwned + Send>(bytes: &[u8]) -> Result<T, DecodeError> {
+    let nesting = json_nesting(bytes);
+    if nesting > MAX_JSON_NESTING {
+        return err(format!("JSON nested {nesting} levels deep (limit {MAX_JSON_NESTING})"));
+    }
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("cu-daemon-deep-json".into())
+            .stack_size(DEEP_JSON_STACK)
+            .spawn_scoped(scope, || {
+                let mut de = serde_json::Deserializer::from_slice(bytes);
+                de.disable_recursion_limit();
+                let value = T::deserialize(&mut de).map_err(|e| DecodeError(e.to_string()))?;
+                de.end().map_err(|e| DecodeError(e.to_string()))?;
+                Ok(value)
+            })
+            .map_err(|e| DecodeError(format!("cannot start the deep JSON decoder: {e}")))?;
+        worker.join().unwrap_or_else(|_| err("deep JSON decoder failed"))
+    })
+}
+
+fn is_recursion_limit(e: &serde_json::Error) -> bool {
+    e.to_string().starts_with("recursion limit exceeded")
+}
 
 /// Append the encoded payload of `msg` to `out`.
 pub fn encode<M: Message>(encoding: Encoding, msg: &M, out: &mut Vec<u8>) {
@@ -81,7 +157,11 @@ pub fn encode<M: Message>(encoding: Encoding, msg: &M, out: &mut Vec<u8>) {
 /// Decode one payload. Trailing bytes are an error.
 pub fn decode<M: Message>(encoding: Encoding, bytes: &[u8]) -> Result<M, DecodeError> {
     match encoding {
-        Encoding::Json => serde_json::from_slice(bytes).map_err(|e| DecodeError(e.to_string())),
+        Encoding::Json => match serde_json::from_slice(bytes) {
+            Ok(msg) => Ok(msg),
+            Err(e) if is_recursion_limit(&e) => M::decode_deep_json(bytes),
+            Err(e) => Err(DecodeError(e.to_string())),
+        },
         Encoding::Binary => {
             let mut r = Reader::new(bytes);
             let msg = M::get(&mut r)?;

@@ -726,10 +726,14 @@ impl Session {
             Call::ReleaseAll => done(backend.input.release_all())?,
 
             Call::IsTrusted => Reply::Bool(backend.accessibility.is_trusted()),
-            Call::Tree { options } => Reply::Tree(backend.accessibility.tree(&options)?),
-            Call::ElementAt { point } => Reply::Element(backend.accessibility.element_at(point)?),
-            Call::FocusedElement => Reply::Element(backend.accessibility.focused_element()?),
-            Call::Element { id } => Reply::Element(backend.accessibility.element(&id)?),
+            Call::Tree { options } => {
+                let mut tree = backend.accessibility.tree(&options)?;
+                crate::tree::bound_tree(&mut tree);
+                Reply::Tree(tree)
+            }
+            Call::ElementAt { point } => wire_element(backend.accessibility.element_at(point)?),
+            Call::FocusedElement => wire_element(backend.accessibility.focused_element()?),
+            Call::Element { id } => wire_element(backend.accessibility.element(&id)?),
             Call::PerformAction { id, action } => done(backend.accessibility.perform_action(&id, &action))?,
             Call::SetValue { id, value } => done(backend.accessibility.set_value(&id, &value))?,
             Call::Focus { id } => done(backend.accessibility.focus(&id))?,
@@ -752,6 +756,12 @@ impl Session {
         };
         Ok((reply, None))
     }
+}
+
+/// An element reply, cut to what both encodings carry (see [`crate::tree`]).
+fn wire_element(mut element: cu_core::Element) -> Reply {
+    crate::tree::bound_lone(&mut element);
+    Reply::Element(element)
 }
 
 /// What an `act_and_observe` condition compares against.

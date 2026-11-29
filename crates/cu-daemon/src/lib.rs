@@ -60,6 +60,8 @@ pub mod proto;
 pub mod server;
 #[cfg(unix)]
 pub mod shm;
+#[cfg(unix)]
+mod tree;
 
 #[cfg(unix)]
 pub use client::{connect, Client, ClientOptions, Endpoint, FrameView, Notification, Subscription};
