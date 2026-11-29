@@ -5,6 +5,7 @@ mod error;
 mod event;
 mod hash;
 pub mod matching;
+pub mod osworld;
 mod record;
 mod replay;
 mod replayer;
