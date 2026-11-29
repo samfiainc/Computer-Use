@@ -30,7 +30,7 @@ impl std::fmt::Display for OsVersion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemInfo {
     pub os_version: OsVersion,
-    /// Active displays, main first.
+    /// Displays, main first (see [`displays`]).
     pub displays: Vec<DisplayInfo>,
     /// Dark appearance is selected system-wide.
     pub dark_mode: bool,
@@ -43,8 +43,11 @@ pub fn os_version() -> Result<OsVersion> {
     imp::os_version()
 }
 
-/// Active displays, main first, with bounds in global points and backing scale. Display names
-/// are not filled in (that needs `NSScreen`, which is main-thread-only).
+/// Displays, main first, with bounds in global points and backing scale. Display names are not
+/// filled in (that needs `NSScreen`, which is main-thread-only). Needs no permission and is never
+/// an empty `Ok`: while every display is asleep (display sleep, usually with the lock screen)
+/// CoreGraphics reports no *active* display, so the online ones are listed instead; `NotFound`
+/// when the session has no display at all.
 pub fn displays() -> Result<Vec<DisplayInfo>> {
     imp::displays()
 }
@@ -77,6 +80,18 @@ pub struct SessionState {
 /// reaches the apps.
 pub fn session() -> Result<SessionState> {
     imp::session()
+}
+
+/// Build a [`SessionState`] from a session-dictionary lookup.
+///
+/// Note the key spellings: the header constant `kCGSessionOnConsoleKey` is the string
+/// `"kCGSSessionOnConsoleKey"` (with a second `S`); looking up the constant's *name* never matches.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn session_from(flag: impl Fn(&str) -> Option<bool>) -> SessionState {
+    SessionState {
+        on_console: flag("kCGSSessionOnConsoleKey").unwrap_or(false),
+        screen_locked: Some(flag("CGSSessionScreenIsLocked").unwrap_or(false)),
+    }
 }
 
 /// Everything above in one call.
@@ -150,10 +165,7 @@ mod imp {
             }
             v.downcast_ref::<CFNumber>()?.as_i64().map(|n| n != 0)
         };
-        Ok(super::SessionState {
-            on_console: flag("kCGSessionOnConsoleKey").unwrap_or(false),
-            screen_locked: Some(flag("CGSSessionScreenIsLocked").unwrap_or(false)),
-        })
+        Ok(super::session_from(flag))
     }
 
     pub fn locale() -> Result<String> {
@@ -189,6 +201,16 @@ mod imp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_keys_use_the_window_server_spelling() {
+        // What CGSessionCopyCurrentDictionary returns for a locked console session.
+        let dict = [("kCGSSessionOnConsoleKey", true), ("CGSSessionScreenIsLocked", true)];
+        let lookup = |key: &str| dict.iter().find(|(k, _)| *k == key).map(|&(_, v)| v);
+        assert_eq!(session_from(lookup), SessionState { on_console: true, screen_locked: Some(true) });
+        let empty = session_from(|_| None);
+        assert_eq!(empty, SessionState { on_console: false, screen_locked: Some(false) });
+    }
     use cu_core::{DisplayId, WindowId};
 
     fn display(id: u32, x: f64, w: f64, h: f64) -> DisplayInfo {

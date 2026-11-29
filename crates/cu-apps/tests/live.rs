@@ -126,13 +126,14 @@ fn permissions_report_without_prompting() {
 
 #[test]
 fn system_info_reads() {
-    let info = system::system_info().unwrap();
-    eprintln!("{info:?}");
+    let info = match system::system_info() {
+        Ok(info) => info,
+        Err(cu_core::Error::NotFound(why)) => return eprintln!("skipped: headless session ({why})"),
+        Err(e) => panic!("{e}"),
+    };
+    eprintln!("{info:?} {:?}", system::session());
     assert!(info.os_version.major >= 10);
-    if info.displays.is_empty() {
-        eprintln!("no active displays (display asleep?): {:?}", system::session());
-        return;
-    }
+    assert!(!info.displays.is_empty(), "displays() never returns an empty Ok");
     assert!(info.displays[0].is_main);
     assert!(info.displays.iter().all(|d| d.scale >= 1.0 && !d.bounds.is_empty()));
     assert_eq!(info.displays[0].bounds.origin(), Point::new(0.0, 0.0));

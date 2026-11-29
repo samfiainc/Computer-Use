@@ -5,8 +5,9 @@ use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRetained, CFStr
 use objc2_core_graphics::{
     kCGWindowAlpha, kCGWindowBounds, kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowMemoryUsage,
     kCGWindowName, kCGWindowNumber, kCGWindowOwnerName, kCGWindowOwnerPID, kCGWindowSharingState,
-    CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGGetActiveDisplayList,
-    CGMainDisplayID, CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMirrorsDisplay, CGDisplayMode,
+    CGError, CGGetActiveDisplayList, CGGetOnlineDisplayList, CGMainDisplayID,
+    CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 
 use crate::window::{
@@ -190,15 +191,8 @@ pub fn display_bounds() -> Vec<Rect> {
 }
 
 fn display_bounds_uncached() -> Vec<Rect> {
-    const MAX: usize = 32;
-    let mut ids = [0 as CGDirectDisplayID; MAX];
-    let mut count = 0u32;
-    // SAFETY: `ids` has room for MAX entries and `count` is a valid out-pointer.
-    let err = unsafe { CGGetActiveDisplayList(MAX as u32, ids.as_mut_ptr(), &mut count) };
-    if err.0 != 0 {
-        return Vec::new();
-    }
-    ids[..count as usize]
+    display_ids()
+        .unwrap_or_default()
         .iter()
         .map(|&id| {
             let b = CGDisplayBounds(id);
@@ -207,18 +201,73 @@ fn display_bounds_uncached() -> Vec<Rect> {
         .collect()
 }
 
-/// Active displays, main display first, with bounds in global points and backing scale.
-pub fn displays() -> Result<Vec<DisplayInfo>> {
-    const MAX: usize = 32;
-    let mut ids = [0 as CGDirectDisplayID; MAX];
-    let mut count = 0u32;
-    // SAFETY: `ids` has room for MAX entries and `count` is a valid out-pointer.
-    let err = unsafe { CGGetActiveDisplayList(MAX as u32, ids.as_mut_ptr(), &mut count) };
-    if err.0 != 0 {
-        return Err(Error::platform(err.0, "CGGetActiveDisplayList failed"));
-    }
+const MAX_DISPLAYS: usize = 32;
+
+/// The displays to report. `CGGetActiveDisplayList` lists only *drawable* displays and reports
+/// success with **zero** of them while every display is asleep (display sleep, usually with the
+/// lock screen), although the desktop geometry still exists. So an empty (or failed) active list
+/// falls back to the online list without hardware-mirror secondaries, then to the main display,
+/// and only errors when CoreGraphics knows of no display at all.
+fn display_ids() -> Result<Vec<CGDirectDisplayID>> {
     let main = CGMainDisplayID();
-    let mut out: Vec<DisplayInfo> = ids[..count as usize]
+    let b = CGDisplayBounds(main);
+    let main = (main != 0 && b.size.width > 0.0 && b.size.height > 0.0).then_some(main);
+    choose_display_ids(
+        list_display_ids(CGGetActiveDisplayList, "CGGetActiveDisplayList"),
+        || list_display_ids(CGGetOnlineDisplayList, "CGGetOnlineDisplayList"),
+        |id| CGDisplayMirrorsDisplay(id),
+        main,
+    )
+}
+
+type DisplayListFn = unsafe extern "C-unwind" fn(u32, *mut CGDirectDisplayID, *mut u32) -> CGError;
+
+fn list_display_ids(list: DisplayListFn, name: &str) -> Result<Vec<CGDirectDisplayID>> {
+    let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
+    let mut count = 0u32;
+    // SAFETY: `ids` has room for MAX_DISPLAYS entries and `count` is a valid out-pointer; both
+    // display-list functions write at most `max_displays` ids.
+    let err = unsafe { list(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
+    if err.0 != 0 {
+        return Err(Error::platform(err.0, format!("{name} failed")));
+    }
+    Ok(ids[..(count as usize).min(MAX_DISPLAYS)].to_vec())
+}
+
+/// The fallback order of [`display_ids`], separated from CoreGraphics so it can be tested.
+/// `mirrors(id)` is the display `id` mirrors in hardware, or 0.
+fn choose_display_ids(
+    active: Result<Vec<CGDirectDisplayID>>,
+    online: impl FnOnce() -> Result<Vec<CGDirectDisplayID>>,
+    mirrors: impl Fn(CGDirectDisplayID) -> CGDirectDisplayID,
+    main: Option<CGDirectDisplayID>,
+) -> Result<Vec<CGDirectDisplayID>> {
+    let active_error = match active {
+        Ok(ids) if !ids.is_empty() => return Ok(ids),
+        Ok(_) => None,
+        Err(e) => Some(e),
+    };
+    if let Ok(ids) = online() {
+        let ids: Vec<_> = ids.into_iter().filter(|&id| mirrors(id) == 0).collect();
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+    }
+    if let Some(main) = main {
+        return Ok(vec![main]);
+    }
+    Err(active_error.unwrap_or_else(|| {
+        Error::NotFound(
+            "no displays: CoreGraphics reports no active or online display (headless session?)".into(),
+        )
+    }))
+}
+
+/// Displays (see [`display_ids`]; never an empty `Ok`), main display first, with bounds in global points and backing scale.
+pub fn displays() -> Result<Vec<DisplayInfo>> {
+    let ids = display_ids()?;
+    let main = CGMainDisplayID();
+    let mut out: Vec<DisplayInfo> = ids
         .iter()
         .map(|&id| {
             let b = CGDisplayBounds(id);
@@ -237,4 +286,43 @@ pub fn displays() -> Result<Vec<DisplayInfo>> {
         .collect();
     out.sort_by_key(|d| !d.is_main);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_displays_are_preferred() {
+        let online = || -> Result<Vec<u32>> { panic!("online list consulted although displays are active") };
+        assert_eq!(choose_display_ids(Ok(vec![1, 3]), online, |_| 0, Some(1)).unwrap(), vec![1, 3]);
+    }
+
+    #[test]
+    fn asleep_displays_fall_back_to_online_then_main_then_error() {
+        // Display sleep / locked screen: the active list succeeds with zero displays.
+        let ids = choose_display_ids(Ok(vec![]), || Ok(vec![1, 3, 4]), |id| u32::from(id == 4), Some(1));
+        assert_eq!(ids.unwrap(), vec![1, 3], "hardware-mirror secondaries are left out");
+        let none = || -> Result<Vec<u32>> { Ok(vec![]) };
+        assert_eq!(choose_display_ids(Ok(vec![]), none, |_| 0, Some(7)).unwrap(), vec![7]);
+        assert!(matches!(choose_display_ids(Ok(vec![]), none, |_| 0, None), Err(Error::NotFound(_))));
+        let failed = Err(Error::platform(1001, "CGGetActiveDisplayList failed"));
+        assert!(matches!(
+            choose_display_ids(failed, none, |_| 0, None),
+            Err(Error::Platform { code: 1001, .. })
+        ));
+    }
+
+    #[test]
+    fn displays_are_never_an_empty_ok() {
+        match displays() {
+            Ok(d) => {
+                assert!(!d.is_empty());
+                assert!(d[0].is_main, "main display first: {d:?}");
+                assert_eq!(d.len(), display_bounds_uncached().len());
+            }
+            Err(Error::NotFound(why)) => eprintln!("skipped: {why}"),
+            Err(e) => panic!("{e}"),
+        }
+    }
 }
