@@ -181,16 +181,21 @@ unsafe extern "C-unwind" fn on_notification(
     notification: NonNull<CFString>,
     _refcon: *mut c_void,
 ) {
-    let key = observer.as_ptr() as usize;
-    let watched =
-        directory().lock().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(Weak::upgrade);
-    let Some(watched) = watched else { return };
-    // SAFETY: the observer passes live objects that stay valid for the duration of the call;
-    // `from_cf` retains the element for as long as the log keeps it.
-    let (element, notification) = unsafe { (element.as_ref(), notification.as_ref()) };
-    if let Some(element) = AxElement::from_cf(element.as_ref()) {
-        watched.record(element, known_notification(notification));
-    }
+    // `record` runs user callbacks (`on_change`). A panic must not unwind into HIServices and
+    // CFRunLoop, whose frames are not written to be unwound through (the run loop would be
+    // left mid-callout); the panic hook has already reported it, so it is dropped here.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let key = observer.as_ptr() as usize;
+        let watched =
+            directory().lock().unwrap_or_else(PoisonError::into_inner).get(&key).and_then(Weak::upgrade);
+        let Some(watched) = watched else { return };
+        // SAFETY: the observer passes live objects that stay valid for the duration of the
+        // call; `from_cf` retains the element for as long as the log keeps it.
+        let (element, notification) = unsafe { (element.as_ref(), notification.as_ref()) };
+        if let Some(element) = AxElement::from_cf(element.as_ref()) {
+            watched.record(element, known_notification(notification));
+        }
+    }));
 }
 
 unsafe extern "C-unwind" fn keep_alive(_timer: *mut CFRunLoopTimer, _info: *mut c_void) {}
@@ -430,5 +435,29 @@ mod tests {
         assert_eq!(watched.since(watched.count() - 10).1.unwrap().len(), 10);
         assert_eq!(known_notification(&CFString::from_static_str("AXMoved")), "AXMoved");
         assert_eq!(known_notification(&CFString::from_static_str("AXBogus")), "AXUnknown");
+    }
+
+    #[test]
+    fn a_panicking_change_callback_does_not_unwind_out_of_the_observer_callback() {
+        let hub = Arc::new(ChangeHub::new());
+        let watched = Arc::new(Watched {
+            pid: 4242,
+            counter: AtomicU64::new(0),
+            log: Mutex::new(Log::default()),
+            hub: hub.clone(),
+            registry: Arc::new(Mutex::new(Registry::new(16, 0))),
+        });
+        let _guard = hub.on_change(Some(4242), crate::change::ChangeMask::ALL, |_| panic!("callback panics"));
+        // The observer pointer is only a directory key; a private heap address stands in for it.
+        let fake = Box::new(0u64);
+        let observer = NonNull::from(&*fake).cast::<AXObserver>();
+        directory().lock().unwrap().insert(observer.as_ptr() as usize, Arc::downgrade(&watched));
+        let element = AxElement::application(4242);
+        let name = CFString::from_static_str("AXValueChanged");
+        let raw = NonNull::from(element.as_cf().downcast_ref::<AXUIElement>().unwrap());
+        // SAFETY: live element and string; the observer pointer is never dereferenced.
+        unsafe { on_notification(observer, raw, NonNull::from(&*name), std::ptr::null_mut()) };
+        directory().lock().unwrap().remove(&(observer.as_ptr() as usize));
+        assert_eq!(watched.count(), 1, "the notification was logged before the callback panicked");
     }
 }
