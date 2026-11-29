@@ -124,8 +124,8 @@ impl SampledDiffer {
 /// Whether the bytes that differ between `a` and `b` (one cell's worth of row `y`, starting at
 /// pixel `x`) all fall inside a single mask.
 fn span_masked(a: &[u8], b: &[u8], x: usize, y: usize, masks: &[Px]) -> bool {
-    let differs = |(p, q): (&[u8], &[u8])| p != q;
-    let mut pairs = a.chunks_exact(4).zip(b.chunks_exact(4));
+    let differs = |(p, q): (&[u8; 4], &[u8; 4])| p != q;
+    let mut pairs = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0.iter());
     let Some(first) = pairs.clone().position(differs) else { return true };
     let last = pairs.rposition(differs).unwrap_or(first);
     let (x0, x1) = (x + first, x + last);

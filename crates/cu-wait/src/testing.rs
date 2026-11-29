@@ -33,7 +33,8 @@ pub fn paint(frame: &Frame, rect: Rect, bgra: [u8; 4]) -> Frame {
     let y0 = clamp(((rect.y - frame.bounds.y) * sy + 1e-6).floor(), frame.height);
     let y1 = clamp(((rect.bottom() - frame.bounds.y) * sy - 1e-6).ceil(), frame.height);
     for y in y0..y1 {
-        for px in data[y * frame.stride + x0 * 4..y * frame.stride + x1 * 4].chunks_exact_mut(4) {
+        for px in data[y * frame.stride + x0 * 4..y * frame.stride + x1 * 4].as_chunks_mut::<4>().0.iter_mut()
+        {
             px.copy_from_slice(&bgra);
         }
     }

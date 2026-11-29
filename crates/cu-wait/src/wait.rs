@@ -560,10 +560,10 @@ impl WindowMatch {
 
     pub fn matches(&self, window: &WindowInfo) -> bool {
         (self.include_offscreen || window.on_screen)
-            && self.id.map_or(true, |id| id == window.id)
-            && self.pid.map_or(true, |pid| pid == window.pid)
-            && self.app.as_deref().map_or(true, |app| app.eq_ignore_ascii_case(&window.app_name))
-            && self.title.as_ref().map_or(true, |title| title.matches(&window.title))
+            && self.id.is_none_or(|id| id == window.id)
+            && self.pid.is_none_or(|pid| pid == window.pid)
+            && self.app.as_deref().is_none_or(|app| app.eq_ignore_ascii_case(&window.app_name))
+            && self.title.as_ref().is_none_or(|title| title.matches(&window.title))
     }
 }
 
@@ -766,7 +766,7 @@ impl Probe for TextProbe {
         self.recognised = Some(frame);
         let hit = regions.into_iter().find(|r| {
             r.confidence >= self.min_confidence
-                && self.region.map_or(true, |region| region.intersects(&r.bounds))
+                && self.region.is_none_or(|region| region.intersects(&r.bounds))
                 && self.text.matches(&r.text)
         });
         Ok(match (self.present, hit) {

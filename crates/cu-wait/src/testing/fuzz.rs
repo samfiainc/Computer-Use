@@ -218,10 +218,10 @@ impl Mutator {
             // Deep nesting: wrap a region in many openers.
             11 => {
                 let at = r.below(len + 1);
-                let opener = [b'[', b'{', b'(', b'"'][r.below(4)];
+                let opener = b"[{(\""[r.below(4)];
                 let most = if r.one_in(4) { 4096 } else { 64 };
                 let n = 1 + r.below(most);
-                data.splice(at..at, std::iter::repeat(opener).take(n));
+                data.splice(at..at, std::iter::repeat_n(opener, n));
             }
             // Random bytes appended.
             _ => {

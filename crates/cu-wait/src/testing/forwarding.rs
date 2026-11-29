@@ -99,7 +99,7 @@ impl ForwardingProbe {
     }
 
     fn reached(&self, name: &str) -> bool {
-        self.hits.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|h| *h == name)
+        self.hits.lock().unwrap_or_else(|e| e.into_inner()).contains(&name)
     }
 }
 
@@ -313,7 +313,7 @@ pub fn missing_overrides(source: &str, defaulted: &[&str]) -> Vec<String> {
         let at = search + off;
         search = at + 4;
         let boundary =
-            |i: usize| code[..i].chars().next_back().map_or(true, |c| !c.is_alphanumeric() && c != '_');
+            |i: usize| code[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric() && c != '_');
         if !boundary(at) {
             continue;
         }
@@ -486,12 +486,8 @@ fn strip_comments_and_literals(src: &str) -> String {
                     continue;
                 }
                 if b[i] == b'"' && b[i + 1..].iter().take(hashes).filter(|&&c| c == b'#').count() == hashes {
-                    out.push(b' ');
-                    i += 1;
-                    for _ in 0..hashes {
-                        out.push(b' ');
-                        i += 1;
-                    }
+                    out.extend(std::iter::repeat_n(b' ', 1 + hashes));
+                    i += 1 + hashes;
                     break;
                 }
                 out.push(if b[i] == b'\n' { b'\n' } else { b' ' });
@@ -507,7 +503,7 @@ fn strip_comments_and_literals(src: &str) -> String {
             };
             match close {
                 Some(end) => {
-                    out.extend(std::iter::repeat(b' ').take(end + 1 - i));
+                    out.extend(std::iter::repeat_n(b' ', end + 1 - i));
                     i = end + 1;
                 }
                 None => {
