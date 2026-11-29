@@ -79,11 +79,13 @@ mod trajectory;
 pub mod viewer;
 mod writer;
 
+pub use check::{Assertion, Assertions, At, Check, CheckReport, ElementMatcher, Verdict};
 #[cfg(feature = "image-codecs")]
 pub use codec::ImageEncoder;
 pub use codec::DEFAULT_MAX_PIXELS;
 pub use codec::{Codecs, FrameEncoder, QoiEncoder, RawEncoder, RawImage};
 pub use delta::DeltaOptions;
+pub use diff::{DiffOptions, TrajectoryDiff};
 pub use error::{RecordError, Result};
 pub use event::*;
 pub use hash::ContentHash;
