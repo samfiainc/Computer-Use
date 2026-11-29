@@ -11,8 +11,12 @@ fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported("screen capture is only implemented for macOS".into()))
 }
 
-#[derive(Default)]
 pub(crate) struct UnsupportedPlatform;
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn platform() -> UnsupportedPlatform {
+    UnsupportedPlatform
+}
 
 impl Platform for UnsupportedPlatform {
     type Stream = ();

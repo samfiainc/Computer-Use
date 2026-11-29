@@ -21,6 +21,10 @@ pub(crate) struct MacPlatform {
     content: sck::ContentCache,
 }
 
+pub(crate) fn platform() -> MacPlatform {
+    MacPlatform::default()
+}
+
 /// Run a ScreenCaptureKit one-shot, falling back to a CoreGraphics capture when ScreenCaptureKit
 /// is too old or fails for a reason other than "not allowed" / "no such thing".
 fn with_fallback(via_sck: impl FnOnce() -> Result<Frame>, via_cg: impl FnOnce() -> Result<Frame>) -> Result<Frame> {

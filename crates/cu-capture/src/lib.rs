@@ -48,6 +48,10 @@
 //!
 //! On other platforms everything compiles and returns [`Error::Unsupported`](cu_core::Error).
 
+// The producer side of the engine (publishing, idle stop, failure reporting) is only driven by
+// the macOS backend.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 mod config;
 mod engine;
 pub mod layout;
@@ -111,7 +115,7 @@ impl ScreenCapturer {
     /// (see [`CaptureConfig::normalized`]).
     pub fn with_config(config: CaptureConfig) -> Self {
         let config = config.normalized();
-        Self { inner: engine::Engine::new(NativePlatform::default(), config.clone()), config }
+        Self { inner: engine::Engine::new(imp::platform(), config.clone()), config }
     }
 
     /// The configuration in effect.

@@ -71,7 +71,6 @@ fn get_duration(cell: &AtomicU64) -> Option<Duration> {
 }
 
 impl Counters {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn snapshot(&self, active_streams: u64) -> CaptureStats {
         let get = |c: &AtomicU64| c.load(Ordering::Relaxed);
         CaptureStats {
