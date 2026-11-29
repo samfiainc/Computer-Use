@@ -3,7 +3,7 @@
 use std::ffi::c_char;
 
 use cu_core::mock::{InputEvent, MockComputer};
-use cu_core::{Backend, Error, Modifiers, MouseButton, Result, TextRegion, Tree};
+use cu_core::{Backend, Modifiers, MouseButton, Result, TextRegion, Tree};
 use serde_json::{json, Value};
 
 use crate::error::{cu_status_t, guard, invalid};
@@ -66,7 +66,7 @@ fn system_backend() -> Result<Backend> {
 
 #[cfg(not(feature = "system"))]
 fn system_backend() -> Result<Backend> {
-    Err(Error::Unsupported("built without the `system` feature; no real backend".into()))
+    Err(cu_core::Error::Unsupported("built without the `system` feature; no real backend".into()))
 }
 
 /// The ABI version this library was built with (`CU_ABI_VERSION` of its header).
@@ -171,7 +171,7 @@ pub unsafe extern "C" fn cu_computer_create_daemon(
         #[cfg(not(unix))]
         {
             let _ = path;
-            Err(Error::Unsupported("the daemon client needs a Unix platform".into()))
+            Err(cu_core::Error::Unsupported("the daemon client needs a Unix platform".into()))
         }
     })
 }
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn cu_computer_create_daemon_tcp(
         #[cfg(not(unix))]
         {
             let _ = (address, token);
-            Err(Error::Unsupported("the daemon client needs a Unix platform".into()))
+            Err(cu_core::Error::Unsupported("the daemon client needs a Unix platform".into()))
         }
     })
 }

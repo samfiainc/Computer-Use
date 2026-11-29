@@ -6,7 +6,7 @@
 use std::ffi::c_char;
 use std::time::Duration;
 
-use cu_core::{Action, Error, Key, KeyChord, Point, Result};
+use cu_core::{Action, Error, Key, KeyChord, Point};
 use serde_json::{json, Value};
 
 use crate::computer::{computer, cu_computer_t, Computer};
@@ -287,7 +287,11 @@ fn run_local(c: &Computer, actions: &[Action], stop_on_error: bool) -> Batch {
 
 /// A daemon runs the whole batch in one round trip, atomically with respect to other clients.
 #[cfg(unix)]
-fn run_daemon(client: &cu_daemon::Client, actions: Vec<Action>, stop_on_error: bool) -> Result<Batch> {
+fn run_daemon(
+    client: &cu_daemon::Client,
+    actions: Vec<Action>,
+    stop_on_error: bool,
+) -> cu_core::Result<Batch> {
     use cu_daemon::StepStatus;
     let report = client.batch(actions, stop_on_error)?;
     let mut batch = Batch { steps: Vec::with_capacity(report.steps.len()), completed: 0, first_error: None };
