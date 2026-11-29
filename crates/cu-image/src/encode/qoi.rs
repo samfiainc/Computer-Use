@@ -41,13 +41,34 @@ fn load(p: &[u8], bgra: bool, keep_alpha: bool) -> u32 {
     v
 }
 
+/// Append-only byte sink over the spare capacity of a `Vec<u8>`: the hot loop emits one to
+/// five bytes per pixel, and a capacity check on each would cost more than the encoding.
+struct Out {
+    ptr: *mut u8,
+    len: usize,
+    capacity: usize,
+}
+
+impl Out {
+    #[inline(always)]
+    fn push<const N: usize>(&mut self, bytes: [u8; N]) {
+        debug_assert!(self.len + N <= self.capacity, "QOI strip overran its buffer");
+        // SAFETY: `encode_strip` reserves 5 bytes per pixel plus 8, and no pixel emits more
+        // than 5 bytes (an RGBA op) — a pending run byte is always paid for by the at least
+        // one pixel it covers, which emitted nothing itself.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr.add(self.len), N) };
+        self.len += N;
+    }
+}
+
 /// Encode rows of `view` into `out` (cleared first). `first` is true for the strip that
 /// starts the image, which may rely on the decoder's initial state.
-fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, out: &mut Vec<u8>) {
+fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, buf: &mut Vec<u8>) {
     let bgra = view.format == PixelFormat::Bgra8;
-    out.clear();
+    buf.clear();
     // Worst case is one 5-byte op per pixel.
-    out.reserve(view.pixels() * 5 + 8);
+    buf.reserve(view.pixels() * 5 + 8);
+    let mut out = Out { ptr: buf.as_mut_ptr(), len: 0, capacity: buf.capacity() };
     let mut prev: u32 = 0xFF00_0000;
     // Later strips start with slots no pixel can match: an entry is only ever compared with
     // pixels that hash to its slot, so store a value that hashes elsewhere.
@@ -56,12 +77,11 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, out: &mut Vec<u8>
     if !first && view.pixels() > 0 {
         index[0] = 0x0100_0000; // hashes to slot 11, so it can never be found in slot 0
         let px = load(view.row(0), bgra, keep_alpha);
+        let [r, g, b, a] = px.to_le_bytes();
         if keep_alpha {
-            out.push(OP_RGBA);
-            out.extend_from_slice(&px.to_le_bytes());
+            out.push([OP_RGBA, r, g, b, a]);
         } else {
-            out.push(OP_RGB);
-            out.extend_from_slice(&px.to_le_bytes()[..3]);
+            out.push([OP_RGB, r, g, b]);
         }
         index[slot(px)] = px;
         prev = px;
@@ -76,18 +96,18 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, out: &mut Vec<u8>
             if px == prev {
                 run += 1;
                 if run == 62 {
-                    out.push(OP_RUN | (run - 1));
+                    out.push([OP_RUN | (run - 1)]);
                     run = 0;
                 }
                 continue;
             }
             if run > 0 {
-                out.push(OP_RUN | (run - 1));
+                out.push([OP_RUN | (run - 1)]);
                 run = 0;
             }
             let s = slot(px);
             if index[s] == px {
-                out.push(OP_INDEX | s as u8);
+                out.push([OP_INDEX | s as u8]);
             } else {
                 index[s] = px;
                 let [r, g, b, a] = px.to_le_bytes();
@@ -96,22 +116,26 @@ fn encode_strip(view: View<'_>, keep_alpha: bool, first: bool, out: &mut Vec<u8>
                     let (dr, dg, db) = (r.wrapping_sub(pr) as i8, g.wrapping_sub(pg) as i8, b.wrapping_sub(pb) as i8);
                     let (dr_dg, db_dg) = (dr.wrapping_sub(dg), db.wrapping_sub(dg));
                     if (-2..=1).contains(&dr) && (-2..=1).contains(&dg) && (-2..=1).contains(&db) {
-                        out.push(OP_DIFF | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8);
+                        out.push([OP_DIFF | ((dr + 2) as u8) << 4 | ((dg + 2) as u8) << 2 | (db + 2) as u8]);
                     } else if (-32..=31).contains(&dg) && (-8..=7).contains(&dr_dg) && (-8..=7).contains(&db_dg) {
-                        out.extend_from_slice(&[OP_LUMA | (dg + 32) as u8, ((dr_dg + 8) as u8) << 4 | (db_dg + 8) as u8]);
+                        out.push([OP_LUMA | (dg + 32) as u8, ((dr_dg + 8) as u8) << 4 | (db_dg + 8) as u8]);
                     } else {
-                        out.extend_from_slice(&[OP_RGB, r, g, b]);
+                        out.push([OP_RGB, r, g, b]);
                     }
                 } else {
-                    out.extend_from_slice(&[OP_RGBA, r, g, b, a]);
+                    out.push([OP_RGBA, r, g, b, a]);
                 }
             }
             prev = px;
         }
     }
     if run > 0 {
-        out.push(OP_RUN | (run - 1));
+        out.push([OP_RUN | (run - 1)]);
     }
+    let len = out.len;
+    assert!(len <= buf.capacity());
+    // SAFETY: `Out` initialised exactly the first `len` bytes of the allocation.
+    unsafe { buf.set_len(len) };
 }
 
 /// Reusable per-strip buffers.

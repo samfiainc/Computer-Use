@@ -108,28 +108,47 @@ fn tokenize<S: Sink>(data: &[u8], sink: &mut S) {
     sink.literals(chunks.remainder());
 }
 
+/// Symbol counts. Literals are tallied in four interleaved tables so that consecutive equal
+/// bytes (very common in filtered data) do not wait on each other's store.
 struct Histogram {
-    counts: [u32; NUM_SYMBOLS],
+    literals: [[u32; 256]; 4],
+    other: [u32; NUM_SYMBOLS],
+}
+
+impl Histogram {
+    fn new() -> Self {
+        Self { literals: [[0; 256]; 4], other: [0; NUM_SYMBOLS] }
+    }
+
+    fn counts(&self) -> [u32; NUM_SYMBOLS] {
+        let mut counts = self.other;
+        for table in &self.literals {
+            for (c, &n) in counts.iter_mut().zip(table) {
+                *c += n;
+            }
+        }
+        counts
+    }
 }
 
 impl Sink for Histogram {
     #[inline]
     fn literals(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.counts[b as usize] += 1;
+            self.other[b as usize] += 1;
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn literals8(&mut self, bytes: &[u8; 8]) {
-        for &b in bytes {
-            self.counts[b as usize] += 1;
+        for (i, &b) in bytes.iter().enumerate() {
+            self.literals[i & 3][b as usize] += 1;
         }
     }
 
     #[inline]
     fn symbol(&mut self, symbol: usize, _extra_bits: u8, _extra: u8, _is_match: bool) {
-        self.counts[symbol] += 1;
+        self.other[symbol] += 1;
     }
 }
 
@@ -323,13 +342,14 @@ pub(crate) fn max_compressed_len(len: usize) -> usize {
 /// With `last` the segment ends the stream. Otherwise it ends byte-aligned at a sync point,
 /// ready for another segment to be appended.
 pub(crate) fn compress(input: &[u8], out: &mut Vec<u8>, last: bool) {
-    let mut histogram = Histogram { counts: [0; NUM_SYMBOLS] };
+    let mut histogram = Histogram::new();
     tokenize(input, &mut histogram);
+    let mut counts = histogram.counts();
     // The end-of-block symbol is always sent; making sure the zero literal also has a code
     // guarantees at least two codes, i.e. a complete tree every decoder accepts.
-    histogram.counts[END_OF_BLOCK] = 1;
-    histogram.counts[0] = histogram.counts[0].max(1);
-    let lengths = code_lengths(&histogram.counts);
+    counts[END_OF_BLOCK] = 1;
+    counts[0] = counts[0].max(1);
+    let lengths = code_lengths(&counts);
     let codes = canonical_codes(&lengths);
 
     // Write into spare capacity rather than a zero-filled slice: re-zeroing up to 1.75x the

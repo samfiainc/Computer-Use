@@ -149,7 +149,6 @@ fn bench_pipeline(c: &mut Criterion) {
 fn bench_diff(c: &mut Criterion) {
     let mut g = group(c, "diff");
     for (size, frame) in frames() {
-        g.throughput(Throughput::Bytes(frame.data.len() as u64));
         // A separate allocation with identical pixels: the worst case for "nothing changed".
         let same = Frame { data: frame.data.to_vec().into(), ..frame.clone() };
         let small = synth::repaint(&frame, PixelRect::new(frame.width / 3, frame.height / 3, 400, 300), 7);
