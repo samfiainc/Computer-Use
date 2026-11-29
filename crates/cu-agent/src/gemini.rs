@@ -287,7 +287,11 @@ impl ComputerFunction {
         };
         let single = |name: &str| -> Result<Key> {
             let key = parse_key(name)?;
-            Ok(if keys.ctrl_as_cmd && key == Key::Control { Key::Command } else { key })
+            Ok(if (keys.ctrl_as_cmd || keys.mac_shortcuts) && key == Key::Control {
+                Key::Command
+            } else {
+                key
+            })
         };
         let cmd = |key: Key| Op::Act(Action::key(KeyChord::new(key, Modifiers::CMD)));
         Ok(match self {

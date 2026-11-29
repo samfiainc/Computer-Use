@@ -9,6 +9,11 @@
 //!
 //! One deliberate difference from `cu_core`'s own parser: here `Delete` / `DEL` mean *forward*
 //! delete (as on X11 and in the DOM) and only `BackSpace` means the Mac "delete" key.
+//!
+//! Models trained on Linux and Windows desktops also emit that platform's shortcuts
+//! (`ctrl+c`, `ctrl+Left`, `ctrl+y`, `alt+Tab`). Two opt-in rewrites adapt them to macOS:
+//! the blunt [`KeyOptions::ctrl_as_cmd`] and the per-chord table of
+//! [`KeyOptions::mac_shortcuts`] (see [`mac_shortcut`]).
 
 use cu_core::{Error, Key, KeyChord, Modifiers, Result};
 
@@ -21,6 +26,15 @@ pub struct KeyOptions {
     pub ctrl_as_cmd: bool,
     /// Lower-case single ASCII letters even without modifiers (OpenAI sends `"A"` for the A key).
     pub fold_case: bool,
+    /// Translate common Linux/Windows editing and navigation shortcuts to their macOS
+    /// equivalents chord by chord ([`mac_shortcut`]): `ctrl+c` → `cmd+c`, `ctrl+Left` →
+    /// `alt+Left`, `ctrl+y` → `cmd+shift+z`, `ctrl+Home` → `cmd+Up`, `alt+Tab` → `cmd+Tab`, ...
+    /// while leaving chords whose Control meaning is the same on macOS alone (`ctrl+Tab`,
+    /// `ctrl+space`, `ctrl+h`). Modifier-only sets (the `text` of an Anthropic click) map
+    /// Control to Command, so a Windows-style `ctrl`+click multi-selects instead of opening a
+    /// context menu, and so do keys held across calls (Gemini `key_down`). Off by default; when
+    /// on, it replaces [`ctrl_as_cmd`](Self::ctrl_as_cmd).
+    pub mac_shortcuts: bool,
 }
 
 /// A parsed key combination: held modifiers plus the non-modifier keys, in the order given.
@@ -87,6 +101,9 @@ pub fn parse_key(name: &str) -> Result<Key> {
     if let Some(key) = named(&lower) {
         return Ok(key);
     }
+    if NO_MAC_EQUIVALENT.contains(&lower.as_str()) {
+        return Err(Error::Unsupported(format!("key {name:?} has no macOS equivalent")));
+    }
     // `Page_Down` / `page-down` / `PAGEDOWN` all collapse to the same spelling.
     let squashed: String = lower.chars().filter(|c| *c != '_' && *c != '-' && *c != ' ').collect();
     if squashed != lower {
@@ -99,6 +116,23 @@ pub fn parse_key(name: &str) -> Result<Key> {
         .or_else(|_| squashed.parse::<Key>())
         .map_err(|_| Error::InvalidArgument(format!("unknown key {name:?}")))
 }
+
+/// PC keys a Mac keyboard does not have; reported as unsupported rather than unknown.
+const NO_MAC_EQUIVALENT: [&str; 13] = [
+    "print",
+    "printscreen",
+    "print_screen",
+    "sys_req",
+    "sysreq",
+    "scroll_lock",
+    "scrolllock",
+    "pause",
+    "break",
+    "menu",
+    "contextmenu",
+    "apps",
+    "num_lock",
+];
 
 fn named(lower: &str) -> Option<Key> {
     Some(match lower {
@@ -118,6 +152,8 @@ fn named(lower: &str) -> Option<Key> {
         "page_down" | "pagedown" | "next" | "pgdn" | "kp_page_down" | "kp_next" | "kpnext" => Key::PageDown,
         "caps_lock" | "capslock" => Key::CapsLock,
         "insert" | "help" | "kp_insert" => Key::Help,
+        // The keypad Clear key (`kVK_ANSI_KeypadClear`); DOM calls it `Clear` too.
+        "clear" | "kp_clear" | "kpclear" => Key::Raw(71),
         "ctrl" | "control" | "control_l" | "control_r" | "controll" | "controlr" | "ctrl_l" | "ctrl_r" => {
             Key::Control
         }
@@ -129,7 +165,7 @@ fn named(lower: &str) -> Option<Key> {
         | "meta_r" | "metal" | "metar" | "win" | "windows" | "os" | "hyper" | "hyper_l" | "hyper_r" => {
             Key::Command
         }
-        "fn" | "function" | "globe" => Key::Function,
+        "fn" | "function" | "globe" | "fnlock" => Key::Function,
         "xf86audioraisevolume" | "audiovolumeup" | "volumeup" | "volume_up" => Key::VolumeUp,
         "xf86audiolowervolume" | "audiovolumedown" | "volumedown" | "volume_down" => Key::VolumeDown,
         "xf86audiomute" | "audiovolumemute" | "mute" => Key::Mute,
@@ -222,7 +258,7 @@ pub fn combo_from_keys<S: AsRef<str>>(names: &[S], options: KeyOptions) -> Resul
         // Preserve a lone space or plus; trim everything else.
         let token = if name.chars().count() == 1 { name } else { name.trim() };
         let mut key = parse_key(token)?;
-        if options.ctrl_as_cmd && key == Key::Control {
+        if options.ctrl_as_cmd && !options.mac_shortcuts && key == Key::Control {
             key = Key::Command;
         }
         if key.is_modifier() {
@@ -245,7 +281,91 @@ pub fn combo_from_keys<S: AsRef<str>>(names: &[S], options: KeyOptions) -> Resul
     if combo.is_empty() {
         return Err(Error::InvalidArgument("empty key combination".into()));
     }
+    if options.mac_shortcuts {
+        combo = mac_combo(combo);
+    }
     Ok(combo)
+}
+
+/// Apply [`mac_shortcut`] to a parsed combination: single chords go through the table,
+/// modifier-only sets swap Control for Command, anything else is left as it is.
+fn mac_combo(combo: Combo) -> Combo {
+    let mapped = match combo.keys.as_slice() {
+        [key] => mac_shortcut(KeyChord::new(*key, combo.modifiers)),
+        [] if combo.modifiers.ctrl && !combo.modifiers.cmd => {
+            let modifiers = Modifiers { ctrl: false, cmd: true, ..combo.modifiers };
+            let modifier_keys = combo
+                .modifier_keys
+                .iter()
+                .map(|k| if *k == Key::Control { Key::Command } else { *k })
+                .collect();
+            return Combo { modifiers, modifier_keys, keys: Vec::new() };
+        }
+        _ => return combo,
+    };
+    if mapped == KeyChord::new(combo.keys[0], combo.modifiers) {
+        return combo;
+    }
+    Combo {
+        modifiers: mapped.modifiers,
+        modifier_keys: modifier_keys(mapped.modifiers),
+        keys: vec![mapped.key],
+    }
+}
+
+/// The macOS equivalent of a Linux/Windows shortcut, or the chord unchanged when it has none
+/// or already means the same thing on macOS. The table behind [`KeyOptions::mac_shortcuts`]:
+///
+/// | Linux / Windows | macOS | Why |
+/// | --- | --- | --- |
+/// | `ctrl+<letter, digit or punctuation>` | `cmd+<same>` | copy, paste, save, find, select all, new tab, zoom, ... |
+/// | `ctrl+y` | `cmd+shift+z` | redo |
+/// | `ctrl+Left` / `ctrl+Right` (± shift) | `alt+Left` / `alt+Right` | move (select) by word |
+/// | `ctrl+Up` / `ctrl+Down` (± shift) | `alt+Up` / `alt+Down` | move by paragraph (`ctrl+Up` is Mission Control on macOS) |
+/// | `ctrl+BackSpace` / `ctrl+Delete` | `alt+BackSpace` / `alt+Delete` | delete a word |
+/// | `ctrl+Home` / `ctrl+End` (± shift) | `cmd+Up` / `cmd+Down` | start / end of document |
+/// | `ctrl+Page_Up` / `ctrl+Page_Down` | `cmd+alt+Left` / `cmd+alt+Right` | previous / next tab |
+/// | `ctrl+Return` | `cmd+Return` | submit / send |
+/// | `ctrl+F5` | `cmd+shift+r` | hard reload |
+/// | `F5` | `cmd+r` | reload |
+/// | `alt+Tab` (± shift) | `cmd+Tab` | switch application |
+/// | `alt+F4` | `cmd+w` | close the window (not quit) |
+///
+/// Left alone: `ctrl+Tab` / `ctrl+shift+Tab` (tab switching works the same), `ctrl+space`
+/// (input source), `ctrl+h` (`cmd+h` would hide the app), chords with function keys or that
+/// already hold Command.
+pub fn mac_shortcut(chord: KeyChord) -> KeyChord {
+    let m = chord.modifiers;
+    let with = |key: Key, modifiers: Modifiers| KeyChord::new(key, modifiers);
+    if m.cmd {
+        return chord;
+    }
+    if !m.ctrl {
+        return match chord.key {
+            Key::F(5) if m.is_empty() => with(Key::Char('r'), Modifiers::CMD),
+            Key::Tab if m.alt => with(Key::Tab, Modifiers { alt: false, cmd: true, ..m }),
+            Key::F(4) if m == Modifiers::ALT => with(Key::Char('w'), Modifiers::CMD),
+            _ => chord,
+        };
+    }
+    let swap = |to: Modifiers| Modifiers { ctrl: false, ..m }.union(to);
+    match chord.key {
+        Key::Left | Key::Right | Key::Up | Key::Down | Key::Delete | Key::ForwardDelete => {
+            with(chord.key, swap(Modifiers::ALT))
+        }
+        Key::Home => with(Key::Up, swap(Modifiers::CMD)),
+        Key::End => with(Key::Down, swap(Modifiers::CMD)),
+        Key::PageUp => with(Key::Left, swap(Modifiers { cmd: true, alt: true, ..Modifiers::NONE })),
+        Key::PageDown => with(Key::Right, swap(Modifiers { cmd: true, alt: true, ..Modifiers::NONE })),
+        Key::Return => with(Key::Return, swap(Modifiers::CMD)),
+        Key::F(5) => with(Key::Char('r'), Modifiers { shift: true, ..Modifiers::CMD }),
+        Key::Char(c) if c.eq_ignore_ascii_case(&'y') && !m.shift && !m.alt => {
+            with(Key::Char('z'), Modifiers { shift: true, ..Modifiers::CMD })
+        }
+        Key::Char(c) if c.eq_ignore_ascii_case(&'h') => chord,
+        Key::Char(c) if c.is_ascii_graphic() => with(chord.key, swap(Modifiers::CMD)),
+        _ => chord,
+    }
 }
 
 /// Parse a `+`-joined combination such as `ctrl+shift+Tab`, `Return`, `super` or `cmd++`.
@@ -378,6 +498,73 @@ mod tests {
         }
         assert_eq!(combo_from_keys(&["A"], opts).unwrap().chord().unwrap().key, Key::Char('a'));
         assert_eq!(chord("Control+Shift+P").key, Key::Char('p'));
+    }
+
+    #[test]
+    fn delete_means_forward_delete_unlike_cu_core() {
+        // cu-core reads `delete` as the Mac delete (backspace) key; model dialects mean forward.
+        assert_eq!("delete".parse::<Key>().unwrap(), Key::Delete);
+        assert_eq!(parse_key("delete").unwrap(), Key::ForwardDelete);
+        assert_eq!(parse_key("Delete").unwrap(), Key::ForwardDelete);
+        assert_eq!(parse_key("KP_Delete").unwrap(), Key::ForwardDelete);
+        assert_eq!(parse_key("BackSpace").unwrap(), Key::Delete);
+        assert_eq!(parse_key("Backspace").unwrap(), Key::Delete);
+        assert_eq!(parse_key("Clear").unwrap(), Key::Raw(71));
+        assert!(matches!(parse_key("Print"), Err(Error::Unsupported(_))));
+        assert!(matches!(parse_key("ContextMenu"), Err(Error::Unsupported(_))));
+        assert!(matches!(parse_key("Scroll_Lock"), Err(Error::Unsupported(_))));
+    }
+
+    #[test]
+    fn mac_shortcut_table() {
+        let opts = KeyOptions { mac_shortcuts: true, ..Default::default() };
+        let c = |text: &str| parse_combo(text, opts).unwrap().chord().unwrap();
+        let m = |cmd, shift, alt, ctrl| Modifiers { cmd, shift, alt, ctrl, function: false };
+        let cases: [(&str, Key, Modifiers); 24] = [
+            ("ctrl+c", Key::Char('c'), Modifiers::CMD),
+            ("ctrl+V", Key::Char('v'), Modifiers::CMD),
+            ("ctrl+shift+t", Key::Char('t'), m(true, true, false, false)),
+            ("ctrl+plus", Key::Char('+'), Modifiers::CMD),
+            ("ctrl+0", Key::Char('0'), Modifiers::CMD),
+            ("ctrl+y", Key::Char('z'), m(true, true, false, false)),
+            ("ctrl+Left", Key::Left, Modifiers::ALT),
+            ("ctrl+shift+Right", Key::Right, m(false, true, true, false)),
+            ("ctrl+Up", Key::Up, Modifiers::ALT),
+            ("ctrl+BackSpace", Key::Delete, Modifiers::ALT),
+            ("ctrl+Delete", Key::ForwardDelete, Modifiers::ALT),
+            ("ctrl+Home", Key::Up, Modifiers::CMD),
+            ("ctrl+shift+End", Key::Down, m(true, true, false, false)),
+            ("ctrl+Page_Down", Key::Right, m(true, false, true, false)),
+            ("ctrl+Return", Key::Return, Modifiers::CMD),
+            ("ctrl+F5", Key::Char('r'), m(true, true, false, false)),
+            ("F5", Key::Char('r'), Modifiers::CMD),
+            ("alt+Tab", Key::Tab, Modifiers::CMD),
+            ("alt+F4", Key::Char('w'), Modifiers::CMD),
+            ("ctrl+shift+Tab", Key::Tab, m(false, true, false, true)),
+            // Unchanged: same meaning on macOS, or dangerous to translate.
+            ("ctrl+Tab", Key::Tab, Modifiers::CTRL),
+            ("ctrl+space", Key::Space, Modifiers::CTRL),
+            ("ctrl+h", Key::Char('h'), Modifiers::CTRL),
+            ("cmd+c", Key::Char('c'), Modifiers::CMD),
+        ];
+        for (text, key, modifiers) in cases {
+            assert_eq!(c(text), KeyChord::new(key, modifiers), "{text}");
+        }
+        // Press order follows the rewritten modifiers.
+        assert_eq!(
+            parse_combo("ctrl+y", opts).unwrap().held_keys(),
+            [Key::Shift, Key::Command, Key::Char('z')]
+        );
+        // Modifier-only sets (click modifiers) swap Control for Command.
+        assert_eq!(parse_modifiers("ctrl+shift", opts).unwrap(), m(true, true, false, false));
+        // OpenAI-style key lists go through the same table.
+        let k = combo_from_keys(&["CTRL", "ARROWLEFT"], KeyOptions { fold_case: true, ..opts }).unwrap();
+        assert_eq!(k.chord().unwrap(), KeyChord::new(Key::Left, Modifiers::ALT));
+        // mac_shortcuts wins over ctrl_as_cmd.
+        let both = KeyOptions { ctrl_as_cmd: true, ..opts };
+        assert_eq!(parse_combo("ctrl+Left", both).unwrap().chord().unwrap().modifiers, Modifiers::ALT);
+        // Off by default.
+        assert_eq!(chord("ctrl+Left").modifiers, Modifiers::CTRL);
     }
 
     #[test]
