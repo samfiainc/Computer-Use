@@ -5,6 +5,7 @@ mod audit;
 mod glob;
 mod policy;
 mod rate;
+mod redact;
 mod rules;
 
 pub use abort::AbortHandle;
@@ -15,6 +16,7 @@ pub use policy::{
     ScreenshotRules, SensitiveMode, SensitiveRules, UrlRules, WindowRules,
 };
 pub use rate::{Clock, ManualClock, RateLimiter, SessionLimits, SystemClock};
+pub use redact::{apply_redactions, redaction_rects, secure_field_rects};
 pub use rules::{ActionClass, CompiledPolicy, Decision, Op, TargetView};
 
 #[cfg(test)]
