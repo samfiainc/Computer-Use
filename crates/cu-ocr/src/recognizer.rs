@@ -517,7 +517,16 @@ fn hybrid_levels(opts: &OcrOptions) -> (OcrOptions, OcrOptions) {
 
 /// Union of an accurate and a fast pass over the same pixels: every accurate line, plus each
 /// fast line less than half covered by accurate lines (text the accurate level skipped).
+///
+/// The accurate level's detector can take a column of short stacked labels (a sidebar) for
+/// one line of vertical text; it then reports either nothing or a tall, rotated, low-
+/// confidence line of garbage over the column. Such a line — rotated by more than 30 degrees
+/// with two or more horizontal fast lines inside it — is discarded in favour of the fast lines.
 pub(crate) fn merge_hybrid(mut accurate: Vec<TextLine>, fast: Vec<TextLine>) -> Vec<TextLine> {
+    accurate.retain(|a| {
+        a.angle_degrees().abs() <= 30.0
+            || fast.iter().filter(|f| a.bounds.contains(f.bounds.center())).take(2).count() < 2
+    });
     let n = accurate.len();
     for line in fast {
         let covered: f64 =
@@ -607,6 +616,37 @@ mod tests {
         let merged = merge_hybrid(accurate, fast);
         let texts: Vec<_> = merged.iter().map(|l| (l.text.as_str(), l.confidence)).collect();
         assert_eq!(texts, [("Network Preferences", 1.0), ("Battery", 1.0)]);
+    }
+
+    #[test]
+    fn hybrid_discards_a_sidebar_misread_as_vertical_text() {
+        use crate::types::Quad;
+        use cu_core::Point;
+        // What the accurate level returns for a column of stacked labels: one tall line of
+        // garbage reading bottom to top.
+        let mut garbage = TextLine::new("ШЕОНИЕЦ!?", Rect::new(11.0, 0.0, 64.0, 789.0), 0.3);
+        garbage.rotated = Some(Quad {
+            top_left: Point::new(11.0, 789.0),
+            top_right: Point::new(11.0, 0.0),
+            bottom_right: Point::new(75.0, 0.0),
+            bottom_left: Point::new(75.0, 789.0),
+        });
+        // A genuinely vertical label with nothing horizontal inside it survives.
+        let mut vertical = TextLine::new("Revenue", Rect::new(500.0, 100.0, 14.0, 80.0), 1.0);
+        vertical.rotated = garbage.rotated.map(|_| Quad {
+            top_left: Point::new(500.0, 180.0),
+            top_right: Point::new(500.0, 100.0),
+            bottom_right: Point::new(514.0, 100.0),
+            bottom_left: Point::new(514.0, 180.0),
+        });
+        let fast: Vec<TextLine> = ["General", "Appearance", "Bluetooth"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| TextLine::new(*t, Rect::new(16.0, 46.0 + 24.0 * i as f64, 60.0, 10.0), 0.5))
+            .collect();
+        let merged = merge_hybrid(vec![garbage, vertical], fast);
+        let texts: Vec<_> = merged.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Revenue", "General", "Appearance", "Bluetooth"]);
     }
 
     #[cfg(not(target_os = "macos"))]
