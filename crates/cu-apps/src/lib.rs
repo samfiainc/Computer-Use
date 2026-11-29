@@ -1,21 +1,32 @@
 //! macOS app, window, display and permission management.
 //!
-//! [`Apps`] implements [`cu_core::AppControl`] and adds richer, option-taking variants:
+//! [`Apps`] implements [`cu_core::AppControl`] and adds richer, option-taking variants. All of
+//! it works in any host process, with or without a main run loop (see the crate README for
+//! how), and from any thread.
 //!
-//! * **Apps** — [`Apps::running_apps_with`], [`Apps::frontmost_app`] (a memory read once
-//!   workspace notifications flow, otherwise a ~µs LaunchServices query), [`Apps::app`].
-//! * **Windows** — [`Apps::windows_with`] over `CGWindowListCopyWindowInfo` with cheap
-//!   pre-filters ([`WindowQuery`]), plus [`Apps::windows_for_app`], [`Apps::window_at_point`],
-//!   [`Apps::frontmost_window`], [`Apps::window`]. Titles of other apps' windows need Screen
-//!   Recording; without it they are empty strings.
+//! * **Apps** — [`Apps::running_apps_with`] (fresh via `proc_listpids` + LaunchServices, no
+//!   run loop needed), [`Apps::frontmost_app`], [`Apps::frontmost_pid`], [`Apps::app`].
+//! * **Windows** — [`Apps::windows_with`] / [`Apps::window_details`] over a short-lived
+//!   process-wide cache of `CGWindowListCopyWindowInfo` ([`WindowQuery`] filters,
+//!   [`WindowDetails`] adds alpha, sharing state, bundle id, Space membership), plus
+//!   [`Apps::windows_for_app`], [`Apps::window_at_point`] (z-order aware, skips click-through
+//!   overlays), [`Apps::visibility`] (occlusion), [`Apps::frontmost_window`], [`Apps::window`].
+//!   Titles of other apps' windows need Screen Recording; without it they are empty strings.
+//! * **Changes** — [`Apps::changes`] returns the process-wide [`ChangeSource`]: frontmost-app,
+//!   app launch/exit/hide, window-list and process changes, as a waitable sequence, callbacks
+//!   or a channel. Fed by a background kqueue thread and, when present, the main run loop.
 //! * **Lifecycle** — [`Apps::launch_with`] (by bundle id, name or path, waiting until ready),
 //!   [`Apps::activate`], [`Apps::hide`], [`Apps::unhide`], [`Apps::quit_with`],
 //!   [`Apps::open_with`], [`Apps::resolve`].
 //! * **Window control** (Accessibility) — [`Apps::focus_window`], [`Apps::move_window`],
 //!   [`Apps::resize_window`], [`Apps::set_window_frame`], [`Apps::minimize_window`],
 //!   [`Apps::set_fullscreen`].
-//! * [`permissions`] — check / request TCC permissions and open System Settings panes.
-//! * [`system`] — OS version, displays, dark mode, locale.
+//! * [`permissions`] — check / request TCC permissions, explain which binary they are
+//!   attributed to ([`permissions::attribution`]), open System Settings panes.
+//! * [`system`] — OS version, displays, dark mode, locale, session (screen locked?).
+//! * [`spaces`] — Spaces via clearly marked private APIs (opt-out).
+//! * [`occlusion`], [`window`], [`changes`], [`resolve`] — the platform-free logic, usable
+//!   on their own.
 //!
 //! All coordinates are global logical points, origin top-left of the main display. On other
 //! platforms everything compiles and returns [`Error::Unsupported`].
