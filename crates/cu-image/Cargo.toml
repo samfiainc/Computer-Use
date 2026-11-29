@@ -8,3 +8,17 @@ repository.workspace = true
 
 [dependencies]
 cu-core.workspace = true
+rayon = "1.10"
+base64-simd = "0.8"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+jpeg-encoder = "0.7"
+png = "0.18"
+zune-jpeg = "0.4"
+image-webp = "0.2"
+simd-adler32 = "0.3"
+crc32fast = "1.4"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+proptest = { version = "1", default-features = false, features = ["std"] }
+qoi = { version = "0.4", features = ["reference"] }
