@@ -9,18 +9,24 @@
 //!   `tools/call` / `resources/read` / `prompts/get`, `Mcp-Name` headers matching the body;
 //!   mismatches get `400` with `HeaderMismatch` (-32020). Legacy clients are served statelessly
 //!   with the version from their `MCP-Protocol-Version` header (`2025-03-26` when absent).
-//! * Security: binds to loopback unless [`HttpConfig::allow_remote`]; rejects foreign `Origin`s
-//!   (403) and non-local `Host`s (DNS rebinding); optional bearer token (401).
+//! * `subscriptions/listen` (2026-07-28) is answered with an SSE stream that stays open, kept
+//!   alive with comment lines, until the client disconnects or the server shuts down.
+//! * Security: binds to loopback unless [`HttpConfig::allow_remote`] (which requires a bearer
+//!   token); rejects foreign `Origin`s (403) and unexpected `Host`s (DNS rebinding); never sends
+//!   a wildcard CORS origin; bearer tokens are compared in constant time (401).
+//! * Limits: header and body sizes, wall-clock deadlines for receiving the header and the body
+//!   (a trickling client cannot hold a thread), and a cap on concurrent connections (503).
 //! * Closing the connection while a tool runs cancels it.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -49,6 +55,22 @@ pub struct HttpConfig {
     pub max_body_bytes: usize,
     /// Close idle keep-alive connections after this long.
     pub idle_timeout: Duration,
+    /// Accept browser requests whose `Origin` is a loopback address (any port) when bound to
+    /// loopback, e.g. a locally served MCP inspector. Any web page served from this machine
+    /// can then drive the server; turn it off and list exact origins in `allowed_origins` to
+    /// rule that out. Requests without an `Origin` header (every non-browser client) are
+    /// unaffected.
+    pub allow_loopback_origins: bool,
+    /// Extra `Host` header values to accept (host only, no port), e.g. the machine's LAN name
+    /// when `allow_remote` is set. Loopback names are always accepted. When bound to a
+    /// non-loopback address and this list is empty, any `Host` is accepted.
+    pub allowed_hosts: Vec<String>,
+    /// Most connections served at once; further ones get `503`.
+    pub max_connections: usize,
+    /// A request's header section must arrive within this long of its first byte.
+    pub header_timeout: Duration,
+    /// A request's body must arrive within this long of the end of its header.
+    pub body_timeout: Duration,
 }
 
 impl Default for HttpConfig {
@@ -61,6 +83,11 @@ impl Default for HttpConfig {
             allow_remote: false,
             max_body_bytes: 8 << 20,
             idle_timeout: Duration::from_secs(120),
+            allow_loopback_origins: true,
+            allowed_hosts: Vec::new(),
+            max_connections: 64,
+            header_timeout: Duration::from_secs(10),
+            body_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -101,7 +128,10 @@ impl HttpHandle {
     }
 }
 
-type Inflight = Arc<Mutex<HashMap<String, CancelToken>>>;
+/// In-flight requests by JSON-RPC id. Ids are only unique per client, so each entry also
+/// carries a server-wide serial; a `notifications/cancelled` is honoured only when exactly one
+/// request with that id is running.
+type Inflight = Arc<Mutex<HashMap<String, Vec<(u64, CancelToken)>>>>;
 
 struct Shared {
     server: Server,
@@ -109,6 +139,18 @@ struct Shared {
     loopback: bool,
     inflight: Inflight,
     pool: Mutex<Pool>,
+    stop: Arc<AtomicBool>,
+    connections: AtomicUsize,
+    serial: AtomicU64,
+}
+
+/// Releases a connection slot when the connection thread ends, however it ends.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl Server {
@@ -121,12 +163,15 @@ impl Server {
                 "refusing to bind a non-loopback address without HttpConfig::allow_remote",
             ));
         }
-        if !loopback && config.bearer_token.is_none() {
-            self.engine.logger.log(
-                LogLevel::Warning,
-                "http_unauthenticated_remote",
-                json!({ "addr": config.addr.to_string() }),
-            );
+        if !loopback && config.bearer_token.as_deref().map_or(true, |t| t.len() < 16) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to bind a non-loopback address without HttpConfig::bearer_token (16+ characters): \
+                 this server controls the machine",
+            ));
+        }
+        if config.bearer_token.as_deref() == Some("") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "bearer_token must not be empty"));
         }
         let listener = TcpListener::bind(config.addr)?;
         let addr = listener.local_addr()?;
@@ -142,6 +187,9 @@ impl Server {
             loopback,
             inflight: Arc::default(),
             pool: Mutex::new(Pool::new()),
+            stop: stop.clone(),
+            connections: AtomicUsize::new(0),
+            serial: AtomicU64::new(0),
         });
         let stop2 = stop.clone();
         let thread = std::thread::Builder::new().name("cu-mcp-http".into()).spawn(move || {
@@ -150,10 +198,22 @@ impl Server {
                     break;
                 }
                 let Ok(stream) = conn else { continue };
-                let shared = shared.clone();
-                let _ = std::thread::Builder::new().name("cu-mcp-http-conn".into()).spawn(move || {
-                    let _ = serve_connection(&shared, stream);
+                if shared.connections.fetch_add(1, Ordering::AcqRel) >= shared.config.max_connections {
+                    shared.connections.fetch_sub(1, Ordering::AcqRel);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                    let _ = (&stream).write_all(
+                        b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n",
+                    );
+                    continue;
+                }
+                let shared2 = shared.clone();
+                let spawned = std::thread::Builder::new().name("cu-mcp-http-conn".into()).spawn(move || {
+                    let _slot = Slot(&shared2.connections);
+                    let _ = serve_connection(&shared2, stream);
                 });
+                if spawned.is_err() {
+                    shared.connections.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         })?;
         Ok(HttpHandle { addr, stop, thread: Some(thread) })
@@ -187,6 +247,33 @@ impl From<io::Error> for ReadError {
 }
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
+/// Longest chunk-size line (hex size plus extensions) in a chunked body.
+const MAX_CHUNK_LINE: usize = 256;
+
+/// A socket whose reads honour a wall-clock deadline: every read gets the time left until the
+/// deadline (or `idle` when none is set), so a client trickling one byte at a time cannot
+/// stretch a request beyond it.
+struct TimedStream {
+    stream: TcpStream,
+    idle: Duration,
+    deadline: Cell<Option<Instant>>,
+}
+
+impl Read for TimedStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let timeout = match self.deadline.get() {
+            None => self.idle,
+            Some(d) => d.saturating_duration_since(Instant::now()),
+        };
+        if timeout.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(timeout))?;
+        self.stream.read(buf)
+    }
+}
+
+type Reader = BufReader<TimedStream>;
 
 fn read_line(r: &mut impl BufRead, buf: &mut Vec<u8>, budget: &mut usize) -> Result<(), ReadError> {
     buf.clear();
@@ -204,9 +291,16 @@ fn read_line(r: &mut impl BufRead, buf: &mut Vec<u8>, budget: &mut usize) -> Res
     Ok(())
 }
 
-fn read_request(r: &mut impl BufRead, max_body: usize) -> Result<Request, ReadError> {
+fn read_request(r: &mut Reader, config: &HttpConfig) -> Result<Request, ReadError> {
+    let max_body = config.max_body_bytes;
     let mut budget = MAX_HEADER_BYTES;
     let mut line = Vec::new();
+    // Wait (up to the idle timeout) for the first byte, then hold the header to its deadline.
+    r.get_ref().deadline.set(None);
+    if r.fill_buf()?.is_empty() {
+        return Err(ReadError::Closed);
+    }
+    r.get_ref().deadline.set(Some(Instant::now() + config.header_timeout));
     // Tolerate stray blank lines between keep-alive requests.
     loop {
         read_line(r, &mut line, &mut budget)?;
@@ -216,36 +310,69 @@ fn read_request(r: &mut impl BufRead, max_body: usize) -> Result<Request, ReadEr
     }
     let text = String::from_utf8(line.clone()).map_err(|_| ReadError::Bad(400, "bad request line"))?;
     let mut parts = text.split(' ');
-    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next()) else {
+    let (Some(method), Some(target), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
         return Err(ReadError::Bad(400, "bad request line"));
     };
     let path = target.split('?').next().unwrap_or("").to_string();
-    let mut headers = Vec::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
     loop {
         read_line(r, &mut line, &mut budget)?;
         if line.is_empty() {
             break;
         }
+        if headers.len() >= 100 {
+            return Err(ReadError::Bad(431, "too many header fields"));
+        }
         let h = std::str::from_utf8(&line).map_err(|_| ReadError::Bad(400, "bad header"))?;
+        // Obsolete line folding and whitespace before the colon are request-smuggling vectors.
+        if h.starts_with([' ', '\t']) {
+            return Err(ReadError::Bad(400, "bad header"));
+        }
         let (name, value) = h.split_once(':').ok_or(ReadError::Bad(400, "bad header"))?;
-        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        if name.is_empty() || name.bytes().any(|b| b <= b' ' || b >= 0x7f) {
+            return Err(ReadError::Bad(400, "bad header"));
+        }
+        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
     }
+    let count = |n: &str| headers.iter().filter(|(k, _)| k == n).count();
     let get = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
+    // Ambiguous framing or duplicated security-relevant headers are rejected outright.
+    if count("content-length") > 1
+        || count("transfer-encoding") > 1
+        || count("host") > 1
+        || count("origin") > 1
+        || count("authorization") > 1
+        || (count("content-length") == 1 && count("transfer-encoding") == 1)
+    {
+        return Err(ReadError::Bad(400, "ambiguous or duplicated headers"));
+    }
     let connection = get("connection").map(str::to_ascii_lowercase);
     let keep_alive = match version {
         "HTTP/1.1" => connection.as_deref() != Some("close"),
         "HTTP/1.0" => connection.as_deref() == Some("keep-alive"),
         _ => return Err(ReadError::Bad(505, "HTTP version not supported")),
     };
+    r.get_ref().deadline.set(Some(Instant::now() + config.body_timeout));
     let mut body = Vec::new();
-    let mut unlimited = usize::MAX;
-    if get("transfer-encoding").is_some_and(|te| te.to_ascii_lowercase().contains("chunked")) {
+    if let Some(te) = get("transfer-encoding") {
+        if !te.eq_ignore_ascii_case("chunked") {
+            return Err(ReadError::Bad(400, "unsupported transfer-encoding"));
+        }
         loop {
-            read_line(r, &mut line, &mut unlimited)?;
-            let size_str =
-                std::str::from_utf8(&line).unwrap_or("").split(';').next().unwrap_or("").trim().to_string();
+            let mut chunk_line = MAX_CHUNK_LINE;
+            read_line(r, &mut line, &mut chunk_line).map_err(|e| match e {
+                ReadError::Bad(431, _) => ReadError::Bad(400, "bad chunk size"),
+                other => other,
+            })?;
+            let size_str = std::str::from_utf8(&line).unwrap_or("").split(';').next().unwrap_or("").trim();
+            if size_str.is_empty() || size_str.len() > 16 || !size_str.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(ReadError::Bad(400, "bad chunk size"));
+            }
             let size =
-                usize::from_str_radix(&size_str, 16).map_err(|_| ReadError::Bad(400, "bad chunk size"))?;
+                usize::from_str_radix(size_str, 16).map_err(|_| ReadError::Bad(400, "bad chunk size"))?;
             if size == 0 {
                 // Trailers until a blank line.
                 loop {
@@ -256,22 +383,29 @@ fn read_request(r: &mut impl BufRead, max_body: usize) -> Result<Request, ReadEr
                 }
                 break;
             }
-            if body.len() + size > max_body {
-                return Err(ReadError::Bad(413, "request body too large"));
-            }
+            let end = body.len().checked_add(size).filter(|end| *end <= max_body);
+            let Some(end) = end else { return Err(ReadError::Bad(413, "request body too large")) };
             let start = body.len();
-            body.resize(start + size, 0);
+            body.resize(end, 0);
             r.read_exact(&mut body[start..])?;
-            read_line(r, &mut line, &mut unlimited)?;
+            let mut crlf = 2;
+            read_line(r, &mut line, &mut crlf).map_err(|_| ReadError::Bad(400, "bad chunk"))?;
+            if !line.is_empty() {
+                return Err(ReadError::Bad(400, "bad chunk"));
+            }
         }
     } else if let Some(len) = get("content-length") {
-        let len: usize = len.parse().map_err(|_| ReadError::Bad(400, "bad content-length"))?;
+        if len.is_empty() || !len.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ReadError::Bad(400, "bad content-length"));
+        }
+        let len: usize = len.parse().map_err(|_| ReadError::Bad(413, "request body too large"))?;
         if len > max_body {
             return Err(ReadError::Bad(413, "request body too large"));
         }
         body.resize(len, 0);
         r.read_exact(&mut body)?;
     }
+    r.get_ref().deadline.set(None);
     Ok(Request { method: method.to_string(), path, keep_alive, headers, body })
 }
 
@@ -286,9 +420,11 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         406 => "Not Acceptable",
+        408 => "Request Timeout",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
         431 => "Request Header Fields Too Large",
+        503 => "Service Unavailable",
         505 => "HTTP Version Not Supported",
         _ => "Error",
     }
@@ -305,7 +441,13 @@ fn write_response(
 ) -> io::Result<()> {
     let mut head = format!("HTTP/1.1 {status} {}\r\nContent-Length: {}\r\n", reason(status), body.len());
     head.push_str(if keep_alive { "Connection: keep-alive\r\n" } else { "Connection: close\r\n" });
+    // Responses are never cacheable and never sniffed as another content type.
+    head.push_str("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n");
     for (k, v) in headers {
+        // Header values come from validated request data, but never let one break the framing.
+        if v.contains(['\r', '\n']) {
+            continue;
+        }
         head.push_str(k);
         head.push_str(": ");
         head.push_str(v);
@@ -355,30 +497,67 @@ fn authority_host(authority: &str) -> &str {
     })
 }
 
-fn origin_allowed(shared: &Shared, origin: &str) -> bool {
-    if shared.config.allowed_origins.iter().any(|o| o == origin) {
+fn origin_allowed(config: &HttpConfig, loopback: bool, origin: &str) -> bool {
+    if config.allowed_origins.iter().any(|o| o == origin) {
         return true;
     }
     let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else {
         return false;
     };
-    shared.loopback && is_local_host(authority_host(rest))
+    // An origin is scheme://host[:port] with nothing after it.
+    if rest.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    loopback && config.allow_loopback_origins && is_local_host(authority_host(rest))
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+/// DNS-rebinding defence: the `Host` a browser sends names the site the page thinks it is
+/// talking to, so it must be this machine (or an explicitly allowed name).
+fn host_allowed(config: &HttpConfig, loopback: bool, host: Option<&str>) -> bool {
+    let Some(host) = host.map(authority_host) else { return false };
+    if is_local_host(host) || config.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+        return true;
+    }
+    !loopback && config.allowed_hosts.is_empty()
+}
+
+/// Compare a presented secret with the expected one in time that depends only on the
+/// presented length, never on where the two differ or on the expected length.
+fn constant_time_eq(given: &[u8], expected: &[u8]) -> bool {
+    let mut diff = given.len() ^ expected.len();
+    for (i, g) in given.iter().enumerate() {
+        // Index modulo the expected length so a wrong-length guess still does the same work.
+        let e = if expected.is_empty() { 0 } else { expected[i % expected.len()] };
+        diff |= usize::from(g ^ e);
+    }
+    std::hint::black_box(diff) == 0
 }
 
 fn serve_connection(shared: &Shared, stream: TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(shared.config.idle_timeout))?;
+    // A peer that stops reading must not pin this thread in `write` forever.
+    stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let probe = stream.try_clone()?;
     let writer: Writer = Arc::new(Mutex::new(stream.try_clone()?));
-    let mut reader = BufReader::new(stream);
+    let mut reader =
+        BufReader::new(TimedStream { stream, idle: shared.config.idle_timeout, deadline: Cell::new(None) });
     loop {
-        let req = match read_request(&mut reader, shared.config.max_body_bytes) {
+        let req = match read_request(&mut reader, &shared.config) {
             Ok(r) => r,
-            Err(ReadError::Closed) => break,
+            Err(ReadError::Closed) => {
+                // Mid-request silence gets a 408; an idle keep-alive connection just closes.
+                if reader.get_ref().deadline.get().is_some() {
+                    let _ = write_response(
+                        &writer,
+                        408,
+                        &[("Content-Type", "text/plain".into())],
+                        b"request timed out",
+                        false,
+                    );
+                }
+                break;
+            }
             Err(ReadError::Bad(status, msg)) => {
                 let _ = write_response(
                     &writer,
@@ -414,7 +593,7 @@ fn handle(
     }
     let origin = req.header("origin");
     if let Some(o) = origin {
-        if !origin_allowed(shared, o) {
+        if !origin_allowed(&shared.config, shared.loopback, o) {
             json_response(
                 w,
                 403,
@@ -425,18 +604,9 @@ fn handle(
             return Ok(false);
         }
     }
-    if shared.loopback && !shared.config.allow_remote {
-        let host_ok = req.header("host").is_some_and(|h| is_local_host(authority_host(h)));
-        if !host_ok {
-            json_response(
-                w,
-                403,
-                &[],
-                &rpc_error(INVALID_REQUEST, "Host header must name localhost"),
-                false,
-            )?;
-            return Ok(false);
-        }
+    if !host_allowed(&shared.config, shared.loopback, req.header("host")) {
+        json_response(w, 403, &[], &rpc_error(INVALID_REQUEST, "Host header is not allowed"), false)?;
+        return Ok(false);
     }
     let mut cors: Vec<(&str, String)> = Vec::new();
     if let Some(o) = origin {
@@ -455,10 +625,11 @@ fn handle(
         return Ok(ka);
     }
     if let Some(token) = &shared.config.bearer_token {
-        let given = req
-            .header("authorization")
-            .and_then(|a| a.strip_prefix("Bearer ").or_else(|| a.strip_prefix("bearer ")));
-        if !given.is_some_and(|g| constant_time_eq(g.trim().as_bytes(), token.as_bytes())) {
+        let given = req.header("authorization").and_then(|a| {
+            let (scheme, value) = a.split_once(' ')?;
+            scheme.eq_ignore_ascii_case("bearer").then(|| value.trim())
+        });
+        if !constant_time_eq(given.unwrap_or("").as_bytes(), token.as_bytes()) {
             let mut h = cors.clone();
             h.push(("WWW-Authenticate", "Bearer realm=\"cu-mcp\"".into()));
             h.push(("Content-Type", "application/json".into()));
@@ -505,10 +676,11 @@ fn handle(
         Inbound::Notification { method, params } => {
             if method == "notifications/cancelled" {
                 if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {
-                    if let Some(t) =
-                        shared.inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&jsonrpc::id_key(id))
-                    {
-                        t.cancel();
+                    let map = shared.inflight.lock().unwrap_or_else(|e| e.into_inner());
+                    // Request ids are per client; with two requests sharing an id there is no
+                    // telling whose this is, so only an unambiguous match is cancelled.
+                    if let Some([(_, token)]) = map.get(&jsonrpc::id_key(id)).map(Vec::as_slice) {
+                        token.cancel();
                     }
                 }
             }
@@ -517,6 +689,9 @@ fn handle(
         }
         Inbound::Batch(items) => {
             let session = Mutex::new(legacy_session(req).unwrap_or_default());
+            if let Some(refusal) = Server::batch_error(&session) {
+                return json_response(w, 400, &cors, &refusal, ka).map(|_| ka);
+            }
             let replies: Vec<Value> = items
                 .into_iter()
                 .filter_map(|item| match classify(item) {
@@ -583,7 +758,7 @@ fn check_modern_headers(
         None => return mismatch("missing MCP-Protocol-Version header".into()),
         Some(h) if h != meta_version => {
             return mismatch(format!(
-                "MCP-Protocol-Version header '{h}' does not match body value '{meta_version}'"
+                "MCP-Protocol-Version header value '{h}' does not match body value '{meta_version}'"
             ))
         }
         _ => {}
@@ -591,7 +766,7 @@ fn check_modern_headers(
     match req.header("mcp-method") {
         None => return mismatch("missing Mcp-Method header".into()),
         Some(h) if h != method => {
-            return mismatch(format!("Mcp-Method header '{h}' does not match body value '{method}'"))
+            return mismatch(format!("Mcp-Method header value '{h}' does not match body value '{method}'"))
         }
         _ => {}
     }
@@ -606,7 +781,7 @@ fn check_modern_headers(
             None => return mismatch("missing Mcp-Name header".into()),
             Some(None) => return mismatch("Mcp-Name header has an invalid base64 value".into()),
             Some(Some(h)) if h != body => {
-                return mismatch(format!("Mcp-Name header '{h}' does not match body value '{body}'"))
+                return mismatch(format!("Mcp-Name header value '{h}' does not match body value '{body}'"))
             }
             _ => {}
         }
@@ -674,6 +849,13 @@ fn serve_rpc(
             }
         },
     };
+    if let Some(opened) = shared.server.open_listen(&id, &method, params.as_ref()) {
+        return match opened {
+            Err(error) => json_response(w, 400, cors, &error, ka).map(|_| ka),
+            Ok((_, close)) if !accepts_sse => json_response(w, 200, cors, &close, ka).map(|_| ka),
+            Ok((ack, close)) => serve_listen(shared, w, probe, cors, &ack, &close).map(|_| false),
+        };
+    }
     let session = Arc::new(Mutex::new(session));
     let wants_notifications = params
         .as_ref()
@@ -693,7 +875,14 @@ fn serve_rpc(
     }
     let token = CancelToken::new();
     let key = jsonrpc::id_key(&id);
-    shared.inflight.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), token.clone());
+    let serial = shared.serial.fetch_add(1, Ordering::Relaxed);
+    shared
+        .inflight
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key.clone())
+        .or_default()
+        .push((serial, token.clone()));
     let notify_writer = w.clone();
     let notify_token = token.clone();
     let notify = move |v: Value| {
@@ -731,7 +920,15 @@ fn serve_rpc(
     } else {
         shared.server.handle_request(&id, &method, params.as_ref(), &session, &token, &notify)
     };
-    shared.inflight.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+    {
+        let mut map = shared.inflight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entries) = map.get_mut(&key) {
+            entries.retain(|(s, _)| *s != serial);
+            if entries.is_empty() {
+                map.remove(&key);
+            }
+        }
+    }
 
     let Some(resp) = resp.filter(|_| !token.is_cancelled()) else {
         // Cancelled: send nothing further and drop the connection.
@@ -744,6 +941,52 @@ fn serve_rpc(
     json_response(w, status_for(&resp, modern || meta_version.is_some()), cors, &resp, ka)?;
     Ok(ka)
 }
+
+/// Hold a `subscriptions/listen` stream open: acknowledge, then keep the connection alive with
+/// SSE comments until the client goes away (which is how a client cancels over HTTP) or the
+/// server shuts down (signalled with the graceful-close response).
+fn serve_listen(
+    shared: &Shared,
+    w: &Writer,
+    probe: &TcpStream,
+    cors: &[(&str, String)],
+    ack: &Value,
+    close: &Value,
+) -> io::Result<()> {
+    let mut head = vec![
+        ("Content-Type", "text/event-stream".to_string()),
+        ("Cache-Control", "no-cache".to_string()),
+        ("X-Accel-Buffering", "no".to_string()),
+    ];
+    head.extend(cors.iter().cloned());
+    write_sse_head(w, &head)?;
+    write_sse_event(w, ack)?;
+    probe.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut byte = [0u8; 1];
+    let mut last_ping = Instant::now();
+    loop {
+        if shared.stop.load(Ordering::Acquire) {
+            return write_sse_event(w, close);
+        }
+        match probe.peek(&mut byte) {
+            // End of stream or an error: the client closed the subscription.
+            Ok(0) => return Ok(()),
+            // Bytes after the request on a stream that takes none: stop reading, keep serving.
+            Ok(_) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(_) => return Ok(()),
+        }
+        if last_ping.elapsed() >= LISTEN_KEEPALIVE {
+            last_ping = Instant::now();
+            let mut s = w.lock().unwrap_or_else(|e| e.into_inner());
+            s.write_all(b": keepalive\n\n")?;
+            s.flush()?;
+        }
+    }
+}
+
+/// Interval between SSE comment lines on an otherwise silent subscription stream.
+const LISTEN_KEEPALIVE: Duration = Duration::from_secs(15);
 
 fn write_sse_head(w: &Writer, headers: &[(&str, String)]) -> io::Result<()> {
     let mut head = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\n");
@@ -782,6 +1025,47 @@ mod tests {
             constant_time_eq(b"abc", b"abc")
                 && !constant_time_eq(b"abc", b"abd")
                 && !constant_time_eq(b"a", b"ab")
+                && !constant_time_eq(b"abcabc", b"abc")
+                && !constant_time_eq(b"", b"abc")
+                && !constant_time_eq(b"abc", b"")
         );
+        let cfg = HttpConfig::default();
+        assert!(
+            origin_allowed(&cfg, true, "http://localhost:6274")
+                && origin_allowed(&cfg, true, "http://[::1]:1")
+        );
+        for bad in [
+            "null",
+            "http://evil.example",
+            "http://localhost.evil.example",
+            "http://localhost@evil.example",
+            "http://127.0.0.1:80/x",
+            "file://",
+            "http://evil.example#localhost",
+        ] {
+            assert!(!origin_allowed(&cfg, true, bad), "{bad}");
+        }
+        // Loopback origins are only implied when the listener itself is loopback-only.
+        assert!(!origin_allowed(&cfg, false, "http://localhost:6274"));
+        let strict = HttpConfig {
+            allow_loopback_origins: false,
+            allowed_origins: vec!["http://localhost:6274".into()],
+            ..HttpConfig::default()
+        };
+        assert!(
+            origin_allowed(&strict, true, "http://localhost:6274")
+                && !origin_allowed(&strict, true, "http://localhost:3000")
+        );
+        assert!(
+            host_allowed(&cfg, true, Some("127.0.0.1:8765")) && host_allowed(&cfg, true, Some("LocalHost"))
+        );
+        assert!(!host_allowed(&cfg, true, Some("evil.example")) && !host_allowed(&cfg, true, None));
+        assert!(host_allowed(&cfg, false, Some("mac.lan:8765")));
+        let named = HttpConfig { allowed_hosts: vec!["mac.lan".into()], ..HttpConfig::default() };
+        assert!(
+            host_allowed(&named, false, Some("MAC.lan:8765"))
+                && !host_allowed(&named, false, Some("evil.example"))
+        );
+        assert!(host_allowed(&named, true, Some("mac.lan")));
     }
 }

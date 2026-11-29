@@ -12,8 +12,8 @@ use crate::config::{Config, CoordinateSpace};
 use crate::coords::{Mapping, MappingStore};
 use crate::image::{fit_within, EncodeOptions, EncodedImage, ImageEncoder, ImageFormat};
 use crate::log::{LogLevel, Logger};
+use crate::observe::{ElementTable, Previous, Slot};
 use crate::tools::{ToolDef, ToolError};
-use crate::tree::Indexed;
 
 /// A cancellation flag shared between a transport and the handler serving one request.
 #[derive(Debug, Clone, Default)]
@@ -59,6 +59,9 @@ pub struct Ctx<'a> {
     pub progress_token: Option<Value>,
     pub cancel: &'a CancelToken,
     pub notify: Notifier<'a>,
+    /// Set while a `batch` step runs: steps observe only when they ask to, because the batch
+    /// returns one observation at the end.
+    pub(crate) in_batch: Cell<bool>,
     last_progress: Cell<f64>,
 }
 
@@ -69,7 +72,14 @@ impl<'a> Ctx<'a> {
         cancel: &'a CancelToken,
         notify: Notifier<'a>,
     ) -> Self {
-        Self { log_level, progress_token, cancel, notify, last_progress: Cell::new(f64::NEG_INFINITY) }
+        Self {
+            log_level,
+            progress_token,
+            cancel,
+            notify,
+            in_batch: Cell::new(false),
+            last_progress: Cell::new(f64::NEG_INFINITY),
+        }
     }
 
     /// Emit `notifications/progress` if the client supplied a progress token. Progress must
@@ -109,8 +119,10 @@ pub(crate) struct State {
     pub mappings: MappingStore,
     /// Mapping a default full-display screenshot would have; computed on first use.
     pub default_mapping: Option<Mapping>,
-    /// Element indices from the most recent `get_ui_tree` / `find_elements`.
-    pub elements: Vec<Indexed>,
+    /// What element indices the model has been given refer to.
+    pub table: ElementTable,
+    /// The previous tree listing, for `observe: "diff"`.
+    pub prev: Previous,
 }
 
 /// The server's shared core: backend, configuration, encoder, and mutable state.
@@ -236,11 +248,9 @@ impl Engine {
         Ok(m.to_point(x, y))
     }
 
-    /// Resolve an element reference: an index from the last tree listing, or a backend id.
-    pub fn resolve_element(
-        &self,
-        r: &crate::tools::ElementRef,
-    ) -> Result<(ElementId, Option<Rect>), ToolError> {
+    /// Resolve an element reference: an index from a tree listing, a backend id, or (with the
+    /// `query` feature) a selector that matches exactly one element of the frontmost app.
+    pub fn resolve_element(&self, r: &crate::tools::ElementRef) -> Result<Slot, ToolError> {
         use crate::tools::ElementRef;
         let index = match r {
             ElementRef::Index(i) => Some(*i),
@@ -249,30 +259,65 @@ impl Engine {
                 t.parse::<u64>().ok()
             }
         };
-        match index {
-            Some(i) => {
-                let st = self.state();
-                let found =
-                    usize::try_from(i).ok().and_then(|i| i.checked_sub(1)).and_then(|i| st.elements.get(i));
-                found.map(|e| (e.id.clone(), e.frame)).ok_or_else(|| {
-                    ToolError::Invalid(format!(
-                        "unknown element index {i}; call get_ui_tree or find_elements first (indices go up to {})",
-                        st.elements.len()
-                    ))
-                })
-            }
-            None => {
-                let ElementRef::Id(s) = r else { unreachable!("index handled above") };
-                let id = ElementId::new(s.clone());
-                let frame = self.state().elements.iter().find(|e| e.id == id).and_then(|e| e.frame);
-                Ok((id, frame))
-            }
+        if let Some(i) = index {
+            let st = self.state();
+            return st.table.get(i).cloned().ok_or_else(|| {
+                ToolError::Invalid(format!(
+                    "unknown element index {i}; call get_ui_tree or find_elements first (indices go up to {})",
+                    st.table.max()
+                ))
+            });
         }
+        let ElementRef::Id(s) = r else { unreachable!("index handled above") };
+        if s.len() > crate::tools::MAX_SELECTOR_CHARS {
+            return Err(ToolError::Invalid("element reference is too long".into()));
+        }
+        let id = ElementId::new(s.clone());
+        let known = {
+            let st = self.state();
+            st.table.knows(&id).then(|| st.table.frame_of(&id))
+        };
+        if let Some(frame) = known {
+            return Ok(Slot { id: Some(id), frame, point: None });
+        }
+        #[cfg(feature = "query")]
+        if let Ok(selector) = cu_query::Selector::parse(s) {
+            let tree = self.backend.accessibility.tree(&cu_core::TreeOptions {
+                max_nodes: Some(self.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000)),
+                timeout_ms: 3000,
+                ..cu_core::TreeOptions::default()
+            })?;
+            let found =
+                selector.select_one(&tree).map_err(|e| ToolError::Invalid(format!("selector {s:?}: {e}")))?;
+            let id = found.element.id.clone().ok_or_else(|| {
+                ToolError::Invalid(format!("selector {s:?} matched an element without a handle"))
+            })?;
+            return Ok(Slot { id: Some(id), frame: found.element.frame, point: None });
+        }
+        Ok(Slot { id: Some(id), frame: None, point: None })
     }
 
-    /// Centre of an element in global points, preferring a fresh read from the backend.
-    pub fn element_center(&self, r: &crate::tools::ElementRef) -> Result<(ElementId, Point), ToolError> {
-        let (id, cached) = self.resolve_element(r)?;
+    /// Like [`Engine::resolve_element`], for tools that need a backend handle.
+    pub fn resolve_id(&self, r: &crate::tools::ElementRef) -> Result<ElementId, ToolError> {
+        self.resolve_element(r)?.id.ok_or_else(|| {
+            ToolError::Invalid(
+                "that mark is text found on screen, not an accessibility element; click it instead".into(),
+            )
+        })
+    }
+
+    /// Where to click an element, in global points, preferring a fresh read from the backend.
+    /// The description names the element for the result text.
+    pub fn element_center(&self, r: &crate::tools::ElementRef) -> Result<(String, Point), ToolError> {
+        let slot = self.resolve_element(r)?;
+        let Some(id) = slot.id else {
+            let p = slot
+                .point
+                .or(slot.frame.map(|f| f.center()))
+                .ok_or_else(|| ToolError::Invalid("that mark has no position on screen".into()))?;
+            return Ok(("mark".into(), p));
+        };
+        let cached = slot.frame;
         let frame = match self.backend.accessibility.element(&id) {
             Ok(e) => e.frame.or(cached),
             Err(cu_core::Error::StaleElement(_)) | Err(cu_core::Error::NotFound(_)) if cached.is_some() => {
@@ -280,9 +325,17 @@ impl Engine {
             }
             Err(e) => return Err(e.into()),
         };
-        let frame =
-            frame.ok_or_else(|| ToolError::Invalid(format!("element {id} has no on-screen frame")))?;
-        Ok((id, frame.center()))
+        // A mark's click point was computed against the visible part of its frame; keep using
+        // it while the frame has not moved.
+        let point = match (slot.point, frame, cached) {
+            (Some(p), Some(f), Some(c)) if f == c => p,
+            (_, Some(f), _) => f.center(),
+            (Some(p), None, _) => p,
+            (None, None, _) => {
+                return Err(ToolError::Invalid(format!("element {id} has no on-screen frame")))
+            }
+        };
+        Ok((id.to_string(), point))
     }
 
     /// Capture and encode. Registers a new coordinate mapping when `register` is true.
@@ -297,13 +350,25 @@ impl Engine {
         let max = max_dimension.unwrap_or(self.config.max_dimension).clamp(16, 8192);
         let options = CaptureOptions { target, max_dimension: Some(max), show_cursor: false, max_age_ms: 0 };
         let frame: Frame = self.backend.screen.capture(&options)?;
+        self.encode(&frame, max, format, quality, register)
+    }
+
+    /// Encode an already captured frame; see [`Engine::screenshot`].
+    pub fn encode(
+        &self,
+        frame: &Frame,
+        max: u32,
+        format: Option<ImageFormat>,
+        quality: Option<u8>,
+        register: bool,
+    ) -> Result<Shot, ToolError> {
         let enc = EncodeOptions {
             format: format.unwrap_or(self.config.image_format),
-            quality: quality.unwrap_or(self.config.jpeg_quality),
+            quality: quality.unwrap_or(self.config.jpeg_quality).clamp(1, 100),
             max_width: max,
             max_height: max,
         };
-        let image = self.encoder.encode(&frame, &enc)?;
+        let image = self.encoder.encode(frame, &enc)?;
         let mapping = if register {
             self.state().mappings.push(frame.bounds, image.width, image.height)
         } else {

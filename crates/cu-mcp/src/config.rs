@@ -16,6 +16,37 @@ pub enum ToolProfile {
     Computer,
     /// Both of the above.
     Both,
+    /// A handful of granular tools ([`crate::tools::MINIMAL`]) for clients with tight tool or
+    /// context budgets. Each acting tool can still return an observation (`observe`), so the
+    /// short list covers a full perceive-act loop.
+    Minimal,
+}
+
+/// What an acting tool returns about the screen after it ran (the `observe` argument).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObserveMode {
+    /// Only the action's own one-line result.
+    #[default]
+    None,
+    /// The UI tree of the frontmost app after the UI settled.
+    Tree,
+    /// Only what changed in the UI tree since the last tree this server returned.
+    Diff,
+    /// A screenshot after the UI settled (registers a new coordinate mapping).
+    Screenshot,
+}
+
+impl ObserveMode {
+    pub fn parse(s: &str) -> Option<ObserveMode> {
+        Some(match s {
+            "none" => ObserveMode::None,
+            "tree" | "ui_tree" => ObserveMode::Tree,
+            "diff" => ObserveMode::Diff,
+            "screenshot" => ObserveMode::Screenshot,
+            _ => return None,
+        })
+    }
 }
 
 /// The coordinate space the model reads and writes.
@@ -62,6 +93,21 @@ pub struct Config {
     pub max_wait_ms: u32,
     /// Default node budget when walking the accessibility tree.
     pub tree_max_nodes: u32,
+    /// What acting tools return when the call does not pass `observe`.
+    pub observe: ObserveMode,
+    /// Longest time to wait for the UI to settle before a post-action observation, in
+    /// milliseconds. The wait ends as soon as two consecutive reads agree.
+    pub settle_ms: u32,
+    /// Approximate token budget for one UI-tree observation (used by the `observe` feature's
+    /// renderer; the built-in renderer is bounded by `tree_max_nodes`).
+    pub tree_token_budget: u32,
+    /// URL schemes `open_url` accepts, lower-case, without the colon. `file` also permits plain
+    /// file paths; `*` permits everything. Opening a file or an app-specific scheme can run
+    /// code, so the default is web and mail links only.
+    pub open_url_schemes: Vec<String>,
+    /// Page size for `tools/list`, `resources/list`, `prompts/list` and
+    /// `resources/templates/list`. `None` returns each list in one page.
+    pub page_size: Option<u32>,
 }
 
 impl Default for Config {
@@ -82,6 +128,11 @@ impl Default for Config {
             log_level: Some(LogLevel::Info),
             max_wait_ms: 60_000,
             tree_max_nodes: 400,
+            observe: ObserveMode::None,
+            settle_ms: 600,
+            tree_token_budget: 4000,
+            open_url_schemes: vec!["http".into(), "https".into(), "mailto".into()],
+            page_size: None,
         }
     }
 }
@@ -91,7 +142,12 @@ impl Config {
     ///
     /// | Variable | Example |
     /// |---|---|
-    /// | `CU_MCP_PROFILE` | `granular`, `computer`, `both` |
+    /// | `CU_MCP_PROFILE` | `granular`, `minimal`, `computer`, `both` |
+    /// | `CU_MCP_OBSERVE` | `none`, `tree`, `diff`, `screenshot` |
+    /// | `CU_MCP_SETTLE_MS` | `600` |
+    /// | `CU_MCP_TREE_TOKENS` | `4000` |
+    /// | `CU_MCP_OPEN_URL_SCHEMES` | `http,https,mailto` (`*` for any, `file` for paths) |
+    /// | `CU_MCP_PAGE_SIZE` | `50` |
     /// | `CU_MCP_READ_ONLY` | `1` |
     /// | `CU_MCP_ALLOW` / `CU_MCP_DENY` | `screenshot,click` |
     /// | `CU_MCP_MAX_DIMENSION` | `1024` |
@@ -112,6 +168,7 @@ impl Config {
             self.profile = match p.trim() {
                 "computer" => ToolProfile::Computer,
                 "both" => ToolProfile::Both,
+                "minimal" => ToolProfile::Minimal,
                 _ => ToolProfile::Granular,
             };
         }
@@ -137,6 +194,21 @@ impl Config {
             self.coordinates =
                 if c.trim() == "points" { CoordinateSpace::Points } else { CoordinateSpace::Screenshot };
         }
+        if let Some(o) = get("CU_MCP_OBSERVE").and_then(|v| ObserveMode::parse(v.trim())) {
+            self.observe = o;
+        }
+        if let Some(n) = get("CU_MCP_SETTLE_MS").and_then(|v| v.trim().parse().ok()) {
+            self.settle_ms = n;
+        }
+        if let Some(n) = get("CU_MCP_TREE_TOKENS").and_then(|v| v.trim().parse().ok()) {
+            self.tree_token_budget = n;
+        }
+        if let Some(v) = get("CU_MCP_OPEN_URL_SCHEMES") {
+            self.open_url_schemes = list(v).into_iter().map(|s| s.to_ascii_lowercase()).collect();
+        }
+        if let Some(n) = get("CU_MCP_PAGE_SIZE").and_then(|v| v.trim().parse::<u32>().ok()) {
+            self.page_size = (n > 0).then_some(n);
+        }
         if let Some(l) = get("CU_MCP_LOG") {
             self.log_level =
                 if l.trim() == "off" { None } else { LogLevel::parse(l.trim()).or(self.log_level) };
@@ -156,6 +228,9 @@ mod tests {
             ("CU_MCP_READ_ONLY", "1"),
             ("CU_MCP_DENY", "click, drag"),
             ("CU_MCP_LOG", "off"),
+            ("CU_MCP_OBSERVE", "diff"),
+            ("CU_MCP_OPEN_URL_SCHEMES", "HTTPS, file"),
+            ("CU_MCP_PAGE_SIZE", "10"),
         ];
         let c =
             Config::default().with_vars(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
@@ -163,6 +238,11 @@ mod tests {
         assert!(c.read_only);
         assert_eq!(c.deny, ["click", "drag"]);
         assert_eq!(c.log_level, None);
+        assert_eq!(c.observe, ObserveMode::Diff);
+        assert_eq!(c.open_url_schemes, ["https", "file"]);
+        assert_eq!(c.page_size, Some(10));
+        let minimal = Config::default().with_vars(|k| (k == "CU_MCP_PROFILE").then(|| "minimal".into()));
+        assert_eq!(minimal.profile, ToolProfile::Minimal);
         let c: Config = serde_json::from_str(r#"{"max_dimension": 1024, "image_format": "png"}"#).unwrap();
         assert_eq!((c.max_dimension, c.image_format), (1024, ImageFormat::Png));
         assert_eq!(c.name, "cu-mcp");

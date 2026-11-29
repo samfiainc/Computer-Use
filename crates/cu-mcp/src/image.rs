@@ -193,6 +193,58 @@ impl ImageEncoder for DefaultEncoder {
     }
 }
 
+/// The encoder [`crate::Server::new`] uses: [`FastEncoder`] when the `image` feature is on,
+/// otherwise [`DefaultEncoder`].
+pub fn default_encoder() -> std::sync::Arc<dyn ImageEncoder> {
+    #[cfg(feature = "image")]
+    {
+        std::sync::Arc::new(FastEncoder)
+    }
+    #[cfg(not(feature = "image"))]
+    {
+        std::sync::Arc::new(DefaultEncoder)
+    }
+}
+
+/// `cu-image`'s SIMD, multi-threaded resize and encode (the `image` feature). Keeps one
+/// reusable encoder, with its scratch buffers, per thread.
+#[cfg(feature = "image")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct FastEncoder;
+
+#[cfg(feature = "image")]
+thread_local! {
+    static FAST: RefCell<cu_image::Encoder> = RefCell::new(cu_image::Encoder::new());
+}
+
+#[cfg(feature = "image")]
+impl ImageEncoder for FastEncoder {
+    fn encode(&self, frame: &Frame, options: &EncodeOptions) -> Result<EncodedImage> {
+        if frame.width == 0 || frame.height == 0 {
+            return Err(Error::InvalidArgument("cannot encode an empty frame".into()));
+        }
+        // cu-image fits by longest edge; a non-square limit is rare and goes to the built-in path.
+        if options.max_width != options.max_height {
+            return DefaultEncoder.encode(frame, options);
+        }
+        let base = match options.format {
+            ImageFormat::Png => cu_image::EncodeOptions::png(),
+            ImageFormat::Jpeg => cu_image::EncodeOptions::jpeg(options.quality.clamp(1, 100)),
+        };
+        let enc = base.with_fit(cu_image::Fit::max_dimension(options.max_width.max(1)));
+        FAST.with(|cell| {
+            let mut encoder = cell.borrow_mut();
+            let out = encoder.encode(frame, &enc)?;
+            Ok(EncodedImage {
+                data: out.bytes.to_vec(),
+                format: options.format,
+                width: out.info.width,
+                height: out.info.height,
+            })
+        })
+    }
+}
+
 fn encode_png(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(rgb.len() / 4);
     let mut enc = png::Encoder::new(&mut out, w, h);

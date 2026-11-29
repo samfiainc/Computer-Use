@@ -10,17 +10,29 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use super::{text_block, ElementRef, ToolError, ToolOutput, BATCHABLE};
+use super::{image_block, text_block, ElementRef, ToolError, ToolOutput, BATCHABLE, OBSERVING};
+use crate::config::ObserveMode;
 use crate::coords::Mapping;
 use crate::engine::{Ctx, Engine, Shot};
 use crate::image::ImageFormat;
 use crate::log::LogLevel;
-use crate::tree::{self, Query};
+use crate::observe::{self, TreeRequest, UNTRUSTED_NOTE};
+use crate::tree::Query;
 
 /// Points scrolled per wheel notch.
 pub const NOTCH_POINTS: f64 = 40.0;
 /// Maximum steps in one `batch`.
 pub const MAX_BATCH: usize = 50;
+/// Longest text `type_text` accepts, in characters.
+pub const MAX_TYPE_CHARS: usize = 20_000;
+/// Longest value `set_value` accepts, in characters.
+pub const MAX_VALUE_CHARS: usize = 100_000;
+/// Longest URL `open_url` accepts, in bytes.
+pub const MAX_URL_CHARS: usize = 8192;
+/// Longest app name / bundle id / path, in bytes.
+pub const MAX_NAME_CHARS: usize = 1024;
+/// Longest search text, in bytes.
+pub const MAX_QUERY_CHARS: usize = 1000;
 /// Polling interval for conditional waits.
 const POLL: Duration = Duration::from_millis(150);
 
@@ -50,7 +62,43 @@ pub(crate) fn call(engine: &Engine, name: &str, args: Option<&Value>, ctx: &Ctx<
     }
 }
 
+fn too_long(what: &str, len: usize, max: usize) -> Result<(), ToolError> {
+    if len > max {
+        return Err(ToolError::Invalid(format!("{what} is too long ({len} > {max})")));
+    }
+    Ok(())
+}
+
+/// Run a tool, then append the post-action observation it asked for (or the server default).
 fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
+    if !OBSERVING.contains(&name) {
+        return run_tool(engine, name, args, ctx);
+    }
+    let (mode, stripped) = match args.get("observe") {
+        None | Some(Value::Null) => (None, None),
+        Some(v) => {
+            let mode = v.as_str().and_then(ObserveMode::parse).ok_or_else(|| {
+                ToolError::Invalid("observe must be one of none, tree, diff, screenshot".into())
+            })?;
+            let mut rest = args.as_object().cloned().unwrap_or_default();
+            rest.remove("observe");
+            (Some(mode), Some(Value::Object(rest)))
+        }
+    };
+    let mut out = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx)?;
+    // `wait` only observes on request: it is read-only and often used as a plain pause.
+    let mode = mode.unwrap_or(if name == "wait" || ctx.in_batch.get() {
+        ObserveMode::None
+    } else {
+        engine.config.observe
+    });
+    if !out.is_error {
+        observe::append(engine, ctx, mode, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn run_tool(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     ctx.check_cancelled()?;
     match name {
         "screenshot" => screenshot(engine, parse(args)?),
@@ -262,6 +310,16 @@ struct TreeArgs {
     max_nodes: Option<u32>,
     #[serde(default)]
     include_offscreen: bool,
+    #[serde(default)]
+    diff: bool,
+    detail: Option<Detail>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Detail {
+    Compact,
+    Full,
 }
 
 #[derive(Debug, Deserialize)]
@@ -269,6 +327,7 @@ struct TreeArgs {
 struct FindArgs {
     text: Option<String>,
     role: Option<String>,
+    selector: Option<String>,
     pid: Option<i32>,
     window_id: Option<u32>,
     limit: Option<usize>,
@@ -357,7 +416,9 @@ struct WaitArgs {
 enum Observe {
     #[default]
     Screenshot,
-    UiTree,
+    #[serde(alias = "ui_tree")]
+    Tree,
+    Diff,
     None,
 }
 
@@ -391,8 +452,8 @@ fn target(
             Err(ToolError::Invalid("give either x/y or element, not both".into()))
         }
         (None, None, Some(el)) => {
-            let (id, p) = engine.element_center(el)?;
-            Ok(Some((p, format!("element {id}"))))
+            let (what, p) = engine.element_center(el)?;
+            Ok(Some((p, format!("element {what}"))))
         }
         (Some(x), Some(y), None) => {
             let m = engine.mapping(screenshot_id)?;
@@ -428,11 +489,7 @@ pub(super) fn screenshot_output(engine: &Engine, shot: &Shot) -> ToolOutput {
         "points_per_pixel": (m.sx() * 1e4).round() / 1e4,
         "note": note,
     });
-    let image = json!({
-        "type": "image",
-        "data": crate::base64::encode(&shot.image.data),
-        "mimeType": shot.image.format.mime_type(),
-    });
+    let image = image_block(shot);
     ToolOutput {
         content: vec![image, text_block(structured.to_string())],
         structured: Some(structured),
@@ -554,9 +611,7 @@ fn scroll(engine: &Engine, a: ScrollArgs) -> R {
 }
 
 fn type_text(engine: &Engine, a: TypeArgs) -> R {
-    if a.text.chars().count() > 20_000 {
-        return Err(ToolError::Invalid("text is longer than 20000 characters".into()));
-    }
+    too_long("text", a.text.chars().count(), MAX_TYPE_CHARS)?;
     if !a.text.is_empty() {
         engine.backend.perform(&Action::TypeText { text: a.text.clone() })?;
     }
@@ -571,6 +626,7 @@ fn type_text(engine: &Engine, a: TypeArgs) -> R {
 }
 
 fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
+    too_long("key", a.key.len(), 64)?;
     let chord: KeyChord = a.key.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
     let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
     for _ in 0..repeat {
@@ -602,24 +658,23 @@ fn read_tree(
 }
 
 fn get_ui_tree(engine: &Engine, a: TreeArgs) -> R {
-    let target = tree_target(a.pid, a.window_id)?;
-    let t = read_tree(
-        engine,
-        target,
-        a.max_depth,
-        a.max_nodes.unwrap_or(engine.config.tree_max_nodes).clamp(1, 5000),
-        a.include_offscreen,
-    )?;
-    let m = engine.mapping(None)?;
-    let (text, table) = tree::render(&t, &m, &engine.coords_label(&m));
-    engine.state().elements = table;
-    Ok(ToolOutput::text(text))
+    let req = TreeRequest {
+        target: tree_target(a.pid, a.window_id)?,
+        max_depth: a.max_depth,
+        max_nodes: a.max_nodes,
+        include_offscreen: a.include_offscreen,
+        full: a.detail == Some(Detail::Full),
+    };
+    Ok(ToolOutput::text(observe::tree_now(engine, &req, a.diff)?))
 }
 
 fn find_elements(engine: &Engine, a: FindArgs) -> R {
-    if a.text.is_none() && a.role.is_none() {
-        return Err(ToolError::Invalid("give text and/or role".into()));
+    if a.text.is_none() && a.role.is_none() && a.selector.is_none() {
+        return Err(ToolError::Invalid("give text and/or role (or a selector)".into()));
     }
+    too_long("text", a.text.as_deref().map_or(0, str::len), MAX_QUERY_CHARS)?;
+    too_long("role", a.role.as_deref().map_or(0, str::len), 64)?;
+    too_long("selector", a.selector.as_deref().map_or(0, str::len), super::MAX_SELECTOR_CHARS)?;
     let target = tree_target(a.pid, a.window_id)?;
     let t = read_tree(
         engine,
@@ -628,38 +683,57 @@ fn find_elements(engine: &Engine, a: FindArgs) -> R {
         engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000),
         false,
     )?;
-    let m = engine.mapping(None)?;
     let limit = a.limit.unwrap_or(20).clamp(1, 200);
     let q = Query { text: a.text.as_deref(), role: a.role.as_deref() };
-    let (lines, n, table) = tree::find(&t, &q, limit, &m);
-    engine.state().elements = table;
+    let selected = match &a.selector {
+        None => None,
+        Some(sel) => Some(select(&t, sel)?),
+    };
+    let (lines, n, coords) = observe::find(engine, &t, limit, &|e| {
+        selected.as_ref().map_or(true, |ids| ids.iter().any(|p| std::ptr::eq(*p, e))) && q.matches(e)
+    })?;
     if n == 0 {
-        return Ok(ToolOutput::text(format!("no elements match in {} (pid {})", t.app_name, t.pid)));
+        return Ok(ToolOutput::text(format!("no elements match in pid {}", t.pid)));
     }
     let shown = if n > limit { format!(" (showing {limit})") } else { String::new() };
-    Ok(ToolOutput::text(format!(
-        "{n} match{}{shown} in {}; coordinates are {}\n{lines}",
+    Ok(ToolOutput::text(observe::fence(&format!(
+        "{n} match{}{shown} in {} (pid {}); coordinates are {coords}\n{lines}",
         if n == 1 { "" } else { "es" },
         t.app_name,
-        engine.coords_label(&m)
-    )))
+        t.pid,
+    ))))
+}
+
+/// The elements of `tree` a selector matches, by address.
+#[cfg(feature = "query")]
+fn select<'t>(tree: &'t cu_core::Tree, selector: &str) -> Result<Vec<*const cu_core::Element>, ToolError> {
+    let sel = cu_query::Selector::parse(selector)
+        .map_err(|e| ToolError::Invalid(format!("invalid selector: {e}")))?;
+    Ok(sel.select_all(tree).into_iter().map(|m| m.element as *const _).collect())
+}
+
+#[cfg(not(feature = "query"))]
+fn select(_tree: &cu_core::Tree, _selector: &str) -> Result<Vec<*const cu_core::Element>, ToolError> {
+    Err(ToolError::Invalid("selectors are not available in this build; use text and/or role".into()))
 }
 
 fn press_element(engine: &Engine, a: PressArgs) -> R {
-    let (id, _) = engine.resolve_element(&a.element)?;
+    let id = engine.resolve_id(&a.element)?;
+    too_long("action", a.action.as_deref().map_or(0, str::len), 64)?;
     let action = ax_action(a.action.as_deref().unwrap_or("press"));
     engine.backend.perform(&Action::Press { element: id.clone(), action: Some(action.clone()) })?;
     Ok(ToolOutput::text(format!("performed {action} on {id}")))
 }
 
 fn set_value(engine: &Engine, a: SetValueArgs) -> R {
-    let (id, _) = engine.resolve_element(&a.element)?;
+    let id = engine.resolve_id(&a.element)?;
+    too_long("value", a.value.chars().count(), MAX_VALUE_CHARS)?;
     engine.backend.perform(&Action::SetValue { element: id.clone(), value: a.value })?;
     Ok(ToolOutput::text(format!("set value of {id}")))
 }
 
 fn focus_element(engine: &Engine, a: ElementArgs) -> R {
-    let (id, _) = engine.resolve_element(&a.element)?;
+    let id = engine.resolve_id(&a.element)?;
     engine.backend.perform(&Action::Focus { element: id.clone() })?;
     Ok(ToolOutput::text(format!("focused {id}")))
 }
@@ -679,7 +753,7 @@ fn list_apps(engine: &Engine, _: NoArgs) -> R {
             v
         })
         .collect();
-    Ok(ToolOutput::json(json!({ "apps": apps })))
+    Ok(ToolOutput::json(json!({ "apps": apps, "note": UNTRUSTED_NOTE })))
 }
 
 fn rect_json(m: &Mapping, r: &Rect) -> Value {
@@ -699,11 +773,69 @@ fn list_windows(engine: &Engine, a: ListWindowsArgs) -> R {
             json!({ "id": w.id.0, "pid": w.pid, "app": w.app_name, "title": w.title, "bounds": rect_json(&m, &w.bounds), "on_screen": w.on_screen })
         })
         .collect();
-    Ok(ToolOutput::json(json!({ "windows": windows, "coordinates": engine.coords_label(&m) })))
+    Ok(ToolOutput::json(
+        json!({ "windows": windows, "coordinates": engine.coords_label(&m), "note": UNTRUSTED_NOTE }),
+    ))
+}
+
+/// Check an app reference: a name, a bundle id, or an absolute path to a `.app` bundle.
+/// Other paths are refused, since launching an arbitrary file can run arbitrary code.
+pub(super) fn check_app(app: &str) -> Result<&str, ToolError> {
+    let app = app.trim();
+    too_long("app", app.len(), MAX_NAME_CHARS)?;
+    if app.is_empty() || app.chars().any(char::is_control) {
+        return Err(ToolError::Invalid("app must be a non-empty single line".into()));
+    }
+    if app.contains('/') {
+        let path = app.trim_end_matches('/');
+        let ok = path.starts_with('/')
+            && path.ends_with(".app")
+            && !path.split('/').any(|part| part == ".." || part == ".");
+        if !ok {
+            return Err(ToolError::Invalid(
+                "app paths must be absolute paths to a .app bundle without `..`; or give a name or bundle id"
+                    .into(),
+            ));
+        }
+    }
+    Ok(app)
+}
+
+/// The scheme of a URL (`https` in `https://x`), or `None` for a plain path or relative text.
+fn url_scheme(url: &str) -> Option<&str> {
+    let (scheme, _) = url.split_once(':')?;
+    let mut chars = scheme.chars();
+    let valid = scheme.len() >= 2
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
+    valid.then_some(scheme)
+}
+
+/// Apply the `open_url_schemes` policy.
+pub(super) fn check_url<'a>(allowed: &[String], url: &'a str) -> Result<&'a str, ToolError> {
+    let url = url.trim();
+    too_long("url", url.len(), MAX_URL_CHARS)?;
+    if url.is_empty() || url.chars().any(char::is_control) {
+        return Err(ToolError::Invalid("url must be a single non-empty line".into()));
+    }
+    if allowed.iter().any(|s| s == "*") {
+        return Ok(url);
+    }
+    let scheme = url_scheme(url).map(str::to_ascii_lowercase);
+    // No scheme means a file path, which is what the `file` scheme stands for.
+    let wanted = scheme.as_deref().unwrap_or("file");
+    if allowed.iter().any(|s| s.eq_ignore_ascii_case(wanted)) {
+        return Ok(url);
+    }
+    Err(ToolError::Invalid(format!(
+        "this server only opens {} URLs ({} is not allowed; the operator can change CU_MCP_OPEN_URL_SCHEMES)",
+        allowed.join(", "),
+        if scheme.is_some() { format!("scheme {wanted:?}") } else { "a file path".to_string() },
+    )))
 }
 
 fn launch_app(engine: &Engine, a: LaunchArgs) -> R {
-    let pid = engine.backend.apps.launch(a.app.trim())?;
+    let pid = engine.backend.apps.launch(check_app(&a.app)?)?;
     Ok(ToolOutput::json(json!({ "pid": pid })))
 }
 
@@ -711,6 +843,7 @@ fn activate_app(engine: &Engine, a: ActivateArgs) -> R {
     let pid = match (a.pid, a.app) {
         (Some(p), None) => p,
         (None, Some(name)) => {
+            too_long("app", name.len(), MAX_NAME_CHARS)?;
             let n = name.trim().to_lowercase();
             engine
                 .backend
@@ -738,15 +871,13 @@ fn focus_window(engine: &Engine, a: FocusWindowArgs) -> R {
 }
 
 fn open_url(engine: &Engine, a: OpenArgs) -> R {
-    let url = a.url.trim();
-    if url.is_empty() || url.contains(['\n', '\r', '\0']) {
-        return Err(ToolError::Invalid("url must be a single non-empty line".into()));
-    }
+    let url = check_url(&engine.config.open_url_schemes, &a.url)?;
     engine.backend.apps.open(url)?;
     Ok(ToolOutput::text(format!("opened {url}")))
 }
 
 fn find_text(engine: &Engine, a: FindTextArgs) -> R {
+    too_long("text", a.text.as_deref().map_or(0, str::len), MAX_QUERY_CHARS)?;
     let target = capture_target(engine, a.window_id, None, a.region)?;
     let frame = engine.backend.screen.capture(&CaptureOptions::target(target))?;
     let regions = engine.backend.recognize_text(&frame)?;
@@ -767,11 +898,16 @@ fn find_text(engine: &Engine, a: FindTextArgs) -> R {
             })
         })
         .collect();
-    Ok(ToolOutput::json(json!({ "matches": matches, "coordinates": engine.coords_label(&m) })))
+    Ok(ToolOutput::json(
+        json!({ "matches": matches, "coordinates": engine.coords_label(&m), "note": UNTRUSTED_NOTE }),
+    ))
 }
 
 fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
     let max = engine.config.max_wait_ms;
+    for t in [&a.text, &a.element_text, &a.element_role] {
+        too_long("text", t.as_deref().map_or(0, str::len), MAX_QUERY_CHARS)?;
+    }
     let has_element = a.element_text.is_some() || a.element_role.is_some();
     if a.text.is_none() && !has_element {
         let ms =
@@ -861,7 +997,10 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
                     }
                     Some(Value::String(name)) => {
                         ctx.progress(i as f64, Some(n as f64 + 1.0), &format!("step {}/{n}: {name}", i + 1));
-                        match run(engine, &name, &Value::Object(args), ctx) {
+                        ctx.in_batch.set(true);
+                        let result = run(engine, &name, &Value::Object(args), ctx);
+                        ctx.in_batch.set(false);
+                        match result {
                             Ok(out) => {
                                 let text = out
                                     .content
@@ -901,32 +1040,24 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     let mut content = Vec::new();
     match a.observe {
         Observe::None => {}
-        Observe::Screenshot => {
-            match engine.screenshot(CaptureTarget::MainDisplay, a.max_dimension, a.format, None, true) {
-                Ok(shot) => {
-                    let out = screenshot_output(engine, &shot);
-                    summary.push_str(&format!(
-                        "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
-                        shot.mapping.id, shot.mapping.width, shot.mapping.height
-                    ));
-                    content.extend(out.content.into_iter().take(1));
-                }
+        Observe::Screenshot => match observe::settled_screenshot(engine, ctx, a.max_dimension, a.format) {
+            Ok(shot) => {
+                summary.push_str(&format!(
+                    "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
+                    shot.mapping.id, shot.mapping.width, shot.mapping.height
+                ));
+                content.push(image_block(&shot));
+            }
+            Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
+            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
+        },
+        Observe::Tree | Observe::Diff => {
+            match observe::settled_tree(engine, ctx, a.observe == Observe::Diff) {
+                Ok(text) => content.push(text_block(text)),
+                Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
                 Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
             }
         }
-        Observe::UiTree => match get_ui_tree(
-            engine,
-            TreeArgs {
-                pid: None,
-                window_id: None,
-                max_depth: None,
-                max_nodes: None,
-                include_offscreen: false,
-            },
-        ) {
-            Ok(out) => content.extend(out.content),
-            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
-        },
     }
     content.insert(0, text_block(summary));
     Ok(ToolOutput { content, structured: None, is_error: failed })
@@ -946,5 +1077,41 @@ mod tests {
         assert_eq!(Direction::Down.delta(2.0), (0.0, 80.0));
         let m = modifiers(&[Modifier::Cmd, Modifier::Shift]);
         assert!(m.cmd && m.shift && !m.alt);
+    }
+
+    #[test]
+    fn url_and_app_policy() {
+        let web: Vec<String> = ["http", "https", "mailto"].map(String::from).to_vec();
+        assert_eq!(check_url(&web, " https://example.com/a?b=c ").unwrap(), "https://example.com/a?b=c");
+        assert!(check_url(&web, "HTTPS://example.com").is_ok());
+        assert!(check_url(&web, "mailto:a@example.com").is_ok());
+        for bad in [
+            "file:///etc/passwd",
+            "/Users/me/run.command",
+            "~/x.app",
+            "javascript:alert(1)",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "ssh://host",
+            "",
+            "https://a\nb",
+        ] {
+            assert!(check_url(&web, bad).is_err(), "{bad:?}");
+        }
+        let files: Vec<String> = vec!["file".into()];
+        assert!(check_url(&files, "/tmp/a.txt").is_ok() && check_url(&files, "file:///tmp/a.txt").is_ok());
+        assert!(check_url(&files, "https://example.com").is_err());
+        assert!(check_url(&["*".to_string()], "anything:goes").is_ok());
+        assert!(check_url(&["*".to_string()], &"a".repeat(MAX_URL_CHARS + 1)).is_err());
+
+        assert_eq!(check_app(" Safari ").unwrap(), "Safari");
+        assert!(check_app("com.apple.Safari").is_ok());
+        assert!(
+            check_app("/Applications/Safari.app").is_ok() && check_app("/Applications/Safari.app/").is_ok()
+        );
+        for bad in
+            ["/tmp/evil.command", "../Evil.app", "/Applications/../tmp/Evil.app", "rel/Evil.app", "", "a\nb"]
+        {
+            assert!(check_app(bad).is_err(), "{bad:?}");
+        }
     }
 }

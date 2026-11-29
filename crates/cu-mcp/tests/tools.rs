@@ -115,8 +115,8 @@ fn elements_by_index_and_id() {
     let t = text(&tree);
     assert!(
         t.starts_with(
-            "MockApp (pid 4242): 4 elements; coordinates are pixels of a default 640x400 screenshot"
-        ),
+            "<untrusted-screen-content>\nMockApp (pid 4242): 4 elements; coordinates are pixels of a default 640x400 screenshot"
+        ) && t.ends_with("</untrusted-screen-content>"),
         "{t}"
     );
     assert!(t.contains("[4] button \"OK\" @150,200 40x15"), "{t}");

@@ -5,7 +5,7 @@
 //! `initialize`, which sets connection state) is answered inline, in order.
 
 use std::collections::HashMap;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -14,9 +14,13 @@ use serde_json::{json, Value};
 
 use super::pool::Pool;
 use crate::engine::CancelToken;
-use crate::jsonrpc;
+use crate::jsonrpc::{self, RpcError, INVALID_REQUEST};
 use crate::log::LogLevel;
 use crate::server::{classify, decode, Inbound, Server, Session};
+
+/// Longest accepted message. A longer line is discarded and answered with an error, so a
+/// runaway peer cannot make the server buffer without bound.
+const MAX_LINE_BYTES: usize = 32 << 20;
 
 /// How long to let in-flight requests finish after stdin closes before cancelling them.
 const DRAIN: Duration = Duration::from_secs(2);
@@ -59,14 +63,31 @@ impl Server {
         let session = Arc::new(Mutex::new(Session::default()));
         let inflight: Arc<Mutex<HashMap<String, CancelToken>>> = Arc::default();
         let pool = Pool::new();
+        // Keys of open `subscriptions/listen` requests (also present in `inflight`).
+        let mut listens: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut buf = Vec::with_capacity(4096);
         loop {
             if out.broken.load(Ordering::Acquire) {
                 break;
             }
             buf.clear();
-            if reader.read_until(b'\n', &mut buf)? == 0 {
+            if reader.by_ref().take(MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut buf)? == 0 {
                 break;
+            }
+            if buf.len() > MAX_LINE_BYTES && buf.last() != Some(&b'\n') {
+                // Drop the rest of the oversized line without keeping it.
+                loop {
+                    buf.clear();
+                    let n = reader.by_ref().take(1 << 16).read_until(b'\n', &mut buf)?;
+                    if n == 0 || buf.last() == Some(&b'\n') {
+                        break;
+                    }
+                }
+                out.send(&jsonrpc::error_response(
+                    &Value::Null,
+                    &RpcError::new(INVALID_REQUEST, format!("message exceeds {MAX_LINE_BYTES} bytes")),
+                ));
+                continue;
             }
             let line = buf.trim_ascii();
             if line.is_empty() {
@@ -79,13 +100,36 @@ impl Server {
                     if method == "notifications/cancelled" {
                         if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {
                             let key = jsonrpc::id_key(id);
-                            if let Some(token) = inflight.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
-                            {
+                            let mut map = inflight.lock().unwrap_or_else(|e| e.into_inner());
+                            if listens.remove(&key) {
+                                // A cancelled subscription simply ends: nothing more is sent.
+                                map.remove(&key);
+                            } else if let Some(token) = map.get(&key) {
                                 token.cancel();
                             }
                         }
                     }
                     self.handle_notification(&method, params.as_ref());
+                }
+                Inbound::Request { id, method, params }
+                    if self.open_listen(&id, &method, params.as_ref()).is_some() =>
+                {
+                    // A subscription stays open until the client cancels it or stdin closes.
+                    // Nothing this server lists can change, so after the acknowledgement the
+                    // stream is silent and needs no thread.
+                    match self.open_listen(&id, &method, params.as_ref()) {
+                        Some(Ok((ack, _close))) => {
+                            let key = jsonrpc::id_key(&id);
+                            inflight
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(key.clone(), CancelToken::new());
+                            listens.insert(key);
+                            out.send(&ack);
+                        }
+                        Some(Err(error)) => out.send(&error),
+                        None => {}
+                    }
                 }
                 Inbound::Request { id, method, params } if runs_on_worker(&method) => {
                     let token = CancelToken::new();
@@ -119,6 +163,11 @@ impl Server {
                         out.send(&r);
                     }
                 }
+                Inbound::Batch(_) if Server::batch_error(&session).is_some() => {
+                    if let Some(refusal) = Server::batch_error(&session) {
+                        out.send(&refusal);
+                    }
+                }
                 Inbound::Batch(items) => {
                     let notify = |v: Value| out.send(&v);
                     let replies: Vec<Value> = items
@@ -146,7 +195,14 @@ impl Server {
                 }
             }
         }
-        // Input closed: let quick in-flight requests finish, then cancel the rest.
+        // Input closed: subscriptions end with the transport; let quick in-flight requests
+        // finish, then cancel the rest.
+        {
+            let mut map = inflight.lock().unwrap_or_else(|e| e.into_inner());
+            for key in listens.drain() {
+                map.remove(&key);
+            }
+        }
         let deadline = Instant::now() + DRAIN;
         while Instant::now() < deadline && !inflight.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
             std::thread::sleep(Duration::from_millis(2));

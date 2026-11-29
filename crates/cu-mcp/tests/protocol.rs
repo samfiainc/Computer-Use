@@ -187,18 +187,28 @@ fn malformed_input() {
     assert_eq!(r["error"]["code"], -32602);
     // Responses from the client are ignored silently.
     c.send_raw(r#"{"jsonrpc":"2.0","id":99,"result":{}}"#);
-    assert_eq!(c.modern("ping", Value::Null)["result"]["resultType"], "complete");
+    assert_eq!(c.modern("server/discover", Value::Null)["result"]["resultType"], "complete");
     c.close().unwrap();
 }
 
 #[test]
-fn json_rpc_batches_are_answered_as_arrays() {
-    let c = Client::new();
+fn json_rpc_batches_exist_only_in_2025_03_26() {
+    // Before a handshake, and under any other revision, a batch is an invalid request.
+    let mut c = Client::new();
     let meta = with_meta(json!({}), json!({}));
+    c.send(&json!([{ "jsonrpc": "2.0", "id": "a", "method": "tools/list", "params": meta }]));
+    assert_eq!(c.recv()["error"]["code"], -32600);
+    c.initialize("2025-06-18");
+    c.send(&json!([{ "jsonrpc": "2.0", "id": "a", "method": "ping" }]));
+    assert_eq!(c.recv()["error"]["code"], -32600);
+    c.close().unwrap();
+
+    let mut c = Client::new();
+    c.initialize("2025-03-26");
     c.send(&json!([
-        { "jsonrpc": "2.0", "id": "a", "method": "ping", "params": meta },
+        { "jsonrpc": "2.0", "id": "a", "method": "ping" },
         { "jsonrpc": "2.0", "method": "notifications/initialized" },
-        { "jsonrpc": "2.0", "id": "b", "method": "tools/list", "params": meta },
+        { "jsonrpc": "2.0", "id": "b", "method": "tools/list" },
         { "bad": true }
     ]));
     let r = c.recv();
@@ -224,7 +234,7 @@ fn cancellation_suppresses_the_response_and_stops_work() {
     std::thread::sleep(Duration::from_millis(100));
     c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": "slow", "reason": "test" } }));
     // The next request is answered promptly and the cancelled one never is.
-    let r = c.modern("ping", Value::Null);
+    let r = c.modern("server/discover", Value::Null);
     assert_eq!(r["result"]["resultType"], "complete");
     assert!(c.recv_timeout(Duration::from_millis(300)).is_none());
     assert!(started.elapsed() < Duration::from_secs(2));
@@ -235,7 +245,7 @@ fn cancellation_suppresses_the_response_and_stops_work() {
     c.send(
         &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 12345 } }),
     );
-    assert!(c.modern("ping", Value::Null).get("result").is_some());
+    assert!(c.modern("server/discover", Value::Null).get("result").is_some());
     c.close().unwrap();
 }
 
@@ -297,15 +307,47 @@ fn legacy_logging_set_level() {
 }
 
 #[test]
-fn subscriptions_listen_acknowledges_and_closes() {
+fn subscriptions_listen_stays_open_until_cancelled() {
     let mut c = Client::new();
-    let r = c.modern("subscriptions/listen", json!({ "notifications": { "toolsListChanged": true } }));
-    let id = r["id"].clone();
-    assert_eq!(r["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"], id);
-    let ack = &c.notifications[0];
+    let id = json!("listen-1");
+    c.send(&json!({
+        "jsonrpc": "2.0", "id": id, "method": "subscriptions/listen",
+        "params": with_meta(json!({ "notifications": { "toolsListChanged": true } }), json!({}))
+    }));
+    // The acknowledgement is the first (and, with static lists, only) message on the stream;
+    // nothing was requested that this server can honour, so the filter comes back empty.
+    let ack = c.recv();
     assert_eq!(ack["method"], "notifications/subscriptions/acknowledged");
     assert_eq!(ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], id);
     assert_eq!(ack["params"]["notifications"], json!({}));
+    // No response: the subscription is open. Other requests are served meanwhile.
+    assert!(c.recv_timeout(Duration::from_millis(150)).is_none());
+    assert_eq!(c.modern("tools/list", Value::Null)["result"]["resultType"], "complete");
+    // Cancelling ends it without a response.
+    c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } }));
+    assert!(c.recv_timeout(Duration::from_millis(150)).is_none());
+    // A listen request without a filter is malformed.
+    let bad = c.modern("subscriptions/listen", Value::Null);
+    assert_eq!(bad["error"]["code"], -32602);
+    // An open subscription does not keep the process alive after stdin closes.
+    c.send(&json!({
+        "jsonrpc": "2.0", "id": "listen-2", "method": "subscriptions/listen",
+        "params": with_meta(json!({ "notifications": {} }), json!({}))
+    }));
+    assert_eq!(c.recv()["method"], "notifications/subscriptions/acknowledged");
+    let started = Instant::now();
+    c.close().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn ping_is_legacy_only() {
+    let mut c = Client::new();
+    // Before any handshake (the legacy revisions allow that) and after one.
+    assert_eq!(c.request("ping", Value::Null)["result"], json!({}));
+    assert_eq!(c.modern("ping", Value::Null)["error"]["code"], -32601);
+    c.initialize("2025-11-25");
+    assert_eq!(c.request("ping", Value::Null)["result"], json!({}));
     c.close().unwrap();
 }
 
@@ -326,7 +368,30 @@ fn resources() {
         ]
     );
     let t = c.modern("resources/templates/list", Value::Null);
-    assert_eq!(t["result"]["resourceTemplates"], json!([]));
+    let templates: Vec<&str> = t["result"]["resourceTemplates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uriTemplate"].as_str().unwrap())
+        .collect();
+    assert_eq!(templates, ["computer://app/{app}/ui-tree", "computer://window/{window_id}/screenshot"]);
+    assert_eq!(
+        (t["result"]["ttlMs"].as_u64().is_some(), &t["result"]["cacheScope"]),
+        (true, &json!("public"))
+    );
+    let tree = c.modern("resources/read", json!({ "uri": "computer://app/MockApp/ui-tree" }));
+    assert!(tree["result"]["contents"][0]["text"].as_str().unwrap().contains("button \"OK\""), "{tree}");
+    let shot = c.modern("resources/read", json!({ "uri": "computer://window/1/screenshot" }));
+    assert!(shot["result"]["contents"][0]["blob"].as_str().is_some_and(|b| b.len() > 100), "{shot}");
+    for missing in
+        ["computer://app/Nope/ui-tree", "computer://window/77/screenshot", "computer://window/x/screenshot"]
+    {
+        assert_eq!(
+            c.modern("resources/read", json!({ "uri": missing }))["error"]["code"],
+            -32602,
+            "{missing}"
+        );
+    }
 
     let screen = c.modern("resources/read", json!({ "uri": "computer://screen" }));
     let content = &screen["result"]["contents"][0];

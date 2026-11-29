@@ -6,8 +6,22 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# Each feature pulls in one sibling crate; the server builds and passes its tests without any.
+# `image`: cu-image's SIMD / multi-threaded encoder becomes the default screenshot encoder.
+image = ["dep:cu-image"]
+# `observe`: get_ui_tree and tree observations use cu-observe's pruned, budgeted mark outline.
+observe = ["dep:cu-observe"]
+# `query`: find_elements and `element` arguments accept cu-query selectors.
+query = ["dep:cu-query"]
+full = ["image", "observe", "query"]
+
 [dependencies]
 cu-core.workspace = true
+cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
+cu-observe = { path = "../cu-observe", version = "0.1.0", optional = true }
+cu-query = { path = "../cu-query", version = "0.1.0", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # Pure-Rust image encoders: `png` uses fdeflate for its Fast mode; `jpeg-encoder` has no deps.

@@ -40,27 +40,68 @@ fn elided(e: &Element) -> bool {
         && e.actions.iter().all(|a| a == "AXScrollToVisible" || a == "AXShowMenu")
 }
 
-/// Visit the tree in pre-order with elision applied: `f(element, depth, index)`.
+/// Visit the tree in pre-order with elision applied: `f(element, depth, index)`. `assign`
+/// chooses the index of each element that has a backend handle.
+fn walk_with<'a>(
+    e: &'a Element,
+    depth: usize,
+    assign: &mut dyn FnMut(&ElementId) -> usize,
+    f: &mut dyn FnMut(&'a Element, usize, Option<usize>),
+) {
+    if elided(e) {
+        for c in &e.children {
+            walk_with(c, depth, assign, f);
+        }
+        return;
+    }
+    let idx = e.id.as_ref().map(&mut *assign);
+    f(e, depth, idx);
+    for c in &e.children {
+        walk_with(c, depth + 1, assign, f);
+    }
+}
+
+/// [`walk_with`] numbering elements 1, 2, 3… in visiting order.
 fn walk<'a>(
     e: &'a Element,
     depth: usize,
     next: &mut usize,
     f: &mut dyn FnMut(&'a Element, usize, Option<usize>),
 ) {
-    if elided(e) {
-        for c in &e.children {
-            walk(c, depth, next, f);
-        }
-        return;
-    }
-    let idx = e.id.as_ref().map(|_| {
-        *next += 1;
-        *next
+    walk_with(
+        e,
+        depth,
+        &mut |_| {
+            *next += 1;
+            *next
+        },
+        f,
+    );
+}
+
+/// One rendered element of a tree listing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    pub depth: usize,
+    /// The element's index, when it has a backend handle.
+    pub index: Option<usize>,
+    /// The line without indentation or index (`button "OK" @240,320 64x24`).
+    pub text: String,
+    pub id: Option<ElementId>,
+    /// Frame in global points.
+    pub frame: Option<Rect>,
+}
+
+/// Render every non-elided element as a [`Line`], asking `assign` for each element's index.
+/// Passing an assigner that remembers ids keeps indices stable across calls while the UI changes.
+pub fn lines(tree: &Tree, mapping: &Mapping, assign: &mut dyn FnMut(&ElementId) -> usize) -> Vec<Line> {
+    let mut out = Vec::new();
+    walk_with(&tree.root, 0, assign, &mut |e, depth, index| {
+        let mut text = String::new();
+        element_line(e, None, mapping, &mut text);
+        out.push(Line { depth, index, text, id: e.id.clone(), frame: e.frame });
     });
-    f(e, depth, idx);
-    for c in &e.children {
-        walk(c, depth + 1, next, f);
-    }
+    out
 }
 
 fn clip(s: &str, max: usize, out: &mut String) {
@@ -144,6 +185,37 @@ pub fn render(tree: &Tree, mapping: &Mapping, coords_label: &str) -> (String, Ve
     text.push('\n');
     text.push_str(&body);
     (text, table)
+}
+
+/// What [`find_with`] returns: the matching lines, the number of matches, and every indexed
+/// element as `(index, id, frame)`.
+pub(crate) type Found = (String, usize, Vec<(usize, ElementId, Option<Rect>)>);
+
+/// Like [`find`], with a caller-supplied predicate and index assigner. Also returns every
+/// indexed element (matching or not) so the caller can keep its index table current.
+pub(crate) fn find_with(
+    tree: &Tree,
+    limit: usize,
+    mapping: &Mapping,
+    assign: &mut dyn FnMut(&ElementId) -> usize,
+    keep: &dyn Fn(&Element) -> bool,
+) -> Found {
+    let mut lines = String::new();
+    let mut seen = Vec::new();
+    let mut matches = 0usize;
+    walk_with(&tree.root, 0, assign, &mut |e, _, idx| {
+        if let (Some(i), Some(id)) = (idx, &e.id) {
+            seen.push((i, id.clone(), e.frame));
+        }
+        if keep(e) {
+            matches += 1;
+            if matches <= limit {
+                element_line(e, idx, mapping, &mut lines);
+                lines.push('\n');
+            }
+        }
+    });
+    (lines, matches, seen)
 }
 
 /// What to look for in [`find`].

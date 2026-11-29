@@ -55,8 +55,11 @@ impl ToolDef {
         }
         if version.has_annotations() {
             let a = self.annotations;
-            let mut ann =
-                json!({ "title": self.title, "readOnlyHint": a.read_only, "openWorldHint": a.open_world });
+            let mut ann = json!({ "readOnlyHint": a.read_only, "openWorldHint": a.open_world });
+            if !version.has_structured_output() {
+                // 2025-03-26 has no top-level `title`; later revisions prefer it over this one.
+                ann["title"] = self.title.into();
+            }
             if !a.read_only {
                 ann["destructiveHint"] = a.destructive.into();
                 ann["idempotentHint"] = a.idempotent.into();
@@ -142,8 +145,17 @@ pub fn text_block(s: impl Into<String>) -> Value {
     json!({ "type": "text", "text": s.into() })
 }
 
-/// An element reference: an index from the last tree listing (`3`, `"3"`, `"[3]"`) or a
-/// backend element id string.
+/// The `ImageContent` block for an encoded screenshot.
+pub(crate) fn image_block(shot: &crate::engine::Shot) -> Value {
+    json!({
+        "type": "image",
+        "data": crate::base64::encode(&shot.image.data),
+        "mimeType": shot.image.format.mime_type(),
+    })
+}
+
+/// An element reference: an index from a tree listing (`3`, `"3"`, `"[3]"`), a backend element
+/// id string, or (with the `query` feature) a selector matching exactly one element.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum ElementRef {
@@ -151,28 +163,41 @@ pub enum ElementRef {
     Id(String),
 }
 
+/// Longest accepted element reference / selector string.
+pub const MAX_SELECTOR_CHARS: usize = 2000;
+
 fn element_schema() -> Value {
-    json!({
-        "type": ["integer", "string"],
-        "description": "Element index from get_ui_tree / find_elements (e.g. 12), or an element id string."
-    })
+    let description = if cfg!(feature = "query") {
+        "Element index from get_ui_tree/find_elements (e.g. 12), or a selector matching one element (e.g. button[title=\"Save\"])."
+    } else {
+        "Element index from get_ui_tree/find_elements (e.g. 12)."
+    };
+    json!({ "type": ["integer", "string"], "description": description })
+}
+
+/// The `observe` argument of acting tools. Only the first tool that carries it explains it;
+/// the server instructions cover the rest.
+fn observe_schema(explain: bool) -> Value {
+    let mut s = json!({ "type": "string", "enum": ["none", "tree", "diff", "screenshot"] });
+    if explain {
+        s["description"] =
+            "Also return the UI after it settles: tree, diff (changes since the last tree) or screenshot. Saves a round trip.".into();
+    }
+    s
 }
 
 /// Coordinate parameters shared by pointer tools.
-fn point_props(space: &str, what: &str) -> Map<String, Value> {
+fn point_props(space: &str) -> Map<String, Value> {
     let mut m = Map::new();
-    m.insert("x".into(), json!({ "type": "number", "description": format!("{what} x, in {space}.") }));
-    m.insert("y".into(), json!({ "type": "number", "description": format!("{what} y, in {space}.") }));
-    m.insert("element".into(), json!({
-        "type": ["integer", "string"],
-        "description": "Instead of x/y: an element index from get_ui_tree / find_elements (its centre is used)."
-    }));
+    m.insert("x".into(), json!({ "type": "number", "description": format!("In {space}.") }));
+    m.insert("y".into(), json!({ "type": "number" }));
+    m.insert(
+        "element".into(),
+        json!({ "type": ["integer", "string"], "description": "Instead of x/y: element index." }),
+    );
     m.insert(
         "screenshot_id".into(),
-        json!({
-            "type": "integer", "minimum": 0,
-            "description": "Interpret x/y against this earlier screenshot instead of the latest one."
-        }),
+        json!({ "type": "integer", "description": "x/y refer to this earlier screenshot." }),
     );
     m
 }
@@ -198,10 +223,9 @@ fn rect_schema(description: &str) -> Value {
         "description": description,
         "properties": {
             "x": { "type": "number" }, "y": { "type": "number" },
-            "width": { "type": "number", "exclusiveMinimum": 0 }, "height": { "type": "number", "exclusiveMinimum": 0 }
+            "width": { "type": "number" }, "height": { "type": "number" }
         },
-        "required": ["x", "y", "width", "height"],
-        "additionalProperties": false
+        "required": ["x", "y", "width", "height"]
     })
 }
 
@@ -230,6 +254,38 @@ pub const BATCHABLE: &[&str] = &[
     "list_windows",
 ];
 
+/// Tools that accept `observe` and can return the settled UI in the same response.
+pub const OBSERVING: &[&str] = &[
+    "click",
+    "move_mouse",
+    "drag",
+    "scroll",
+    "type_text",
+    "press_key",
+    "press_element",
+    "set_value",
+    "focus_element",
+    "launch_app",
+    "activate_app",
+    "focus_window",
+    "open_url",
+    "wait",
+];
+
+/// The tools of [`ToolProfile::Minimal`]: enough for a full perceive-act loop.
+pub const MINIMAL: &[&str] =
+    &["screenshot", "get_ui_tree", "click", "type_text", "press_key", "scroll", "launch_app", "batch"];
+
+/// Rarely needed arguments that [`ToolProfile::Minimal`] leaves out of the advertised schemas
+/// to save tokens. The server still accepts them.
+pub const MINIMAL_HIDDEN: &[(&str, &[&str])] = &[
+    ("screenshot", &["display_id", "region", "max_dimension", "format", "quality"]),
+    ("click", &["screenshot_id"]),
+    ("scroll", &["screenshot_id"]),
+    ("get_ui_tree", &["pid", "max_depth", "max_nodes", "include_offscreen", "detail"]),
+    ("batch", &["stop_on_error", "pause_ms", "max_dimension", "format"]),
+];
+
 /// Every tool this crate can expose, before filtering.
 pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
     let space = match config.coordinates {
@@ -237,23 +293,23 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         CoordinateSpace::Points => "global screen points",
     };
     let max = config.max_dimension;
+    let button = || json!({ "type": "string", "enum": ["left", "right", "middle"] });
     let mut defs = vec![
         ToolDef {
             name: "screenshot",
             title: "Take screenshot",
             description: format!(
-                "Capture the screen (or one window / region) as an image. Returns the image plus its \
-                 screenshot_id and size. All x/y coordinates you pass to other tools are pixels of the \
-                 most recent screenshot, so take one before pointing at things. Default longest edge: {max}px."
+                "Capture the screen (or a window/region), longest edge {max}px. x/y passed to other tools are \
+                 pixels of the most recent screenshot."
             ),
             input_schema: object(
                 props(json!({
-                    "window_id": { "type": "integer", "description": "Capture only this window (id from list_windows)." },
-                    "display_id": { "type": "integer", "description": "Capture this display instead of the main one." },
-                    "region": rect_schema(&format!("Capture only this rectangle, given in {space}.")),
-                    "max_dimension": { "type": "integer", "minimum": 64, "maximum": 4096, "description": format!("Longest edge in pixels (default {max}).") },
-                    "format": { "type": "string", "enum": ["jpeg", "png"], "description": "jpeg is smaller and faster; png is lossless." },
-                    "quality": { "type": "integer", "minimum": 1, "maximum": 100, "description": "JPEG quality." }
+                    "window_id": { "type": "integer", "description": "Only this window (from list_windows)." },
+                    "display_id": { "type": "integer" },
+                    "region": rect_schema(&format!("Only this rectangle, in {space}.")),
+                    "max_dimension": { "type": "integer", "minimum": 64, "maximum": 4096 },
+                    "format": { "type": "string", "enum": ["jpeg", "png"] },
+                    "quality": { "type": "integer", "minimum": 1, "maximum": 100 }
                 })),
                 &[],
             ),
@@ -273,17 +329,15 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "click",
             title: "Click",
-            description: format!(
-                "Click at x/y ({space}) or on an element. count 2 = double-click, 3 = triple-click; \
-                 button \"right\" opens context menus; modifiers are held during the click (e.g. [\"cmd\"]). \
-                 With no position, clicks where the pointer is."
-            ),
+            description: "Click at x/y or on an element (default: where the pointer is). count 2 = double-click."
+                .into(),
             input_schema: object(
                 {
-                    let mut p = point_props(space, "Target");
-                    p.insert("button".into(), json!({ "type": "string", "enum": ["left", "right", "middle"], "default": "left" }));
-                    p.insert("count".into(), json!({ "type": "integer", "minimum": 1, "maximum": 3, "default": 1 }));
-                    p.insert("modifiers".into(), json!({ "type": "array", "items": { "type": "string", "enum": MODIFIERS }, "uniqueItems": true }));
+                    let mut p = point_props(space);
+                    p.insert("button".into(), button());
+                    p.insert("count".into(), json!({ "type": "integer", "minimum": 1, "maximum": 3 }));
+                    p.insert("modifiers".into(), json!({ "type": "array", "items": { "type": "string", "enum": MODIFIERS } }));
+                    p.insert("observe".into(), observe_schema(true));
                     p
                 },
                 &[],
@@ -294,22 +348,30 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "move_mouse",
             title: "Move pointer",
-            description: format!("Move the pointer to x/y ({space}) or an element, e.g. to reveal hover menus or tooltips."),
-            input_schema: object(point_props(space, "Target"), &[]),
+            description: "Move the pointer to x/y or an element, e.g. to reveal hover menus.".into(),
+            input_schema: object(
+                {
+                    let mut p = point_props(space);
+                    p.insert("observe".into(), observe_schema(false));
+                    p
+                },
+                &[],
+            ),
             output_schema: None,
             annotations: SAFE_ACT,
         },
         ToolDef {
             name: "drag",
             title: "Drag",
-            description: format!("Press at `from`, move to `to`, release. Coordinates are [x, y] in {space}."),
+            description: format!("Press at `from`, move to `to`, release. Both are [x, y] in {space}."),
             input_schema: object(
                 props(json!({
                     "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                     "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
-                    "button": { "type": "string", "enum": ["left", "right", "middle"], "default": "left" },
-                    "duration_ms": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Time to spend moving (some apps need >0)." },
-                    "screenshot_id": { "type": "integer", "minimum": 0 }
+                    "button": button(),
+                    "duration_ms": { "type": "integer", "minimum": 0, "maximum": 10000, "description": "Some apps need >0." },
+                    "screenshot_id": { "type": "integer", "minimum": 0 },
+                    "observe": observe_schema(false)
                 })),
                 &["from", "to"],
             ),
@@ -320,16 +382,16 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "scroll",
             title: "Scroll",
             description: format!(
-                "Scroll at x/y ({space}) or over an element (default: under the pointer). \
-                 direction is which way the content moves into view: \"down\" reveals content further down. \
-                 amount is in wheel notches (~{} points each).",
+                "Scroll at x/y or over an element (default: under the pointer). \"down\" reveals content further \
+                 down. amount: wheel notches of ~{} points, default 3.",
                 exec::NOTCH_POINTS
             ),
             input_schema: object(
                 {
-                    let mut p = point_props(space, "Position");
+                    let mut p = point_props(space);
                     p.insert("direction".into(), json!({ "type": "string", "enum": ["up", "down", "left", "right"] }));
-                    p.insert("amount".into(), json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 100, "default": 3 }));
+                    p.insert("amount".into(), json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 100 }));
+                    p.insert("observe".into(), observe_schema(false));
                     p
                 },
                 &["direction"],
@@ -340,14 +402,14 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "type_text",
             title: "Type text",
-            description: "Type text into the focused field (Unicode, independent of keyboard layout). \
-                          Set submit to press Return afterwards. To fill a specific field without clicking, \
-                          prefer set_value."
+            description: "Type text into the focused field. submit presses Return afterwards. To fill a known \
+                          field without clicking, prefer set_value."
                 .into(),
             input_schema: object(
                 props(json!({
-                    "text": { "type": "string", "maxLength": 20000 },
-                    "submit": { "type": "boolean", "default": false }
+                    "text": { "type": "string", "maxLength": exec::MAX_TYPE_CHARS },
+                    "submit": { "type": "boolean" },
+                    "observe": observe_schema(false)
                 })),
                 &["text"],
             ),
@@ -357,13 +419,14 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "press_key",
             title: "Press key",
-            description: "Press a key or chord, e.g. \"return\", \"escape\", \"cmd+c\", \"cmd+shift+t\", \"page_down\", \
-                          \"f5\". Modifiers: cmd, shift, alt (option), ctrl, fn."
+            description: "Press a key or chord: \"return\", \"escape\", \"cmd+c\", \"cmd+shift+t\", \"page_down\". \
+                          Modifiers: cmd, shift, alt, ctrl, fn."
                 .into(),
             input_schema: object(
                 props(json!({
-                    "key": { "type": "string", "minLength": 1, "description": "Key or chord joined with '+'." },
-                    "repeat": { "type": "integer", "minimum": 1, "maximum": 100, "default": 1 }
+                    "key": { "type": "string", "minLength": 1, "maxLength": 64 },
+                    "repeat": { "type": "integer", "minimum": 1, "maximum": 100 },
+                    "observe": observe_schema(false)
                 })),
                 &["key"],
             ),
@@ -373,20 +436,33 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "get_ui_tree",
             title: "Read UI tree",
-            description: format!(
-                "Read the accessibility tree of the frontmost app (or a given app/window) as compact text, one \
-                 element per line: `[index] role \"label\" value=… @x,y wxh` ({space}). Pass an index as `element` \
-                 to click, press_element, set_value or focus_element. Cheaper and more precise than a screenshot \
-                 for standard controls."
-            ),
+            description: if cfg!(feature = "observe") {
+                "Read the frontmost app's UI (or a given app/window) as compact text with interactive elements \
+                 numbered `[n]`. Pass n as `element` to other tools; numbers stay stable between calls. Cheaper and \
+                 more precise than a screenshot for standard controls."
+                    .to_string()
+            } else {
+                format!(
+                    "Read the frontmost app's UI tree (or a given app/window), one element per line: \
+                     `[n] role \"label\" value=… @x,y wxh` ({space}). Pass n as `element` to other tools; numbers \
+                     stay stable between calls. Cheaper and more precise than a screenshot for standard controls."
+                )
+            },
             input_schema: object(
-                props(json!({
-                    "pid": { "type": "integer", "description": "App process id (from list_apps). Default: frontmost app." },
-                    "window_id": { "type": "integer", "description": "Only this window (from list_windows)." },
-                    "max_depth": { "type": "integer", "minimum": 1, "maximum": 100 },
-                    "max_nodes": { "type": "integer", "minimum": 1, "maximum": 5000, "description": format!("Default {}.", config.tree_max_nodes) },
-                    "include_offscreen": { "type": "boolean", "default": false }
-                })),
+                {
+                    let mut p = props(json!({
+                        "pid": { "type": "integer", "description": "App (from list_apps)." },
+                        "window_id": { "type": "integer" },
+                        "max_depth": { "type": "integer", "minimum": 1, "maximum": 100 },
+                        "max_nodes": { "type": "integer", "minimum": 1, "maximum": 5000, "description": format!("Default {}.", config.tree_max_nodes) },
+                        "include_offscreen": { "type": "boolean" },
+                        "diff": { "type": "boolean", "description": "Only what changed since the last tree." }
+                    }));
+                    if cfg!(feature = "observe") {
+                        p.insert("detail".into(), json!({ "type": "string", "enum": ["compact", "full"], "description": "full lists every element with its frame." }));
+                    }
+                    p
+                },
                 &[],
             ),
             output_schema: None,
@@ -395,17 +471,30 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "find_elements",
             title: "Find UI elements",
-            description: "Search the accessibility tree for elements by visible text and/or role (e.g. role \
-                          \"button\", text \"Save\"). Returns matching lines with indices usable as `element`."
-                .into(),
+            description: if cfg!(feature = "query") {
+                "Search the UI tree by visible text and/or role, or with a selector such as \
+                 `window[title~=\"Save\"] button:enabled` or `textfield:below(\"Name\")`. Returns lines with indices \
+                 usable as `element`."
+                    .into()
+            } else {
+                "Search the UI tree by visible text and/or role (role \"button\", text \"Save\"). Returns lines with \
+                 indices usable as `element`."
+                    .into()
+            },
             input_schema: object(
-                props(json!({
-                    "text": { "type": "string", "description": "Case-insensitive substring of the title, description, value or identifier." },
-                    "role": { "type": "string", "description": "Role such as button, textfield, checkbox, menuitem, link." },
-                    "pid": { "type": "integer" },
-                    "window_id": { "type": "integer" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 20 }
-                })),
+                {
+                    let mut p = props(json!({
+                        "text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS, "description": "Case-insensitive substring of title, description, value or identifier." },
+                        "role": { "type": "string", "maxLength": 64, "description": "button, textfield, checkbox, menuitem, link, …" },
+                        "pid": { "type": "integer" },
+                        "window_id": { "type": "integer" },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Default 20." }
+                    }));
+                    if cfg!(feature = "query") {
+                        p.insert("selector".into(), json!({ "type": "string", "maxLength": MAX_SELECTOR_CHARS }));
+                    }
+                    p
+                },
                 &[],
             ),
             output_schema: None,
@@ -414,11 +503,11 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "press_element",
             title: "Press element",
-            description: "Activate an element through accessibility without moving the mouse (buttons, menu items, \
-                          checkboxes). action defaults to press; others include show_menu, increment, decrement, confirm, cancel."
+            description: "Activate an element through accessibility without moving the mouse. action defaults to \
+                          press; others: show_menu, increment, decrement, confirm, cancel."
                 .into(),
             input_schema: object(
-                props(json!({ "element": element_schema(), "action": { "type": "string", "default": "press" } })),
+                props(json!({ "element": element_schema(), "action": { "type": "string", "maxLength": 64 }, "observe": observe_schema(false) })),
                 &["element"],
             ),
             output_schema: None,
@@ -427,23 +516,26 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "set_value",
             title: "Set element value",
-            description: "Replace the value of a text field, slider or similar element directly through accessibility.".into(),
-            input_schema: object(props(json!({ "element": element_schema(), "value": { "type": "string" } })), &["element", "value"]),
+            description: "Replace the value of a text field, slider or similar element through accessibility.".into(),
+            input_schema: object(
+                props(json!({ "element": element_schema(), "value": { "type": "string", "maxLength": exec::MAX_VALUE_CHARS }, "observe": observe_schema(false) })),
+                &["element", "value"],
+            ),
             output_schema: None,
             annotations: Annotations { idempotent: true, ..ACT },
         },
         ToolDef {
             name: "focus_element",
             title: "Focus element",
-            description: "Give an element keyboard focus (then type_text / press_key go to it).".into(),
-            input_schema: object(props(json!({ "element": element_schema() })), &["element"]),
+            description: "Give an element keyboard focus (type_text / press_key then go to it).".into(),
+            input_schema: object(props(json!({ "element": element_schema(), "observe": observe_schema(false) })), &["element"]),
             output_schema: None,
             annotations: SAFE_ACT,
         },
         ToolDef {
             name: "list_apps",
             title: "List apps",
-            description: "List running applications with pid, name, bundle id, and which one is active.".into(),
+            description: "List running applications: pid, name, bundle id, which one is active.".into(),
             input_schema: object(Map::new(), &[]),
             output_schema: Some(json!({ "type": "object", "properties": { "apps": { "type": "array", "items": { "type": "object" } } }, "required": ["apps"] })),
             annotations: READ,
@@ -451,11 +543,11 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "list_windows",
             title: "List windows",
-            description: format!("List windows front to back with id, pid, app, title and bounds ({space})."),
+            description: format!("List windows front to back: id, pid, app, title, bounds ({space})."),
             input_schema: object(
                 props(json!({
-                    "pid": { "type": "integer", "description": "Only this app's windows." },
-                    "include_offscreen": { "type": "boolean", "default": false }
+                    "pid": { "type": "integer" },
+                    "include_offscreen": { "type": "boolean" }
                 })),
                 &[],
             ),
@@ -465,10 +557,13 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "launch_app",
             title: "Launch app",
-            description: "Launch an application (or bring it forward if running) by name (\"Safari\"), bundle id \
-                          (\"com.apple.Safari\") or path. Returns its pid."
+            description: "Launch an application, or bring it forward if running, by name (\"Safari\"), bundle id \
+                          (\"com.apple.Safari\") or .app path. Returns its pid."
                 .into(),
-            input_schema: object(props(json!({ "app": { "type": "string", "minLength": 1 } })), &["app"]),
+            input_schema: object(
+                props(json!({ "app": { "type": "string", "minLength": 1, "maxLength": exec::MAX_NAME_CHARS }, "observe": observe_schema(false) })),
+                &["app"],
+            ),
             output_schema: Some(json!({ "type": "object", "properties": { "pid": { "type": "integer" } }, "required": ["pid"] })),
             annotations: SAFE_ACT,
         },
@@ -476,7 +571,10 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "activate_app",
             title: "Activate app",
             description: "Bring a running application to the front, by pid or name.".into(),
-            input_schema: object(props(json!({ "pid": { "type": "integer" }, "app": { "type": "string" } })), &[]),
+            input_schema: object(
+                props(json!({ "pid": { "type": "integer" }, "app": { "type": "string", "maxLength": exec::MAX_NAME_CHARS }, "observe": observe_schema(false) })),
+                &[],
+            ),
             output_schema: None,
             annotations: SAFE_ACT,
         },
@@ -484,15 +582,25 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "focus_window",
             title: "Focus window",
             description: "Raise a window and make it key (id from list_windows).".into(),
-            input_schema: object(props(json!({ "window_id": { "type": "integer" } })), &["window_id"]),
+            input_schema: object(props(json!({ "window_id": { "type": "integer" }, "observe": observe_schema(false) })), &["window_id"]),
             output_schema: None,
             annotations: SAFE_ACT,
         },
         ToolDef {
             name: "open_url",
             title: "Open URL",
-            description: "Open a URL (https://…, mailto:…, app schemes) or file path with its default application.".into(),
-            input_schema: object(props(json!({ "url": { "type": "string", "minLength": 1 } })), &["url"]),
+            description: format!(
+                "Open a URL with its default application. Allowed schemes: {}.",
+                if config.open_url_schemes.iter().any(|s| s == "*") {
+                    "any, and file paths".to_string()
+                } else {
+                    config.open_url_schemes.join(", ")
+                }
+            ),
+            input_schema: object(
+                props(json!({ "url": { "type": "string", "minLength": 1, "maxLength": exec::MAX_URL_CHARS }, "observe": observe_schema(false) })),
+                &["url"],
+            ),
             output_schema: None,
             annotations: Annotations { idempotent: false, open_world: true, ..SAFE_ACT },
         },
@@ -500,15 +608,15 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "find_text",
             title: "Find text on screen",
             description: format!(
-                "Read text on screen with OCR (works on anything visible, including web content and images). \
-                 With `text`, returns only matching runs. Each result gives its box and centre in {space}, ready to click."
+                "OCR the screen (works on web content and images too). With `text`, returns only matching runs. \
+                 Each result has its box and centre in {space}, ready to click."
             ),
             input_schema: object(
                 props(json!({
-                    "text": { "type": "string", "description": "Case-insensitive substring to look for." },
+                    "text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
                     "window_id": { "type": "integer" },
-                    "region": rect_schema(&format!("Only read this rectangle, given in {space}.")),
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 50 }
+                    "region": rect_schema(&format!("Only this rectangle, in {space}.")),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Default 50." }
                 })),
                 &[],
             ),
@@ -518,17 +626,19 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "wait",
             title: "Wait",
-            description: "Pause for `ms`, or poll until something appears (or disappears with gone=true): `text` on \
-                          screen via OCR, or an element matching element_text / element_role. Fails after timeout_ms."
+            description: "Pause for `ms`, or poll until `text` is on screen (OCR) or an element matching \
+                          element_text / element_role exists (gone=true: until it disappears). Fails after \
+                          timeout_ms, default 10000."
                 .into(),
             input_schema: object(
                 props(json!({
                     "ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
-                    "text": { "type": "string" },
-                    "element_text": { "type": "string" },
-                    "element_role": { "type": "string" },
-                    "gone": { "type": "boolean", "default": false },
-                    "timeout_ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms, "default": 10000 }
+                    "text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
+                    "element_text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
+                    "element_role": { "type": "string", "maxLength": 64 },
+                    "gone": { "type": "boolean" },
+                    "timeout_ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
+                    "observe": observe_schema(false)
                 })),
                 &[],
             ),
@@ -541,12 +651,10 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         name: "batch",
         title: "Run several actions",
         description: format!(
-            "Run a sequence of actions in one call and get one observation at the end (a screenshot by default). \
-             Each step is {{\"tool\": <name>, ...that tool's arguments}}, e.g. \
-             [{{\"tool\":\"click\",\"x\":100,\"y\":200}}, {{\"tool\":\"type_text\",\"text\":\"hi\",\"submit\":true}}]. \
-             Coordinates in every step refer to the screenshot you are looking at now. Use this whenever you \
-             already know the next few steps: each round trip is slow. Stops at the first failing step unless \
-             stop_on_error is false. Up to {} steps.",
+            "Run up to {} actions in one call, with one observation at the end. Each step is a tool name plus \
+             its arguments: [{{\"tool\":\"click\",\"x\":100,\"y\":200}}, {{\"tool\":\"type_text\",\"text\":\"hi\",\"submit\":true}}]. \
+             Coordinates refer to the screenshot you see now. Use it whenever you know the next few steps. Stops \
+             at the first failure unless stop_on_error is false.",
             exec::MAX_BATCH
         ),
         input_schema: object(
@@ -560,9 +668,9 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
                         "additionalProperties": true
                     }
                 },
-                "observe": { "type": "string", "enum": ["screenshot", "ui_tree", "none"], "default": "screenshot" },
-                "stop_on_error": { "type": "boolean", "default": true },
-                "pause_ms": { "type": "integer", "minimum": 0, "maximum": 5000, "default": 0, "description": "Pause between steps." },
+                "observe": { "type": "string", "enum": ["screenshot", "tree", "diff", "none", "ui_tree"], "description": "Default screenshot." },
+                "stop_on_error": { "type": "boolean" },
+                "pause_ms": { "type": "integer", "minimum": 0, "maximum": 5000 },
                 "max_dimension": { "type": "integer", "minimum": 64, "maximum": 4096 },
                 "format": { "type": "string", "enum": ["jpeg", "png"] }
             })),
@@ -583,10 +691,21 @@ pub fn definitions(config: &Config) -> Vec<ToolDef> {
             ToolProfile::Granular => t.name != "computer",
             ToolProfile::Computer => t.name == "computer",
             ToolProfile::Both => true,
+            ToolProfile::Minimal => MINIMAL.contains(&t.name),
         })
         .filter(|t| config.allow.as_ref().map_or(true, |a| a.iter().any(|n| n == t.name)))
         .filter(|t| !config.deny.iter().any(|n| n == t.name))
         .filter(|t| !config.read_only || t.annotations.read_only)
+        .map(|mut t| {
+            if config.profile == ToolProfile::Minimal {
+                let hidden =
+                    MINIMAL_HIDDEN.iter().find(|(name, _)| *name == t.name).map_or(&[][..], |(_, h)| h);
+                if let Some(props) = t.input_schema.get_mut("properties").and_then(Value::as_object_mut) {
+                    props.retain(|key, _| !hidden.contains(&key.as_str()));
+                }
+            }
+            t
+        })
         .collect()
 }
 
@@ -611,6 +730,19 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(names(&c), ["click"]);
+        let mut minimal = names(&Config { profile: ToolProfile::Minimal, ..Config::default() });
+        minimal.sort_unstable();
+        let mut expected = MINIMAL.to_vec();
+        expected.sort_unstable();
+        assert_eq!(minimal, expected);
+        for name in OBSERVING.iter().chain(BATCHABLE).chain(MINIMAL) {
+            assert!(all.contains(name) || *name == "batch", "{name} is not a tool");
+        }
+        for t in all_definitions(&Config::default()) {
+            let has = t.input_schema["properties"].get("observe").is_some();
+            assert_eq!(has, OBSERVING.contains(&t.name) || t.name == "batch", "{}", t.name);
+            assert!(t.description.len() <= 1024, "{} description is long", t.name);
+        }
     }
 
     #[test]

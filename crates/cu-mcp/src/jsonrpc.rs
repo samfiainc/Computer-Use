@@ -14,6 +14,10 @@ pub const MISSING_CLIENT_CAPABILITY: i64 = -32021;
 /// The requested protocol version is not supported (2026-07-28).
 pub const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
+/// Resource not found, in protocol revisions up to 2025-11-25 (2026-07-28 uses `-32602` and
+/// forbids emitting this code).
+pub const RESOURCE_NOT_FOUND_LEGACY: i64 = -32002;
+
 /// A JSON-RPC error object.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RpcError {

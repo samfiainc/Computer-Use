@@ -37,6 +37,8 @@ mod engine;
 pub mod image;
 pub mod jsonrpc;
 pub mod log;
+pub mod observe;
+pub mod paging;
 mod prompts;
 pub mod protocol;
 mod resources;
@@ -45,8 +47,10 @@ pub mod tools;
 mod transport;
 pub mod tree;
 
-pub use config::{Config, CoordinateSpace, ToolProfile};
+pub use config::{Config, CoordinateSpace, ObserveMode, ToolProfile};
 pub use engine::CancelToken;
+#[cfg(feature = "image")]
+pub use image::FastEncoder;
 pub use image::{DefaultEncoder, EncodeOptions, EncodedImage, ImageEncoder, ImageFormat};
 pub use log::LogLevel;
 pub use protocol::Version;
