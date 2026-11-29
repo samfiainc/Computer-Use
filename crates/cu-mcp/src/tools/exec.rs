@@ -450,7 +450,7 @@ pub(super) fn ax_action(name: &str) -> String {
         return name.to_string();
     }
     let mut out = String::from("AX");
-    for word in name.split(|c: char| c == '_' || c == '-' || c == ' ').filter(|w| !w.is_empty()) {
+    for word in name.split(['_', '-', ' ']).filter(|w| !w.is_empty()) {
         let mut chars = word.chars();
         if let Some(first) = chars.next() {
             out.extend(first.to_uppercase());

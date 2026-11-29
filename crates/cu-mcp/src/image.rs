@@ -109,6 +109,20 @@ pub fn resize_to_rgb(frame: &Frame, out_w: u32, out_h: u32, out: &mut Vec<u8>) {
         }
         return;
     }
+    if sw == ow * 2 && sh == oh * 2 {
+        // Exact 2:1 (a Retina capture scaled to points): average each 2x2 block.
+        for oy in 0..oh {
+            let (r0, r1) = (frame.row(2 * oy as u32), frame.row(2 * oy as u32 + 1));
+            let dst = &mut out[oy * ow * 3..(oy + 1) * ow * 3];
+            for ((d, a), b) in dst.chunks_exact_mut(3).zip(r0.chunks_exact(8)).zip(r1.chunks_exact(8)) {
+                for (c, si) in [(0, ri), (1, 1), (2, bi)] {
+                    let s = u16::from(a[si]) + u16::from(a[si + 4]) + u16::from(b[si]) + u16::from(b[si + 4]);
+                    d[c] = ((s + 2) >> 2) as u8;
+                }
+            }
+        }
+        return;
+    }
     // Source column span for each output column (at least one pixel; spans tile the source).
     let xspan: Vec<(usize, usize)> = (0..ow)
         .map(|ox| {
@@ -234,6 +248,38 @@ mod tests {
         let f = Frame::new(1, 2, 12, PixelFormat::Rgba8, Rect::new(0.0, 0.0, 1.0, 2.0), padded);
         resize_to_rgb(&f, 1, 2, &mut out);
         assert_eq!(out, [1, 2, 3, 1, 2, 3]);
+    }
+
+    /// Reference box average, for checking the fast paths.
+    fn naive(frame: &Frame, ow: usize, oh: usize) -> Vec<u8> {
+        let (sw, sh) = (frame.width as usize, frame.height as usize);
+        let mut out = Vec::new();
+        for oy in 0..oh {
+            for ox in 0..ow {
+                let (x0, x1) = (ox * sw / ow, ((ox + 1) * sw / ow).max(ox * sw / ow + 1));
+                let (y0, y1) = (oy * sh / oh, ((oy + 1) * sh / oh).max(oy * sh / oh + 1));
+                let n = ((x1 - x0) * (y1 - y0)) as u32;
+                let mut acc = [0u32; 3];
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let p = frame.rgba(x as u32, y as u32);
+                        (0..3).for_each(|c| acc[c] += u32::from(p[c]));
+                    }
+                }
+                out.extend(acc.iter().map(|a| ((a + n / 2) / n) as u8));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn fast_paths_match_reference() {
+        let f = cu_core::mock::MockComputer::test_pattern(64, 40, Rect::new(0.0, 0.0, 32.0, 20.0));
+        let mut out = Vec::new();
+        for (w, h) in [(32, 20), (24, 15), (64, 40), (7, 3)] {
+            resize_to_rgb(&f, w, h, &mut out);
+            assert_eq!(out, naive(&f, w as usize, h as usize), "{w}x{h}");
+        }
     }
 
     #[test]
