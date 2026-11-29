@@ -66,8 +66,10 @@ unsafe extern "C-unwind" fn reconfigured(
 pub(crate) fn generation() -> u64 {
     static REGISTER: Once = Once::new();
     REGISTER.call_once(|| {
-        // SAFETY: the callback is a static function that only touches an atomic, and it is
-        // never unregistered.
+        // SAFETY: the callback is a static `extern "C-unwind"` function with the declared
+        // signature that ignores `user_info` (null here, so nothing can dangle); it bumps an atomic
+        // and runs the listeners inside `catch_unwind`, so no panic reaches CoreGraphics. It is
+        // never unregistered, which is fine for a static function.
         unsafe { CGDisplayRegisterReconfigurationCallback(Some(reconfigured), std::ptr::null_mut()) };
     });
     GENERATION.load(Ordering::Relaxed)

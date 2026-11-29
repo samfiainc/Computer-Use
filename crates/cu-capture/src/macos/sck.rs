@@ -38,8 +38,11 @@ use crate::FrameSource;
 /// `SCStreamErrorUserDeclined`: the user has not granted Screen Recording.
 const SC_ERROR_USER_DECLINED: isize = -3801;
 
-/// Whether ScreenCaptureKit exists on this system (macOS 12.3). Nothing below may be called
-/// without it: its classes would not resolve.
+/// Whether ScreenCaptureKit exists on this system (macOS 12.3).
+///
+/// The bindings link the framework strongly, so a binary using this crate does not even load
+/// on older systems and this is always true in practice; it is kept as a guard in case the
+/// framework is ever weak-linked.
 pub(crate) fn supported() -> bool {
     available!(macos = 12.3)
 }
