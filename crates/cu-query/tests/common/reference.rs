@@ -321,14 +321,10 @@ fn same_name(actual: &str, canonical: &str) -> bool {
     strip_ax(actual).to_ascii_lowercase() == canonical
 }
 
-/// Case folding as documented: ASCII folding when the search text is ASCII, full Unicode
-/// lowercasing otherwise.
-fn fold(s: &str, needle: &str) -> String {
-    if needle.is_ascii() {
-        s.to_ascii_lowercase()
-    } else {
-        s.to_lowercase()
-    }
+/// Case folding as documented: Unicode lowercase, one character at a time, with final sigma
+/// folded to `σ` (for ASCII text this is plain ASCII folding).
+fn fold(s: &str, _needle: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).map(|c| if c == 'ς' { 'σ' } else { c }).collect()
 }
 
 /// Normalisation as SELECTORS.md describes it, written independently of the engine for the

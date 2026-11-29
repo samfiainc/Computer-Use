@@ -175,8 +175,11 @@ Values are quoted strings; a single word or number may be left unquoted (`[value
 `[title=Save]`). A trailing `i` makes any comparison ignore case: `[title="save" i]`,
 `[title^="sa" i]`, `[title=~"^save" i]`.
 
-Case-insensitive comparisons of ASCII text use ASCII case folding and do not allocate; when the
-search text contains non-ASCII characters both sides are lowercased with full Unicode rules.
+Case-insensitive comparisons of ASCII text use ASCII case folding and do not allocate; when
+either side contains non-ASCII characters both sides are lowercased with Unicode rules, one
+character at a time, with final sigma folded (`[title~="ΟΔΟΣ"]` matches "ΟΔΟΣ", "οδος" and
+"ΟΔΟΣΑ"; `[title~="kelvin"]` matches "Kelvin" written with the KELVIN SIGN). cu-wait's
+`TextMatch::ContainsIgnoreCase` makes exactly the same comparison.
 
 A trailing `n` normalises both sides before comparing (see [Text normalisation](#text-normalisation));
 flags combine, as separate words or run together: `[title="don't save" i n]`, `[title="don't save" in]`.

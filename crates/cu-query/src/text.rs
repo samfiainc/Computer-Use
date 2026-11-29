@@ -37,7 +37,10 @@ impl TextMatcher {
             normalize_into(raw, fold, &mut out);
             out
         } else if fold {
-            raw.to_lowercase()
+            // Per character, exactly as the text it is compared with is lowercased below:
+            // `str::to_lowercase` would turn a word-final `Σ` into `ς` here while the text's
+            // `Σ` becomes `σ`, so `[title~="ΟΔΟΣ"]` would not match the title "ΟΔΟΣ".
+            raw.chars().flat_map(fold_lower).collect()
         } else {
             raw.to_string()
         };
@@ -66,8 +69,11 @@ impl TextMatcher {
     /// case folding (true only when the text was not rewritten and the comparison ignores case).
     #[inline]
     fn with<R>(&self, hay: &str, op: impl FnOnce(&str, bool) -> R) -> R {
-        let rewrite =
-            if self.normalize { !is_normal_ascii(hay) } else { self.fold && !self.ascii && !hay.is_ascii() };
+        let rewrite = if self.normalize {
+            !is_normal_ascii(hay)
+        } else {
+            self.fold && !hay.is_ascii() && (!self.ascii || lowercases_into_ascii(hay))
+        };
         if !rewrite {
             return op(hay, self.fold);
         }
@@ -79,7 +85,7 @@ impl TextMatcher {
             if normalize {
                 normalize_into(hay, fold, buf);
             } else {
-                buf.extend(hay.chars().flat_map(char::to_lowercase));
+                buf.extend(hay.chars().flat_map(fold_lower));
             }
             (op.take().expect("called once"))(buf.as_str(), false)
         };
@@ -163,6 +169,23 @@ pub(crate) fn with_normalized<R>(s: &str, f: impl FnOnce(&str) -> R) -> R {
         Ok(Some(r)) => r,
         _ => run(&mut String::new()),
     }
+}
+
+/// One character lowercased for case-insensitive comparison: Unicode lowercase, per character
+/// (so context never changes the result), with final sigma `ς` folded to `σ` so "ΟΔΟΣ",
+/// "οδοσ" and "οδος" all compare equal. Every case-insensitive path — compiled keys, rewritten
+/// text, normalisation and index tokens — goes through this one function.
+#[inline]
+pub(crate) fn fold_lower(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|l| if l == 'ς' { 'σ' } else { l })
+}
+
+/// Whether `hay` holds one of the two non-ASCII characters whose Unicode lowercase contains
+/// an ASCII letter (KELVIN SIGN → `k`, LATIN CAPITAL I WITH DOT ABOVE → `i̇`), which ASCII case
+/// folding alone would miss against an ASCII key.
+#[inline]
+fn lowercases_into_ascii(hay: &str) -> bool {
+    hay.contains(['\u{212A}', '\u{0130}'])
 }
 
 /// Case-insensitive substring search; `needle` must already be ASCII lowercase.
@@ -276,7 +299,7 @@ pub(crate) fn normalize_into(s: &str, fold: bool, out: &mut String) {
         }
         *pending = false;
         if fold {
-            out.extend(c.to_lowercase());
+            out.extend(fold_lower(c));
         } else {
             out.push(c);
         }
@@ -305,7 +328,7 @@ pub(crate) fn for_each_token(text: &str, buf: &mut String, mut f: impl FnMut(&st
             buf.push_str(run);
             buf.make_ascii_lowercase();
         } else {
-            buf.extend(run.chars().flat_map(char::to_lowercase));
+            buf.extend(run.chars().flat_map(fold_lower));
         }
         f(buf);
     }
@@ -347,6 +370,16 @@ mod tests {
             n.eq("école") && n.contained_in("Une école") && n.prefix_of("École 2") && n.suffix_of("l'ÉCOLE")
         );
         assert!(!n.eq("ecole") && !n.contained_in("ascii only"));
+    }
+
+    #[test]
+    fn folding_is_per_character_and_sigma_insensitive() {
+        // The key's final Σ must fold like the text's.
+        assert!(ci("ΟΔΟΣ").eq("ΟΔΟΣ") && ci("ΟΔΟΣ").eq("οδος") && ci("οδος").contained_in("ΟΔΟΣΑ"));
+        assert!(ci("ΔΟΣ").contained_in("ΟΔΟΣΑ"));
+        // Non-ASCII characters whose lowercase is ASCII still meet ASCII keys.
+        assert!(ci("kelvin").eq("\u{212A}elvin") && ci("i").contained_in("\u{130}stanbul"));
+        assert!(ci("KELVIN").prefix_of("\u{212A}ELVIN scale"));
     }
 
     #[test]
