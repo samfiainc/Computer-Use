@@ -8,7 +8,7 @@ on:
     branches: [main]
     paths:
       - "**/Cargo.toml"
-      - Cargo.lock
+      - "**/Cargo.lock"
       - deny.toml
       - .github/workflows/audit.yml
   workflow_dispatch:
@@ -22,12 +22,18 @@ permissions:
 
 jobs:
   deny:
-    name: cargo-deny (${{ matrix.checks }})
+    name: cargo-deny (${{ matrix.package.name }}, ${{ matrix.checks }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        # The bindings are separate packages with their own lock files (pyo3 and napi are not
+        # in the workspace's), so each is audited on its own against the same deny.toml.
+        package:
+          - { name: workspace, manifest: Cargo.toml }
+          - { name: python binding, manifest: bindings/python/Cargo.toml }
+          - { name: node binding, manifest: bindings/node/Cargo.toml }
         # Advisories are separate so a newly published advisory does not hide a bans or
         # sources failure. `licenses` is not checked until the project has chosen a licence;
         # see the note in deny.toml.
@@ -40,5 +46,8 @@ jobs:
           persist-credentials: false
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
+          manifest-path: ${{ matrix.package.manifest }}
+          # --locked: audit exactly what the committed lock file pins, and fail if it is stale.
+          arguments: --all-features --locked
           command: check ${{ matrix.checks }}
-          arguments: --all-features
+          command-arguments: --config deny.toml
