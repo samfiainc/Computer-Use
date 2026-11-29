@@ -194,20 +194,23 @@ pub(crate) fn encode(
     Ok(())
 }
 
-/// Decode a QOI file into tightly packed RGBA. Returns `(width, height, pixels)`.
-pub(crate) fn decode(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+/// Decode a QOI file into tightly packed RGBA. Returns `(width, height, pixels)`. Images
+/// with more than `max_pixels` pixels are rejected before anything is allocated.
+pub(crate) fn decode(bytes: &[u8], max_pixels: u64) -> Result<(u32, u32, Vec<u8>)> {
     let bad = |m: &str| Error::InvalidArgument(format!("invalid QOI: {m}"));
     if bytes.len() < 14 + END.len() || &bytes[..4] != MAGIC {
         return Err(bad("missing header"));
     }
     let width = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
     let height = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
+    let data = &bytes[14..];
+    // No op byte produces more than 62 pixels, so a header claiming more than that cannot be
+    // honest; checking first keeps a tiny file from forcing a huge allocation.
     let pixels = (width as u64)
         .checked_mul(height as u64)
-        .filter(|&p| p > 0 && p <= 400_000_000)
+        .filter(|&p| p > 0 && p <= max_pixels && p <= data.len() as u64 * 62)
         .ok_or_else(|| bad("bad dimensions"))?;
     let mut out = vec![0u8; pixels as usize * 4];
-    let data = &bytes[14..];
     let mut i = 0;
     let mut px = [0u8, 0, 0, 255];
     let mut index = [[0u8; 4]; 64];

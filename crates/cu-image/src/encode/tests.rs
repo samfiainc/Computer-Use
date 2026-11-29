@@ -350,11 +350,11 @@ fn qoi_matches_the_reference_implementation() {
 #[test]
 fn qoi_decoder_rejects_garbage() {
     let good = encode(&test_frame(9, 9, 0, PixelFormat::Bgra8, 1), &EncodeOptions::qoi()).unwrap();
-    assert!(crate::encode::qoi::decode(&good[..good.len() - 12]).is_err());
-    assert!(crate::encode::qoi::decode(b"qoif").is_err());
+    assert!(crate::encode::qoi::decode(&good[..good.len() - 12], u64::MAX).is_err());
+    assert!(crate::encode::qoi::decode(b"qoif", u64::MAX).is_err());
     let mut huge = good.clone();
     huge[4..12].copy_from_slice(&[0xFF; 8]);
-    assert!(crate::encode::qoi::decode(&huge).is_err());
+    assert!(crate::encode::qoi::decode(&huge, u64::MAX).is_err());
     assert!(decode(b"definitely not an image").is_err());
     assert!(decode(&good[..3]).is_err());
 }
