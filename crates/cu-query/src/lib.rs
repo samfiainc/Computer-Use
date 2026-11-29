@@ -1,1 +1,58 @@
-//! Selector language for finding accessibility elements.
+//! Selector language for finding accessibility elements — what CSS selectors and Playwright
+//! locators are for the DOM, for [`cu_core::Element`] trees.
+//!
+//! ```
+//! use cu_core::mock::MockComputer;
+//! use cu_core::{Accessibility, TreeOptions};
+//! use cu_query::{find_best, select_one, selector_for, Index, Selector};
+//!
+//! let tree = MockComputer::new().tree(&TreeOptions::default()).unwrap();
+//!
+//! // One-off queries parse the selector and walk the tree.
+//! let ok = select_one(&tree, r#"window[title~="mock"] button[title="OK"]:enabled"#).unwrap();
+//! assert_eq!(ok.element.title.as_deref(), Some("OK"));
+//!
+//! // Results carry an index path that can be stored and re-resolved later.
+//! assert_eq!(ok.path.to_string(), "/0/1");
+//! assert!(std::ptr::eq(ok.path.resolve(&tree.root).unwrap(), ok.element));
+//!
+//! // For many queries against one snapshot, parse selectors once and build an index.
+//! let index = Index::new(&tree);
+//! let field: Selector = "textfield:above(button)".parse().unwrap();
+//! assert_eq!(index.select_all(&field).len(), 1);
+//!
+//! // Loose descriptions are ranked rather than matched.
+//! assert_eq!(find_best(&tree, "ok button")[0].element.title.as_deref(), Some("OK"));
+//!
+//! // And any element can be turned back into a selector that finds exactly it.
+//! assert_eq!(selector_for(&tree, &ok.path).unwrap().to_string(), r#"button[title="OK"]"#);
+//! ```
+//!
+//! The language is documented in `SELECTORS.md` next to this crate's manifest. In brief:
+//! role names (`button`, `AXButton`, aliases like `input`), `*`, `#identifier`, `"Label"`,
+//! attribute tests (`[title^="Sa"]`), pseudo-classes (`:enabled`, `:has(...)`, `:nth(2)`,
+//! `:below(...)`), the combinators ` `, `>`, `+`, `~`, and `,` for alternatives.
+//!
+//! Everything here is pure computation over snapshots: no platform calls, no I/O.
+
+pub mod ast;
+mod error;
+mod eval;
+mod fuzzy;
+mod generate;
+mod index;
+mod lexer;
+mod parser;
+mod path;
+mod program;
+mod roles;
+mod selector;
+mod text;
+
+pub use error::{CandidateSummary, ParseError, QueryError, Span};
+pub use fuzzy::{find_best, find_best_with, Candidate, FuzzyOptions};
+pub use generate::selector_for;
+pub use index::Index;
+pub use parser::parse;
+pub use path::{AsRoot, ElementPath, Match};
+pub use selector::{describe, matches, select_all, select_first, select_one, Selector};
