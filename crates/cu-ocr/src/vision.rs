@@ -566,6 +566,15 @@ pub(crate) fn detect_text_boxes(frame: &Frame, crop: PixelRect) -> Result<Vec<Re
     })
 }
 
+/// `v` clamped to `0.0..=1.0`, with NaN mapped to 0.
+fn unit(v: f32) -> f32 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.clamp(0.0, 1.0)
+    }
+}
+
 /// `VNDetectRectanglesRequest` tuned for UI: axis-aligned boxes, any aspect ratio.
 pub(crate) fn detect_rectangles(
     frame: &Frame,
@@ -577,14 +586,15 @@ pub(crate) fn detect_rectangles(
     let image = cg_image(frame, crop)?;
     let mapper = Mapper::new(frame.bounds, frame.width, frame.height, crop);
     autoreleasepool(|_| {
-        // SAFETY: plain allocation and scalar property setters with in-range values.
+        // SAFETY: plain allocation and scalar property setters with in-range values (`unit`
+        // maps NaN to 0, which `f32::clamp` alone would pass through).
         let req = unsafe {
             let req = VNDetectRectanglesRequest::new();
             req.setMinimumAspectRatio(0.0);
             req.setMaximumAspectRatio(1.0);
-            req.setMinimumSize(min_size.clamp(0.0, 1.0));
+            req.setMinimumSize(unit(min_size));
             req.setQuadratureTolerance(5.0);
-            req.setMinimumConfidence(min_confidence.clamp(0.0, 1.0));
+            req.setMinimumConfidence(unit(min_confidence));
             req.setMaximumObservations(max_results);
             req
         };
@@ -626,6 +636,14 @@ mod tests {
         assert_eq!(*gate.running.lock().unwrap(), 0);
         let peak = peak.load(Ordering::SeqCst);
         assert!((1..=2).contains(&peak), "peak {peak}");
+    }
+
+    #[test]
+    fn unit_interval_never_passes_nan() {
+        assert_eq!(unit(f32::NAN), 0.0);
+        assert_eq!(unit(-1.0), 0.0);
+        assert_eq!(unit(0.25), 0.25);
+        assert_eq!(unit(f32::INFINITY), 1.0);
     }
 
     #[test]

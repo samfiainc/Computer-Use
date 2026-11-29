@@ -241,6 +241,15 @@ fn detect_rectangles_on_bordered_ui() {
     for s in &shapes {
         assert!(rects.iter().any(|(r, _)| iou(r, &s.rect) > 0.8), "{:?} not detected: {rects:?}", s.rect);
     }
+    // A NaN minimum size means "no minimum", not "find nothing".
+    let any_size = VisionOcr::new().detect_rectangles(&frame, None, f32::NAN, 16).unwrap();
+    for s in &shapes {
+        assert!(
+            any_size.iter().any(|(r, _)| iou(r, &s.rect) > 0.8),
+            "{:?} not detected: {any_size:?}",
+            s.rect
+        );
+    }
     let _ = Point::ZERO;
 }
 
