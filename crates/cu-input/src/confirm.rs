@@ -97,7 +97,7 @@ impl ConfirmationTracker {
         {
             let mut st = self.lock();
             st.seen_count += 1;
-            if st.seen_through.map_or(true, |t| timestamp > t) {
+            if st.seen_through.is_none_or(|t| timestamp > t) {
                 st.seen_through = Some(timestamp);
             }
         }
