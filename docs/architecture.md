@@ -1,22 +1,30 @@
 # Architecture
 
-This document describes how the toolkit is put together and why. It describes the design the
-crates are being built to; where something is not implemented yet it says so. `cu-core` is the
-part that exists in full today, and everything here that names a type or method refers to its
-current API.
+This document describes how the toolkit is put together and why. Everything that names a type
+or method refers to the current API, and the Rust examples are compiled and run by
+`scripts/doctest-docs.sh`. What it cannot tell you is how the platform crates behave against
+the real OS: those paths have not been executed yet (see [status.md](status.md)).
 
 ## Layering
 
 ```text
- 4  frontends     cu-mcp   cu-daemon   cu-agent          (later: facade, CLI, C/Python/Node)
+ 6  consumers     bindings/python   bindings/node   (outside the workspace)   cu-bench
+                     │ link the facade and the crates below; add nothing platform-specific
+ 5  entry points  computer-use (facade)   cu-cli (`cu`)   cu-ffi (C ABI)
+                     │ assemble a real, mock or daemon-backed Backend and expose it
+ 4  frontends     cu-mcp   cu-daemon   cu-agent
                      │ speak a protocol; lower every request to cu_core::Action
- 3  services      cu-observe   cu-query   cu-safety   cu-record   cu-image
+ 3  services      cu-observe   cu-query   cu-wait   cu-safety   cu-record   cu-image
                      │ platform-free logic over cu_core types and cu_core::Backend
  2  core          cu-core: Point/Rect, Frame, Element/Tree, Action, Key, Error,
                      │      the five backend traits, Backend, mock::MockComputer
  1  platform      cu-capture   cu-input   cu-ax   cu-apps   cu-ocr
                        implement the traits with macOS APIs
 ```
+
+Beside the stack sits `testapp/`, a Swift fixture app with a known UI, an event journal and a
+control socket. It is what live tests and live benchmarks drive instead of a person's real
+apps; it is built with `testapp/build.sh` and is not a Cargo crate.
 
 The rules that keep this shape:
 
@@ -27,14 +35,37 @@ The rules that keep this shape:
   `Accessibility`, `cu-apps` → `AppControl`, `cu-ocr` → `TextRecognizer`. The real
   implementation is behind `#[cfg(target_os = "macos")]`; on other targets the crate still
   compiles and returns `Error::Unsupported`. CI enforces this with a Linux compile-only job.
-- **Service and frontend crates never call the OS.** They take a `cu_core::Backend` — five
-  `Arc<dyn Trait>` handles (OCR is optional) — and are therefore testable with `MockComputer`
-  on any machine, with no permissions.
+- **Service and frontend crates never call the OS.** They take a `cu_core::Backend` (five
+  `Arc<dyn Trait>` handles, OCR optional) and are therefore testable with `MockComputer` on any
+  machine, with no permissions. Where a service can use a sibling (`cu-mcp` with `cu-image`,
+  `cu-observe` or `cu-query`; `cu-wait` with `cu-image` or `cu-query`), the sibling is an
+  optional feature.
+- **Wrappers are backends too.** `cu-safety` (`GuardedBackend`), `cu-record`
+  (`RecordingBackend`, `ReplayBackend`) and `cu-daemon` (`Client`) each take or produce a
+  `Backend`, so a policy, a recording and a process boundary can be stacked under any frontend
+  without the frontend knowing.
+- **One place assembles the real machine.** `computer_use::system_backend()` wires the five
+  platform crates into a `Backend`; `computer_use::Computer` adds observations, selectors,
+  waiting, the safety policy and recording on top, and can equally be built over the mock, a
+  running daemon or any other `Backend`. `cu-cli`, `cu-ffi` and both language bindings go
+  through the facade for the real backend, so there is one wiring to validate.
 - **One action vocabulary.** Whatever a frontend receives (an MCP tool call, a provider's
-  computer-use tool schema, a daemon request, an FFI call) is lowered to `cu_core::Action`.
-  `Backend::perform` routes element actions (`Press`, `SetValue`, `Focus`) to the accessibility
-  backend and everything else to the input driver. Policy, recording and replay can therefore
-  sit at a single choke point.
+  computer-use tool schema, a daemon request, an FFI call, a `cu` command line) is lowered to
+  `cu_core::Action`. `Backend::perform` routes element actions (`Press`, `SetValue`, `Focus`)
+  to the accessibility backend and everything else to the input driver. Policy, recording and
+  replay can therefore sit at a single choke point.
+
+### What each entry point is for
+
+| Entry point | Use it when | Notes |
+| --- | --- | --- |
+| `computer-use` | You are writing Rust. | `Computer::new()` for this Mac, `Computer::mock()` for tests, `Computer::connect()` for a running daemon, `Computer::builder()` for policy, recording and backend configuration. Sibling crates are re-exported, most behind Cargo features. |
+| `cu` (`cu-cli`) | A person, a shell script or an agent harness drives the machine. | One-shot commands, a warm `cu session` over stdin, `cu mcp`, `cu daemon`, `cu record` / `replay`. Uses a live daemon when its socket answers, else the in-process backend; `--mock` for neither. |
+| `cu-mcp` | An MCP client drives the machine. | A library; `cu mcp` is the binary. stdio and Streamable HTTP. |
+| `cu-daemon` | Several processes, or other languages, share one permitted process. | Unix socket (same user only), optional token-protected TCP. The protocol is in [`PROTOCOL.md`](../crates/cu-daemon/PROTOCOL.md). |
+| `cu-agent` | You run a provider's computer-use tool loop yourself. | Schema adapters for Anthropic, OpenAI and Gemini, an executor that maps model coordinates to points, and a small agent loop. |
+| `cu-ffi` | Any language with a C FFI embeds the toolkit in-process. | Checked-in generated header; opaque handles; status codes. |
+| `bindings/python`, `bindings/node` | Python or Node. | Separate packages with their own lock files; they link the facade with `default-features = false` plus OCR, and can also be built mock-and-daemon-only. |
 
 ### Coordinates
 
@@ -86,8 +117,14 @@ A model that points at pixel (x, y) in the image it was shown is converted once,
    implementors provide a handful of primitives (`mouse_down`, `key_down`, `type_text`, …) and
    inherit `click`, `key_chord`, `drag` and `perform` from provided methods — including the
    guarantee that a drag always releases the button, even if a move fails part-way.
-7. **Record** (`cu-record`). Because both observations and actions are plain data, a step can
-   be written to a trajectory and replayed later.
+7. **Settle** (`cu-wait`). Instead of a fixed sleep, the caller waits until the screen has
+   been quiet for a short period, or for a condition (an element, a window, text), with a
+   deadline and cancellation. The frontends that act and observe in one round trip (`cu-mcp`'s
+   `observe` argument, the daemon's `act_and_observe`, `Computer::act`) do this between the
+   action and the observation.
+8. **Record** (`cu-record`). Because both observations and actions are plain data, a step can
+   be written to a trajectory and replayed later. `RecordingBackend::wrap` records
+   transparently around any `Backend`.
 
 The same step against the mock, which is how frontends are tested (compiled and run by
 `scripts/doctest-docs.sh`):
@@ -118,6 +155,29 @@ let gone = Action::Focus { element: ElementId::new("mock:closed-dialog") };
 assert!(matches!(computer.perform(&gone), Err(Error::StaleElement(_))));
 ```
 
+The same step through the facade, which keeps the last observation so that a mark number can
+be acted on (also compiled and run):
+
+```rust
+use computer_use::core::mock::InputEvent;
+use computer_use::core::ElementId;
+use computer_use::Computer;
+
+let computer = Computer::mock();
+
+// Observe: a pruned outline with numbered marks instead of the raw tree.
+let seen = computer.observe();
+let ok = seen.marks.iter().find(|m| m.label.as_deref() == Some("OK")).expect("OK is marked");
+
+// Act on the mark, then wait for the screen to settle before observing again.
+let (_, after) = computer.act(|c| c.click_mark(ok.index)).unwrap();
+assert!(after.settled);
+
+// A mark whose element supports it is pressed through accessibility: no pointer movement.
+let events = computer.mock_computer().expect("mock mode").events();
+assert_eq!(events, [InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }]);
+```
+
 ## Threading model
 
 - **Backend traits are synchronous and `Send + Sync`.** Every method may be called from any
@@ -145,10 +205,13 @@ assert!(matches!(computer.perform(&gone), Err(Error::StaleElement(_))));
 
 ## Where latency goes, and how each layer attacks it
 
-No measurements are published yet, so this section is about where the time structurally goes
-and which mechanism addresses it — not about how fast anything is. Crates add criterion benches
-under `benches/` for their hot paths; quote numbers from those, run on your own machine, and
-nothing else.
+This section is about where the time structurally goes and which mechanism addresses it. The
+measurements that exist are in [docs/benchmarks/](benchmarks/README.md) and in the crates'
+`BENCHMARKS.md` files, and the top-level README summarises them with their caveats: they were
+taken on a heavily loaded machine, on mock, fixture or synthetic data, and **none of them
+covers real capture, a real accessibility tree or real input delivery**. Treat every mechanism
+in the capture, accessibility and input rows below as designed and unit-tested, not as measured
+against the OS.
 
 | Stage | Why it is slow by default | What the design does about it |
 | --- | --- | --- |
@@ -160,7 +223,8 @@ nothing else.
 | OCR | Text recognition is the most expensive primitive by far. | It is optional (`Backend::ocr` is an `Option`), run only when accessibility does not expose the text, on a region rather than the whole screen where possible, and cacheable against `Frame::sequence`. |
 | Observation size | A raw tree or a full screenshot is large; the model's time to read it usually exceeds the time to produce it. | `cu-observe` culls and compacts; `cu-query` lets the model ask for specific elements instead of reading the whole tree. |
 | Input | Fixed sleeps between events "to be safe", and character-by-character typing. | `InputDriver` exposes primitives with no built-in delay; `type_text` sends Unicode directly and independently of keyboard layout; `Action::Drag { duration_ms: 0 }` means as fast as the target tolerates. Element actions (`Press`, `SetValue`) skip pointer travel entirely. |
-| Waiting for the UI | Polling with a fixed sleep after every action. | Cheap re-observation (cached frames, narrow AX reads, frame diffing) makes it affordable to wait for a condition rather than for a duration. |
+| Waiting for the UI | Polling with a fixed sleep after every action. | `cu-wait` returns when the screen has been quiet for a short period or a condition holds, telling real change from carets, clocks and spinners. It polls a `Backend` with adaptive back-off, and becomes event-driven where a platform crate attaches a `ChangeSource`. Cheap re-observation (cached frames, narrow AX reads, frame diffing) is what makes that affordable. |
+| Round trips | One call to act, another to look, a third to check. | Frontends return the settled observation with the action's result (`cu-mcp` `observe`, daemon `act_and_observe` and atomic batches, `cu session` over one warm process). |
 | Serialisation | Repeated conversions between representations at every boundary. | One set of serde types end to end: the wire format *is* the core type, with defaults and empty fields skipped. |
 
 General rules for hot paths, from `AGENTS.md`: avoid allocations and syscalls, reuse buffers,
@@ -180,18 +244,29 @@ The trait boundary exists as much for testing as for portability.
   asserts on exactly what would have been sent to the OS — down to click counts and
   modifiers — without sending anything. `MockComputer::test_pattern` gives encoders and
   differs a deterministic frame.
-- **Replay** (`cu-record`, in progress). A recorded trajectory — observations and the actions
-  taken — can be fed back through a mock-style backend, turning a real session into a
-  deterministic regression test that needs neither the original app nor any permission.
+- **Replay** (`cu-record`). A recorded trajectory (observations and the actions taken) can be
+  served back as a `Backend` with `ReplayBackend::serve`, fully offline, turning a session into
+  a deterministic regression test that needs neither the original app nor any permission.
+- **In-process fixtures** exercise real OS code without touching anything else: `cu-ax` reads
+  windows its own test process creates, `cu-ocr` recognises text it draws into memory,
+  `cu-capture` feeds its stream callback synthetic sample buffers.
 - **Read-only platform tests** call the real OS without changing anything (list displays,
   windows and apps; check permissions; read a tree; capture a frame in memory). They must
   *skip*, not fail, when a permission is missing, which is the normal state on CI runners.
 - **Live tests** inject real input or control real apps. They are `#[ignore]`d **and** check
   `CU_LIVE_TESTS=1`, so neither `cargo test` nor `cargo test -- --ignored` alone will run
   them. CI never sets the variable. See [contributing.md](contributing.md#live-tests).
-- **Benchmarks** are criterion benches per crate, run on demand (locally or through the manual
-  benchmark workflow). They are not part of the pass/fail gate.
+- **The fixture app** (`testapp/`) is what live tests act on: every control has a stable
+  accessibility identifier and a fixed frame, and every interaction is journaled with
+  timestamps and served over a Unix socket, so a test can check that a click or keystroke
+  arrived and when.
+- **Language-level tests** run the built artefacts against the mock: `cu-cli` runs the `cu`
+  binary with `--mock`, `cu-ffi` compiles and runs its C, Swift and Go examples, and the Python
+  and Node suites use `Computer.mock()`.
+- **Benchmarks** are criterion benches per crate plus the `cu-bench` suite, run on demand
+  (locally or through the manual benchmark workflow). They are not part of the pass/fail gate.
 
-What this strategy cannot prove is that a platform crate behaves correctly against every real
-application; that is what live tests on a permitted machine, and eventually a dedicated test
-app, are for.
+What this strategy cannot prove is that a platform crate behaves correctly against the real OS
+and real applications. That needs the live tests on a permitted machine, which have not been
+run: see [status.md](status.md) for what is and is not verified per crate, and
+[`crates/cu-apps/VALIDATION.md`](../crates/cu-apps/VALIDATION.md) for the checklist.
