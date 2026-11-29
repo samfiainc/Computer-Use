@@ -1,0 +1,139 @@
+{
+  "anthropic_toolset": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "headers": {
+      "content-type": "application/json",
+      "x-api-key": "test-key",
+      "anthropic-version": "2026-10-21"
+    },
+    "body": {
+      "model": "claude-opus-5-5",
+      "max_tokens": 4096,
+      "system": [{"type": "text", "text": "You control a Mac.", "cache_control": {"type": "ephemeral"}}],
+      "tools": [
+        {"type": "computer_toolset_20260801"},
+        {"type": "text_editor_20250728", "name": "str_replace_based_edit_tool"},
+        {"type": "bash_20250124", "name": "bash"}
+      ],
+      "messages": [
+        {"role": "user", "content": [{"type": "text", "text": "Save a picture of a cat to my desktop."}]},
+        {
+          "role": "assistant",
+          "content": [
+            {"type": "text", "text": "I'll open the web browser to find a picture of a cat."},
+            {"type": "tool_use", "id": "toolu_01WkoTUvSHDzTBu2xnGk8Ep8", "name": "left_click", "toolset_name": "computer", "input": {"coordinate": [512, 742]}},
+            {"type": "tool_use", "id": "toolu_017nJn3RgSCkTMwuZDb4uUov", "name": "screenshot", "toolset_name": "computer", "input": {}}
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_01WkoTUvSHDzTBu2xnGk8Ep8", "toolset_name": "computer", "content": [{"type": "text", "text": "OK"}]},
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_017nJn3RgSCkTMwuZDb4uUov",
+              "toolset_name": "computer",
+              "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}],
+              "cache_control": {"type": "ephemeral"}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "anthropic_computer_20251124": {
+    "method": "POST",
+    "url": "https://api.anthropic.com/v1/messages",
+    "headers": {
+      "content-type": "application/json",
+      "x-api-key": "test-key",
+      "anthropic-version": "2026-10-21",
+      "anthropic-beta": "computer-use-2025-11-24"
+    },
+    "body": {
+      "model": "claude-sonnet-4-6",
+      "max_tokens": 4096,
+      "tools": [
+        {
+          "type": "computer_20251124",
+          "name": "computer",
+          "display_width_px": 1024,
+          "display_height_px": 768,
+          "enable_zoom": true,
+          "cache_control": {"type": "ephemeral"}
+        }
+      ],
+      "messages": [{"role": "user", "content": [{"type": "text", "text": "Save a picture of a cat to my desktop."}]}]
+    }
+  },
+  "openai_first": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {"content-type": "application/json", "authorization": "Bearer test-key"},
+    "body": {
+      "model": "gpt-6.2-sol",
+      "tools": [{"type": "computer"}],
+      "input": [{"role": "user", "content": [{"type": "input_text", "text": "Check whether the Filters panel is open."}]}]
+    }
+  },
+  "openai_screenshot": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {"content-type": "application/json", "authorization": "Bearer test-key"},
+    "body": {
+      "model": "gpt-6.2-sol",
+      "tools": [{"type": "computer"}],
+      "previous_response_id": "resp_abc123",
+      "input": [
+        {
+          "type": "computer_call_output",
+          "call_id": "call_abc123",
+          "output": {"type": "computer_screenshot", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "original"}
+        }
+      ]
+    }
+  },
+  "openai_preview": {
+    "method": "POST",
+    "url": "https://api.openai.com/v1/responses",
+    "headers": {"content-type": "application/json", "authorization": "Bearer test-key"},
+    "body": {
+      "model": "computer-use-preview",
+      "tools": [{"type": "computer_use_preview", "display_width": 1024, "display_height": 768, "environment": "mac"}],
+      "truncation": "auto",
+      "input": [{"role": "user", "content": [{"type": "input_text", "text": "Check whether the Filters panel is open."}]}]
+    }
+  },
+  "gemini_first": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1/interactions",
+    "headers": {"content-type": "application/json", "x-goog-api-key": "test-key"},
+    "body": {
+      "model": "gemini-4-hydrogen",
+      "input": [
+        {"type": "text", "text": "Go to aistudio.google.com/docs and search for pricing."},
+        {"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"}
+      ],
+      "tools": [{"type": "computer_use", "environment": "desktop"}]
+    }
+  },
+  "gemini_function_result": {
+    "method": "POST",
+    "url": "https://generativelanguage.googleapis.com/v1/interactions",
+    "headers": {"content-type": "application/json", "x-goog-api-key": "test-key"},
+    "body": {
+      "model": "gemini-4-hydrogen",
+      "previous_interaction_id": "v1_abc",
+      "input": [
+        {
+          "type": "function_result",
+          "name": "click",
+          "call_id": "call_1",
+          "result": [{"type": "text", "text": "{}"}, {"type": "image", "data": "iVBORw0KGgo=", "mime_type": "image/png"}]
+        }
+      ],
+      "tools": [{"type": "computer_use", "environment": "desktop"}]
+    }
+  }
+}

@@ -3,7 +3,7 @@
 //!
 //! Shapes follow the documentation recorded in `PROVIDERS.md`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use cu_core::{Action, Error, Modifiers, MouseButton, Point, Result};
@@ -823,13 +823,13 @@ impl HistoryPolicy {
 /// Text left in place of a pruned screenshot.
 pub const PRUNED_TEXT: &str = "[screenshot removed to save context]";
 
-/// Replace every image block in `messages` except the newest `keep_last` using `replace`, which
+/// Offer every image block in `messages` except the newest `keep_last` to `replace`, which
 /// receives the `tool_use_id` of the enclosing tool result (if any) and returns the block to
-/// put there. Returns how many images were replaced.
+/// put there, or `None` to leave the image as it is. Returns how many images were replaced.
 pub fn compact_images(
     messages: &mut [Value],
     keep_last: usize,
-    replace: &mut dyn FnMut(Option<&str>) -> Value,
+    replace: &mut dyn FnMut(Option<&str>) -> Option<Value>,
 ) -> usize {
     fn visit(blocks: &mut [Value], owner: Option<&str>, f: &mut dyn FnMut(&mut Value, Option<&str>)) {
         for block in blocks.iter_mut().rev() {
@@ -852,8 +852,10 @@ pub fn compact_images(
             visit(blocks, None, &mut |block, owner| {
                 seen += 1;
                 if seen > keep_last {
-                    *block = replace(owner);
-                    replaced += 1;
+                    if let Some(replacement) = replace(owner) {
+                        *block = replacement;
+                        replaced += 1;
+                    }
                 }
             });
         }
@@ -1234,6 +1236,7 @@ pub struct AnthropicClient<T: Transport> {
     transport: T,
     messages: Vec<Value>,
     thumbnails: HashMap<String, Arc<RgbImage>>,
+    downsized: HashSet<String>,
     tool_turns_since_compaction: u32,
     encoder: Arc<dyn ImageEncoder>,
 }
@@ -1247,6 +1250,7 @@ impl<T: Transport> AnthropicClient<T> {
             transport,
             messages: Vec::new(),
             thumbnails: HashMap::new(),
+            downsized: HashSet::new(),
             tool_turns_since_compaction: 0,
             encoder: Arc::new(PngEncoder::default()),
         }
@@ -1267,12 +1271,21 @@ impl<T: Transport> AnthropicClient<T> {
             return;
         }
         self.tool_turns_since_compaction = 0;
-        let (thumbnails, encoder) = (&mut self.thumbnails, self.encoder.as_ref());
+        let (thumbnails, downsized, encoder) =
+            (&mut self.thumbnails, &mut self.downsized, self.encoder.as_ref());
         compact_images(&mut self.messages, keep_last, &mut |owner| {
-            let thumb = owner.filter(|_| downsize).and_then(|id| thumbnails.remove(id));
-            match thumb.and_then(|t| EncodedImage::encode(&t, encoder).ok()) {
-                Some(small) => serde_json::to_value(ResultBlock::image(&small)).unwrap_or(Value::Null),
-                None => json!({"type": "text", "text": PRUNED_TEXT}),
+            let placeholder = || Some(json!({"type": "text", "text": PRUNED_TEXT}));
+            let Some(id) = owner.filter(|_| downsize) else { return placeholder() };
+            if downsized.contains(id) {
+                // Already a thumbnail from an earlier pass; leave it (and the cached prefix) alone.
+                return None;
+            }
+            match thumbnails.remove(id).and_then(|t| EncodedImage::encode(&t, encoder).ok()) {
+                Some(small) => {
+                    downsized.insert(id.to_string());
+                    serde_json::to_value(ResultBlock::image(&small)).ok()
+                }
+                None => placeholder(),
             }
         });
     }
