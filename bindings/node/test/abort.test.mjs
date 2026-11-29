@@ -1,6 +1,7 @@
 // AbortSignal on every promise-returning call.
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,8 +24,10 @@ const { abortable, sleep } = require('../lib/abort.cjs');
 const listeners = (signal) => getEventListeners(signal, 'abort').length;
 const aborted = (reason) => AbortSignal.abort(reason);
 
+const QUICK = { quietMs: 5, maxWaitMs: 500, reactionWindowMs: 0, pollMs: 1 };
+
 /** Every promise-returning call of the public API, as `(signal) => promise`, by category. */
-function calls(computer, shot, observation, element, daemon) {
+function calls(computer, shot, observation, element, daemon, observer) {
   const s = (signal) => ({ signal });
   return {
     reads: {
@@ -41,6 +44,8 @@ function calls(computer, shot, observation, element, daemon) {
       elementAt: (signal) => computer.elementAt(310, 410, s(signal)),
       'elementAt(point)': (signal) => computer.elementAt({ x: 310, y: 410 }, s(signal)),
       element: (signal) => computer.element('mock:ok', s(signal)),
+      // Nothing has focus in the mock; what matters here is that the call is made and can be aborted.
+      focusedElement: (signal) => computer.focusedElement(s(signal)).catch((e) => (e.code === 'not_found' ? undefined : Promise.reject(e))),
       'ocr()': (signal) => computer.ocr(undefined, s(signal)),
       'ocr(capture)': (signal) => computer.ocr(s(signal)),
       'ocr(screenshot)': (signal) => computer.ocr(shot, s(signal)),
@@ -55,6 +60,16 @@ function calls(computer, shot, observation, element, daemon) {
       'Screenshot.jpeg(quality)': (signal) => shot.jpeg(50, s(signal)),
       'Screenshot.ocr': (signal) => shot.ocr(s(signal)),
       'UIElement.refresh': (signal) => element.refresh(s(signal)),
+      settle: (signal) => computer.settle({ ...QUICK, signal }),
+      waitFor: (signal) => computer.waitFor({ type: 'element', selector: 'button' }, { timeoutMs: 500, signal }),
+      'waitFor(delay)': (signal) => computer.waitFor({ type: 'delay', ms: 1 }, s(signal)),
+      waitForElement: (signal) => computer.waitForElement('button', { state: 'enabled', timeoutMs: 500, signal }),
+      'Observer.observe': (signal) => observer.observe({ format: 'compact', signal }),
+      'Observer.observe(render, options)': (signal) => observer.observe(undefined, s(signal)),
+      'Screenshot.annotate': (signal) => shot.annotate(observation, undefined, s(signal)),
+      'Screenshot.annotate(marks, style)': (signal) => shot.annotate([{ rect: { x: 1, y: 1, width: 9, height: 9 } }], { thickness: 1, signal }),
+      'Screenshot.diff': (signal) => shot.diff(shot, { tile: 64, signal }),
+      'Screenshot.contentHash': (signal) => shot.contentHash(s(signal)),
     },
     actions: {
       click: (signal) => computer.click(1, 2, s(signal)),
@@ -92,6 +107,14 @@ function calls(computer, shot, observation, element, daemon) {
       'activate(name)': (signal) => computer.activate('MockApp', s(signal)),
       focusWindow: (signal) => computer.focusWindow(1, s(signal)),
       open: (signal) => computer.open('mock://x', s(signal)),
+      // The mock cannot hide applications: the call goes all the way down and says so.
+      hide: (signal) => computer.hide(4242, s(signal)).catch((e) => (e.code === 'unsupported' ? undefined : Promise.reject(e))),
+      unhide: (signal) => computer.unhide(4242, s(signal)).catch((e) => (e.code === 'unsupported' ? undefined : Promise.reject(e))),
+      'keyDown(modifiers)': (signal) => computer.keyDown('a', { modifiers: ['shift'], signal }),
+      'keyUp(modifiers)': (signal) => computer.keyUp('a', { modifiers: 'shift', signal }),
+      actAndSettle: (signal) => computer.actAndSettle([{ type: 'type_text', text: 'x' }], { ...QUICK, signal }),
+      step: (signal) => computer.step([{ type: 'type_text', text: 'x' }], { settle: QUICK, observe: { options: { ocr: 'off' } }, signal }),
+      'step(request)': (signal) => computer.step({ actions: [{ type: 'key', chord: 'a' }], settle: false, observe: true, observer, signal }),
       // Last: the mock forgets an app (and its windows) once it quit, so a second quit is an
       // honest not_found.
       quit: (signal) => computer.quit(4242, s(signal)).catch((e) => (e.code === 'not_found' ? undefined : Promise.reject(e))),
@@ -108,9 +131,42 @@ async function fixture() {
   const observation = await computer.observe({ ocr: 'off' });
   const element = await computer.findOne('button');
   const daemon = Computer.mock().serve(path.join(os.tmpdir(), `cu-node-abort-${process.pid}-${Math.random().toString(36).slice(2)}.sock`));
+  const observer = computer.observer({ ocr: 'off' });
   computer.mock.clearEvents();
-  return { computer, shot, observation, element, daemon, table: calls(computer, shot, observation, element, daemon) };
+  return { computer, shot, observation, element, daemon, observer, table: calls(computer, shot, observation, element, daemon, observer) };
 }
+
+/**
+ * Every method the published typings declare as returning a Promise, as `Class.method`
+ * (`method` alone for `Computer`). The iterator protocol of `Subscription` is left out: a
+ * subscription takes its signal once, when it is created (test/subscribe.test.mjs).
+ */
+function declaredAsyncMethods() {
+  const typings = fs.readFileSync(new URL('../lib/index.d.ts', import.meta.url), 'utf8');
+  const methods = new Set();
+  let owner = null;
+  for (const line of typings.split('\n')) {
+    const cls = /^export (?:declare )?class (\w+)/.exec(line);
+    if (cls) owner = cls[1];
+    else if (/^}/.test(line)) owner = null;
+    const method = /^  (\w+)\(.*\): Promise</.exec(line);
+    if (owner && method && owner !== 'Subscription') methods.add(owner === 'Computer' ? method[1] : `${owner}.${method[1]}`);
+  }
+  return methods;
+}
+
+test('the table below covers every promise-returning method the typings declare', async () => {
+  const f = await fixture();
+  const covered = new Set(flat(f.table).map(([name]) => name.replace(/\(.*$/, '')));
+  const declared = declaredAsyncMethods();
+  assert.ok(declared.size >= 55, `only ${declared.size} async methods found in the typings`);
+  for (const name of ['click', 'settle', 'step', 'Screenshot.annotate', 'Observer.observe', 'Daemon.stop', 'UIElement.press']) {
+    assert.ok(declared.has(name), `the typings scan missed ${name}`);
+  }
+  assert.deepEqual([...declared].filter((name) => !covered.has(name)).sort(), [], 'async methods without abort coverage');
+  assert.deepEqual([...covered].filter((name) => !declared.has(name)).sort(), [], 'table entries that are not declared methods');
+  await f.daemon.stop();
+});
 
 const flat = (table) => Object.values(table).flatMap((group) => Object.entries(group));
 
