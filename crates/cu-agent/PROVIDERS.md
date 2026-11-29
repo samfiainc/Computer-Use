@@ -111,8 +111,8 @@ members each `input` arrives as one complete `input_json_delta`.
 - Prune old screenshots in batches (keep the last three, prune every 25 turns), never one per
   turn.
 - **Do not prune client-side** on Fable 5.2/5.1, Mythos 5.2/5.1, Opus 5.5, Sonnet 5.5, Haiku
-  5.5: removing an earlier screenshot invalidates every later thinking block. `HistoryPolicy::
-  for_anthropic_model` therefore returns append-only for those models.
+  5.5: removing an earlier screenshot invalidates every later thinking block. `anthropic::HistoryPolicy::
+  for_model` therefore returns append-only for those models.
 
 ### Not verified / our choice
 

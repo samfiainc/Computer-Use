@@ -279,17 +279,20 @@ impl<C: ModelClient> Agent<C> {
 
     fn send(&mut self, input: TurnInput) -> Result<ModelTurn, AgentError> {
         let mut backoff = self.limits.retry_backoff;
-        let mut attempt = 0;
-        loop {
-            match self.client.send(input.clone()) {
-                Err(e) if e.is_retryable() && attempt < self.limits.max_retries && !self.interrupted() => {
-                    attempt += 1;
+        let mut input = Some(input);
+        for attempt in 0.. {
+            // Inputs carry screenshots; clone one only while a retry is still possible.
+            let last = attempt >= self.limits.max_retries;
+            let Some(this) = (if last { input.take() } else { input.clone() }) else { break };
+            match self.client.send(this) {
+                Err(e) if e.is_retryable() && !last && !self.interrupted() => {
                     (self.sleeper)(backoff);
                     backoff = backoff.saturating_mul(2);
                 }
                 other => return other,
             }
         }
+        Err(AgentError::Protocol("retry loop ended without a result".into()))
     }
 
     /// Run the calls of one turn in order. Returns the outputs and, if the run must end

@@ -198,6 +198,36 @@ fn zoom_returns_native_resolution_and_scaled_screens_map_back() {
     );
 }
 
+#[test]
+fn coordinates_follow_the_captured_display() {
+    // A 1920x1080 display placed to the left of and above the main one, captured at 2x and
+    // sent within the standard tier's limits (1456x819).
+    let bounds = cu_core::Rect::new(-1920.0, -200.0, 1920.0, 1080.0);
+    let config = ExecutorConfig { policy: ScalePolicy::anthropic_standard(), ..quiet_config() }
+        .on_display(cu_core::DisplayId(1));
+    let (mock, mut executor, _) = rig(config);
+    mock.set_frame(MockComputer::test_pattern(3840, 2160, bounds));
+    let map = executor.coord_map().unwrap();
+    assert_eq!((map.bounds, map.space), (bounds, ImageSize::new(1456, 819)));
+    for (x, y) in [(0u32, 0u32), (1455, 818), (728, 409), (17, 801)] {
+        let call = toolset_call("t", "left_click", json!({"coordinate": [x, y]}));
+        assert!(!executor.execute_anthropic(&call).is_error());
+        let InputEvent::MouseMove(point) = mock.take_events()[0].clone() else { panic!() };
+        assert!(bounds.contains(point), "{point:?}");
+        // The click lands inside the pixel the model named, on that display.
+        assert_eq!(map.to_model(point), (x, y));
+    }
+    assert_eq!(
+        map.to_point(0.0, 0.0),
+        cu_core::Point::new(-1920.0 + 0.5 * 1920.0 / 1456.0, -200.0 + 0.5 * 1080.0 / 819.0)
+    );
+    // An unknown display is reported to the model as an error result.
+    let (_mock, mut executor, _) = rig(quiet_config().on_display(cu_core::DisplayId(7)));
+    let result =
+        executor.execute_anthropic(&toolset_call("t", "left_click", json!({"coordinate": [1, 1]}))).to_json();
+    assert_eq!(result["content"], "Error: not found: display 7");
+}
+
 fn toolset_call(id: &str, name: &str, input: Value) -> ToolUse {
     serde_json::from_value(
         json!({"type": "tool_use", "id": id, "name": name, "toolset_name": "computer", "input": input}),
