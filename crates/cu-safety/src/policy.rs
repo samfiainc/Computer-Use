@@ -488,7 +488,7 @@ pub struct Resolution {
     pub invalidate_on_action: bool,
     /// Narrow the check-then-act race: when a decision was made from a cached window / app
     /// list, re-read what it depended on immediately before delivery — the frontmost app for
-    /// keyboard input, the window under the pointer for clicks, presses, drags and scrolls —
+    /// keyboard input, the window under the pointer for clicks, button presses and drags —
     /// and refuse if the target changed to one that is not plainly allowed. Long typed text is
     /// delivered in chunks with the frontmost app re-checked between them.
     pub revalidate: bool,

@@ -316,7 +316,12 @@ impl AuditLog {
     /// previous failure.
     pub fn append(&self, record: &mut AuditRecord<'_>) -> Result<()> {
         let mut writer = self.lock();
-        let result = self.check_identity(&mut writer).and_then(|()| self.write(&mut writer, record));
+        // Only a record that reaches the file now needs the file checked; one that will just
+        // join the in-memory batch is checked when the batch is written.
+        let batch = self.options.buffer_bytes;
+        let buffered_only = batch != 0 && record.outcome.performed() && writer.pending.len() + 1024 < batch;
+        let checked = if buffered_only { Ok(()) } else { self.check_identity(&mut writer) };
+        let result = checked.and_then(|()| self.write(&mut writer, record));
         match &result {
             Ok(()) => {
                 if writer.last_error.take().is_some() {

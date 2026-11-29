@@ -250,6 +250,44 @@ fn actions(c: &mut Criterion) {
     let (_g, cached) = guard(cached);
     c.bench_function("guard/default_cached/click", |b| b.iter(|| cached.perform(black_box(&click))));
     c.bench_function("guard/default_cached/key_chord", |b| b.iter(|| cached.perform(black_box(&copy))));
+    // The cached path pays for re-validation before delivery (a frontmost-app query for keys,
+    // a fresh window list for clicks); this is the same without it.
+    let mut unchecked = default_policy();
+    unchecked.resolution.invalidate_on_action = false;
+    unchecked.resolution.cache_ms = 60_000;
+    unchecked.resolution.revalidate = false;
+    let (_g, unchecked) = guard(unchecked);
+    c.bench_function("guard/cached_no_revalidate/click", |b| b.iter(|| unchecked.perform(black_box(&click))));
+    c.bench_function("guard/cached_no_revalidate/key_chord", |b| {
+        b.iter(|| unchecked.perform(black_box(&copy)))
+    });
+
+    // Newer checks: reads under the sensitive rules, chunked long text, drags with
+    // intermediate-point checks, open-target parsing, the single-app preset.
+    c.bench_function("guard/default/tree", |b| {
+        b.iter(|| default.accessibility.tree(black_box(&TreeOptions::default())))
+    });
+    let long = Action::type_text("lorem ipsum dolor sit amet ".repeat(80)); // 2160 bytes, 9 pieces
+    c.bench_function("guard/default/type_text_2k", |b| b.iter(|| default.perform(black_box(&long))));
+    c.bench_function("guard/default/open_url", |b| {
+        b.iter(|| default.apps.open(black_box("https://docs.example.com/guide?x=1")))
+    });
+    let path = [
+        AT,
+        Point::new(640.0, 330.0),
+        Point::new(680.0, 350.0),
+        Point::new(720.0, 370.0),
+        Point::new(760.0, 390.0),
+    ];
+    // A glob covering the fake apps, so the benchmark measures the allowed path.
+    let mut single = Policy::single_app("com.example.*");
+    single.limits = default_policy().limits;
+    let (_g, single) = guard(single);
+    c.bench_function("guard/single_app/click", |b| b.iter(|| single.perform(black_box(&click))));
+    c.bench_function("guard/single_app/key_chord", |b| b.iter(|| single.perform(black_box(&copy))));
+    c.bench_function("guard/single_app/drag_5pt", |b| {
+        b.iter(|| single.input.drag(black_box(&path), MouseButton::Left, Duration::ZERO))
+    });
 
     // Allow list, ten deny globs, title rules and regions on top of the defaults.
     let (_g, heavy) = guard(heavy_policy());
@@ -316,6 +354,24 @@ fn primitives(c: &mut Criterion) {
     c.bench_function("policy/check_static/click", |b| b.iter(|| policy.check_static(black_box(&click))));
     c.bench_function("policy/check_static/key", |b| b.iter(|| policy.check_static(black_box(&chord))));
     c.bench_function("policy/check_static/open_url", |b| b.iter(|| policy.check_static(black_box(&open))));
+    let ip = Op::Open { target: "http://0x7f.1:8080/admin" };
+    c.bench_function("policy/check_static/open_ip_literal", |b| {
+        b.iter(|| policy.check_static(black_box(&ip)))
+    });
+    let mut files = heavy_policy();
+    files.urls.allow_schemes.push("file".into());
+    let files = CompiledPolicy::new(files).expect("valid policy");
+    let file = Op::Open { target: "/Users/someone/Documents/Quarterly report.pdf" };
+    c.bench_function("policy/check_static/open_file", |b| b.iter(|| files.check_static(black_box(&file))));
+    let text = "The quick brown fox jumps over the lazy dog. ".repeat(23); // ~1 KB
+    let typing = Op::TypeText { text: &text };
+    c.bench_function("policy/check_static/type_text_1k", |b| {
+        b.iter(|| policy.check_static(black_box(&typing)))
+    });
+    let shifted = Op::Key { chord: "cmd+#".parse().expect("chord") };
+    c.bench_function("policy/check_static/key_denied_shifted", |b| {
+        b.iter(|| policy.check_static(black_box(&shifted)))
+    });
     let target = TargetView {
         pid: Some(1005),
         app_name: Some("Application 5"),
@@ -346,6 +402,22 @@ fn primitives(c: &mut Criterion) {
             record.window = Some("Quarterly report — Application".into());
             record.check_ns = 420;
             log.append(&mut record)
+        })
+    });
+    let untracked = AuditLog::open(
+        temp_log("append-untracked.jsonl"),
+        &AuditOptions { max_bytes: 0, detect_tampering: false, ..AuditOptions::default() },
+    )
+    .expect("audit log");
+    c.bench_function("audit/append_no_tamper_check", |b| {
+        b.iter(|| {
+            let mut record = AuditRecord::new("click", Outcome::Allowed);
+            record.points = std::borrow::Cow::Borrowed(&points);
+            record.app = Some("Application 5".into());
+            record.bundle_id = Some("com.example.app5".into());
+            record.window = Some("Quarterly report — Application".into());
+            record.check_ns = 420;
+            untracked.append(&mut record)
         })
     });
     c.bench_function("audit/digest_text", |b| {

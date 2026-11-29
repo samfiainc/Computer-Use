@@ -387,7 +387,7 @@ impl Shared {
                 log.last_error().unwrap_or_else(|| "write failed".into())
             ));
         }
-        if op.is_read() && self.reads().rate_limited {
+        if (op.is_read() || matches!(op, Op::Capture)) && self.reads().rate_limited {
             self.session.check_duration(now)?;
             return self
                 .limiter
@@ -760,7 +760,9 @@ impl Shared {
                 let now_pid = self.inner.apps.frontmost_app().ok().map(|a| a.pid);
                 now_pid.is_some() && now_pid == resolved.candidate.pid
             }
-            Op::Click { at: p, .. } | Op::MouseDown { at: p, .. } | Op::Scroll { at: p, .. } => {
+            // Scrolls, like hovering, are frequent and change nothing outside the window under
+            // the pointer; they rely on the cache.
+            Op::Click { at: p, .. } | Op::MouseDown { at: p, .. } => {
                 let (fresh, _) = self.snapshot(now, true);
                 fresh.error.is_none() && same_window(&snapshot, &fresh, *p)
             }
@@ -1477,19 +1479,18 @@ impl GuardedScreen {
         if s.abort.is_aborted() {
             return Err((Outcome::Aborted, s.cancelled()));
         }
-        if let Err(reason) = s.admit(&Op::Capture, s.clock.now()) {
-            return Err(refuse(Outcome::Denied, reason));
-        }
         if let Decision::Deny(reason) | Decision::Confirm(reason) = s.policy.check_static(&Op::Capture) {
             return Err(refuse(Outcome::Denied, reason));
         }
         if let CaptureTarget::Window(id) = options.target {
-            // A window capture is a targeted read: deny rules, and the sensitive detector when
-            // `reads.sensitive` is on.
+            // A window capture is a targeted read: limits, deny rules, and the sensitive
+            // detector when `reads.sensitive` is on.
             s.read("capture_window", ReadTarget::Window(id), |_| Ok(())).map_err(|e| match e {
                 Error::Cancelled(_) => (Outcome::Aborted, e),
                 e => (Outcome::Denied, e),
             })?;
+        } else if let Err(reason) = s.admit(&Op::Capture, s.clock.now()) {
+            return Err(refuse(Outcome::Denied, reason));
         }
         let frame = s.inner.screen.capture(options).map_err(|e| (Outcome::Allowed, e))?;
         if !s.redacts_frames {

@@ -199,7 +199,8 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
   the event to the time between two backend calls, not to zero. A focus change in that window
   delivers input to the new app. Closing it fully needs the backend to deliver keyboard events
   to a specific process (`CGEventPostToPid`) — proposed as a core change. Hovering
-  (`mouse_move`) and drag steps are not re-validated; they use the cache (`resolution.cache_ms`).
+  (`mouse_move`), scrolls and manual drag steps are not re-validated (they are frequent and act
+  only on the window under the pointer); they use the cache (`resolution.cache_ms`).
   Keyboard re-validation compares the frontmost *app*, so a sheet or dialog appearing inside
   the same app is not noticed.
 - **R2 — deny lists are weaker than allow lists.** Under a deny list the model can still bring a

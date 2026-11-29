@@ -961,6 +961,8 @@ fn reads_can_be_rate_limited() {
     backend.accessibility.element_at(SAFE).unwrap();
     let reason = blocked(backend.accessibility.tree(&TreeOptions::default()));
     assert!(reason.starts_with("rate limit exceeded"), "{reason}");
+    blocked(backend.screenshot());
+    blocked(backend.screen.capture(&CaptureOptions::target(CaptureTarget::Window(WindowId(1)))));
 }
 
 // ---------------------------------------------------------------------------------------------
