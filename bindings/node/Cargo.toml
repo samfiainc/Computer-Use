@@ -1,0 +1,41 @@
+[package]
+name = "computer-use-node"
+description = "Node.js bindings (napi-rs) for the computer-use toolkit"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+repository = "https://github.com/samfiainc/Computer-Use"
+publish = false
+
+# Standalone package: `bindings` is excluded from the root workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["system"]
+# The real macOS backend. Without it only mock and daemon-connected computers are available.
+system = ["dep:computer-use"]
+
+[dependencies]
+# `dyn-symbols` (a default feature) resolves N-API at load time, so `cargo test` links without Node.
+napi = { version = "3", features = ["napi8"] }
+napi-derive = "3"
+cu-core = { path = "../../crates/cu-core" }
+computer-use = { path = "../../crates/computer-use", default-features = false, features = ["ocr"], optional = true }
+cu-image = { path = "../../crates/cu-image" }
+cu-observe = { path = "../../crates/cu-observe" }
+cu-query = { path = "../../crates/cu-query" }
+cu-daemon = { path = "../../crates/cu-daemon" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"

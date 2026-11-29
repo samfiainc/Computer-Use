@@ -1,0 +1,53 @@
+{
+  "name": "computer-use-native",
+  "version": "0.1.0",
+  "description": "Fast native computer use for macOS from Node.js: screen capture, input, accessibility, OCR, and tool adapters for Anthropic, OpenAI and the AI SDK",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/samfiainc/Computer-Use.git",
+    "directory": "bindings/node"
+  },
+  "keywords": ["computer-use", "macos", "automation", "accessibility", "screenshot", "napi-rs", "agent"],
+  "main": "./lib/index.cjs",
+  "module": "./lib/index.mjs",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.mjs",
+      "require": "./lib/index.cjs"
+    },
+    "./adapters": {
+      "types": "./lib/adapters.d.ts",
+      "import": "./lib/adapters.mjs",
+      "require": "./lib/adapters.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["lib", "README.md"],
+  "os": ["darwin"],
+  "cpu": ["arm64", "x64"],
+  "engines": {
+    "node": ">=18.17"
+  },
+  "napi": {
+    "binaryName": "computer-use",
+    "packageName": "computer-use-native",
+    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+  },
+  "scripts": {
+    "build": "napi build --platform --release --no-js --dts lib/native.d.ts",
+    "build:debug": "napi build --platform --no-js --dts lib/native.d.ts",
+    "test": "node --test test/",
+    "typecheck": "tsc -p tsconfig.json",
+    "bench": "node bench/overhead.mjs",
+    "artifacts": "napi artifacts",
+    "prepublishOnly": "napi prepublish -t npm --no-gh-release"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.11.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0"
+  }
+}
