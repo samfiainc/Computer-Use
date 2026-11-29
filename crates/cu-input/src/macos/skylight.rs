@@ -70,21 +70,27 @@ const RTLD_LOCAL: c_int = 0x4;
 const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
 const SKYLIGHT: &CStr = c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
 
+// All `C-unwind`: these are private functions and Objective-C methods that may raise an
+// exception, and unwinding out of a plain `"C"` function pointer is undefined behaviour.
+
 /// `void SLEventPostToPid(pid_t, CGEventRef)`
-type PostToPidFn = unsafe extern "C" fn(i32, *const c_void);
+type PostToPidFn = unsafe extern "C-unwind" fn(i32, *const c_void);
 /// `void CGEventSetWindowLocation(CGEventRef, CGPoint)`
-type SetWindowLocationFn = unsafe extern "C" fn(*const c_void, CGPoint);
+type SetWindowLocationFn = unsafe extern "C-unwind" fn(*const c_void, CGPoint);
 /// `void SLEventSetIntegerValueField(CGEventRef, uint32_t, int64_t)`
-type SetIntFieldFn = unsafe extern "C" fn(*const c_void, u32, i64);
+type SetIntFieldFn = unsafe extern "C-unwind" fn(*const c_void, u32, i64);
 /// `void SLEventSetAuthenticationMessage(CGEventRef, id)`
-type SetAuthMessageFn = unsafe extern "C" fn(*const c_void, *mut c_void);
+type SetAuthMessageFn = unsafe extern "C-unwind" fn(*const c_void, *mut c_void);
 /// `id objc_msgSend(Class, SEL, SLSEventRecord *, pid_t, uint32_t)` for
 /// `messageWithEventRecord:pid:version:`.
-type AuthFactoryFn = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, i32, u32) -> *mut c_void;
-type GetClassFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
-type RegisterSelFn = unsafe extern "C" fn(*const c_char) -> *mut c_void;
-type RespondsFn = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
-type ObjectGetClassFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type AuthFactoryFn =
+    unsafe extern "C-unwind" fn(*mut c_void, *mut c_void, *mut c_void, i32, u32) -> *mut c_void;
+type GetClassFn = unsafe extern "C-unwind" fn(*const c_char) -> *mut c_void;
+type RegisterSelFn = unsafe extern "C-unwind" fn(*const c_char) -> *mut c_void;
+/// Returns `BOOL`: C `bool` on arm64 but `signed char` on x86_64, so read a byte and compare
+/// with 0 instead of declaring a Rust `bool` (which must be exactly 0 or 1).
+type RespondsFn = unsafe extern "C-unwind" fn(*mut c_void, *mut c_void) -> u8;
+type ObjectGetClassFn = unsafe extern "C-unwind" fn(*mut c_void) -> *mut c_void;
 
 struct Symbols {
     post_to_pid: Option<PostToPidFn>,
@@ -151,7 +157,7 @@ fn symbols() -> &'static Symbols {
             // SAFETY: `cls` is a live class object.
             let meta = unsafe { object_get_class(cls) };
             // SAFETY: `meta` is the metaclass of a live class; `sel` is a registered selector.
-            if meta.is_null() || !unsafe { responds(meta, sel) } {
+            if meta.is_null() || unsafe { responds(meta, sel) } == 0 {
                 return None;
             }
             Some((cls as usize, sel as usize, msg_send))

@@ -3,6 +3,7 @@
 //! in the sibling modules.
 
 use std::ffi::c_void;
+use std::sync::atomic::AtomicPtr;
 
 pub type CFTypeRef = *const c_void;
 
@@ -13,13 +14,18 @@ pub const UC_SHIFT: u32 = 0x02;
 /// `UCKeyTranslate` modifier state for Option (`optionKey >> 8`).
 pub const UC_OPTION: u32 = 0x08;
 
+// `C-unwind` throughout, as in the objc2 crates: unwinding (an Objective-C exception) out of a
+// function declared plain `"C"` is undefined behaviour; through `"C-unwind"` it is well defined.
+
 #[link(name = "ApplicationServices", kind = "framework")]
-extern "C" {
-    pub fn AXIsProcessTrusted() -> bool;
+extern "C-unwind" {
+    /// Returns a `Boolean` (`unsigned char`), not a C `bool`: read it as `u8` and compare with 0
+    /// rather than trusting it to be exactly 0 or 1.
+    pub fn AXIsProcessTrusted() -> u8;
 }
 
 #[link(name = "Carbon", kind = "framework")]
-extern "C" {
+extern "C-unwind" {
     /// Returns a +1 retained `TISInputSourceRef` (may be null).
     pub fn TISCopyCurrentKeyboardLayoutInputSource() -> CFTypeRef;
     /// Returns a borrowed property value (may be null).
@@ -42,15 +48,17 @@ extern "C" {
 }
 
 #[link(name = "AppKit", kind = "framework")]
-extern "C" {
-    /// The shared `NSApplication`, or nil if this process never created one.
-    pub static NSApp: *const c_void;
+extern "C-unwind" {
+    /// The shared `NSApplication`, or nil if this process never created one. AppKit writes it
+    /// (once) while other threads may read it, so it is declared atomic: a plain non-`mut`
+    /// extern static would let Rust assume it never changes.
+    pub static NSApp: AtomicPtr<c_void>;
 }
 
 /// `CLOCK_UPTIME_RAW`: the clock `CGEventTimestamp` and `mach_absolute_time` use.
 pub const CLOCK_UPTIME_RAW: u32 = 8;
 
-extern "C" {
+extern "C-unwind" {
     pub fn clock_gettime_nsec_np(clock_id: u32) -> u64;
     pub fn sysctlbyname(
         name: *const std::ffi::c_char,
@@ -66,7 +74,7 @@ extern "C" {
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
-extern "C" {
+extern "C-unwind" {
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFDataGetBytePtr(data: CFTypeRef) -> *const u8;
     pub fn CFDataGetLength(data: CFTypeRef) -> isize;

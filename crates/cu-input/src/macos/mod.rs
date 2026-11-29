@@ -49,8 +49,8 @@ unsafe impl Sync for Source {}
 /// Whether this process may post synthetic events (`CGPreflightPostEventAccess`, or the
 /// Accessibility permission via `AXIsProcessTrusted`). Never prompts.
 pub fn has_post_access() -> bool {
-    // SAFETY: plain C calls with no arguments.
-    objc2_core_graphics::CGPreflightPostEventAccess() || unsafe { ffi::AXIsProcessTrusted() }
+    // SAFETY: plain C call with no arguments; never prompts.
+    objc2_core_graphics::CGPreflightPostEventAccess() || unsafe { ffi::AXIsProcessTrusted() } != 0
 }
 
 /// `Ok` if events can be posted, else [`Error::PermissionDenied`]. Never prompts.

@@ -610,3 +610,15 @@ fn system_calls_leave_nothing_in_the_callers_autorelease_pool() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn hand_written_ffi_reads_are_well_formed() {
+    // `Boolean` is read as a byte; whatever this terminal's permission, it is a clean 0 or 1.
+    // SAFETY: plain C call; never prompts.
+    let trusted = unsafe { ffi::AXIsProcessTrusted() };
+    assert!(trusted <= 1, "{trusted}");
+    assert_eq!(has_post_access(), objc2_core_graphics::CGPreflightPostEventAccess() || trusted != 0);
+    // The test harness never creates an NSApplication.
+    // SAFETY: atomic load of AppKit's `NSApp` global.
+    assert!(unsafe { ffi::NSApp.load(std::sync::atomic::Ordering::Acquire) }.is_null());
+}

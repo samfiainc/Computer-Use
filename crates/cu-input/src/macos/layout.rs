@@ -13,6 +13,7 @@
 //! fall back to the last known map — or, with none, to Unicode events for characters).
 
 use std::ffi::c_void;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -133,9 +134,10 @@ fn on_main_thread() -> bool {
 
 /// True when this process has an `NSApplication` (AppKit then owns TSM on the main thread).
 fn is_ui_app() -> bool {
-    // SAFETY: `NSApp` is a pointer-sized global AppKit writes once at startup; a racy read can
-    // at worst see null just before the app object is created.
-    unsafe { !std::ptr::read_volatile(std::ptr::addr_of!(ffi::NSApp)).is_null() }
+    // SAFETY: `NSApp` is a pointer-sized global AppKit writes once at startup, declared as an
+    // `AtomicPtr` (same layout as the C pointer). A read can at worst see null just before the
+    // app object is created.
+    unsafe { !ffi::NSApp.load(Ordering::Acquire).is_null() }
 }
 
 extern "C" fn refresh_on_main(ctx: *mut c_void) {
