@@ -2,6 +2,8 @@
 //! tree / selector generators for the property tests.
 #![allow(dead_code)]
 
+pub mod reference;
+
 use cu_core::{Element, Rect, Tree};
 use cu_query::ast::*;
 use cu_query::{Index, Match, Selector, Span};

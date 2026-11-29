@@ -90,13 +90,30 @@ pub(crate) struct Memo {
     limit: u64,
 }
 
+thread_local! {
+    static THRESHOLD_OVERRIDE: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Testing hook: on the calling thread, switch chain memoization on (and make plain walks fall
+/// back to an index) after `steps` search steps instead of the size-proportional defaults.
+/// `None` restores the defaults. Results never depend on this; only the work done does, so
+/// differential tests use it to exercise every evaluation path on small trees.
+#[doc(hidden)]
+pub fn set_memo_threshold_for_tests(steps: Option<u64>) {
+    THRESHOLD_OVERRIDE.with(|t| t.set(steps));
+}
+
+fn threshold_override() -> Option<u64> {
+    THRESHOLD_OVERRIDE.try_with(Cell::get).ok().flatten()
+}
+
 impl Memo {
     pub(crate) fn new(memos: u32, size: usize) -> Self {
         Self {
             tables: (0..memos).map(|_| OnceCell::new()).collect(),
             size,
             steps: Cell::new(0),
-            limit: 4 * size as u64 + 4096,
+            limit: threshold_override().unwrap_or(4 * size as u64 + 4096),
         }
     }
 
@@ -621,7 +638,7 @@ impl<'t> Hit<'t> for WalkHit<'_, 't> {
 
 /// Steps a walk may take beyond a constant per visited element before switching to an index.
 fn walk_budget(visited: u64) -> u64 {
-    8 * visited + 65_536
+    threshold_override().unwrap_or(8 * visited + 65_536)
 }
 
 impl<'t> Source<'t> for Walk<'t> {

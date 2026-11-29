@@ -51,6 +51,8 @@ mod spatial;
 mod text;
 
 pub use error::{CandidateSummary, ParseError, QueryError, Span};
+#[doc(hidden)]
+pub use eval::set_memo_threshold_for_tests;
 pub use fuzzy::{find_best, find_best_with, Candidate, FuzzyOptions};
 pub use generate::selector_for;
 pub use index::Index;
