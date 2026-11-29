@@ -110,8 +110,8 @@ impl NativeReport {
     }
 }
 
-/// Something asked of an observer between turns. Applied by the next turn, on its thread, so
-/// the JavaScript thread never waits for a turn that is in flight.
+/// Something asked of an observer between turns. It travels with the next turn issued and is
+/// applied on that turn's thread, so the JavaScript thread never waits for a turn in flight.
 enum Pending {
     Reset,
     Options(Value),
@@ -123,21 +123,20 @@ enum Pending {
 pub struct NativeObserver {
     backend: Backend,
     observer: Arc<cu_bridge::Observer>,
-    pending: Arc<Mutex<Vec<Pending>>>,
+    pending: Mutex<Vec<Pending>>,
 }
 
-/// The shareable part of a [`NativeObserver`], for the pool thread.
-#[derive(Clone)]
-struct ObserverHandle {
+/// One turn's hold on an observer: the observer plus everything `reset()` and `setOptions()`
+/// queued before the turn was issued.
+struct ObserverTurn {
     observer: Arc<cu_bridge::Observer>,
-    pending: Arc<Mutex<Vec<Pending>>>,
+    queued: Vec<Pending>,
 }
 
-impl ObserverHandle {
-    /// Apply what `reset()` and `setOptions()` queued, in order, and return the observer.
-    fn ready(&self) -> &cu_bridge::Observer {
-        let queued = std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner));
-        for op in queued {
+impl ObserverTurn {
+    /// Apply the queued operations in order and return the observer.
+    fn ready(&mut self) -> &cu_bridge::Observer {
+        for op in self.queued.drain(..) {
             match op {
                 Pending::Reset => self.observer.reset(),
                 // Validated when it was queued; a failure here could only repeat that.
@@ -149,8 +148,10 @@ impl ObserverHandle {
 }
 
 impl NativeObserver {
-    fn handle(&self) -> ObserverHandle {
-        ObserverHandle { observer: Arc::clone(&self.observer), pending: Arc::clone(&self.pending) }
+    /// Start a turn: it takes over what was queued so far.
+    fn turn(&self) -> ObserverTurn {
+        let queued = std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner));
+        ObserverTurn { observer: Arc::clone(&self.observer), queued }
     }
 
     fn queue(&self, op: Pending) {
@@ -169,14 +170,14 @@ impl NativeObserver {
         cancel: Option<&NativeCancel>,
     ) -> napi::Result<Task<NativeReport>> {
         let render = value(render.as_deref(), "render options")?;
-        let (backend, handle, cancel) = (self.backend.clone(), self.handle(), token(cancel));
+        let (backend, mut turn, cancel) = (self.backend.clone(), self.turn(), token(cancel));
         Ok(Job::spawn(move || {
-            let work = || -> cu_core::Result<NativeReport> {
+            let mut work = || -> cu_core::Result<NativeReport> {
                 let options = cu_bridge::render_options(&render)?;
                 if let Some(cancel) = &cancel {
                     cancel.check()?;
                 }
-                let turn = handle.ready().observe(&backend, &render)?;
+                let turn = turn.ready().observe(&backend, &render)?;
                 let summary = turn.summary();
                 let observation = pack_observation(turn.observation, &options, turn.frame, false)?;
                 NativeReport::new(&summary, None, Some(observation))
@@ -186,7 +187,7 @@ impl NativeObserver {
     }
 
     /// Patch the observe options for later turns (numbering continues). Validated now,
-    /// applied by the next turn.
+    /// applied by the next turn issued.
     #[napi(catch_unwind)]
     pub fn set_options(&self, options: String) -> napi::Result<()> {
         let options = value(Some(&options), "observe options")?;
@@ -195,7 +196,7 @@ impl NativeObserver {
         Ok(())
     }
 
-    /// Forget everything: the next turn is a first turn and numbering starts over.
+    /// Forget everything: the next turn issued is a first turn and numbering starts over.
     #[napi(catch_unwind)]
     pub fn reset(&self) {
         self.queue(Pending::Reset);
@@ -272,11 +273,11 @@ impl NativeComputer {
         cancel: Option<&NativeCancel>,
     ) -> napi::Result<Task<NativeReport>> {
         let request = value(Some(&request), "step")?;
-        let observer = observer.map(NativeObserver::handle);
+        let mut observer = observer.map(NativeObserver::turn);
         let cancel = token(cancel);
         Ok(self.job(move |b| {
-            let out =
-                cu_bridge::step(b, observer.as_ref().map(ObserverHandle::ready), &request, cancel.as_ref())?;
+            let observer = observer.as_mut().map(ObserverTurn::ready);
+            let out = cu_bridge::step(b, observer, &request, cancel.as_ref())?;
             let observation = match out.observation {
                 Some(observation) => {
                     let render = cu_bridge::render_options(&step_render(&request))?;
@@ -295,7 +296,7 @@ impl NativeComputer {
         Ok(NativeObserver {
             backend: self.backend.clone(),
             observer: Arc::new(cu_bridge::Observer::new(&options).map_err(to_napi)?),
-            pending: Arc::new(Mutex::new(Vec::new())),
+            pending: Mutex::new(Vec::new()),
         })
     }
 }
@@ -335,22 +336,24 @@ mod tests {
     }
 
     #[test]
-    fn queued_observer_operations_apply_in_order_before_the_next_turn() {
+    fn queued_observer_operations_travel_with_the_next_turn_issued() {
         let mock = cu_core::mock::MockComputer::new();
-        let handle = ObserverHandle {
+        let native = NativeObserver {
+            backend: mock.backend(),
             observer: Arc::new(cu_bridge::Observer::new(&json!({"ocr": "off"})).unwrap()),
-            pending: Arc::new(Mutex::new(Vec::new())),
+            pending: Mutex::new(Vec::new()),
         };
-        handle.ready().observe(&mock.backend(), &Value::Null).unwrap();
-        handle.ready().observe(&mock.backend(), &Value::Null).unwrap();
-        assert_eq!(handle.observer.turns(), 2);
-        handle.pending.lock().unwrap().push(Pending::Options(json!({"screenshot": true})));
-        handle.pending.lock().unwrap().push(Pending::Reset);
-        // Nothing happens until a turn asks.
-        assert_eq!(handle.observer.turns(), 2);
-        let turn = handle.ready().observe(&mock.backend(), &Value::Null).unwrap();
+        native.turn().ready().observe(&native.backend, &Value::Null).unwrap();
+        let mut issued_before = native.turn();
+        native.queue(Pending::Options(json!({"screenshot": true})));
+        native.queue(Pending::Reset);
+        // A turn issued before the reset does not perform it, whenever it runs.
+        assert_eq!(issued_before.ready().observe(&native.backend, &Value::Null).unwrap().turn, 2);
+        assert_eq!(native.observer.turns(), 2);
+        let turn = native.turn().ready().observe(&native.backend, &Value::Null).unwrap();
         assert_eq!(turn.turn, 1);
         assert!(turn.frame.is_some(), "the queued options were applied");
+        assert_eq!(native.turn().ready().observe(&native.backend, &Value::Null).unwrap().turn, 2);
     }
 
     /// `mock.canonicalEvents()` serializes the events directly instead of going through

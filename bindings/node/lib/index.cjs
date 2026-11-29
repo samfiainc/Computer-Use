@@ -102,8 +102,18 @@ function optionsJson(options, what) {
   if (typeof options !== 'object' || Array.isArray(options)) {
     throw new InvalidArgumentError(`invalid argument: ${what} must be an object, got ${Array.isArray(options) ? 'an array' : typeof options}`);
   }
-  const { signal, ...rest } = options;
-  return strictJson(rest, what);
+  return strictJson(withoutSignal(options, what), what);
+}
+
+/** A shallow copy of an options bag without `signal` (and, for a step, without `observer`). */
+function withoutSignal(options, what) {
+  try {
+    const { signal, observer, ...rest } = options;
+    return rest;
+  } catch (error) {
+    // A getter that throws, a revoked Proxy.
+    throw new InvalidArgumentError(`invalid argument: ${what} cannot be read: ${reasonText(error)}`, { cause: error });
+  }
 }
 
 function actionsJson(actions) {
@@ -480,7 +490,8 @@ class Observer {
   }
 
   #record(epoch, summary, observation) {
-    if (epoch === this.#epoch) {
+    // Turns made at once finish in any order: the latest turn is the highest-numbered one.
+    if (epoch === this.#epoch && summary.turn > this.#turns) {
       this.#turns = summary.turn;
       this.#last = observation;
     }
@@ -1074,7 +1085,8 @@ class Computer {
     const report = await this.#act(
       request,
       () => {
-        const { observer, signal, ...wire } = request;
+        const wire = withoutSignal(request, 'step request');
+        const observer = request.observer;
         if (observer != null) {
           internals = OBSERVERS.get(observer);
           if (!internals || internals.host.computer !== this) {

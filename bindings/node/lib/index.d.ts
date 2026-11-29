@@ -608,8 +608,10 @@ export class Observation {
 //
 // The option objects in this section are the toolkit's own (the same ones the C and Python
 // bindings take), spelled in camelCase here. snake_case keys (`quiet_ms`) are accepted as
-// well. They are strict: an unknown key, a wrong type, or a NaN is an InvalidArgumentError
-// before anything happens. Durations are milliseconds; one day at most.
+// well. They are strict: a wrong type, a NaN, or (for settle, wait, condition, step, style
+// and diff options) an unknown key is an InvalidArgumentError before anything happens.
+// Render and observer options patch a larger settings object, where an unknown key is
+// ignored. Durations are milliseconds; one day at most.
 
 /** Capture options in the toolkit's wire shape, as the nested `capture` of other options. */
 export interface WireCaptureOptions {

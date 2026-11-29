@@ -266,10 +266,10 @@ export declare class NativeObserver {
   observe(render?: string | undefined | null, cancel?: NativeCancel | undefined | null): Promise<NativeReport>
   /**
    * Patch the observe options for later turns (numbering continues). Validated now,
-   * applied by the next turn.
+   * applied by the next turn issued.
    */
   setOptions(options: string): void
-  /** Forget everything: the next turn is a first turn and numbering starts over. */
+  /** Forget everything: the next turn issued is a first turn and numbering starts over. */
   reset(): void
 }
 
