@@ -5,7 +5,12 @@
 //! hundred MB/s, typically 3-10x smaller than raw for UI screenshots. [`RawEncoder`] stores the
 //! pixels untouched for maximum speed. Readers find the codec by the name stored with each blob,
 //! so register custom codecs in a [`Codecs`] registry when opening trajectories they wrote.
+//!
+//! With the `image-codecs` feature, `ImageEncoder` adds the `cu-image` encoders: real PNG files
+//! (viewable as they sit in a directory trajectory), multi-threaded QOI, and lossless WebP.
 
+#[cfg(feature = "image-codecs")]
+mod image;
 mod png;
 mod qoi;
 
@@ -14,6 +19,8 @@ use std::sync::Arc;
 
 use cu_core::Frame;
 
+#[cfg(feature = "image-codecs")]
+pub use self::image::ImageEncoder;
 pub use self::png::encode_png_rgba;
 pub use self::qoi::QoiEncoder;
 use crate::error::{RecordError, Result};

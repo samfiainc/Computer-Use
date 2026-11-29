@@ -79,6 +79,8 @@ mod trajectory;
 pub mod viewer;
 mod writer;
 
+#[cfg(feature = "image-codecs")]
+pub use codec::ImageEncoder;
 pub use codec::DEFAULT_MAX_PIXELS;
 pub use codec::{Codecs, FrameEncoder, QoiEncoder, RawEncoder, RawImage};
 pub use delta::DeltaOptions;
