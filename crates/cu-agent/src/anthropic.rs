@@ -1308,8 +1308,11 @@ impl<T: Transport> AnthropicClient<T> {
                             "a non-Anthropic tool output was passed to the Anthropic client".into(),
                         ));
                     };
-                    if let Some(thumb) = output.observation.as_ref().and_then(|o| o.thumbnail.clone()) {
-                        self.thumbnails.insert(result.tool_use_id.clone(), thumb);
+                    // Thumbnails are only ever used by the Downsize policy; do not hoard them.
+                    if matches!(self.history_policy, HistoryPolicy::Downsize { .. }) {
+                        if let Some(thumb) = output.observation.as_ref().and_then(|o| o.thumbnail.clone()) {
+                            self.thumbnails.insert(result.tool_use_id.clone(), thumb);
+                        }
                     }
                     content.push(output.to_json());
                 }
