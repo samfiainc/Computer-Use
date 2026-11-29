@@ -353,6 +353,7 @@ dependencies = [
  "cu-core",
  "cu-image",
  "cu-observe",
+ "cu-wait",
  "miniz_oxide 0.8.9",
  "proptest",
  "serde",
