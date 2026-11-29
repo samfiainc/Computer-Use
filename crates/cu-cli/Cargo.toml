@@ -1,11 +1,25 @@
 [package]
 name = "cu-cli"
-description = "Command-line interface, MCP server and daemon entry points"
+description = "The `cu` command: screenshots, input, UI trees, selectors, OCR, apps, scripts, MCP and daemon"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "cu"
+path = "src/main.rs"
+
 [dependencies]
 cu-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 computer-use = { path = "../computer-use", version = "0.1.0" }
+cu-apps = { path = "../cu-apps", version = "0.1.0" }
+cu-daemon = { path = "../cu-daemon", version = "0.1.0" }
+cu-image = { path = "../cu-image", version = "0.1.0" }
+cu-mcp = { path = "../cu-mcp", version = "0.1.0" }
+cu-observe = { path = "../cu-observe", version = "0.1.0" }
+cu-query = { path = "../cu-query", version = "0.1.0" }
+cu-record = { path = "../cu-record", version = "0.1.0" }
+cu-safety = { path = "../cu-safety", version = "0.1.0" }
