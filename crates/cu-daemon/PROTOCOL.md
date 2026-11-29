@@ -106,8 +106,9 @@ accepted by methods that take none.
 | `act_and_observe` | `act_and_observe` is implemented. |
 | `screen_permission` | `screen_permission` is implemented. |
 | `event_drops` | `stats` includes `events_dropped`. |
+| `permissions` | `permissions` is implemented. |
 
-The last six were added after the first release. A client must not send a method whose
+The last seven were added after the first release. A client must not send a method whose
 capability was not granted — an older daemon answers it with `invalid_request` — and an old
 client never sends them, so mixing versions in either direction is safe.
 
@@ -204,6 +205,7 @@ switch — so an agent loop stops instead of treating it as one refused action.
 | 10 | `displays` | — | `displays` `[DisplayInfo]` |
 | 11 | `capture` | `{options = {}, transport = "auto"}` | `frame` `FrameInfo` (+ pixels, section 6) |
 | 12 | `screen_permission` | — | `maybe_bool`: whether the daemon may capture the screen (Screen Recording), checked without prompting; `null` when its backend cannot tell. Capability `screen_permission`. |
+| 13 | `permissions` | — | `permissions` `{screen_recording: bool or null, accessibility: bool}`, checked without prompting. Capability `permissions`. |
 
 ### Input
 
@@ -489,7 +491,7 @@ server:  1 hello_ok { protocol u32, server str, capabilities [str], session u64,
 Result kinds: `0 unit`, `1 pong {time_us u64}`, `2 version`, `3 stats`, `4 subscribed
 {subscription u64}`, `5 displays`, `6 frame`, `7 point`, `8 bool`, `9 tree`, `10 element`,
 `11 apps`, `12 app`, `13 windows`, `14 pid (i32)`, `15 text`, `16 batch`, `17 maybe_pid
-(Option<i32>)`, `18 observation`, `19 maybe_bool (Option<bool>)`.
+(Option<i32>)`, `18 observation`, `19 maybe_bool (Option<bool>)`, `20 permissions {screen_recording Option<bool>, accessibility bool}`.
 
 Event kinds: `0 frame {FrameInfo}`, `1 focus_changed {AppInfo}`, `2 app_launched {AppInfo}`,
 `3 app_terminated {AppInfo}`, `4 kill_switch {engaged bool, reason Option<str>}`,

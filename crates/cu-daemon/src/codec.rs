@@ -18,8 +18,8 @@ use serde::Serialize;
 
 use crate::proto::{
     ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData, FrameInfo, Hello, HelloOk,
-    Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus, Subscribe, Topic,
-    Transport, VersionInfo, WaitOutcome, WireError,
+    Observation, OcrSource, Permissions, Reply, ServerMessage, ShmRef, Stats, StepResult, StepStatus,
+    Subscribe, Topic, Transport, VersionInfo, WaitOutcome, WireError,
 };
 
 /// Payload encoding, as carried in the frame header.
@@ -943,6 +943,7 @@ bin_enum!(Condition {
 });
 bin_struct!(ActAndObserve { actions, stop_on_error, until, timeout_ms, poll_ms, capture, transport });
 bin_struct!(WaitOutcome { met, waited_us, checks });
+bin_struct!(Permissions { screen_recording, accessibility });
 bin_struct!(Observation { batch, wait, frame });
 bin_struct!(StepResult { status, error, elapsed_us });
 bin_struct!(BatchReport { steps, completed, aborted });
@@ -1005,7 +1006,7 @@ impl Bin for Stats {
 bin_enum!(Call {
     unit {
         0 => Ping, 1 => Version, 2 => Stats, 6 => Shutdown,
-        10 => Displays, 12 => ScreenPermission,
+        10 => Displays, 12 => ScreenPermission, 13 => Permissions,
         20 => CursorPosition,
         40 => IsTrusted, 43 => FocusedElement,
         50 => RunningApps, 51 => FrontmostApp, 52 => Windows,
@@ -1052,7 +1053,7 @@ bin_enum!(Reply {
     newtype {
         2 => Version, 3 => Stats, 5 => Displays, 6 => Frame, 7 => Point, 8 => Bool, 9 => Tree,
         10 => Element, 11 => Apps, 12 => App, 13 => Windows, 14 => Pid, 15 => Text, 16 => Batch,
-        17 => MaybePid, 18 => Observation, 19 => MaybeBool,
+        17 => MaybePid, 18 => Observation, 19 => MaybeBool, 20 => Permissions,
     }
     fields { 1 => Pong { time_us }, 4 => Subscribed { subscription } }
 });

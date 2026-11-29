@@ -28,8 +28,8 @@ use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits}
 use crate::net::{default_socket_path, euid, write_all_vectored, Stream};
 use crate::proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello,
-    HelloOk, Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport, VersionInfo,
-    WireError,
+    HelloOk, Observation, OcrSource, Permissions, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport,
+    VersionInfo, WireError,
 };
 use crate::server::frame_from_parts;
 use crate::shm::ShmReader;
@@ -735,6 +735,22 @@ impl Client {
             None => None,
         };
         Ok((observation, view))
+    }
+
+    /// Every privacy permission the daemon's process can check, in one round trip, without
+    /// prompting. Against a daemon without the `permissions` capability this is assembled
+    /// from `screen_permission` (when offered) and `is_trusted`.
+    pub fn permissions(&self) -> Result<Permissions> {
+        if self.has_capability(capability::PERMISSIONS) {
+            return match self.call(Call::Permissions)? {
+                Reply::Permissions(p) => Ok(p),
+                other => Err(unexpected("permissions", &other)),
+            };
+        }
+        Ok(Permissions {
+            screen_recording: ScreenCapture::has_permission(self),
+            accessibility: Accessibility::is_trusted(self),
+        })
     }
 
     /// Capture and recognize text entirely inside the daemon; no pixels cross the socket.

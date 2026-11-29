@@ -52,3 +52,12 @@ fn screen_permission_round_trips_in_both_encodings() {
         }
     }
 }
+
+#[test]
+fn permissions_come_back_in_one_call() {
+    let (_probe, server, path) = probe_daemon();
+    let client = Client::connect(&path).unwrap();
+    let p = client.permissions().unwrap();
+    assert_eq!((p.screen_recording, p.accessibility), (Some(true), true));
+    server.stop().unwrap();
+}

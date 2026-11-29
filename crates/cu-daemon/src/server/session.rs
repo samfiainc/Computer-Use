@@ -152,7 +152,8 @@ impl Session {
             | capability::APP_VISIBILITY
             | capability::ACT_AND_OBSERVE
             | capability::SCREEN_PERMISSION
-            | capability::EVENT_DROPS => true,
+            | capability::EVENT_DROPS
+            | capability::PERMISSIONS => true,
             _ => false,
         };
         let mut granted: Vec<String> = Vec::new();
@@ -760,6 +761,10 @@ impl Session {
 
             Call::Recognize { source } => self.recognize(source, blob)?,
             Call::ScreenPermission => Reply::MaybeBool(backend.screen.has_permission()),
+            Call::Permissions => Reply::Permissions(crate::proto::Permissions {
+                screen_recording: backend.screen.has_permission(),
+                accessibility: backend.accessibility.is_trusted(),
+            }),
             Call::ActAndObserve(_) => unreachable!("handled above"),
         };
         Ok((reply, None))

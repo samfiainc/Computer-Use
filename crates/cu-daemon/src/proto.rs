@@ -44,6 +44,8 @@ pub mod capability {
     pub const SCREEN_PERMISSION: &str = "screen_permission";
     /// `stats` also reports `events_dropped`.
     pub const EVENT_DROPS: &str = "event_drops";
+    /// `permissions`: every privacy permission the daemon can check, in one call.
+    pub const PERMISSIONS: &str = "permissions";
 
     /// Everything a client built from this crate knows how to use. A server that predates a
     /// capability simply does not grant it, and the client then avoids the methods behind it.
@@ -60,6 +62,7 @@ pub mod capability {
         ACT_AND_OBSERVE,
         SCREEN_PERMISSION,
         EVENT_DROPS,
+        PERMISSIONS,
     ];
 }
 
@@ -318,6 +321,17 @@ pub struct WaitOutcome {
     pub checks: u32,
 }
 
+/// Result of `permissions`: what the daemon's process may do, checked without prompting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Permissions {
+    /// Screen Recording (`ScreenCapture::has_permission`); `None` when the backend cannot tell.
+    #[serde(default)]
+    pub screen_recording: Option<bool>,
+    /// Accessibility (`Accessibility::is_trusted`), which input and element actions need too.
+    #[serde(default)]
+    pub accessibility: bool,
+}
+
 /// Result of `act_and_observe`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Observation {
@@ -500,6 +514,9 @@ pub enum Call {
     /// `ScreenCapture::has_permission` of the daemon's backend, checked without prompting.
     /// Capability `screen_permission`.
     ScreenPermission,
+    /// The privacy permissions of the daemon's process, checked without prompting.
+    /// Capability `permissions`.
+    Permissions,
 }
 
 impl Call {
@@ -552,6 +569,7 @@ impl Call {
             Call::Unhide { .. } => "unhide",
             Call::ActAndObserve(_) => "act_and_observe",
             Call::ScreenPermission => "screen_permission",
+            Call::Permissions => "permissions",
         }
     }
 
@@ -565,6 +583,7 @@ impl Call {
             Call::Hide { .. } | Call::Unhide { .. } => Some(capability::APP_VISIBILITY),
             Call::ActAndObserve(_) => Some(capability::ACT_AND_OBSERVE),
             Call::ScreenPermission => Some(capability::SCREEN_PERMISSION),
+            Call::Permissions => Some(capability::PERMISSIONS),
             _ => None,
         }
     }
@@ -618,6 +637,7 @@ impl Call {
         "unhide",
         "act_and_observe",
         "screen_permission",
+        "permissions",
     ];
 
     /// True when the call changes the machine (synthetic input, accessibility writes, app
@@ -837,6 +857,8 @@ pub enum Reply {
     Observation(Observation),
     /// `screen_permission`: `None` when the backend cannot tell.
     MaybeBool(Option<bool>),
+    /// `permissions`.
+    Permissions(Permissions),
 }
 
 impl Reply {
@@ -863,6 +885,7 @@ impl Reply {
             Reply::MaybePid(_) => "maybe_pid",
             Reply::Observation(_) => "observation",
             Reply::MaybeBool(_) => "maybe_bool",
+            Reply::Permissions(_) => "permissions",
         }
     }
 }

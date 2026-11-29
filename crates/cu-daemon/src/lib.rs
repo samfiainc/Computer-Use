@@ -74,9 +74,9 @@ pub use nonblocking::{Incoming, NonBlockingClient};
 pub use pool::{ClientPool, PooledClient};
 pub use proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData,
-    FrameInfo, Hello, HelloOk, Observation, OcrSource, Reply, ServerMessage, ShmRef, Stats, StepResult,
-    StepStatus, Subscribe, Topic, Transport, VersionInfo, WaitOutcome, WireError, MIN_PROTOCOL_VERSION,
-    PROTOCOL_VERSION,
+    FrameInfo, Hello, HelloOk, Observation, OcrSource, Permissions, Reply, ServerMessage, ShmRef, Stats,
+    StepResult, StepStatus, Subscribe, Topic, Transport, VersionInfo, WaitOutcome, WireError,
+    MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 };
 #[cfg(unix)]
 pub use server::{Change, RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};
