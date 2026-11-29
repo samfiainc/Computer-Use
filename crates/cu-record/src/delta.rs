@@ -171,8 +171,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<DeltaHeader<'_>> {
     }
     let index_bytes = take(at, count as usize * 4).ok_or_else(short)?;
     let mut tiles = Vec::with_capacity(count as usize);
-    for c in index_bytes.chunks_exact(4) {
-        let i = u32::from_le_bytes(c.try_into().expect("4 bytes"));
+    for c in index_bytes.as_chunks::<4>().0.iter() {
+        let i = u32::from_le_bytes(*c);
         if u64::from(i) >= total || tiles.last().is_some_and(|&p| p >= i) {
             return Err(corrupt("tile index out of order or out of range"));
         }

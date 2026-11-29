@@ -52,7 +52,7 @@ impl Screen {
     fn fill(&mut self, x: u32, y: u32, w: u32, h: u32, c: [u8; 4]) {
         for yy in y..(y + h).min(H) {
             let row = (yy * W) as usize * 4;
-            for p in self.px[row + x as usize * 4..row + (x + w).min(W) as usize * 4].chunks_exact_mut(4) {
+            for p in self.px[row + x as usize * 4..row + (x + w).min(W) as usize * 4].as_chunks_mut::<4>().0 {
                 p.copy_from_slice(&c);
             }
         }
@@ -79,7 +79,7 @@ impl Screen {
         for yy in y..(y + 26).min(H) {
             for xx in x..(x + 14).min(W) {
                 let r = self.rng.next();
-                if r % 3 == 0 {
+                if r.is_multiple_of(3) {
                     let v = (r >> 8) as u8 % 120;
                     let at = (yy * W + xx) as usize * 4;
                     self.px[at..at + 4].copy_from_slice(&[v, v, v, 255]);

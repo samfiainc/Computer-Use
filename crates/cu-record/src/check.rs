@@ -159,7 +159,7 @@ impl ElementMatcher {
 
     /// Whether `e` satisfies every constraint.
     pub fn matches(&self, e: &Element) -> bool {
-        let ok = |m: &Option<TextMatch>, actual: Option<&str>| m.as_ref().map_or(true, |m| m.matches(actual));
+        let ok = |m: &Option<TextMatch>, actual: Option<&str>| m.as_ref().is_none_or(|m| m.matches(actual));
         ok(&self.role, Some(&e.role))
             && ok(&self.subrole, e.subrole.as_deref())
             && ok(&self.title, e.title.as_deref())

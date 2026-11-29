@@ -172,7 +172,7 @@ impl ElementDescriptor {
         for (e, depth) in root.iter() {
             path.truncate(depth);
             let s = self.score(e, &path);
-            if s >= min && best.map_or(true, |(b, _)| s > b) {
+            if s >= min && best.is_none_or(|(b, _)| s > b) {
                 best = Some((s, e));
             }
             path.push(e.role.clone());
@@ -569,8 +569,8 @@ impl Replayer {
                     .tree(&TreeOptions::default())
                     .map_or(0.0, |live| tree_similarity(exp, &live))
             });
-            let passed = frame_diff.map_or(true, |d| d <= v.frame_tolerance.unwrap_or(1.0))
-                && tree_similarity.map_or(true, |s| s >= v.min_tree_similarity.unwrap_or(0.0));
+            let passed = frame_diff.is_none_or(|d| d <= v.frame_tolerance.unwrap_or(1.0))
+                && tree_similarity.is_none_or(|s| s >= v.min_tree_similarity.unwrap_or(0.0));
             if passed || Instant::now() + v.poll > deadline || !self.control.sleep(v.poll) {
                 return VerifyResult { frame_diff, tree_similarity, passed, attempts };
             }

@@ -51,7 +51,7 @@ impl FrameEncoder for QoiEncoder {
         let mut prev = [0u8, 0, 0, 255];
         let mut run: u8 = 0;
         for y in 0..h {
-            for c in frame.row(y).chunks_exact(4) {
+            for c in frame.row(y).as_chunks::<4>().0.iter() {
                 let px = [c[0], c[1], c[2], c[3]];
                 if px == prev {
                     run += 1;

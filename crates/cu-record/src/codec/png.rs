@@ -275,7 +275,7 @@ mod tests {
         let (w, h) = (700u32, 30u32);
         let mut px = vec![0u8; (w * h * 4) as usize];
         let mut s = 1u32;
-        for (i, p) in px.chunks_exact_mut(4).enumerate() {
+        for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i as u32 % w, i as u32 / w);
             s ^= s << 13;
             s ^= s >> 17;

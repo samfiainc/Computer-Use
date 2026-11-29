@@ -172,6 +172,7 @@ fn image_codecs_round_trip_through_the_trajectory_registry() {
 /// the trajectory unreadable at that frame.
 #[test]
 fn zero_area_frames_round_trip_or_are_refused() {
+    #[cfg_attr(not(feature = "image-codecs"), allow(unused_mut))]
     let mut codecs: Vec<Box<dyn FrameEncoder>> = vec![Box::new(QoiEncoder), Box::new(cu_record::RawEncoder)];
     #[cfg(feature = "image-codecs")]
     {

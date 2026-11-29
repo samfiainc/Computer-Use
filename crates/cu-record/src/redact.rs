@@ -514,7 +514,7 @@ pub fn paint(frame: &Frame, rects: &[Rect], rgba: [u8; 4]) -> Option<Frame> {
     }
     for (x0, y0, x1, y1) in spans {
         for y in y0..y1 {
-            for p in data[y * row + x0 * 4..y * row + x1 * 4].chunks_exact_mut(4) {
+            for p in data[y * row + x0 * 4..y * row + x1 * 4].as_chunks_mut::<4>().0.iter_mut() {
                 p.copy_from_slice(&px);
             }
         }

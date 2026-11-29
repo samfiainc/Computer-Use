@@ -230,7 +230,7 @@ fn parallel_encoding_commits_in_order() {
             b'E' => {
                 let v: serde_json::Value = serde_json::from_slice(&payload).unwrap();
                 let seq = v["seq"].as_u64().unwrap();
-                assert!(last_seq.map_or(true, |l| seq > l), "event {seq} out of order");
+                assert!(last_seq.is_none_or(|l| seq > l), "event {seq} out of order");
                 last_seq = Some(seq);
                 if let Some(hash) = v["result"]["ok"]["frame"]["hash"].as_str() {
                     assert!(stored.contains(hash), "event {seq} written before its frame");
