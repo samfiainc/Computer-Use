@@ -725,10 +725,18 @@ class Daemon {
   notify(topic) {
     sync(() => this.#daemon.notify(topic));
   }
+}
 
-  [Symbol.asyncDispose]() {
-    return this.stop();
-  }
+// Node.js 18.17 has no Symbol.asyncDispose; defining the method in the class body there would
+// create one that is literally named "undefined".
+if (typeof Symbol.asyncDispose === 'symbol') {
+  Object.defineProperty(Daemon.prototype, Symbol.asyncDispose, {
+    value() {
+      return this.stop();
+    },
+    writable: true,
+    configurable: true,
+  });
 }
 
 /** Inspection hooks of a mock computer. */

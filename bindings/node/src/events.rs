@@ -245,9 +245,13 @@ impl NativeSubscription {
 
 #[cfg(unix)]
 impl Drop for NativeSubscription {
-    // Runs when the garbage collector finalizes an abandoned subscription.
+    // Runs when the garbage collector finalizes an abandoned subscription, inside an N-API
+    // finalizer: nothing may unwind out of it.
     fn drop(&mut self) {
-        self.shared.close();
+        let shared = std::sync::Arc::clone(&self.shared);
+        if let Err(payload) = std::panic::catch_unwind(move || shared.close()) {
+            std::mem::forget(payload);
+        }
     }
 }
 
