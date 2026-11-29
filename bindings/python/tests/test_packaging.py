@@ -33,7 +33,7 @@ def test_stub_covers_every_public_native_method():
     stub = importlib.resources.files("computer_use").joinpath("_native.pyi").read_text()
     missing = []
     for cls in (cu.Computer, cu.Screenshot, cu.Tree, cu.Element, cu.Observation, cu.ToolExecutor,
-                cu.Mock, cu.MockDaemon):
+                cu.Mock, cu.MockDaemon, cu.CancelToken, cu.Observer, cu.Subscription):
         body = stub.split(f"class {cls.__name__}")[1].split("\nclass ")[0]
         for name in dir(cls):
             if name.startswith("_"):
@@ -41,6 +41,24 @@ def test_stub_covers_every_public_native_method():
             if f"def {name}(" not in body:
                 missing.append(f"{cls.__name__}.{name}")
     assert missing == []
+
+
+def test_async_stub_covers_every_computer_method():
+    """`AsyncComputer` builds its coroutine methods at run time; the stub must list them all."""
+    import ast
+
+    files = importlib.resources.files("computer_use")
+    for name in ("aio.py", "aio.pyi", "_results.py"):
+        assert files.joinpath(name).is_file()
+    tree = ast.parse(files.joinpath("aio.pyi").read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "AsyncComputer")
+    coroutines = {n.name for n in cls.body if isinstance(n, ast.AsyncFunctionDef)}
+    plain = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+    public = {n for n in dir(cu.Computer) if not n.startswith("_")}
+    assert plain - {"__init__"} == {"system", "mock", "computer", "kind", "mock_controls",
+                                    "observer", "tool_executor"}
+    assert public - plain - coroutines == set()
+    assert coroutines - public == {"run", "aclose", "__aenter__", "__aexit__"}
 
 
 def test_old_macos_import_failure_is_explained():
