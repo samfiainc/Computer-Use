@@ -6,8 +6,9 @@ const { test } = require('node:test');
 test('require() works and exposes the same API as import', async () => {
   const cjs = require('computer-use-native');
   const esm = await import('computer-use-native');
-  assert.deepEqual(Object.keys(esm).sort(), Object.keys(cjs).sort());
+  assert.deepEqual(Object.keys(esm).sort(), [...Object.keys(cjs), 'default'].sort());
   for (const key of Object.keys(cjs)) assert.equal(esm[key], cjs[key], key);
+  assert.equal(esm.default, cjs, 'the default export is the CommonJS module itself');
   assert.equal(typeof cjs.Computer.mock, 'function');
   assert.equal(cjs.convert, undefined, 'internal helpers stay private');
 
@@ -20,7 +21,8 @@ test('the adapters subpath matches the main entry', async () => {
   const cjs = require('computer-use-native/adapters');
   const esm = await import('computer-use-native/adapters');
   const main = require('computer-use-native');
-  assert.deepEqual(Object.keys(esm).sort(), Object.keys(cjs).sort());
+  assert.deepEqual(Object.keys(esm).sort(), [...Object.keys(cjs), 'default'].sort());
+  assert.equal(esm.default, cjs);
   for (const key of Object.keys(cjs)) {
     assert.equal(esm[key], cjs[key], key);
     assert.equal(main[key], cjs[key], key);

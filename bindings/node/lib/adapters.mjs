@@ -12,3 +12,6 @@ export const {
   COMPUTER_TOOL_INPUT_SCHEMA,
   ANTHROPIC_NOT_EXECUTED,
 } = cjs;
+
+// `import cu from ...` gives the whole module, which is what the CommonJS-flavoured typings promise.
+export default cjs;
