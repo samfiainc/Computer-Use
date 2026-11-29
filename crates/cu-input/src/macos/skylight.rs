@@ -271,14 +271,19 @@ fn authenticate(event: &CGEvent, pid: i32) {
     if record.is_null() {
         return;
     }
-    // SAFETY: `cls`/`sel` were checked to be the class and a class method it responds to;
-    // `msg_send` is objc_msgSend cast to that method's prototype. The returned object is
-    // autoreleased; the event retains it when attached.
-    let msg = unsafe { msg_send(cls as *mut c_void, sel as *mut c_void, record, pid, 0) };
-    if !msg.is_null() {
-        // SAFETY: live event and message object.
-        unsafe { set_auth(ptr, msg) };
-    }
+    // The factory's result is autoreleased; drain it here. `SLEventSetAuthenticationMessage`
+    // retains the message (retain count 1 -> 2, observed on macOS 26 without posting), so the
+    // event keeps it alive past this pool.
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: `cls`/`sel` were checked to be the class and a class method it responds to;
+        // `msg_send` is objc_msgSend cast to that method's prototype, whose type encoding is
+        // `@32@0:8^{SLSEventRecord=...}16i24I28` (record pointer, int pid, unsigned version).
+        let msg = unsafe { msg_send(cls as *mut c_void, sel as *mut c_void, record, pid, 0) };
+        if !msg.is_null() {
+            // SAFETY: live event and message object.
+            unsafe { set_auth(ptr, msg) };
+        }
+    })
 }
 
 /// Post `event` to `plan.pid` through `SLEventPostToPid`. Returns `false` (having posted

@@ -440,21 +440,24 @@ impl CgSink {
 
     /// Media keys are `NX_SYSDEFINED` events, which only AppKit can construct.
     fn media_event(&self, m: &MediaEvent) -> Result<CFRetained<CGEvent>> {
-        let ns = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-            NSEventType::SystemDefined,
-            NSPoint::new(0.0, 0.0),
-            NSEventModifierFlags(m.modifier_flags() as usize),
-            0.0,
-            0,
-            None,
-            8, // NX_SUBTYPE_AUX_CONTROL_BUTTONS
-            m.data1() as isize,
-            -1,
-        )
-        .ok_or_else(|| Error::platform(0, "NSEvent otherEventWithType returned nil"))?;
-        let cg = ns.CGEvent().ok_or_else(|| Error::platform(0, "NSEvent.CGEvent returned nil"))?;
-        let owned = CGEvent::new_copy(Some(&cg))
-            .ok_or_else(|| Error::platform(0, "CGEventCreateCopy returned NULL"))?;
+        // AppKit hands back about a dozen autoreleased temporaries here; drain them now rather
+        // than let them pile up in a long-lived worker thread's implicit pool.
+        let owned = objc2::rc::autoreleasepool(|_| {
+            let ns = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+                NSEventType::SystemDefined,
+                NSPoint::new(0.0, 0.0),
+                NSEventModifierFlags(m.modifier_flags() as usize),
+                0.0,
+                0,
+                None,
+                8, // NX_SUBTYPE_AUX_CONTROL_BUTTONS
+                m.data1() as isize,
+                -1,
+            )
+            .ok_or_else(|| Error::platform(0, "NSEvent otherEventWithType returned nil"))?;
+            let cg = ns.CGEvent().ok_or_else(|| Error::platform(0, "NSEvent.CGEvent returned nil"))?;
+            CGEvent::new_copy(Some(&cg)).ok_or_else(|| Error::platform(0, "CGEventCreateCopy returned NULL"))
+        })?;
         CGEvent::set_source(Some(&owned), Some(&self.source.0));
         stamp_time(&owned);
         Ok(owned)

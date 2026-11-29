@@ -557,3 +557,56 @@ fn constructed_events_have_increasing_timestamps_and_no_ticket_until_posted() {
     assert_eq!(s.last_ticket(), None, "construction alone issues no ticket");
     s.set_observer(None);
 }
+
+/// How many objects `f` leaves in the calling thread's autorelease pool. Pool tokens are
+/// consecutive slots on one pool page, so two pushes around `f` are `n + 1` slots apart.
+fn autoreleased_by(f: impl FnOnce()) -> isize {
+    use objc2::ffi::{objc_autoreleasePoolPop, objc_autoreleasePoolPush};
+    // SAFETY: balanced pushes and pops in LIFO order on this thread. The outer push makes sure
+    // a real pool page exists before the measured pair.
+    unsafe {
+        let outer = objc_autoreleasePoolPush();
+        let a = objc_autoreleasePoolPush();
+        f();
+        let b = objc_autoreleasePoolPush();
+        let n = (b as isize - a as isize) / std::mem::size_of::<usize>() as isize - 1;
+        objc_autoreleasePoolPop(b);
+        objc_autoreleasePoolPop(a);
+        objc_autoreleasePoolPop(outer);
+        n
+    }
+}
+
+/// Worker threads have no autorelease pool of their own: whatever AppKit or TIS autoreleases
+/// there stays alive until the thread exits. Every system call path must drain its own.
+#[test]
+fn system_calls_leave_nothing_in_the_callers_autorelease_pool() {
+    use crate::pasteboard::{Pasteboard, PasteboardContents, TYPE_STRING};
+    std::thread::spawn(|| {
+        assert_eq!(autoreleased_by(|| {}), 0, "measurement baseline");
+        let s = sink();
+        let media = SynthEvent::Media(MediaEvent { key: 0, down: true });
+        assert_eq!(autoreleased_by(|| drop(s.construct(&media).unwrap())), 0, "media key");
+        assert_eq!(
+            autoreleased_by(|| {
+                s.invalidate_layout_cache();
+                let _ = s.layout_lookup('a');
+            }),
+            0,
+            "layout refresh"
+        );
+        let mut pb = None;
+        assert_eq!(autoreleased_by(|| pb = Some(SystemPasteboard::unique())), 0, "unique()");
+        let pb = pb.unwrap();
+        let contents = PasteboardContents { items: vec![vec![(TYPE_STRING.to_string(), b"x".to_vec())]] };
+        assert_eq!(autoreleased_by(|| assert!(pb.write_text("text").unwrap() > 0)), 0, "write_text");
+        assert_eq!(autoreleased_by(|| drop(pb.save().unwrap())), 0, "save");
+        assert_eq!(autoreleased_by(|| assert!(pb.restore(&contents).unwrap() > 0)), 0, "restore");
+        assert_eq!(autoreleased_by(|| drop(pb.name())), 0, "name");
+        assert_eq!(autoreleased_by(|| assert!(pb.change_count() > 0)), 0, "change_count");
+        assert_eq!(autoreleased_by(|| assert!(!pb.read_may_prompt())), 0, "read_may_prompt");
+        assert_eq!(autoreleased_by(|| drop(pb)), 0, "releaseGlobally and dealloc on drop");
+    })
+    .join()
+    .unwrap();
+}

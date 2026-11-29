@@ -93,16 +93,20 @@ impl CacheState {
     /// `TIS_LOCK` and be allowed to call TIS on this thread.
     fn refresh(&mut self) {
         self.checked_at = Some(Instant::now());
-        let Some(current) = Source::current() else {
-            self.cached = None;
-            return;
-        };
-        let data = current.layout_data().map_or(0, |d| d.as_ptr() as usize);
-        let fresh = matches!(&self.cached, Some(c) if c.source.0 == current.0 && c.data == data);
-        if !fresh {
-            let map = current.layout_data().map(build_map).unwrap_or_default();
-            self.cached = Some(Cached { source: current, data, map });
-        }
+        // TIS autoreleases a few objects per check; drain them here instead of in the calling
+        // thread's implicit pool, which on a worker thread is only emptied when it exits.
+        objc2::rc::autoreleasepool(|_| {
+            let Some(current) = Source::current() else {
+                self.cached = None;
+                return;
+            };
+            let data = current.layout_data().map_or(0, |d| d.as_ptr() as usize);
+            let fresh = matches!(&self.cached, Some(c) if c.source.0 == current.0 && c.data == data);
+            if !fresh {
+                let map = current.layout_data().map(build_map).unwrap_or_default();
+                self.cached = Some(Cached { source: current, data, map });
+            }
+        })
     }
 
     fn get(&self, c: char) -> Option<KeyStroke> {
