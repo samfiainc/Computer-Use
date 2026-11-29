@@ -210,7 +210,7 @@ the same events in the toolkit's canonical JSON shape, the one the C and Node bi
 
 ## Building from source
 
-Requires Rust 1.85+ and a Python 3.11+ virtualenv:
+Requires Rust 1.88+ (the workspace MSRV) and a Python 3.11+ virtualenv:
 
 ```sh
 cd bindings/python
@@ -220,6 +220,10 @@ maturin build --release -o dist && pip install dist/*.whl   # or: maturin develo
 pytest
 python bench/bench_overhead.py
 ```
+
+`scripts/verify-artifacts.sh` builds the wheel and the sdist, inspects them and runs the suite
+against each installed artifact under every CPython 3.11+ on the machine; `RELEASING.md` has
+the release steps.
 
 `cargo test` / `cargo clippy` need `PYO3_PYTHON=.venv/bin/python` so PyO3 can find an
 interpreter. The `system` Cargo feature (on by default) links the real macOS backend; build

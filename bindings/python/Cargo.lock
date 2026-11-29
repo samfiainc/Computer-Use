@@ -126,6 +126,7 @@ name = "cu-agent"
 version = "0.1.0"
 dependencies = [
  "cu-core",
+ "cu-wait",
  "miniz_oxide 0.8.9",
  "serde",
  "serde_json",
@@ -255,6 +256,14 @@ dependencies = [
  "cu-core",
  "memchr",
  "regex-lite",
+ "serde",
+]
+
+[[package]]
+name = "cu-wait"
+version = "0.1.0"
+dependencies = [
+ "cu-core",
  "serde",
 ]
 
