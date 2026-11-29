@@ -15,7 +15,7 @@ use crate::keys::{combo_from_keys, parse_combo, parse_key, KeyOptions};
 use crate::ops::{self, InputTuning, Op};
 use crate::scale::CoordMap;
 use crate::transport::{
-    check_status, error_message, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
+    error_message, exchange, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
 };
 
 /// Default model: the one the current documentation's examples use.
@@ -100,6 +100,24 @@ pub const PREDEFINED_FUNCTIONS: [&str; 23] = [
     "long_press",
 ];
 
+/// Function names of the earlier computer-use models (`gemini-2.5-computer-use-preview-10-2025`
+/// and the first Gemini 3 previews), still handled by Google's reference implementation and
+/// accepted here as aliases.
+pub const LEGACY_FUNCTIONS: [&str; 9] = [
+    "open_web_browser",
+    "click_at",
+    "hover_at",
+    "type_text_at",
+    "scroll_document",
+    "scroll_at",
+    "wait_5_seconds",
+    "search",
+    "key_combination",
+];
+
+/// The page `search` opens, as in Google's reference implementation.
+pub const SEARCH_URL: &str = "https://www.google.com";
+
 /// A `safety_decision` attached to a function call's arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SafetyDecision {
@@ -136,7 +154,7 @@ pub struct FunctionCall {
 impl FunctionCall {
     /// Whether this is one of the tool's predefined functions (as opposed to one you defined).
     pub fn is_predefined(&self) -> bool {
-        PREDEFINED_FUNCTIONS.contains(&self.name.as_str())
+        PREDEFINED_FUNCTIONS.contains(&self.name.as_str()) || LEGACY_FUNCTIONS.contains(&self.name.as_str())
     }
 
     /// The model's stated reason for the action.
@@ -167,25 +185,86 @@ pub enum ClickKind {
 /// A predefined computer-use function with its arguments. Coordinates are grid cells 0–999.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ComputerFunction {
-    Click { kind: ClickKind, x: f64, y: f64 },
-    MouseDown { x: f64, y: f64 },
-    MouseUp { x: f64, y: f64 },
-    Move { x: f64, y: f64 },
-    Type { text: String, press_enter: bool, at: Option<(f64, f64)> },
-    DragAndDrop { start_x: f64, start_y: f64, end_x: f64, end_y: f64 },
-    Wait { seconds: f64 },
-    PressKey { key: String },
-    KeyDown { key: String },
-    KeyUp { key: String },
-    Hotkey { keys: Vec<String> },
+    Click {
+        kind: ClickKind,
+        x: f64,
+        y: f64,
+    },
+    MouseDown {
+        x: f64,
+        y: f64,
+    },
+    MouseUp {
+        x: f64,
+        y: f64,
+    },
+    Move {
+        x: f64,
+        y: f64,
+    },
+    Type {
+        text: String,
+        press_enter: bool,
+        at: Option<(f64, f64)>,
+    },
+    DragAndDrop {
+        start_x: f64,
+        start_y: f64,
+        end_x: f64,
+        end_y: f64,
+    },
+    Wait {
+        seconds: f64,
+    },
+    PressKey {
+        key: String,
+    },
+    KeyDown {
+        key: String,
+    },
+    KeyUp {
+        key: String,
+    },
+    Hotkey {
+        keys: Vec<String>,
+    },
     TakeScreenshot,
-    Scroll { x: f64, y: f64, direction: String, magnitude: f64 },
+    Scroll {
+        x: f64,
+        y: f64,
+        direction: String,
+        magnitude: f64,
+    },
     GoBack,
     GoForward,
-    Navigate { url: String },
-    OpenApp { app_name: String },
+    Navigate {
+        url: String,
+    },
+    OpenApp {
+        app_name: String,
+    },
     ListApps,
-    LongPress { x: f64, y: f64, seconds: f64 },
+    LongPress {
+        x: f64,
+        y: f64,
+        seconds: f64,
+    },
+    /// Legacy `type_text_at`: click, optionally clear the field, type, optionally press Enter.
+    TypeTextAt {
+        x: f64,
+        y: f64,
+        text: String,
+        press_enter: bool,
+        clear_before_typing: bool,
+    },
+    /// Legacy `scroll_document`: page the focused document up or down (or scroll sideways).
+    ScrollDocument {
+        direction: String,
+    },
+    /// Legacy `open_web_browser`: nothing to do on a desktop that is already showing.
+    OpenWebBrowser,
+    /// Legacy `search`: open a search engine ([`SEARCH_URL`]).
+    Search,
 }
 
 fn arg_num(args: &Map<String, Value>, key: &str) -> Option<f64> {
@@ -224,12 +303,42 @@ impl ComputerFunction {
                 press_enter: args.get("press_enter").and_then(Value::as_bool).unwrap_or(false),
                 at: arg_num(args, "x").zip(arg_num(args, "y")),
             },
+            // The reference implementation spells these `x`, `y`, `destination_x`, `destination_y`.
             "drag_and_drop" => Self::DragAndDrop {
-                start_x: need_num(args, name, "start_x")?,
-                start_y: need_num(args, name, "start_y")?,
-                end_x: need_num(args, name, "end_x")?,
-                end_y: need_num(args, name, "end_y")?,
+                start_x: arg_num(args, "start_x").map_or_else(|| need_num(args, name, "x"), Ok)?,
+                start_y: arg_num(args, "start_y").map_or_else(|| need_num(args, name, "y"), Ok)?,
+                end_x: arg_num(args, "end_x").map_or_else(|| need_num(args, name, "destination_x"), Ok)?,
+                end_y: arg_num(args, "end_y").map_or_else(|| need_num(args, name, "destination_y"), Ok)?,
             },
+            "click_at" => click(ClickKind::Click)?,
+            "hover_at" => xy().map(|(x, y)| Self::Move { x, y })?,
+            "type_text_at" => {
+                let (x, y) = xy()?;
+                Self::TypeTextAt {
+                    x,
+                    y,
+                    text: need_str(args, name, "text")?,
+                    press_enter: args.get("press_enter").and_then(Value::as_bool).unwrap_or(false),
+                    clear_before_typing: args
+                        .get("clear_before_typing")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                }
+            }
+            "scroll_document" => Self::ScrollDocument { direction: need_str(args, name, "direction")? },
+            "scroll_at" => {
+                let (x, y) = xy()?;
+                Self::Scroll {
+                    x,
+                    y,
+                    direction: need_str(args, name, "direction")?,
+                    magnitude: arg_num(args, "magnitude").unwrap_or(800.0),
+                }
+            }
+            "wait_5_seconds" => Self::Wait { seconds: 5.0 },
+            "key_combination" => Self::Hotkey { keys: vec![need_str(args, name, "keys")?] },
+            "open_web_browser" => Self::OpenWebBrowser,
+            "search" => Self::Search,
             "wait" => Self::Wait { seconds: arg_num(args, "seconds").unwrap_or(1.0) },
             "press_key" => Self::PressKey { key: need_str(args, name, "key")? },
             "key_down" => Self::KeyDown { key: need_str(args, name, "key")? },
@@ -250,7 +359,10 @@ impl ComputerFunction {
                     x,
                     y,
                     direction: need_str(args, name, "direction")?,
-                    magnitude: arg_num(args, "magnitude_in_pixels").unwrap_or(300.0),
+                    // Google's reference implementation reads `magnitude`.
+                    magnitude: arg_num(args, "magnitude_in_pixels")
+                        .or_else(|| arg_num(args, "magnitude"))
+                        .unwrap_or(300.0),
                 }
             }
             "go_back" => Self::GoBack,
@@ -365,6 +477,30 @@ impl ComputerFunction {
             Self::GoForward => vec![cmd(Key::Char(']'))],
             Self::Navigate { url } => vec![Op::Open(url.clone())],
             Self::OpenApp { app_name } => vec![Op::Launch(app_name.clone())],
+            Self::TypeTextAt { x, y, text, press_enter, clear_before_typing } => {
+                let mut ops = vec![ops::click(Some(point(*x, *y)?), MouseButton::Left, 1, Modifiers::NONE)];
+                if *clear_before_typing {
+                    ops.push(cmd(Key::Char('a')));
+                    ops.push(Op::Act(Action::key(Key::Delete)));
+                }
+                ops.push(Op::Act(Action::type_text(text.clone())));
+                if *press_enter {
+                    ops.push(Op::Act(Action::key(Key::Return)));
+                }
+                ops
+            }
+            Self::ScrollDocument { direction } => match direction.to_ascii_lowercase().as_str() {
+                "up" => vec![Op::Act(Action::key(Key::PageUp))],
+                "down" => vec![Op::Act(Action::key(Key::PageDown))],
+                horizontal @ ("left" | "right") => {
+                    let (gx, _) = grid.delta_to_points(400.0, 0.0);
+                    let dx = if horizontal == "left" { -gx } else { gx };
+                    ops::scroll(Some(grid.bounds.center()), dx, 0.0, Modifiers::NONE)
+                }
+                other => return Err(Error::InvalidArgument(format!("unknown scroll direction {other:?}"))),
+            },
+            Self::OpenWebBrowser => Vec::new(),
+            Self::Search => vec![Op::Open(SEARCH_URL.into())],
             Self::LongPress { x, y, seconds } => {
                 let at = Some(point(*x, *y)?);
                 vec![
@@ -573,6 +709,9 @@ pub struct GeminiConfig {
     pub stream: bool,
     /// Extra top-level body fields, merged last (e.g. `generation_config`).
     pub extra_body: Map<String, Value>,
+    /// Declare the `computer_use` tool. Turn off to run on [`crate::fast`] tools (or your own
+    /// functions) alone.
+    pub include_computer_tool: bool,
 }
 
 impl GeminiConfig {
@@ -587,6 +726,7 @@ impl GeminiConfig {
             extra_tools: Vec::new(),
             stream: false,
             extra_body: Map::new(),
+            include_computer_tool: true,
         }
     }
 }
@@ -607,7 +747,10 @@ pub fn build_request(
     input: Value,
     previous_interaction_id: Option<&str>,
 ) -> HttpRequest {
-    let mut tools = vec![serde_json::to_value(&config.computer_tool).unwrap_or(Value::Null)];
+    let mut tools = Vec::with_capacity(config.extra_tools.len() + 1);
+    if config.include_computer_tool {
+        tools.push(serde_json::to_value(&config.computer_tool).unwrap_or(Value::Null));
+    }
     tools.extend(config.extra_tools.iter().cloned());
     let mut body = Map::new();
     body.insert("model".into(), json!(config.model));
@@ -634,6 +777,18 @@ pub fn build_request(
         ],
         body: Value::Object(body),
     }
+}
+
+/// The follow-up request for an interaction in `requires_continuation`: the same model and
+/// tools, `previous_interaction_id`, the `continuation_token` passed back unchanged, and no
+/// `input`.
+pub fn continuation_request(config: &GeminiConfig, interaction_id: &str, token: &str) -> HttpRequest {
+    let mut request = build_request(config, Value::Null, Some(interaction_id));
+    if let Some(body) = request.body.as_object_mut() {
+        body.remove("input");
+        body.insert("continuation_token".into(), json!(token));
+    }
+    request
 }
 
 /// An Interaction resource as returned by `interactions.create`. Steps are kept as raw JSON.
@@ -823,11 +978,15 @@ pub struct GeminiClient<T: Transport> {
     pub config: GeminiConfig,
     transport: T,
     previous_interaction_id: Option<String>,
+    retry_hint: Option<std::time::Duration>,
 }
+
+/// How many `requires_continuation` follow-ups one [`ModelClient::send`] makes before giving up.
+pub const MAX_CONTINUATIONS: u32 = 8;
 
 impl<T: Transport> GeminiClient<T> {
     pub fn new(config: GeminiConfig, transport: T) -> Self {
-        Self { config, transport, previous_interaction_id: None }
+        Self { config, transport, previous_interaction_id: None, retry_hint: None }
     }
 
     /// The id of the last interaction, i.e. the conversation's current head.
@@ -853,27 +1012,57 @@ impl<T: Transport> ModelClient for GeminiClient<T> {
                 Value::Array(items)
             }
         };
-        let request = build_request(&self.config, input, self.previous_interaction_id.as_deref());
-        let response = self.transport.send(&request)?;
-        check_status(&response)?;
-        let interaction =
-            if self.config.stream { parse_stream(&response.body)? } else { parse_response(&response.body)? };
-        if interaction.id.is_empty() {
-            return Err(AgentError::Protocol("interaction has no id to continue from".into()));
+        let mut request = build_request(&self.config, input, self.previous_interaction_id.as_deref());
+        let (mut text, mut calls, mut usage) = (Vec::new(), Vec::new(), Usage::default());
+        for _ in 0..=MAX_CONTINUATIONS {
+            let response = exchange(&self.transport, &request, &mut self.retry_hint)?;
+            let interaction = if self.config.stream {
+                parse_stream(&response.body)?
+            } else {
+                parse_response(&response.body)?
+            };
+            if interaction.id.is_empty() {
+                return Err(AgentError::Protocol("interaction has no id to continue from".into()));
+            }
+            if interaction.status.as_deref() == Some("failed") {
+                let message = interaction
+                    .extra
+                    .get("error")
+                    .and_then(error_message)
+                    .unwrap_or_else(|| "interaction failed".into());
+                return Err(AgentError::Api { status: 200, message });
+            }
+            calls.extend(interaction.function_calls()?.into_iter().map(ToolCall::Gemini));
+            let piece = interaction.text();
+            if !piece.is_empty() {
+                text.push(piece);
+            }
+            usage.add(&interaction.usage());
+            let token = interaction.extra.get("continuation_token").and_then(Value::as_str);
+            if let (Some("requires_continuation"), Some(token)) = (interaction.status.as_deref(), token) {
+                // Decoding was cut short; resume it from the token, with no new input.
+                request = continuation_request(&self.config, &interaction.id, token);
+                continue;
+            }
+            self.previous_interaction_id = Some(interaction.id.clone());
+            let stop = match interaction.status.as_deref() {
+                _ if !calls.is_empty() => TurnStop::ToolUse,
+                Some("completed") | Some("requires_action") | None => TurnStop::EndTurn,
+                Some("incomplete") => TurnStop::MaxTokens,
+                Some(other) => TurnStop::Other(other.to_string()),
+            };
+            return Ok(ModelTurn {
+                text: text.join(" "),
+                calls,
+                usage,
+                stop,
+                raw: serde_json::to_value(&interaction).unwrap_or(Value::Null),
+            });
         }
-        self.previous_interaction_id = Some(interaction.id.clone());
-        let calls: Vec<ToolCall> = interaction.function_calls()?.into_iter().map(ToolCall::Gemini).collect();
-        let stop = match interaction.status.as_deref() {
-            _ if !calls.is_empty() => TurnStop::ToolUse,
-            Some("completed") | None => TurnStop::EndTurn,
-            Some(other) => TurnStop::Other(other.to_string()),
-        };
-        Ok(ModelTurn {
-            text: interaction.text(),
-            calls,
-            usage: interaction.usage(),
-            stop,
-            raw: serde_json::to_value(&interaction).unwrap_or(Value::Null),
-        })
+        Err(AgentError::Protocol(format!("still requires continuation after {MAX_CONTINUATIONS} follow-ups")))
+    }
+
+    fn retry_after(&self) -> Option<std::time::Duration> {
+        self.retry_hint
     }
 }

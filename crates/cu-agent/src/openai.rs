@@ -16,7 +16,7 @@ use crate::keys::{combo_from_keys, KeyOptions};
 use crate::ops::{self, InputTuning, Op};
 use crate::scale::CoordMap;
 use crate::transport::{
-    check_status, error_message, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
+    error_message, exchange, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
 };
 
 /// Default model: the one the current documentation's examples use.
@@ -478,6 +478,9 @@ pub struct OpenAiConfig {
     pub prompt_cache_key: Option<String>,
     /// Extra top-level body fields, merged last.
     pub extra_body: Map<String, Value>,
+    /// Declare the computer tool. Turn off to run on [`crate::fast`] tools (or your own
+    /// functions) alone.
+    pub include_computer_tool: bool,
 }
 
 impl OpenAiConfig {
@@ -494,6 +497,7 @@ impl OpenAiConfig {
             stream: false,
             prompt_cache_key: None,
             extra_body: Map::new(),
+            include_computer_tool: true,
         }
     }
 
@@ -522,7 +526,10 @@ pub fn user_input(text: &str, screenshot: Option<&EncodedImage>) -> Value {
 /// Build a `POST /responses` request. `input` is this turn's input items;
 /// `previous_response_id` continues a stored conversation. Pure: no I/O.
 pub fn build_request(config: &OpenAiConfig, input: Value, previous_response_id: Option<&str>) -> HttpRequest {
-    let mut tools = vec![serde_json::to_value(&config.computer_tool).unwrap_or(Value::Null)];
+    let mut tools = Vec::with_capacity(config.extra_tools.len() + 1);
+    if config.include_computer_tool {
+        tools.push(serde_json::to_value(&config.computer_tool).unwrap_or(Value::Null));
+    }
     tools.extend(config.extra_tools.iter().map(|t| serde_json::to_value(t).unwrap_or(Value::Null)));
     let mut body = Map::new();
     body.insert("model".into(), json!(config.model));
@@ -533,7 +540,9 @@ pub fn build_request(config: &OpenAiConfig, input: Value, previous_response_id: 
     if let Some(previous) = previous_response_id {
         body.insert("previous_response_id".into(), json!(previous));
     }
-    if matches!(config.computer_tool, ToolDefinition::ComputerUsePreview { .. }) {
+    if config.include_computer_tool
+        && matches!(config.computer_tool, ToolDefinition::ComputerUsePreview { .. })
+    {
         // Required by the preview tool; "not necessary" for the GA tool.
         body.insert("truncation".into(), json!("auto"));
     }
@@ -592,6 +601,36 @@ impl ResponsesResponse {
             }
         }
         parts.join("\n")
+    }
+
+    /// The refusal text, when the model declined (a `refusal` part in a `message` item).
+    pub fn refusal(&self) -> Option<String> {
+        self.items("message")
+            .flat_map(|item| item.get("content").and_then(Value::as_array).into_iter().flatten())
+            .find(|part| part.get("type").and_then(Value::as_str) == Some("refusal"))
+            .map(|part| part.get("refusal").and_then(Value::as_str).unwrap_or("").to_string())
+    }
+
+    /// `incomplete_details.reason` (`max_output_tokens`, `content_filter`, ...).
+    pub fn incomplete_reason(&self) -> Option<&str> {
+        self.extra.get("incomplete_details")?.get("reason")?.as_str()
+    }
+
+    /// The normalized stop reason. `failed` responses are errors, not stops; see
+    /// [`OpenAiClient`].
+    pub fn turn_stop(&self, has_calls: bool) -> TurnStop {
+        if has_calls {
+            return TurnStop::ToolUse;
+        }
+        match self.status.as_deref() {
+            Some("incomplete") if self.incomplete_reason() == Some("content_filter") => {
+                TurnStop::Refusal(Some("content_filter".into()))
+            }
+            Some("incomplete") => TurnStop::MaxTokens,
+            _ if self.refusal().is_some() => TurnStop::Refusal(None),
+            Some("completed") | None => TurnStop::EndTurn,
+            Some(other) => TurnStop::Other(other.to_string()),
+        }
     }
 
     /// Every tool call the application must answer, in output order.
@@ -716,11 +755,12 @@ pub struct OpenAiClient<T: Transport> {
     pub config: OpenAiConfig,
     transport: T,
     previous_response_id: Option<String>,
+    retry_hint: Option<std::time::Duration>,
 }
 
 impl<T: Transport> OpenAiClient<T> {
     pub fn new(config: OpenAiConfig, transport: T) -> Self {
-        Self { config, transport, previous_response_id: None }
+        Self { config, transport, previous_response_id: None, retry_hint: None }
     }
 
     /// The id of the last response, i.e. the conversation's current head.
@@ -766,21 +806,20 @@ impl<T: Transport> ModelClient for OpenAiClient<T> {
             }
         };
         let request = build_request(&self.config, input, self.previous_response_id.as_deref());
-        let response = self.transport.send(&request)?;
-        check_status(&response)?;
+        let response = exchange(&self.transport, &request, &mut self.retry_hint)?;
         let parsed =
             if self.config.stream { parse_stream(&response.body)? } else { parse_response(&response.body)? };
+        if parsed.status.as_deref() == Some("failed") {
+            let message =
+                parsed.extra.get("error").and_then(error_message).unwrap_or_else(|| "response failed".into());
+            return Err(AgentError::Api { status: 200, message });
+        }
         if parsed.id.is_empty() {
             return Err(AgentError::Protocol("response has no id to continue from".into()));
         }
-        self.previous_response_id = Some(parsed.id.clone());
         let calls = parsed.tool_calls()?;
-        let stop = match parsed.status.as_deref() {
-            _ if !calls.is_empty() => TurnStop::ToolUse,
-            Some("incomplete") => TurnStop::MaxTokens,
-            Some("completed") | None => TurnStop::EndTurn,
-            Some(other) => TurnStop::Other(other.to_string()),
-        };
+        self.previous_response_id = Some(parsed.id.clone());
+        let stop = parsed.turn_stop(!calls.is_empty());
         Ok(ModelTurn {
             text: parsed.text(),
             calls,
@@ -788,5 +827,9 @@ impl<T: Transport> ModelClient for OpenAiClient<T> {
             stop,
             raw: serde_json::to_value(&parsed).unwrap_or(Value::Null),
         })
+    }
+
+    fn retry_after(&self) -> Option<std::time::Duration> {
+        self.retry_hint
     }
 }

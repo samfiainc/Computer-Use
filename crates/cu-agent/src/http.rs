@@ -22,7 +22,7 @@ use crate::exec::{Executor, ExecutorConfig};
 use crate::gemini::{GeminiClient, GeminiConfig};
 use crate::openai::{OpenAiClient, OpenAiConfig};
 use crate::scale::ScalePolicy;
-use crate::transport::{AgentError, HttpRequest, HttpResponse, Transport};
+use crate::transport::{AgentError, Headers, HttpRequest, HttpResponse, Transport};
 
 /// A blocking transport over `ureq` (rustls). Reads the whole response body, so streaming
 /// requests are delivered when the stream ends.
@@ -52,6 +52,10 @@ impl Default for UreqTransport {
 
 impl Transport for UreqTransport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
+        self.send_with_headers(request).map(|(response, _)| response)
+    }
+
+    fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
         let mut call = self.agent.request(request.method, &request.url);
         for (name, value) in &request.headers {
             call = call.set(name, value);
@@ -63,8 +67,16 @@ impl Transport for UreqTransport {
             Err(ureq::Error::Transport(e)) => return Err(AgentError::Transport(e.to_string())),
         };
         let status = response.status();
+        let headers: Headers = response
+            .headers_names()
+            .into_iter()
+            .filter_map(|name| {
+                let value = response.header(&name)?.to_string();
+                Some((name.to_ascii_lowercase(), value))
+            })
+            .collect();
         let body = response.into_string().map_err(|e| AgentError::Transport(e.to_string()))?;
-        Ok(HttpResponse { status, body })
+        Ok((HttpResponse { status, body }, headers))
     }
 }
 

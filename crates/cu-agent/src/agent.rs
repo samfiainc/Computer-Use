@@ -58,7 +58,16 @@ pub trait ModelClient {
     fn prepare(&mut self, _screen: ImageSize) {}
 
     /// Send this turn's input and return the model's reply.
+    ///
+    /// When it fails, the client must be left as if it had not been called, so the loop can
+    /// retry with the same input.
     fn send(&mut self, input: TurnInput) -> Result<ModelTurn, AgentError>;
+
+    /// How long the server asked to wait before retrying the last failed [`send`](Self::send)
+    /// (a `Retry-After` header or equivalent), if it said.
+    fn retry_after(&self) -> Option<Duration> {
+        None
+    }
 }
 
 impl<C: ModelClient + ?Sized> ModelClient for Box<C> {
@@ -68,6 +77,10 @@ impl<C: ModelClient + ?Sized> ModelClient for Box<C> {
 
     fn send(&mut self, input: TurnInput) -> Result<ModelTurn, AgentError> {
         (**self).send(input)
+    }
+
+    fn retry_after(&self) -> Option<Duration> {
+        (**self).retry_after()
     }
 }
 

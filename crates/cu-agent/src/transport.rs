@@ -2,6 +2,8 @@
 //! builder functions produce and parse, the [`Transport`] seam that actually sends it, token
 //! usage, errors, and a server-sent-events parser.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,11 +37,25 @@ pub struct HttpResponse {
 /// [`AgentError::Api`].
 pub trait Transport {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError>;
+
+    /// Like [`send`](Self::send), also returning the response headers (lower-case names).
+    /// The clients use them for `Retry-After` hints on 429/503 responses. The default returns
+    /// no headers; transports that can see them should override it.
+    fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
+        self.send(request).map(|response| (response, Vec::new()))
+    }
 }
+
+/// Response headers as lower-case name / value pairs.
+pub type Headers = Vec<(String, String)>;
 
 impl<T: Transport + ?Sized> Transport for &T {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
         (**self).send(request)
+    }
+
+    fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
+        (**self).send_with_headers(request)
     }
 }
 
@@ -47,6 +63,48 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
         (**self).send(request)
     }
+
+    fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
+        (**self).send_with_headers(request)
+    }
+}
+
+/// How long the server asked the client to wait before retrying, from (in order of
+/// preference) a `retry-after-ms` header, a `retry-after` header in seconds, or a Google
+/// `RetryInfo` detail (`"retryDelay": "1.5s"`) in the error body. HTTP-date `retry-after`
+/// values are ignored (the backoff schedule applies instead).
+pub fn retry_after(headers: &[(String, String)], body: &str) -> Option<Duration> {
+    let header =
+        |name: &str| headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim());
+    let seconds = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+    if let Some(ms) = header("retry-after-ms").and_then(seconds) {
+        return Some(Duration::from_secs_f64(ms / 1000.0));
+    }
+    if let Some(secs) = header("retry-after").and_then(seconds) {
+        return Some(Duration::from_secs_f64(secs.min(86_400.0)));
+    }
+    let value: Value = serde_json::from_str(body).ok()?;
+    let details = value.get("error")?.get("details")?.as_array()?;
+    details.iter().find_map(|d| {
+        let delay = d.get("retryDelay")?.as_str()?;
+        seconds(delay.strip_suffix('s')?).map(|s| Duration::from_secs_f64(s.min(86_400.0)))
+    })
+}
+
+/// Send a request, record any retry hint of a failed response in `hint`, and turn a non-2xx
+/// status into [`AgentError::Api`].
+pub(crate) fn exchange<T: Transport + ?Sized>(
+    transport: &T,
+    request: &HttpRequest,
+    hint: &mut Option<Duration>,
+) -> Result<HttpResponse, AgentError> {
+    *hint = None;
+    let (response, headers) = transport.send_with_headers(request)?;
+    if !(200..300).contains(&response.status) {
+        *hint = retry_after(&headers, &response.body);
+    }
+    check_status(&response)?;
+    Ok(response)
 }
 
 /// Errors from talking to a model or running the agent loop.
@@ -71,6 +129,11 @@ pub enum AgentError {
     Protocol(String),
     #[error(transparent)]
     Core(#[from] cu_core::Error),
+    /// The conversation no longer fits the configured context or image budget and the history
+    /// may not be edited (or editing it did not free enough). The agent loop ends the run with
+    /// [`crate::StopReason::ContextBudget`].
+    #[error("context budget exceeded: {0}")]
+    ContextBudget(String),
 }
 
 impl AgentError {
@@ -236,6 +299,24 @@ mod tests {
         }
         events.extend(parser.finish());
         assert_eq!(events, whole);
+    }
+
+    #[test]
+    fn retry_after_hints() {
+        let h = |pairs: &[(&str, &str)]| -> Headers {
+            pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+        };
+        assert_eq!(retry_after(&h(&[("retry-after", "7")]), ""), Some(Duration::from_secs(7)));
+        assert_eq!(retry_after(&h(&[("Retry-After", "0.5")]), ""), Some(Duration::from_millis(500)));
+        assert_eq!(
+            retry_after(&h(&[("retry-after", "9"), ("retry-after-ms", "1250")]), ""),
+            Some(Duration::from_millis(1250))
+        );
+        assert_eq!(retry_after(&h(&[("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT")]), ""), None);
+        let google = r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota",
+            "details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12s"}]}}"#;
+        assert_eq!(retry_after(&[], google), Some(Duration::from_secs(12)));
+        assert_eq!(retry_after(&[], "not json"), None);
     }
 
     #[test]

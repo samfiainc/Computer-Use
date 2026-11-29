@@ -61,4 +61,6 @@ pub use image::{EncodedImage, ImageEncoder, PngEncoder, RgbImage};
 pub use keys::KeyOptions;
 pub use ops::{InputTuning, Op};
 pub use scale::{CoordMap, ImageSize, ScalePolicy};
-pub use transport::{AgentError, HttpRequest, HttpResponse, SseEvent, SseParser, Transport, Usage};
+pub use transport::{
+    retry_after, AgentError, Headers, HttpRequest, HttpResponse, SseEvent, SseParser, Transport, Usage,
+};

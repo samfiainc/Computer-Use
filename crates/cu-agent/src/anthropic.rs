@@ -18,7 +18,7 @@ use crate::keys::{parse_combo, parse_modifiers, parse_sequence, KeyOptions};
 use crate::ops::{self, InputTuning, Op};
 use crate::scale::{CoordMap, ImageSize, ScalePolicy};
 use crate::transport::{
-    check_status, error_message, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
+    error_message, exchange, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
 };
 
 /// The `toolset_name` carried by computer toolset calls and echoed on their results.
@@ -125,6 +125,25 @@ pub fn scale_policy_for_model(model: &str) -> ScalePolicy {
         ScalePolicy::anthropic_high_res()
     }
 }
+
+/// The image count limit per request for a model: 100 on models with a 200k-token context
+/// window (Claude Haiku 4.5 and older), 600 otherwise.
+pub fn max_images_for_model(model: &str) -> usize {
+    let m = bare_model(model);
+    let small = ["haiku-4-5", "sonnet-4-5", "opus-4-5", "opus-4-1", "sonnet-4-2", "opus-4-2"];
+    if small.iter().any(|n| m.contains(n)) {
+        100
+    } else {
+        600
+    }
+}
+
+/// Requests carrying more images than this hold every image to [`MANY_IMAGES_MAX_SIDE`].
+pub const MANY_IMAGES_THRESHOLD: usize = 20;
+/// The per-side pixel limit for every image of a request with more than
+/// [`MANY_IMAGES_THRESHOLD`] images. Both resolution tiers' long-edge limits are below it, so
+/// screenshots sized by [`scale_policy_for_model`] always pass.
+pub const MANY_IMAGES_MAX_SIDE: u32 = 3000;
 
 /// Models on which the documentation says not to prune screenshots client-side, because
 /// removing an earlier screenshot invalidates every later thinking block.
@@ -844,6 +863,74 @@ impl HistoryPolicy {
     }
 }
 
+fn count_images(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => {
+            usize::from(map.get("type").and_then(Value::as_str) == Some("image"))
+                + map.get("content").map_or(0, count_images)
+        }
+        Value::Array(items) => items.iter().map(count_images).sum(),
+        _ => 0,
+    }
+}
+
+/// The pixel size of a base64 PNG, read from its IHDR chunk (the first 24 bytes).
+pub(crate) fn png_size(base64: &str) -> Option<ImageSize> {
+    let head: Vec<u8> = base64.bytes().take(32).collect();
+    if head.len() < 32 {
+        return None;
+    }
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => u32::from(c - b'A'),
+            b'a'..=b'z' => u32::from(c - b'a') + 26,
+            b'0'..=b'9' => u32::from(c - b'0') + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        })
+    };
+    let mut bytes = Vec::with_capacity(24);
+    for quad in head.chunks(4) {
+        let n = quad.iter().try_fold(0u32, |acc, c| Some(acc << 6 | value(*c)?))?;
+        bytes.extend_from_slice(&n.to_be_bytes()[1..]);
+    }
+    (bytes.get(..8)? == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] && bytes.get(12..16)? == b"IHDR")
+        .then(|| {
+            ImageSize::new(
+                u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+                u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+            )
+        })
+}
+
+/// Rough input-token estimate of a message or block: text at ~3.5 characters a token, images
+/// by `policy`'s patch formula (PNG sizes are read from the data; others count as a full-size
+/// image).
+pub fn estimate_tokens(value: &Value, policy: &ScalePolicy) -> u64 {
+    match value {
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("image") {
+                let data =
+                    map.get("source").and_then(|s| s.get("data")).and_then(Value::as_str).unwrap_or("");
+                return match png_size(data) {
+                    Some(size) => policy.patches(size.width, size.height),
+                    None => u64::from(policy.max_patches),
+                };
+            }
+            map.iter()
+                .filter(|(k, _)| {
+                    k.as_str() != "signature" && k.as_str() != "id" && k.as_str() != "tool_use_id"
+                })
+                .map(|(_, v)| estimate_tokens(v, policy))
+                .sum()
+        }
+        Value::Array(items) => items.iter().map(|v| estimate_tokens(v, policy)).sum(),
+        Value::String(s) => (s.len() as u64 * 2).div_ceil(7),
+        _ => 1,
+    }
+}
+
 /// Text left in place of a pruned screenshot.
 pub const PRUNED_TEXT: &str = "[screenshot removed to save context]";
 
@@ -919,6 +1006,18 @@ pub struct AnthropicConfig {
     pub disable_parallel_tool_use: bool,
     /// Extra top-level body fields, merged last (e.g. `fallbacks`, `context_management`).
     pub extra_body: Map<String, Value>,
+    /// Declare the computer use tool. Turn off to run on [`crate::fast`] tools (or your own)
+    /// alone.
+    pub include_computer_tool: bool,
+    /// Refuse to send (ending the run with [`crate::StopReason::ContextBudget`]) once the
+    /// estimated request exceeds this many input tokens and pruning screenshots is not allowed
+    /// or does not free enough. `None` disables the token check.
+    pub max_context_tokens: Option<u64>,
+    /// The most images one request may carry (the API allows 600, or 100 on models with a
+    /// 200k-token context window). Older screenshots are pruned to stay under it when the
+    /// history policy allows edits; otherwise the run ends with
+    /// [`crate::StopReason::ContextBudget`].
+    pub max_images: usize,
 }
 
 impl AnthropicConfig {
@@ -926,6 +1025,7 @@ impl AnthropicConfig {
     /// tokens, caching on.
     pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
         let model = model.into();
+        let model_for_limits = model.clone();
         Self {
             api_key: api_key.into(),
             base_url: DEFAULT_BASE_URL.into(),
@@ -944,12 +1044,18 @@ impl AnthropicConfig {
             cache: true,
             disable_parallel_tool_use: false,
             extra_body: Map::new(),
+            include_computer_tool: true,
+            max_context_tokens: None,
+            max_images: max_images_for_model(&model_for_limits),
         }
     }
 
     /// The `tools` array this configuration declares.
     pub fn tools(&self) -> Vec<ToolDefinition> {
-        let mut tools = vec![ToolDefinition::computer(self.tool_version, self.display, self.zoom)];
+        let mut tools = Vec::with_capacity(self.extra_tools.len() + 1);
+        if self.include_computer_tool {
+            tools.push(ToolDefinition::computer(self.tool_version, self.display, self.zoom));
+        }
         tools.extend(self.extra_tools.iter().cloned());
         tools
     }
@@ -958,6 +1064,17 @@ impl AnthropicConfig {
 fn mark_cache(block: &mut Value) {
     if let Some(object) = block.as_object_mut() {
         object.insert("cache_control".into(), json!({"type": "ephemeral"}));
+    }
+}
+
+fn count_cache_markers(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => {
+            usize::from(map.contains_key("cache_control"))
+                + map.values().map(count_cache_markers).sum::<usize>()
+        }
+        Value::Array(items) => items.iter().map(count_cache_markers).sum(),
+        _ => 0,
     }
 }
 
@@ -989,10 +1106,15 @@ pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpReques
         (None, false) => {}
     }
     if config.cache {
-        // The last tool_result of each of the three most recent tool turns.
+        // The last tool_result of each of the most recent tool turns, within the API's limit of
+        // four breakpoints per request (counting any the caller placed on tools or messages).
+        let existing = count_cache_markers(&Value::Array(tools.clone()))
+            + count_cache_markers(&Value::Array(messages.clone()));
+        let fixed = usize::from(config.system.is_some());
         let mut marked = 0;
+        let budget = 4usize.saturating_sub(existing + fixed).min(3);
         for message in messages.iter_mut().rev() {
-            if marked == 3 {
+            if marked >= budget {
                 break;
             }
             let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else { continue };
@@ -1263,7 +1385,11 @@ pub struct AnthropicClient<T: Transport> {
     downsized: HashSet<String>,
     tool_turns_since_compaction: u32,
     encoder: Arc<dyn ImageEncoder>,
+    retry_hint: Option<std::time::Duration>,
 }
+
+/// How many `pause_turn` continuations one [`ModelClient::send`] follows before giving up.
+pub const MAX_PAUSE_CONTINUATIONS: u32 = 8;
 
 impl<T: Transport> AnthropicClient<T> {
     pub fn new(config: AnthropicConfig, transport: T) -> Self {
@@ -1277,7 +1403,69 @@ impl<T: Transport> AnthropicClient<T> {
             downsized: HashSet::new(),
             tool_turns_since_compaction: 0,
             encoder: Arc::new(PngEncoder::default()),
+            retry_hint: None,
         }
+    }
+
+    /// Estimated input tokens of the next request: text at ~3.5 characters a token, images by
+    /// their visual-token formula, plus the computer toolset's documented overhead.
+    pub fn estimated_input_tokens(&self) -> u64 {
+        let policy = scale_policy_for_model(&self.config.model);
+        let overhead = if self.config.include_computer_tool { 4_600 } else { 0 };
+        let system = self.config.system.as_ref().map_or(0, |s| s.len() as u64 * 2 / 7);
+        overhead + system + self.messages.iter().map(|m| estimate_tokens(m, &policy)).sum::<u64>()
+    }
+
+    /// Image blocks in the conversation.
+    pub fn image_count(&self) -> usize {
+        self.messages.iter().map(count_images).sum()
+    }
+
+    /// Enforce [`AnthropicConfig::max_images`] and [`AnthropicConfig::max_context_tokens`],
+    /// pruning old screenshots (never whole messages, so every `tool_use` keeps its
+    /// `tool_result`) when the history policy allows it.
+    fn enforce_budget(&mut self) -> std::result::Result<(), AgentError> {
+        let over_images = |c: &Self| c.image_count() > c.config.max_images;
+        let over_tokens =
+            |c: &Self| c.config.max_context_tokens.is_some_and(|max| c.estimated_input_tokens() > max);
+        if !over_images(self) && !over_tokens(self) {
+            return Ok(());
+        }
+        if self.history_policy != HistoryPolicy::AppendOnly {
+            let keep = match self.history_policy {
+                HistoryPolicy::Prune { keep_last, .. } | HistoryPolicy::Downsize { keep_last, .. } => {
+                    keep_last.max(1)
+                }
+                HistoryPolicy::AppendOnly => 1,
+            };
+            // Prune down to `keep`, then keep halving what is left until it fits.
+            let mut keep = keep.min(self.config.max_images.max(1));
+            loop {
+                compact_images(&mut self.messages, keep, &mut |_| {
+                    Some(json!({"type": "text", "text": PRUNED_TEXT}))
+                });
+                self.tool_turns_since_compaction = 0;
+                if (!over_images(self) && !over_tokens(self)) || keep <= 1 {
+                    break;
+                }
+                keep /= 2;
+            }
+        }
+        if over_images(self) {
+            return Err(AgentError::ContextBudget(format!(
+                "{} images exceed the limit of {} per request",
+                self.image_count(),
+                self.config.max_images
+            )));
+        }
+        if over_tokens(self) {
+            return Err(AgentError::ContextBudget(format!(
+                "about {} input tokens exceed the budget of {}",
+                self.estimated_input_tokens(),
+                self.config.max_context_tokens.unwrap_or(0)
+            )));
+        }
+        Ok(())
     }
 
     /// The conversation so far, as it will be sent.
@@ -1355,28 +1543,59 @@ impl<T: Transport> ModelClient for AnthropicClient<T> {
     }
 
     fn send(&mut self, input: TurnInput) -> std::result::Result<ModelTurn, AgentError> {
-        self.push_input(input)?;
-        let request = build_request(&self.config, &self.messages);
-        let response = self.transport.send(&request)?;
-        check_status(&response)?;
-        let message =
-            if self.config.stream { parse_stream(&response.body)? } else { parse_response(&response.body)? };
-        let calls: Vec<ToolCall> = message.tool_uses()?.into_iter().map(ToolCall::Anthropic).collect();
-        // Replay the assistant turn exactly as received.
-        self.messages.push(json!({"role": "assistant", "content": message.content}));
-        let stop = match message.stop_reason.as_deref() {
-            Some("tool_use") => TurnStop::ToolUse,
-            Some("end_turn") | Some("stop_sequence") | None => TurnStop::EndTurn,
-            Some("max_tokens") | Some("model_context_window_exceeded") => TurnStop::MaxTokens,
-            Some("refusal") => TurnStop::Refusal(message.refusal_category()),
-            Some(other) => TurnStop::Other(other.to_string()),
-        };
-        Ok(ModelTurn {
-            text: message.text(),
-            calls,
-            usage: Usage::from(&message.usage),
-            stop,
-            raw: serde_json::to_value(&message).unwrap_or(Value::Null),
-        })
+        // Remember the history so a failed attempt leaves no trace and can be retried.
+        let (len, turns) = (self.messages.len(), self.tool_turns_since_compaction);
+        let result =
+            self.push_input(input).and_then(|()| self.enforce_budget()).and_then(|()| self.exchange());
+        if result.is_err() {
+            self.messages.truncate(len);
+            self.tool_turns_since_compaction = turns;
+        }
+        result
+    }
+
+    fn retry_after(&self) -> Option<std::time::Duration> {
+        self.retry_hint
+    }
+}
+
+impl<T: Transport> AnthropicClient<T> {
+    /// Send the conversation, following `pause_turn` continuations, and append the reply.
+    fn exchange(&mut self) -> std::result::Result<ModelTurn, AgentError> {
+        let mut usage = Usage::default();
+        let mut text = String::new();
+        for _ in 0..=MAX_PAUSE_CONTINUATIONS {
+            let request = build_request(&self.config, &self.messages);
+            let response = exchange(&self.transport, &request, &mut self.retry_hint)?;
+            let message = if self.config.stream {
+                parse_stream(&response.body)?
+            } else {
+                parse_response(&response.body)?
+            };
+            let calls: Vec<ToolCall> = message.tool_uses()?.into_iter().map(ToolCall::Anthropic).collect();
+            usage.add(&Usage::from(&message.usage));
+            text.push_str(&message.text());
+            // Replay the assistant turn exactly as received.
+            self.messages.push(json!({"role": "assistant", "content": message.content}));
+            let stop = match message.stop_reason.as_deref() {
+                // A server-side tool loop paused; send the conversation back as it is to resume.
+                Some("pause_turn") if calls.is_empty() => continue,
+                Some("tool_use") => TurnStop::ToolUse,
+                Some("end_turn") | Some("stop_sequence") | None => TurnStop::EndTurn,
+                Some("max_tokens") | Some("model_context_window_exceeded") => TurnStop::MaxTokens,
+                Some("refusal") => TurnStop::Refusal(message.refusal_category()),
+                Some(other) => TurnStop::Other(other.to_string()),
+            };
+            return Ok(ModelTurn {
+                text,
+                calls,
+                usage,
+                stop,
+                raw: serde_json::to_value(&message).unwrap_or(Value::Null),
+            });
+        }
+        Err(AgentError::Protocol(format!(
+            "still paused after {MAX_PAUSE_CONTINUATIONS} pause_turn continuations"
+        )))
     }
 }

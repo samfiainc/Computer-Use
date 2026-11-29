@@ -891,7 +891,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn input_held_across_calls_is_tracked_and_released() {
         let mock = MockComputer::new();
