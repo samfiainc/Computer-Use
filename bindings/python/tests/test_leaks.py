@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gc
 import os
+import threading
 from collections import Counter
 import subprocess
 import sys
@@ -50,7 +51,7 @@ def big_tree(n: int = 300) -> dict:
             "root": {"role": "AXApplication", "id": "mock:app", "title": "MockApp", "children": [window]}}
 
 
-def one_round(computer: cu.Computer, i: int) -> int:
+def one_round(computer: cu.Computer, observer: cu.Observer, i: int) -> int:
     shot = computer.screenshot().crop(i % 100, i % 50, 64, 64)  # a fresh 128x128 px buffer
     view = memoryview(shot)
     flat = shot.__buffer__(0)
@@ -65,6 +66,25 @@ def one_round(computer: cu.Computer, i: int) -> int:
 
     obs = computer.observe(ocr="off", stabilize=i % 2 == 0)
     total += len(obs) + len(obs.marks[0]["label"]) + len(obs.text(budget=200))
+
+    # An observer turn (a delta against the previous one), a one-call step through the same
+    # observer, a cancellable wait, and a set-of-marks overlay with its diff and hash.
+    if i % 500 == 0:
+        observer.reset()
+    turn = observer.observe(token_budget=200)
+    token = cu.CancelToken()
+    step = computer.step(settle=False, wait_for={"type": "element", "selector": "window"},
+                         observe={"format": "compact", "token_budget": 100}, observer=observer,
+                         cancel=token.child())
+    total += turn.turn + len(turn.text) + len(turn.observation) + step["observation"]["turn"]
+    total += len(step.observation.marks) + step.waited["polls"]
+    crop = view.obj
+    marked = crop.annotate(step.observation if i % 2 else turn.observation.overlay()[:20], thickness=2)
+    diff = crop.diff(marked, tile=16)
+    total += len(marked.content_hash()) + diff["changed_tiles"] + crop.same_pixels(marked)
+    if i % 100 == 0:  # the settle loop compares full frames; often enough to show a leak
+        settled = computer.settle(quiet_ms=1, max_wait_ms=50, poll_ms=1, cancel=token)
+        total += settled.screenshot.width + settled["samples"]
     return total
 
 
@@ -72,20 +92,22 @@ def one_round(computer: cu.Computer, i: int) -> int:
 def test_ten_thousand_rounds_do_not_grow_memory():
     computer = cu.Computer.mock()
     computer.mock_controls.set_tree(big_tree())
+    observer = computer.observer(ocr="off")
     for i in range(WARM_UP):
-        one_round(computer, i)
+        one_round(computer, observer, i)
     native_before = live_native_objects()
     objects_before = len(gc.get_objects())
     rss_before = rss_mb()
 
     for i in range(ITERATIONS):
-        one_round(computer, i)
+        one_round(computer, observer, i)
 
     gc.collect()
     growth = rss_mb() - rss_before
     # One leaked crop per round would be ~640 MB, one leaked tree snapshot ~1 GB.
     assert growth < ALLOWED_GROWTH_MB, f"RSS grew {growth:.1f} MiB over {ITERATIONS} rounds"
-    assert live_native_objects() == native_before == Counter(Computer=1)
+    assert live_native_objects() == native_before == Counter(Computer=1, Observer=1)
+    assert threading.active_count() == 1  # the helper threads of main-thread waits are gone
     assert len(gc.get_objects()) - objects_before < 200
     assert gc.garbage == []
     assert computer.mock_controls.events() == []  # and nothing was sent as input
@@ -101,15 +123,22 @@ def test_native_objects_die_by_refcount_alone():
         computer = cu.Computer.mock()
         before = sys.getrefcount(computer)
         shot, tree, obs = computer.screenshot(), computer.tree(), computer.observe(screenshot=True)
+        observer, token = computer.observer(screenshot=True), cu.CancelToken()
+        turn = observer.observe()
+        step = computer.step(settle={"quiet_ms": 1, "poll_ms": 1}, observe=True, observer=observer,
+                             cancel=token)
         held = [shot, tree, obs, tree.root, tree.root[0], tree.walk(), computer.find("button"),
                 obs.screenshot, memoryview(shot), computer.mock_controls, computer.tool_executor(),
-                shot.crop(0, 0, 10, 10), computer.element_at(340, 415).refresh()]
+                shot.crop(0, 0, 10, 10), computer.element_at(340, 415).refresh(),
+                observer, token, token.child(), turn, turn.observation, turn.screenshot, observer.last,
+                step, step.observation, step.screenshot, shot.annotate(obs),
+                computer.settle(quiet_ms=1, poll_ms=1), computer.wait_for_element("button")]
         # Attribute access hands out fresh objects rather than cached back-references, and
         # children share the backend, not the Computer.
         assert tree.root is not tree.root and obs.screenshot is not obs.screenshot
         assert sys.getrefcount(computer) == before
         assert sum(live_native_objects_no_collect().values()) > sum(baseline.values()) + 10
-        del shot, tree, obs, held, computer
+        del shot, tree, obs, held, computer, observer, token, turn, step
         assert live_native_objects_no_collect() == baseline
     finally:
         gc.enable()
