@@ -15,6 +15,7 @@ fn other_platforms_report_unsupported() {
     assert!(matches!(screen.watch(&CaptureOptions::default()), Err(Error::Unsupported(_))));
     assert_eq!(screen.changes().wait(0, std::time::Duration::ZERO), Wake::TimedOut);
     assert!(!has_permission());
+    assert_eq!(ScreenCapture::has_permission(&screen), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -94,11 +95,12 @@ mod macos {
     #[test]
     fn displays_are_listed_without_permission() {
         let screen = ScreenCapturer::new();
-        let displays = screen.displays().expect("listing displays needs no permission");
-        if displays.is_empty() {
-            eprintln!("skipped: headless session");
-            return;
-        }
+        let displays = match screen.displays() {
+            Ok(displays) => displays,
+            Err(Error::NotFound(why)) => return eprintln!("skipped: headless session ({why})"),
+            Err(error) => panic!("listing displays needs no permission: {error}"),
+        };
+        assert!(!displays.is_empty(), "displays() never returns an empty Ok");
         let mains: Vec<_> = displays.iter().filter(|d| d.is_main).collect();
         assert_eq!(mains.len(), 1);
         assert_eq!((mains[0].bounds.x, mains[0].bounds.y), (0.0, 0.0));
@@ -107,6 +109,16 @@ mod macos {
             assert!(d.name.as_deref().is_some_and(|n| !n.is_empty()));
         }
         assert_eq!(screen.stats().streams_started, 0, "listing displays must not start capturing");
+    }
+
+    #[test]
+    fn trait_has_permission_matches_the_preflight_and_never_prompts() {
+        let screen = ScreenCapturer::new();
+        let via_trait = ScreenCapture::has_permission(&screen);
+        assert_eq!(via_trait, Some(has_permission()));
+        let backend: &dyn ScreenCapture = &screen;
+        assert_eq!(backend.has_permission(), via_trait);
+        assert_eq!(screen.stats().streams_started, 0, "checking must not start capturing");
     }
 
     #[test]

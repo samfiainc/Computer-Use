@@ -722,6 +722,10 @@ impl<P: Platform> Engine<P> {
     fn refresh_topology(&self, now: Instant) -> Result<Arc<Topology>> {
         let generation = self.platform.display_generation();
         let displays = self.platform.displays()?;
+        if displays.is_empty() {
+            // Never cache (or hand out) an empty desktop: every target would then look unknown.
+            return Err(Error::NotFound("the platform reported no displays".into()));
+        }
         let changed = self.topology.load().as_deref().is_some_and(|old| old.displays != displays);
         let topology = Arc::new(Topology { displays, checked: now, generation });
         if changed {

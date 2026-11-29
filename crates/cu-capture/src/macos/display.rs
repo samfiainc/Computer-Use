@@ -10,8 +10,8 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSScreen;
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayChangeSummaryFlags, CGDisplayCopyDisplayMode,
-    CGDisplayIsBuiltin, CGDisplayMode, CGDisplayRegisterReconfigurationCallback, CGError,
-    CGGetActiveDisplayList, CGMainDisplayID,
+    CGDisplayIsBuiltin, CGDisplayMirrorsDisplay, CGDisplayMode, CGDisplayRegisterReconfigurationCallback,
+    CGError, CGGetActiveDisplayList, CGGetOnlineDisplayList, CGMainDisplayID,
 };
 use objc2_foundation::{ns_string, NSNumber};
 
@@ -73,16 +73,11 @@ pub(crate) fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
 
-/// Active displays with bounds in global points (origin top-left of the main display).
+/// Displays with bounds in global points (origin top-left of the main display). Never an empty
+/// `Ok`: see [`display_ids`].
 pub(crate) fn query() -> Result<Vec<DisplayInfo>> {
-    let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
-    let mut count = 0u32;
-    // SAFETY: `ids` has room for MAX_DISPLAYS entries and `count` is a valid out-pointer.
-    let status = unsafe { CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
-    if status != CGError::Success {
-        return Err(Error::platform(status.0, "CGGetActiveDisplayList failed"));
-    }
-    let ids = &ids[..(count as usize).min(MAX_DISPLAYS)];
+    let ids = display_ids()?;
+    let ids = &ids[..];
     let main = CGMainDisplayID();
     let names = names(ids);
     Ok(ids
@@ -99,6 +94,73 @@ pub(crate) fn query() -> Result<Vec<DisplayInfo>> {
             }
         })
         .collect())
+}
+
+/// The displays to report.
+///
+/// `CGGetActiveDisplayList` only lists *drawable* displays, and a display that is asleep (lid
+/// closed, display sleep, and with it usually the lock screen) is not drawable: it then reports
+/// success with **zero** displays even though the desktop geometry still exists. So when the
+/// active list is empty (or fails) this falls back to the online list without hardware-mirror
+/// secondaries, which still carries the real bounds and modes, then to the main display id, and
+/// only errors when CoreGraphics knows of no display at all (a headless session).
+fn display_ids() -> Result<Vec<CGDirectDisplayID>> {
+    choose_ids(
+        list_ids(CGGetActiveDisplayList, "CGGetActiveDisplayList"),
+        || list_ids(CGGetOnlineDisplayList, "CGGetOnlineDisplayList"),
+        |id| CGDisplayMirrorsDisplay(id),
+        main_display(),
+    )
+}
+
+type ListFn = unsafe extern "C-unwind" fn(u32, *mut CGDirectDisplayID, *mut u32) -> CGError;
+
+fn list_ids(list: ListFn, name: &str) -> Result<Vec<CGDirectDisplayID>> {
+    let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
+    let mut count = 0u32;
+    // SAFETY: `ids` has room for MAX_DISPLAYS entries and `count` is a valid out-pointer; both
+    // display-list functions write at most `max_displays` ids.
+    let status = unsafe { list(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
+    if status != CGError::Success {
+        return Err(Error::platform(status.0, format!("{name} failed")));
+    }
+    Ok(ids[..(count as usize).min(MAX_DISPLAYS)].to_vec())
+}
+
+/// The main display, when CoreGraphics reports one with a usable size.
+fn main_display() -> Option<CGDirectDisplayID> {
+    let id = CGMainDisplayID();
+    let bounds = CGDisplayBounds(id);
+    (id != 0 && bounds.size.width > 0.0 && bounds.size.height > 0.0).then_some(id)
+}
+
+/// The fallback order of [`display_ids`], separated from CoreGraphics so it can be tested.
+/// `mirrors(id)` is the display `id` mirrors in hardware, or 0.
+fn choose_ids(
+    active: Result<Vec<CGDirectDisplayID>>,
+    online: impl FnOnce() -> Result<Vec<CGDirectDisplayID>>,
+    mirrors: impl Fn(CGDirectDisplayID) -> CGDirectDisplayID,
+    main: Option<CGDirectDisplayID>,
+) -> Result<Vec<CGDirectDisplayID>> {
+    let active_error = match active {
+        Ok(ids) if !ids.is_empty() => return Ok(ids),
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    if let Ok(ids) = online() {
+        let ids: Vec<_> = ids.into_iter().filter(|&id| mirrors(id) == 0).collect();
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+    }
+    if let Some(main) = main {
+        return Ok(vec![main]);
+    }
+    Err(active_error.unwrap_or_else(|| {
+        Error::NotFound(
+            "no displays: CoreGraphics reports no active or online display (headless session?)".into(),
+        )
+    }))
 }
 
 /// Pixels per point of the display's current mode.
@@ -189,12 +251,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn choose_ids_prefers_active_displays() {
+        let online = || -> Result<Vec<u32>> { panic!("online list consulted although displays are active") };
+        assert_eq!(choose_ids(Ok(vec![1, 3]), online, |_| 0, Some(1)).unwrap(), vec![1, 3]);
+    }
+
+    #[test]
+    fn choose_ids_falls_back_to_online_displays_when_none_are_active() {
+        // Display sleep / locked screen: CGGetActiveDisplayList succeeds with zero displays.
+        let ids = choose_ids(Ok(vec![]), || Ok(vec![1, 3, 4]), |id| if id == 4 { 1 } else { 0 }, Some(1));
+        assert_eq!(ids.unwrap(), vec![1, 3], "hardware-mirror secondaries are left out");
+        let failed = Err(Error::platform(1001, "CGGetActiveDisplayList failed"));
+        assert_eq!(choose_ids(failed, || Ok(vec![2]), |_| 0, None).unwrap(), vec![2]);
+    }
+
+    #[test]
+    fn choose_ids_falls_back_to_the_main_display_then_errors() {
+        let none = || -> Result<Vec<u32>> { Ok(vec![]) };
+        assert_eq!(choose_ids(Ok(vec![]), none, |_| 0, Some(7)).unwrap(), vec![7]);
+        let offline = || Err(Error::platform(1001, "CGGetOnlineDisplayList failed"));
+        assert_eq!(choose_ids(Ok(vec![]), offline, |_| 0, Some(7)).unwrap(), vec![7]);
+        assert!(matches!(choose_ids(Ok(vec![]), none, |_| 0, None), Err(Error::NotFound(_))));
+        let failed = Err(Error::platform(1001, "CGGetActiveDisplayList failed"));
+        assert!(matches!(choose_ids(failed, none, |_| 0, None), Err(Error::Platform { code: 1001, .. })));
+    }
+
+    #[test]
     fn lists_at_least_a_main_display_when_a_session_exists() {
-        let displays = query().expect("display query");
-        if displays.is_empty() {
-            eprintln!("skipped: no active displays (headless session)");
-            return;
-        }
+        let displays = match query() {
+            Ok(displays) => displays,
+            Err(Error::NotFound(why)) => return eprintln!("skipped: {why}"),
+            Err(error) => panic!("display query: {error}"),
+        };
+        assert!(!displays.is_empty(), "query never returns an empty Ok");
         assert_eq!(displays.iter().filter(|d| d.is_main).count(), 1);
         let main = displays.iter().find(|d| d.is_main).unwrap();
         assert_eq!((main.bounds.x, main.bounds.y), (0.0, 0.0), "main display defines the origin");

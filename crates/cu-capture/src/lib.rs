@@ -245,7 +245,10 @@ impl std::fmt::Debug for ScreenCapturer {
 }
 
 impl ScreenCapture for ScreenCapturer {
-    /// Active displays, bounds in global points. Needs no permission.
+    /// Displays, bounds in global points. Needs no permission. Never an empty `Ok`: while every
+    /// display is asleep (display sleep, usually with the lock screen) CoreGraphics reports no
+    /// *active* display, and the online displays are listed instead; `NotFound` only when the
+    /// session has no display at all.
     fn displays(&self) -> Result<Vec<DisplayInfo>> {
         self.inner.displays()
     }
@@ -258,6 +261,12 @@ impl ScreenCapture for ScreenCapturer {
     /// region or a zero `max_dimension`.
     fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
         self.inner.capture(options)
+    }
+
+    /// `Some(`[`has_permission()`]`)` on macOS: a preflight check that never prompts, with the
+    /// same caching. `None` on other platforms, where capture is unsupported rather than denied.
+    fn has_permission(&self) -> Option<bool> {
+        cfg!(target_os = "macos").then(has_permission)
     }
 }
 

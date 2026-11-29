@@ -333,6 +333,22 @@ fn main_display_and_its_id_use_the_same_stream() {
 }
 
 #[test]
+fn an_empty_display_list_is_an_error_not_an_empty_ok() {
+    let (engine, state) = engine();
+    let before = engine.displays().unwrap();
+    assert!(!before.is_empty());
+    lock(&state.displays).clear();
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    assert!(matches!(engine.displays(), Err(Error::NotFound(_))));
+    let err = engine.capture(&CaptureOptions::default()).unwrap_err();
+    assert!(matches!(err, Error::NotFound(_)), "{err}");
+    // The displays come back: so does the list.
+    *lock(&state.displays) = before.clone();
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(engine.displays().unwrap(), before);
+}
+
+#[test]
 fn display_ids_select_displays() {
     let (engine, state) = engine();
     let frame = engine.capture(&cached(CaptureTarget::Display(DisplayId(2)))).unwrap();
