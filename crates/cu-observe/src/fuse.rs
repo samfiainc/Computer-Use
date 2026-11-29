@@ -151,7 +151,7 @@ pub fn fuse(
     let mut stats = FuseStats { regions: regions.len(), ..Default::default() };
 
     // Every element that says something, with where it says it.
-    let mut texts: Vec<(Rect, String)> = Vec::new();
+    let mut texts: Vec<(Rect, fuzzy::Prepared)> = Vec::new();
     for (e, _) in tree.iter() {
         let Some(f) = e.frame.filter(|f| !f.is_empty()) else { continue };
         let joined = [&e.title, &e.description, &e.value]
@@ -161,7 +161,7 @@ pub fn fuse(
             .collect::<Vec<_>>()
             .join(" ");
         if !joined.is_empty() {
-            texts.push((f, joined));
+            texts.push((f, fuzzy::Prepared::new(&joined)));
         }
     }
     let mut text_grid = Grid::new();
@@ -200,6 +200,7 @@ pub fn fuse(
         accepted.push(region);
 
         // 1. Already said by the accessibility tree?
+        let needle = fuzzy::Prepared::new(&region.text);
         text_grid.query(&region.bounds, &mut candidates);
         for &i in &candidates {
             let (r, t) = &texts[i as usize];
@@ -209,8 +210,8 @@ pub fn fuse(
             let same_place = (text_sized && inside(&region.bounds, r) >= options.containment)
                 || inside(r, &region.bounds) >= options.containment;
             if same_place
-                && (fuzzy::coverage(&region.text, t) >= options.text_match
-                    || fuzzy::coverage(t, &region.text) >= options.text_match)
+                && (needle.coverage_in(t) >= options.text_match
+                    || t.coverage_in(&needle) >= options.text_match)
             {
                 stats.covered += 1;
                 continue 'regions;

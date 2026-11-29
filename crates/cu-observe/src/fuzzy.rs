@@ -67,18 +67,33 @@ pub fn similarity(a: &str, b: &str) -> f64 {
 /// Fraction of `needle`'s bigrams found in `haystack`, `0.0..=1.0`. High when `needle` is a
 /// (possibly misread) substring of `haystack`.
 pub fn coverage(needle: &str, haystack: &str) -> f64 {
-    let (n, h) = (normalize(needle), normalize(haystack));
-    if n.is_empty() {
-        return 1.0;
+    Prepared::new(needle).coverage_in(&Prepared::new(haystack))
+}
+
+/// A string normalised and split into bigrams once, for repeated comparisons.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Prepared {
+    norm: String,
+    grams: Vec<(char, char)>,
+}
+
+impl Prepared {
+    pub fn new(s: &str) -> Self {
+        let norm = normalize(s);
+        let grams = bigrams(&norm);
+        Self { norm, grams }
     }
-    if h.contains(&n) {
-        return 1.0;
+
+    /// [`coverage`] of `self` (the needle) in `haystack`.
+    pub fn coverage_in(&self, haystack: &Prepared) -> f64 {
+        if self.norm.is_empty() || haystack.norm.contains(&self.norm) {
+            return 1.0;
+        }
+        if self.grams.is_empty() {
+            return 0.0;
+        }
+        shared(&self.grams, &haystack.grams) as f64 / self.grams.len() as f64
     }
-    let (bn, bh) = (bigrams(&n), bigrams(&h));
-    if bn.is_empty() {
-        return 0.0;
-    }
-    shared(&bn, &bh) as f64 / bn.len() as f64
 }
 
 #[cfg(test)]
