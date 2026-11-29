@@ -62,11 +62,7 @@ pub fn request_trust() -> bool {
 }
 
 fn require_trust() -> Result<()> {
-    if is_trusted() {
-        Ok(())
-    } else {
-        Err(Error::PermissionDenied(Permission::Accessibility))
-    }
+    crate::permissions::require(Permission::Accessibility)
 }
 
 #[inline]
@@ -76,7 +72,10 @@ fn as_ref_ptr<T: ?Sized>(r: &T) -> CFTypeRef {
 
 fn ax_err(code: AXError, what: &str) -> Error {
     match code {
-        AX_ERR_API_DISABLED => Error::PermissionDenied(Permission::Accessibility),
+        AX_ERR_API_DISABLED => {
+            crate::permissions::invalidate_cache();
+            Error::PermissionDenied(Permission::Accessibility)
+        }
         AX_ERR_INVALID_ELEMENT => Error::NotFound(format!("{what}: element no longer exists")),
         AX_ERR_ATTR_UNSUPPORTED | AX_ERR_ACTION_UNSUPPORTED => Error::Unsupported(format!("{what}: not supported by this app")),
         AX_ERR_NO_VALUE => Error::NotFound(format!("{what}: no value")),

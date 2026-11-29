@@ -4,6 +4,9 @@
 //! once in response to a user action, never in a loop. Permissions are granted to the
 //! *responsible* process — usually the terminal or app that launched this one.
 
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use cu_core::{Error, Permission, Result};
 use serde::{Deserialize, Serialize};
 
@@ -81,20 +84,105 @@ pub fn settings_url(permission: Permission) -> &'static str {
     }
 }
 
-/// Current state of `permission`. Never prompts. [`Permission::Automation`] needs a target app,
-/// so it reports [`PermissionState::Unknown`] here; use [`automation`] instead.
-pub fn check(permission: Permission) -> PermissionState {
-    imp::check(permission)
+/// How long a `Granted` answer is reused before asking TCC again.
+pub const GRANTED_TTL: Duration = Duration::from_secs(10);
+/// How long a not-granted answer is reused (short, so a fresh grant is noticed quickly).
+pub const NOT_GRANTED_TTL: Duration = Duration::from_secs(1);
+
+/// The TCC queries behind these checks cost 1–15 ms each, so answers are cached briefly.
+#[derive(Clone, Copy)]
+enum Slot {
+    ScreenRecording = 0,
+    Accessibility = 1,
+    InputMonitoring = 2,
+    PostEvents = 3,
 }
 
-/// Snapshot of all target-free permissions. Takes a few microseconds; never prompts.
-pub fn status() -> PermissionStatus {
-    PermissionStatus {
-        screen_recording: check(Permission::ScreenRecording),
-        accessibility: check(Permission::Accessibility),
-        input_monitoring: check(Permission::InputMonitoring),
-        post_events: imp::check_post_events(),
+static CACHE: Mutex<[Option<(PermissionState, Instant)>; 4]> = Mutex::new([None; 4]);
+
+fn fresh(slot: Slot) -> Option<PermissionState> {
+    let (state, at) = CACHE.lock().ok()?[slot as usize]?;
+    let ttl = if state.is_granted() { GRANTED_TTL } else { NOT_GRANTED_TTL };
+    (at.elapsed() < ttl).then_some(state)
+}
+
+fn cached(slot: Slot, query: impl FnOnce() -> PermissionState) -> PermissionState {
+    if let Some(state) = fresh(slot) {
+        return state;
     }
+    let state = query();
+    if let Ok(mut c) = CACHE.lock() {
+        c[slot as usize] = Some((state, Instant::now()));
+    }
+    state
+}
+
+/// Forget cached answers, e.g. after the user says they granted something.
+pub fn invalidate_cache() {
+    if let Ok(mut c) = CACHE.lock() {
+        *c = [None; 4];
+    }
+}
+
+fn slot(permission: Permission) -> Option<Slot> {
+    match permission {
+        Permission::ScreenRecording => Some(Slot::ScreenRecording),
+        Permission::Accessibility => Some(Slot::Accessibility),
+        Permission::InputMonitoring => Some(Slot::InputMonitoring),
+        Permission::Automation => None,
+    }
+}
+
+/// Current state of `permission`. Never prompts. Answers are cached for [`GRANTED_TTL`] /
+/// [`NOT_GRANTED_TTL`] because each OS query costs milliseconds; use [`check_uncached`] to force
+/// a fresh one. [`Permission::Automation`] needs a target app, so it reports
+/// [`PermissionState::Unknown`] here; use [`automation`] instead.
+pub fn check(permission: Permission) -> PermissionState {
+    match slot(permission) {
+        Some(s) => cached(s, || imp::check(permission)),
+        None => imp::check(permission),
+    }
+}
+
+/// [`check`] without the cache (and refreshing it).
+pub fn check_uncached(permission: Permission) -> PermissionState {
+    let state = imp::check(permission);
+    if let (Some(s), Ok(mut c)) = (slot(permission), CACHE.lock()) {
+        c[s as usize] = Some((state, Instant::now()));
+    }
+    state
+}
+
+/// Whether synthetic input may be posted (cached like [`check`]).
+pub fn check_post_events() -> PermissionState {
+    cached(Slot::PostEvents, imp::check_post_events)
+}
+
+/// Snapshot of all target-free permissions. Never prompts. Uncached checks run in parallel, so
+/// a cold call costs about one TCC round trip (~10 ms) and a warm one microseconds.
+pub fn status() -> PermissionStatus {
+    let warm = (
+        fresh(Slot::ScreenRecording),
+        fresh(Slot::Accessibility),
+        fresh(Slot::InputMonitoring),
+        fresh(Slot::PostEvents),
+    );
+    if let (Some(screen_recording), Some(accessibility), Some(input_monitoring), Some(post_events)) = warm {
+        return PermissionStatus { screen_recording, accessibility, input_monitoring, post_events };
+    }
+    std::thread::scope(|s| {
+        let screen = s.spawn(|| check(Permission::ScreenRecording));
+        let listen = s.spawn(|| check(Permission::InputMonitoring));
+        let post = s.spawn(check_post_events);
+        let accessibility = check(Permission::Accessibility);
+        let join = |h: std::thread::ScopedJoinHandle<'_, PermissionState>| h.join().unwrap_or(PermissionState::Unknown);
+        PermissionStatus {
+            screen_recording: join(screen),
+            accessibility,
+            input_monitoring: join(listen),
+            post_events: join(post),
+        }
+    })
 }
 
 /// `Ok(())` if granted, else [`Error::PermissionDenied`].
@@ -111,11 +199,13 @@ pub fn require(permission: Permission) -> Result<()> {
 /// usually only takes effect after the app is restarted. For Automation use [`automation`] with
 /// `ask = true`.
 pub fn request(permission: Permission) -> PermissionState {
+    invalidate_cache();
     imp::request(permission)
 }
 
 /// Ask to post synthetic events (listed under Accessibility).
 pub fn request_post_events() -> PermissionState {
+    invalidate_cache();
     imp::request_post_events()
 }
 

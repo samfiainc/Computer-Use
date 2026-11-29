@@ -20,6 +20,7 @@ use crate::resolve::{best_candidate, classify_app, classify_open_target, name_sc
 use crate::{AppLocation, LaunchOptions, QuitOptions, WaitFor};
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct ProcessSerialNumber {
     high: u32,
     low: u32,
@@ -31,7 +32,11 @@ extern "C" {
     // LaunchServices directly instead of returning a value cached until the main run loop turns.
     fn GetFrontProcess(psn: *mut ProcessSerialNumber) -> i16;
     fn GetProcessPID(psn: *const ProcessSerialNumber, pid: *mut Pid) -> i32;
+    fn GetNextProcess(psn: *mut ProcessSerialNumber) -> i16;
+    fn IsProcessVisible(psn: *const ProcessSerialNumber) -> u8;
 }
+
+const K_NO_PROCESS: u32 = 0;
 
 /// The frontmost app's pid, straight from LaunchServices (~1.5 µs warm). Accurate even when no
 /// one runs the main run loop.
@@ -57,6 +62,100 @@ fn workspace() -> Retained<NSWorkspace> {
     NSWorkspace::sharedWorkspace()
 }
 
+/// A running app instance, plus its process serial number when it came from the Process
+/// Manager (then its visibility can be read fresh).
+struct Instance {
+    app: Retained<NSRunningApplication>,
+    psn: Option<ProcessSerialNumber>,
+    /// Came from a possibly-cached snapshot: confirm the process still exists before use.
+    check_alive: bool,
+}
+
+impl Instance {
+    fn alive(&self) -> bool {
+        !self.check_alive || is_alive(self.app.processIdentifier())
+    }
+
+    fn hidden(&self) -> bool {
+        match &self.psn {
+            // SAFETY: a PSN obtained from GetNextProcess; a stale one just reports "not visible".
+            Some(psn) => unsafe { IsProcessVisible(psn) == 0 },
+            None => self.app.isHidden(),
+        }
+    }
+}
+
+/// Every LaunchServices-registered process, freshly, via the Process Manager (~0.3 ms).
+fn pm_processes() -> Processes {
+    let mut out = Vec::with_capacity(256);
+    let mut psn = ProcessSerialNumber { high: 0, low: K_NO_PROCESS };
+    // SAFETY: `psn` is a valid in/out PSN starting at kNoProcess; `pid` a valid out-pointer.
+    unsafe {
+        while GetNextProcess(&mut psn) == 0 {
+            let mut pid: Pid = 0;
+            if GetProcessPID(&psn, &mut pid) == 0 && pid > 0 {
+                out.push((pid, psn));
+            }
+        }
+    }
+    out
+}
+
+/// How long a Process Manager snapshot is reused (it costs ~0.5–1 ms to take). Within this window
+/// apps that quit are still filtered out (by a `kill(pid, 0)` check) and a new frontmost app forces
+/// a refresh, so only background launches can be up to this late.
+const PM_TTL: Duration = Duration::from_millis(250);
+
+type Processes = Vec<(Pid, ProcessSerialNumber)>;
+
+fn pm_snapshot() -> Processes {
+    static SNAP: Mutex<Option<(Instant, Processes)>> = Mutex::new(None);
+    let front = front_pid();
+    if let Ok(guard) = SNAP.lock() {
+        if let Some((at, procs)) = guard.as_ref() {
+            let knows_front = front.map_or(true, |f| procs.iter().any(|(p, _)| *p == f));
+            if at.elapsed() < PM_TTL && knows_front {
+                return procs.clone();
+            }
+        }
+    }
+    let procs = pm_processes();
+    if let Ok(mut guard) = SNAP.lock() {
+        *guard = Some((Instant::now(), procs.clone()));
+    }
+    procs
+}
+
+/// Running app instances, fresh.
+///
+/// `NSWorkspace.runningApplications` only updates when the main run loop turns, so in a process
+/// that never runs it (a CLI, a plain daemon) newly launched apps would never appear. Once
+/// workspace notifications are seen flowing it is trusted; until then the list is rebuilt from
+/// the Process Manager, reusing `NSRunningApplication` instances where they exist
+/// (`runningApplicationWithProcessIdentifier:` is itself fresh).
+fn instances() -> Vec<Instance> {
+    let listed = workspace().runningApplications();
+    if super::watcher::Watcher::get().is_live() {
+        return listed
+            .iter()
+            .filter(|a| !a.isTerminated())
+            .map(|app| Instance { app, psn: None, check_alive: false })
+            .collect();
+    }
+    let by_pid: HashMap<Pid, Retained<NSRunningApplication>> =
+        listed.iter().map(|a| (a.processIdentifier(), a)).collect();
+    pm_snapshot()
+        .into_iter()
+        .filter_map(|(pid, psn)| {
+            let app = match by_pid.get(&pid) {
+                Some(a) => a.clone(),
+                None => NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?,
+            };
+            Some(Instance { app, psn: Some(psn), check_alive: true })
+        })
+        .collect()
+}
+
 fn url_path(url: Option<Retained<NSURL>>) -> Option<String> {
     url?.path().map(|p| p.to_string())
 }
@@ -66,26 +165,64 @@ fn bundle_stem(path: &str) -> Option<&str> {
     Some(file.strip_suffix(".app").unwrap_or(file))
 }
 
-/// Build an [`AppInfo`]. `front` is the fresh frontmost pid; `active` is derived from it because
-/// `NSRunningApplication.isActive` can be stale without a running main run loop.
-pub fn app_info(app: &NSRunningApplication, front: Option<Pid>) -> AppInfo {
-    let pid = app.processIdentifier();
+/// The parts of an app that never change while it runs. LaunchServices does not cache them
+/// for every app (bundle-less processes re-query on each access, ~40 µs per property), so we do.
+#[derive(Clone)]
+struct Fixed {
+    name: String,
+    bundle_id: Option<String>,
+    path: Option<String>,
+}
+
+type FixedKey = (Pid, usize);
+
+fn fixed_cache() -> &'static Mutex<HashMap<FixedKey, Fixed>> {
+    static CACHE: OnceLock<Mutex<HashMap<FixedKey, Fixed>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Keyed by pid *and* instance address, so a recycled pid never maps to a dead app's data.
+fn fixed_key(app: &NSRunningApplication) -> FixedKey {
+    (app.processIdentifier(), app as *const NSRunningApplication as usize)
+}
+
+fn fixed(app: &NSRunningApplication) -> Fixed {
+    let key = fixed_key(app);
+    if let Some(f) = fixed_cache().lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return f;
+    }
     let path = url_path(app.bundleURL()).or_else(|| url_path(app.executableURL()));
     let name = app
         .localizedName()
         .map(|n| n.to_string())
         .or_else(|| path.as_deref().and_then(bundle_stem).map(str::to_owned))
         .unwrap_or_default();
+    let f = Fixed { name, bundle_id: app.bundleIdentifier().map(|b| b.to_string()), path };
+    if let Ok(mut c) = fixed_cache().lock() {
+        c.insert(key, f.clone());
+    }
+    f
+}
+
+/// Build an [`AppInfo`]. `front` is the fresh frontmost pid; `active` is derived from it because
+/// `NSRunningApplication.isActive` can be stale without a running main run loop.
+pub fn app_info(app: &NSRunningApplication, front: Option<Pid>) -> AppInfo {
+    info_with_hidden(app, front, app.isHidden())
+}
+
+fn info_with_hidden(app: &NSRunningApplication, front: Option<Pid>, hidden: bool) -> AppInfo {
+    let pid = app.processIdentifier();
+    let Fixed { name, bundle_id, path } = fixed(app);
     AppInfo {
         pid,
         name,
-        bundle_id: app.bundleIdentifier().map(|b| b.to_string()),
+        bundle_id,
         path,
         active: match front {
             Some(f) => f == pid,
             None => app.isActive(),
         },
-        hidden: app.isHidden(),
+        hidden,
     }
 }
 
@@ -94,19 +231,30 @@ pub fn app_info(app: &NSRunningApplication, front: Option<Pid>) -> AppInfo {
 pub fn running_apps(include_background: bool) -> Vec<AppInfo> {
     objc2::rc::autoreleasepool(|_| {
         let front = front_pid();
-        let apps = workspace().runningApplications();
-        let mut out = Vec::with_capacity(apps.len());
-        for app in apps.iter() {
-            if !include_background && app.activationPolicy() != NSApplicationActivationPolicy::Regular {
+        let all = instances();
+        let mut out = Vec::with_capacity(all.len());
+        for inst in &all {
+            let regular = inst.app.activationPolicy() == NSApplicationActivationPolicy::Regular;
+            if (!include_background && !regular) || !inst.alive() {
                 continue;
             }
-            if app.isTerminated() {
-                continue;
-            }
-            out.push(app_info(&app, front));
+            // A fresh visibility query is an IPC round trip; only Dock apps are commonly hidden.
+            let hidden = if regular { inst.hidden() } else { inst.app.isHidden() };
+            out.push(info_with_hidden(&inst.app, front, hidden));
         }
+        prune_fixed(&all);
         out
     })
+}
+
+/// Drop cache entries of apps that are gone, once the cache has clearly outgrown the app list.
+fn prune_fixed(all: &[Instance]) {
+    let Ok(mut c) = fixed_cache().lock() else { return };
+    if c.len() <= all.len() * 2 + 64 {
+        return;
+    }
+    let live: std::collections::HashSet<FixedKey> = all.iter().map(|i| fixed_key(&i.app)).collect();
+    c.retain(|k, _| live.contains(k));
 }
 
 pub fn running_app(pid: Pid) -> Result<Retained<NSRunningApplication>> {
@@ -155,7 +303,7 @@ fn resolve_cache() -> &'static Mutex<HashMap<String, String>> {
 }
 
 fn running_match(pred: impl Fn(&NSRunningApplication) -> bool) -> Option<Retained<NSRunningApplication>> {
-    workspace().runningApplications().iter().find(|a| !a.isTerminated() && pred(a))
+    instances().into_iter().filter(Instance::alive).map(|i| i.app).find(|a| pred(a))
 }
 
 fn location_from_running(app: &NSRunningApplication) -> Option<AppLocation> {
@@ -183,7 +331,7 @@ fn location_from_path(path: String) -> AppLocation {
 
 fn resolve_bundle_id(id: &str) -> Option<AppLocation> {
     let ns_id = NSString::from_str(id);
-    if let Some(app) = NSRunningApplication::runningApplicationsWithBundleIdentifier(&ns_id).iter().find(|a| !a.isTerminated()) {
+    if let Some(app) = running_match(|a| fixed(a).bundle_id.as_deref() == Some(id)) {
         if let Some(loc) = location_from_running(&app) {
             return Some(loc);
         }
@@ -202,11 +350,12 @@ fn resolve_name(name: &str) -> Result<AppLocation> {
         return Err(Error::InvalidArgument("empty app name".into()));
     }
     // 1. A running app with (nearly) this exact name.
-    let apps = workspace().runningApplications();
-    let exact = apps.iter().filter(|a| !a.isTerminated()).find(|a| {
+    let apps: Vec<Retained<NSRunningApplication>> =
+        instances().into_iter().filter(Instance::alive).map(|i| i.app).collect();
+    let exact = apps.iter().find(|a| {
         a.localizedName().is_some_and(|n| name_score(name, &n.to_string()).is_some_and(|s| s >= 900))
     });
-    if let Some(loc) = exact.as_deref().and_then(location_from_running) {
+    if let Some(loc) = exact.and_then(|a| location_from_running(a)) {
         return Ok(loc);
     }
     // 2. Cached earlier resolution.
@@ -223,7 +372,7 @@ fn resolve_name(name: &str) -> Result<AppLocation> {
     Ok(found)
 }
 
-fn resolve_name_uncached(name: &str, apps: &NSArray<NSRunningApplication>) -> Result<AppLocation> {
+fn resolve_name_uncached(name: &str, apps: &[Retained<NSRunningApplication>]) -> Result<AppLocation> {
     let dirs = app_dirs();
     // 3. `<dir>/<name>.app` in the standard locations.
     for (dir, _) in &dirs {
@@ -410,7 +559,7 @@ pub fn activate(pid: Pid) -> Result<()> {
     let requested = objc2::rc::autoreleasepool(|_| {
         running_app(pid).map(|a| a.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows))
     })?;
-    if ax::is_trusted() {
+    if crate::permissions::check(cu_core::Permission::Accessibility).is_granted() {
         match ax::set_frontmost(pid) {
             Ok(()) => return Ok(()),
             Err(e) if !requested => return Err(e),
