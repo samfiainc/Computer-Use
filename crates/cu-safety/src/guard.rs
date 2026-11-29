@@ -271,6 +271,8 @@ struct Shared {
     cache_ttl: Duration,
     invalidate_on_action: bool,
     held: Mutex<Held>,
+    /// Whether any key is held through the guard, so the common case skips the lock.
+    keys_held: std::sync::atomic::AtomicBool,
     counters: Counters,
     redacts_frames: bool,
 }
@@ -342,6 +344,9 @@ impl Shared {
     }
 
     fn held_modifiers(&self) -> Modifiers {
+        if !self.keys_held.load(Ordering::Acquire) {
+            return Modifiers::NONE;
+        }
         let held = lock(&self.held);
         held.keys.iter().filter_map(|k| modifier_of(*k)).fold(Modifiers::NONE, Modifiers::union)
     }
@@ -349,7 +354,11 @@ impl Shared {
     /// Release every button and key pressed through the guard. Called when the kill switch
     /// trips and when the guard is dropped.
     fn release_held(&self) {
-        let Held { buttons, mut keys } = std::mem::take(&mut *lock(&self.held));
+        let Held { buttons, mut keys } = {
+            let mut held = lock(&self.held);
+            self.keys_held.store(false, Ordering::Release);
+            std::mem::take(&mut *held)
+        };
         for (button, at) in buttons {
             let _ = self.inner.input.mouse_up(at, button, 1, Modifiers::NONE);
         }
@@ -942,9 +951,14 @@ impl Shared {
                 let mut held = lock(&self.held);
                 if !held.keys.contains(&chord.key) {
                     held.keys.push(chord.key);
+                    self.keys_held.store(true, Ordering::Release);
                 }
             }
-            Op::KeyUp { key } => lock(&self.held).keys.retain(|k| k != key),
+            Op::KeyUp { key } => {
+                let mut held = lock(&self.held);
+                held.keys.retain(|k| k != key);
+                self.keys_held.store(!held.keys.is_empty(), Ordering::Release);
+            }
             _ => {}
         }
         if self.invalidate_on_action && op.changes_focus() {
@@ -1634,6 +1648,7 @@ impl GuardBuilder {
             audit,
             cache: Mutex::new(None),
             held: Mutex::new(Held::default()),
+            keys_held: std::sync::atomic::AtomicBool::new(false),
             counters: Counters::default(),
         });
         let weak = Arc::downgrade(&shared);
