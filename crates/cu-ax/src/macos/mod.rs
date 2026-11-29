@@ -58,6 +58,11 @@ struct Target {
 /// Accessibility backend over the `AXUIElement` API. See the [crate docs](crate).
 ///
 /// Cheap to share: every method takes `&self` and may be called from any thread.
+///
+/// The exception is requests about **this process's own** elements: AppKit answers those
+/// synchronously on the calling thread, and AppKit is main-thread-only. Call from the main
+/// thread when targeting your own process. Other processes are answered over IPC, from any
+/// thread.
 pub struct AxBackend {
     config: AxConfig,
     system: AxElement,
