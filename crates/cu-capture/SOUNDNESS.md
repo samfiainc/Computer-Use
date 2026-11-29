@@ -212,8 +212,8 @@ displays awake, macOS 26.6):
   32BGRA and pass the runtime layout checks (no `frames_rejected` in any run). Dirty rectangles
   arrive and lie inside the display. Completion handlers work with the caller on the main
   thread: `fresh_probe` runs everything from `main()`, and one-shots took ~50 ms with no
-  run-loop pumping delay. On-demand frames are read once per new frame. No crash, leak or
-  rejected frame was seen over several thousand frames.
+  run-loop pumping delay. On-demand frames are read once per new frame. No crash or
+  rejected frame was seen over several thousand frames (leaks were not measured).
 * **Refuted:** "an unchanged screen produces idle samples at the frame interval". Idle samples
   arrive only while something else on the display changes; a static screen sends nothing.
   Fixed in `5430713`.
