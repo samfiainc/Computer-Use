@@ -351,3 +351,28 @@ fn an_encoder_panic_is_reported_and_leaves_a_readable_file() {
         assert!(t.frames().filter(|f| f.frame.is_ok()).count() >= 2);
     }
 }
+
+#[test]
+fn queued_frame_bytes_are_bounded() {
+    // A slow encoder and a budget of two frames: the hot path must not queue the whole session.
+    let frame_bytes = u64::from(W * H * 4);
+    let slow = || Arc::new(Slow { active: AtomicUsize::new(0), peak: AtomicUsize::new(0) });
+    let budget = |overflow| RecordOptions {
+        encoder: slow(),
+        max_queued_frame_bytes: frame_bytes * 2,
+        overflow,
+        ..options(None, 0)
+    };
+    // Dropping: every call is kept, some pixels are not, and the file says how many.
+    let summary = record_screens(Sink::Memory, budget(cu_record::Overflow::DropFrames), 30);
+    let t = summary.trajectory.unwrap();
+    assert_eq!(t.summary().actions, 30);
+    let dropped = summary.stats.dropped_frames;
+    assert!(dropped > 0 && dropped < 30, "dropped {dropped}");
+    assert_eq!(summary.stats.frames_stored + dropped, 30);
+    assert_eq!(t.frames().filter(|f| f.frame.is_err()).count() as u64, dropped);
+    // Blocking: slower, lossless.
+    let summary = record_screens(Sink::Memory, budget(cu_record::Overflow::Block), 12);
+    assert_eq!((summary.stats.frames_stored, summary.stats.dropped_frames), (12, 0));
+    assert_screens(&summary.trajectory.unwrap(), 12);
+}

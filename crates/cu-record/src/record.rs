@@ -77,7 +77,7 @@ pub struct RecordOptions {
     pub record_queries: bool,
     /// Write a context snapshot (frontmost app, windows, cursor, displays) at the start.
     pub context_at_start: bool,
-    /// Bounded channel capacity between the hot path and the writer thread.
+    /// Bounded channel capacity between the hot path and the writer thread, in messages.
     pub channel_capacity: usize,
     pub overflow: Overflow,
     pub encoder: Arc<dyn FrameEncoder>,
@@ -96,6 +96,11 @@ pub struct RecordOptions {
     /// thread itself. The default is a small pool: up to 3 threads, never more than half the
     /// machine.
     pub encode_threads: usize,
+    /// How many bytes of frame pixels may wait for the writer before [`overflow`](Self::overflow)
+    /// applies (frames are dropped, or the caller blocks). The channel capacity counts messages;
+    /// this is what keeps a slow disk or encoder from queueing gigabytes of screenshots. A
+    /// single frame larger than the budget is still accepted when nothing else is waiting.
+    pub max_queued_frame_bytes: u64,
 }
 
 fn default_encode_threads() -> usize {
@@ -123,6 +128,7 @@ impl Default for RecordOptions {
             redaction: Redaction::default(),
             delta: Some(DeltaOptions::default()),
             encode_threads: default_encode_threads(),
+            max_queued_frame_bytes: 512 << 20,
         }
     }
 }
@@ -196,12 +202,21 @@ impl Msg {
     }
 
     fn carries_frame(&self) -> bool {
-        matches!(
-            self,
-            Msg::Frame { .. }
-                | Msg::Call { call: PCall::Recognize(..), .. }
-                | Msg::Call { result: Ok(PRet::Frame(..)), .. }
-        )
+        self.frame_bytes() > 0
+    }
+
+    /// Bytes of pixel data this message keeps alive while it waits in the channel.
+    fn frame_bytes(&self) -> u64 {
+        let size = |f: &Frame| (f.data.len() as u64).max(1);
+        match self {
+            Msg::Frame { frame, .. } => size(frame),
+            Msg::Call { call, result, .. } => {
+                let c = if let PCall::Recognize(f, _) = call { size(f) } else { 0 };
+                let r = if let Ok(PRet::Frame(f, _)) = result { size(f) } else { 0 };
+                c.max(r)
+            }
+            _ => 0,
+        }
     }
 }
 
@@ -214,6 +229,10 @@ struct Shared {
     next_call: AtomicU64,
     next_step: AtomicU64,
     dropped: Arc<AtomicU64>,
+    /// Frame bytes sent to the writer and not yet handled by it.
+    queued_bytes: Arc<AtomicU64>,
+    /// Set when the writer thread has exited, however it exited.
+    writer_done: Arc<AtomicBool>,
     /// t_us of the last stored frame + 1 (0 = none yet).
     last_frame_us: AtomicU64,
     frames_taken: AtomicU64,
@@ -234,9 +253,34 @@ impl Shared {
         !self.closed.load(Ordering::Relaxed)
     }
 
-    fn send(&self, msg: Msg) {
+    fn send(&self, mut msg: Msg) {
         if !self.active() {
             return;
+        }
+        let mut bytes = msg.frame_bytes();
+        if bytes > 0 {
+            let budget = self.opts.max_queued_frame_bytes;
+            let over = |q: u64| q > 0 && q.saturating_add(bytes) > budget;
+            if over(self.queued_bytes.load(Ordering::Relaxed)) {
+                match self.opts.overflow {
+                    Overflow::DropFrames => {
+                        self.dropped.fetch_add(1, Ordering::Relaxed);
+                        match msg.without_frames() {
+                            Some(m) => msg = m,
+                            None => return,
+                        }
+                        bytes = 0;
+                    }
+                    Overflow::Block => {
+                        while over(self.queued_bytes.load(Ordering::Relaxed))
+                            && !self.writer_done.load(Ordering::Relaxed)
+                        {
+                            std::thread::sleep(Duration::from_micros(200));
+                        }
+                    }
+                }
+            }
+            self.queued_bytes.fetch_add(bytes, Ordering::Relaxed);
         }
         match self.opts.overflow {
             Overflow::Block => {
@@ -247,6 +291,7 @@ impl Shared {
                 Err(TrySendError::Full(msg)) => {
                     if msg.carries_frame() {
                         self.dropped.fetch_add(1, Ordering::Relaxed);
+                        self.queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
                     }
                     if let Some(m) = msg.without_frames() {
                         let _ = self.tx.send(m);
@@ -429,7 +474,18 @@ fn writer_loop(
     dropped: Arc<AtomicU64>,
     error: Arc<Mutex<Option<String>>>,
     mut redactor: Redactor,
+    queued_bytes: Arc<AtomicU64>,
+    writer_done: Arc<AtomicBool>,
 ) -> WorkerResult {
+    /// Marks the writer as gone on every exit path, including a panic, so producers blocked
+    /// on the frame budget wake up.
+    struct Done(Arc<AtomicBool>);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let _done = Done(writer_done);
     let mut failed = false;
     let mut last_t = 0u64;
     let fail = |e: RecordError, failed: &mut bool| {
@@ -470,12 +526,14 @@ fn writer_loop(
             let _ = reply.send(r);
             continue;
         }
-        if failed {
-            continue; // keep draining so producers never block on a dead writer
+        let bytes = msg.frame_bytes();
+        // When failed, keep draining so producers never block on a dead writer.
+        if !failed {
+            if let Err(e) = handle(&mut w, msg, trees, &dropped, &mut last_t, &mut redactor) {
+                fail(e, &mut failed);
+            }
         }
-        if let Err(e) = handle(&mut w, msg, trees, &dropped, &mut last_t, &mut redactor) {
-            fail(e, &mut failed);
-        }
+        queued_bytes.fetch_sub(bytes, Ordering::Relaxed);
     }
     let n = dropped.swap(0, Ordering::Relaxed);
     if n > 0 && !failed {
@@ -596,13 +654,16 @@ impl RecordingBackend {
         )?;
         let (tx, rx) = mpsc::sync_channel(opts.channel_capacity.max(1));
         let dropped = Arc::new(AtomicU64::new(0));
+        let queued_bytes = Arc::new(AtomicU64::new(0));
+        let writer_done = Arc::new(AtomicBool::new(false));
         let error = Arc::new(Mutex::new(None));
         let trees = opts.trees;
         let worker = {
             let (dropped, error) = (dropped.clone(), error.clone());
+            let (queued, done) = (queued_bytes.clone(), writer_done.clone());
             std::thread::Builder::new()
                 .name("cu-record-writer".into())
-                .spawn(move || writer_loop(writer, rx, trees, dropped, error, redactor))?
+                .spawn(move || writer_loop(writer, rx, trees, dropped, error, redactor, queued, done))?
         };
         let shared = Arc::new(Shared {
             tx,
@@ -610,6 +671,8 @@ impl RecordingBackend {
             next_call: AtomicU64::new(0),
             next_step: AtomicU64::new(0),
             dropped,
+            queued_bytes,
+            writer_done,
             last_frame_us: AtomicU64::new(0),
             frames_taken: AtomicU64::new(0),
             closed: AtomicBool::new(false),
