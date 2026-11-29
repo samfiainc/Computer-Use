@@ -26,18 +26,27 @@ Also here:
 from __future__ import annotations
 
 from . import errors
-from ._native import (
-    Computer,
-    Element,
-    Mock,
-    MockDaemon,
-    Observation,
-    Screenshot,
-    ToolExecutor,
-    Tree,
-    __version__,
-    fit_size,
-)
+
+try:
+    from ._native import (
+        Computer,
+        Element,
+        Mock,
+        MockDaemon,
+        Observation,
+        Screenshot,
+        ToolExecutor,
+        Tree,
+        __version__,
+        fit_size,
+    )
+except ImportError as _error:  # e.g. macOS older than 12.3: say so instead of a loader error
+    from ._compat import explain_import_error
+
+    _explained = explain_import_error(_error)
+    if _explained is _error:
+        raise
+    raise _explained from _error
 from .errors import (
     BlockedError,
     CancelledError,

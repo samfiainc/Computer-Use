@@ -236,7 +236,13 @@ class Mock:
     def set_text(self, regions: Sequence[Mapping[str, Any]]) -> None: ...
     def set_windows(self, windows: Sequence[Mapping[str, Any]]) -> None: ...
     def set_apps(self, apps: Sequence[Mapping[str, Any]]) -> None: ...
-    def set_screen_size(self, width: int, height: int) -> None: ...
+    def set_screen_size(self, width: int, height: int) -> None:
+        """Replace the screen with a ``width`` x ``height`` px test gradient (at most 2^28 px)."""
+    def set_screen_pixels(self, data: bytes, width: int, height: int, *,
+                          stride: Optional[int] = None,
+                          format: Literal["bgra", "rgba"] = "bgra") -> None:
+        """Replace the screen with raw pixels: ``height`` rows of ``stride`` bytes (default
+        ``width * 4``; the last row may stop after its pixels)."""
 
 class MockDaemon:
     """A mock-backed cu-daemon running in this process (for testing ``Computer.connect``)."""

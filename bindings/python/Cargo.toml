@@ -5,6 +5,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
 repository = "https://github.com/samfiainc/Computer-Use"
+license = "MIT OR Apache-2.0"
 publish = false
 
 # Standalone package: excluded from the root workspace so its PyO3 build settings and lock file

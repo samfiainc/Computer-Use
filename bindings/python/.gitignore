@@ -6,7 +6,7 @@
 *.dylib
 
 # Virtualenvs and local interpreters
-/.venv/
+/.venv*/
 /venv/
 /.python/
 

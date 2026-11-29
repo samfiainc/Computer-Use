@@ -37,6 +37,17 @@ module-name = "computer_use._native"
 features = ["pyo3/abi3-py311"]
 strip = true
 
+# The system backend links ScreenCaptureKit unconditionally, which exists from macOS 12.3
+# (crates/cu-capture/README.md). pip only understands whole major versions from macOS 11 on,
+# so 12.0 is the closest honest tag; without this the wheel would be tagged macosx_11_0 and
+# install on a system where it cannot load. `computer_use/__init__.py` explains the failure on
+# 12.0 - 12.2.
+[tool.maturin.target.aarch64-apple-darwin]
+macos-deployment-target = "12.0"
+
+[tool.maturin.target.x86_64-apple-darwin]
+macos-deployment-target = "12.0"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
