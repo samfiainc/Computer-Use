@@ -97,7 +97,8 @@ Verified by tests that run without the permission (`cargo test -p cu-capture`):
 * Pixel-buffer handling against real `CVPixelBuffer`s, including IOSurface-backed ones: stride,
   channel swap, retention, and that a parked buffer's surface stays marked in use.
 * `CGImage` → frame conversion and cursor compositing against synthetic images; reading the
-  system cursor; display enumeration; window bounds.
+  system cursor; display enumeration, including while every display is asleep (the active list
+  is then empty and the online displays are reported); window bounds.
 * Selectors and protocol conformance of the delegate class, configuration values, error mapping.
 * The denied path end to end: every capture returns `PermissionDenied` without prompting.
 
@@ -118,6 +119,10 @@ Not verified (needs the permission — see below):
   change).
 
 ## Validating the live paths
+
+The ordered owner checklist for all five platform crates (permissions first, read-only checks,
+then the input tests) is [`cu-apps/VALIDATION.md`](../cu-apps/VALIDATION.md); this section is its
+capture step in detail.
 
 Grant Screen Recording to the terminal (System Settings → Privacy & Security → Screen & System
 Audio Recording), restart the terminal, then run from the repository root:

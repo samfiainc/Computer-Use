@@ -122,3 +122,7 @@ Public API only says "on screen", which means "on the active Space and not minim
 
 Tests that launch, focus, move or quit anything are `#[ignore]`d and also require
 `CU_LIVE_TESTS=1`. Run the benches with `cargo bench -p cu-apps`.
+
+[VALIDATION.md](VALIDATION.md) is the owner checklist for validating this crate and the other
+platform crates (`cu-capture`, `cu-ax`, `cu-input`, `cu-ocr`) on a real Mac once permissions are
+granted. `cargo run -p cu-apps --example preflight` is its read-only first step.

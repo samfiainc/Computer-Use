@@ -113,6 +113,9 @@ never read or write your clipboard.
 
 ## Validating live delivery (owner only)
 
+These steps are part 4 of the ordered owner checklist for all five platform crates,
+[`cu-apps/VALIDATION.md`](../cu-apps/VALIDATION.md): run its preflight and read-only parts first.
+
 The live tests **post real input**. Each one is `#[ignore]`d and also requires
 `CU_LIVE_TESTS=1`. They drive the fixture app in `testapp/` and check its event journal over
 its control socket. The terminal needs the Accessibility permission. Without it, the tests

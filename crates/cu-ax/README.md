@@ -80,6 +80,9 @@ runs since have been clean.
 
 ## Measuring real applications
 
+These commands are also part of the ordered owner checklist for all five platform crates,
+[`cu-apps/VALIDATION.md`](../cu-apps/VALIDATION.md), which says what to run before and after them.
+
 Once the terminal you use has the Accessibility permission (System Settings > Privacy &
 Security > Accessibility), these give the cross-process numbers. All of them only read.
 
