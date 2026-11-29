@@ -290,7 +290,7 @@ impl FrameReader {
         } else if blob_len > 0 {
             // Zero-filled so the bytes are initialised before `read` sees them; the kernel
             // would have to touch the pages anyway.
-            let mut blob: Arc<[u8]> = std::iter::repeat(0u8).take(blob_len).collect();
+            let mut blob: Arc<[u8]> = std::iter::repeat_n(0u8, blob_len).collect();
             let dst = Arc::get_mut(&mut blob).expect("freshly allocated");
             let have = self.buffered().min(blob_len);
             dst[..have].copy_from_slice(&self.buf[self.start..self.start + have]);

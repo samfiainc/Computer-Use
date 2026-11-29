@@ -262,9 +262,9 @@ fn full_element(i: usize) -> Element {
     e.description = Some("d\u{0}e\u{7f}".into());
     e.identifier = Some(format!("ident{i}"));
     e.frame = Some(Rect::new(i as f64 + 0.1, -0.0, 6.999999999999999e23, 1e-300));
-    e.enabled = i % 2 == 0;
-    e.focused = i % 3 == 0;
-    e.selected = i % 5 == 0;
+    e.enabled = i.is_multiple_of(2);
+    e.focused = i.is_multiple_of(3);
+    e.selected = i.is_multiple_of(5);
     e.actions = vec!["AXPress".into(), "AXShowMenu".into()];
     e
 }

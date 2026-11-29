@@ -76,7 +76,7 @@ impl Mapping {
 
     /// The atomic u64 at `offset`.
     fn atomic(&self, offset: usize) -> &AtomicU64 {
-        assert!(offset % 8 == 0 && offset + 8 <= self.len);
+        assert!(offset.is_multiple_of(8) && offset + 8 <= self.len);
         // SAFETY: in bounds and 8-aligned (the mapping is page-aligned); AtomicU64 has the
         // layout of u64 and tolerates concurrent access from other processes.
         unsafe { &*self.ptr.add(offset).cast::<AtomicU64>() }
@@ -87,14 +87,14 @@ impl Mapping {
     }
 
     fn read_u32(&self, offset: usize) -> u32 {
-        assert!(offset % 4 == 0 && offset + 4 <= self.len);
+        assert!(offset.is_multiple_of(4) && offset + 4 <= self.len);
         // SAFETY: in bounds and aligned; a racy read of plain bytes, validated by the caller
         // through the seqlock where it matters.
         unsafe { self.ptr.add(offset).cast::<u32>().read_volatile() }
     }
 
     fn write_u32(&self, offset: usize, value: u32) {
-        assert!(offset % 4 == 0 && offset + 4 <= self.len);
+        assert!(offset.is_multiple_of(4) && offset + 4 <= self.len);
         // SAFETY: in bounds and aligned; only called on a writable mapping by the ring owner.
         unsafe { self.ptr.add(offset).cast::<u32>().write_volatile(value) }
     }

@@ -779,16 +779,16 @@ pub(super) fn fingerprint(frame: &Frame) -> u64 {
     let mut lanes = [K ^ u64::from(frame.width), K ^ u64::from(frame.height), K, K.rotate_left(17)];
     for y in 0..frame.height {
         let row = frame.row(y);
-        let mut chunks = row.chunks_exact(32);
-        for chunk in &mut chunks {
-            for (lane, word) in lanes.iter_mut().zip(chunk.chunks_exact(8)) {
+        let (chunks, rest) = row.as_chunks::<32>();
+        for chunk in chunks {
+            for (lane, word) in lanes.iter_mut().zip(chunk.as_chunks::<8>().0.iter()) {
                 let w = u64::from_le_bytes([
                     word[0], word[1], word[2], word[3], word[4], word[5], word[6], word[7],
                 ]);
                 *lane = (*lane ^ w).wrapping_mul(K).rotate_left(29);
             }
         }
-        for (i, &b) in chunks.remainder().iter().enumerate() {
+        for (i, &b) in rest.iter().enumerate() {
             lanes[i % 4] = (lanes[i % 4] ^ u64::from(b)).wrapping_mul(K);
         }
     }

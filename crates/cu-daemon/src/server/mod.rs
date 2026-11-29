@@ -388,7 +388,7 @@ impl Shared {
         let mut subs = lock(&self.subs);
         let before = subs.len();
         subs.retain(|s| {
-            let gone = s.conn.id == conn.id && only.map_or(true, |id| s.id == id);
+            let gone = s.conn.id == conn.id && only.is_none_or(|id| s.id == id);
             if gone {
                 conn.deactivate(s.id, &s.active);
             }
