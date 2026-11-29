@@ -42,7 +42,8 @@
 //!   timing, with typed text reduced to length + keyed hash by default; size-based rotation;
 //!   detection of the file being deleted or replaced; [`AuditReader`] for tooling.
 //! * **Screenshot redaction** — [`redaction_rects`] and [`apply_redactions`] black out denied
-//!   apps' windows and password fields; the guarded screen capture applies them itself.
+//!   apps' windows and password fields; the guarded screen capture applies them itself, and
+//!   guarded OCR drops text found inside those rectangles whatever frame it is given.
 //!
 //! See `THREAT_MODEL.md` for the adversary, the promises, every bypass that was tried and the
 //! residual risks, and `README.md` for a fully commented policy file.
