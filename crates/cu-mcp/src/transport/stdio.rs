@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ use super::pool::Pool;
 use crate::engine::CancelToken;
 use crate::jsonrpc::{self, RpcError, INVALID_REQUEST};
 use crate::log::LogLevel;
-use crate::server::{classify, decode, Inbound, Server, Session};
+use crate::server::{classify, decode, ClientRequest, Inbound, Server, Session};
 
 /// Longest accepted message. A longer line is discarded and answered with an error, so a
 /// runaway peer cannot make the server buffer without bound.
@@ -41,6 +42,41 @@ impl<W: Write> Out<W> {
     }
 }
 
+/// Longest a request to the client (a confirmation the user has to answer) is waited for.
+const CLIENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Sends requests to the client over `out` and waits for the matching response, which the
+/// reader loop hands over through `pending`. Waiting ends early when the request being
+/// served is cancelled.
+fn requester<W: Write + Send + 'static>(
+    out: Arc<Out<W>>,
+    pending: Arc<Mutex<HashMap<String, Sender<Option<Value>>>>>,
+) -> ClientRequest {
+    let next = AtomicU64::new(1);
+    Arc::new(move |method: &str, params: Value, cancel: &CancelToken| {
+        let id = format!("cu-mcp-{}", next.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = channel();
+        pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(jsonrpc::id_key(&Value::from(id.as_str())), tx);
+        out.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let deadline = Instant::now() + CLIENT_REQUEST_TIMEOUT;
+        let answer = loop {
+            match rx.recv_timeout(Duration::from_millis(20)) {
+                Ok(result) => break result,
+                Err(RecvTimeoutError::Disconnected) => break None,
+                Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() || Instant::now() >= deadline => {
+                    break None
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
+        pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&jsonrpc::id_key(&Value::from(id.as_str())));
+        answer
+    })
+}
+
 fn runs_on_worker(method: &str) -> bool {
     matches!(method, "tools/call" | "resources/read")
 }
@@ -61,6 +97,10 @@ impl Server {
     ) -> io::Result<()> {
         let out = Arc::new(Out { writer: Mutex::new(writer), broken: AtomicBool::new(false) });
         let session = Arc::new(Mutex::new(Session::default()));
+        // Requests this server sent the client (elicitation), by id, waiting for responses.
+        let pending: Arc<Mutex<HashMap<String, Sender<Option<Value>>>>> = Arc::default();
+        session.lock().unwrap_or_else(|e| e.into_inner()).requester =
+            Some(requester(out.clone(), pending.clone()));
         let inflight: Arc<Mutex<HashMap<String, CancelToken>>> = Arc::default();
         let pool = Pool::new();
         // Keys of open `subscriptions/listen` requests (also present in `inflight`).
@@ -96,6 +136,13 @@ impl Server {
             match decode(line) {
                 Inbound::Reply(v) => out.send(&v),
                 Inbound::Ignore => {}
+                Inbound::Response { id, result } => {
+                    let waiter =
+                        pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&jsonrpc::id_key(&id));
+                    if let Some(tx) = waiter {
+                        let _ = tx.send(result);
+                    }
+                }
                 Inbound::Notification { method, params } => {
                     if method == "notifications/cancelled" {
                         if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {

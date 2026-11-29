@@ -34,6 +34,7 @@ pub mod base64;
 pub mod config;
 pub mod coords;
 mod engine;
+pub mod gate;
 pub mod image;
 pub mod jsonrpc;
 pub mod log;
@@ -51,6 +52,7 @@ pub use config::{Config, CoordinateSpace, ObserveMode, ToolProfile};
 #[cfg(feature = "wait")]
 pub use cu_wait;
 pub use engine::CancelToken;
+pub use gate::{ActionGate, GateOutcome, GateRequest, Intent, Verdict};
 #[cfg(feature = "image")]
 pub use image::FastEncoder;
 pub use image::{DefaultEncoder, EncodeOptions, EncodedImage, ImageEncoder, ImageFormat};

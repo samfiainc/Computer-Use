@@ -14,6 +14,7 @@ use super::{image_block, text_block, ElementRef, ToolError, ToolOutput, BATCHABL
 use crate::config::ObserveMode;
 use crate::coords::Mapping;
 use crate::engine::{Ctx, Engine, Shot};
+use crate::gate::Intent;
 use crate::image::ImageFormat;
 use crate::log::LogLevel;
 use crate::observe::{self, TreeRequest, UNTRUSTED_NOTE};
@@ -69,6 +70,15 @@ fn too_long(what: &str, len: usize, max: usize) -> Result<(), ToolError> {
 
 /// Run a tool, then append the post-action observation it asked for (or the server default).
 fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
+    // The gate is told which tool acts; a batch step reports its own name.
+    let tool = engine.tool(name).map_or("", |t| t.name);
+    let outer = ctx.tool.replace(tool);
+    let result = run_observing(engine, name, args, ctx);
+    ctx.tool.set(outer);
+    result
+}
+
+fn run_observing(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     if !OBSERVING.contains(&name) {
         return run_tool(engine, name, args, ctx);
     }
@@ -90,7 +100,7 @@ fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     // The screen before the action, so the settle can say whether it changed anything.
     let baseline = (mode != ObserveMode::None && !waits).then(|| observe::before(engine, None)).flatten();
     let mut out = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx)?;
-    if !out.is_error {
+    if !out.is_error && ctx.input_required.borrow().is_none() {
         observe::append(engine, ctx, mode, &mut out, baseline)?;
     }
     Ok(out)
@@ -100,23 +110,23 @@ fn run_tool(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     ctx.check_cancelled()?;
     match name {
         "screenshot" => screenshot(engine, parse(args)?),
-        "click" => click(engine, parse(args)?),
-        "move_mouse" => move_mouse(engine, parse(args)?),
-        "drag" => drag(engine, parse(args)?),
-        "scroll" => scroll(engine, parse(args)?),
-        "type_text" => type_text(engine, parse(args)?),
+        "click" => click(engine, parse(args)?, ctx),
+        "move_mouse" => move_mouse(engine, parse(args)?, ctx),
+        "drag" => drag(engine, parse(args)?, ctx),
+        "scroll" => scroll(engine, parse(args)?, ctx),
+        "type_text" => type_text(engine, parse(args)?, ctx),
         "press_key" => press_key(engine, parse(args)?, ctx),
         "get_ui_tree" => get_ui_tree(engine, parse(args)?),
         "find_elements" => find_elements(engine, parse(args)?),
-        "press_element" => press_element(engine, parse(args)?),
-        "set_value" => set_value(engine, parse(args)?),
-        "focus_element" => focus_element(engine, parse(args)?),
+        "press_element" => press_element(engine, parse(args)?, ctx),
+        "set_value" => set_value(engine, parse(args)?, ctx),
+        "focus_element" => focus_element(engine, parse(args)?, ctx),
         "list_apps" => list_apps(engine, parse(args)?),
         "list_windows" => list_windows(engine, parse(args)?),
-        "launch_app" => launch_app(engine, parse(args)?),
-        "activate_app" => activate_app(engine, parse(args)?),
-        "focus_window" => focus_window(engine, parse(args)?),
-        "open_url" => open_url(engine, parse(args)?),
+        "launch_app" => launch_app(engine, parse(args)?, ctx),
+        "activate_app" => activate_app(engine, parse(args)?, ctx),
+        "focus_window" => focus_window(engine, parse(args)?, ctx),
+        "open_url" => open_url(engine, parse(args)?, ctx),
         "find_text" => find_text(engine, parse(args)?),
         "wait" => wait(engine, parse(args)?, ctx),
         "wait_for" => super::wait::wait_for(engine, parse(args)?, ctx),
@@ -546,7 +556,7 @@ fn screenshot(engine: &Engine, a: ScreenshotArgs) -> R {
     Ok(screenshot_output(engine, &shot))
 }
 
-fn click(engine: &Engine, a: ClickArgs) -> R {
+fn click(engine: &Engine, a: ClickArgs, ctx: &Ctx<'_>) -> R {
     let count = a.count.unwrap_or(1);
     if !(1..=3).contains(&count) {
         return Err(ToolError::Invalid("count must be 1, 2 or 3".into()));
@@ -558,7 +568,7 @@ fn click(engine: &Engine, a: ClickArgs) -> R {
         count,
         modifiers: modifiers(&a.modifiers),
     };
-    engine.backend.perform(&action)?;
+    engine.perform(ctx, &action)?;
     let verb = match (count, a.button) {
         (1, Button::Left) => "clicked",
         (2, _) => "double-clicked",
@@ -572,14 +582,14 @@ fn click(engine: &Engine, a: ClickArgs) -> R {
     }))
 }
 
-fn move_mouse(engine: &Engine, a: PointArgs) -> R {
+fn move_mouse(engine: &Engine, a: PointArgs, ctx: &Ctx<'_>) -> R {
     let (p, d) = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?
         .ok_or_else(|| ToolError::Invalid("give x/y or element".into()))?;
-    engine.backend.perform(&Action::MouseMove { to: p })?;
+    engine.perform(ctx, &Action::MouseMove { to: p })?;
     Ok(ToolOutput::text(format!("pointer moved to {d}")))
 }
 
-fn drag(engine: &Engine, a: DragArgs) -> R {
+fn drag(engine: &Engine, a: DragArgs, ctx: &Ctx<'_>) -> R {
     let m = engine.mapping(a.screenshot_id)?;
     let from = engine.to_point(&m, a.from[0], a.from[1])?;
     let to = engine.to_point(&m, a.to[0], a.to[1])?;
@@ -587,7 +597,7 @@ fn drag(engine: &Engine, a: DragArgs) -> R {
     // Intermediate points make drags register in apps that ignore a single jump.
     let steps = 8;
     let path: Vec<Point> = (0..=steps).map(|i| from.lerp(to, f64::from(i) / f64::from(steps))).collect();
-    engine.backend.perform(&Action::Drag { path, button: a.button.into(), duration_ms })?;
+    engine.perform(ctx, &Action::Drag { path, button: a.button.into(), duration_ms })?;
     Ok(ToolOutput::text(format!(
         "dragged ({}, {}) -> ({}, {})",
         num(a.from[0]),
@@ -597,25 +607,25 @@ fn drag(engine: &Engine, a: DragArgs) -> R {
     )))
 }
 
-fn scroll(engine: &Engine, a: ScrollArgs) -> R {
+fn scroll(engine: &Engine, a: ScrollArgs, ctx: &Ctx<'_>) -> R {
     let amount = a.amount.unwrap_or(3.0);
     if !(amount > 0.0 && amount <= 100.0) {
         return Err(ToolError::Invalid("amount must be in (0, 100]".into()));
     }
     let t = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?;
     let (dx, dy) = a.direction.delta(amount);
-    engine.backend.perform(&Action::Scroll { at: t.as_ref().map(|(p, _)| *p), dx, dy })?;
+    engine.perform(ctx, &Action::Scroll { at: t.as_ref().map(|(p, _)| *p), dx, dy })?;
     let place = t.map(|(_, d)| format!(" at {d}")).unwrap_or_default();
     Ok(ToolOutput::text(format!("scrolled {:?} {} notches{place}", a.direction, num(amount)).to_lowercase()))
 }
 
-fn type_text(engine: &Engine, a: TypeArgs) -> R {
+fn type_text(engine: &Engine, a: TypeArgs, ctx: &Ctx<'_>) -> R {
     too_long("text", a.text.chars().count(), MAX_TYPE_CHARS)?;
     if !a.text.is_empty() {
-        engine.backend.perform(&Action::TypeText { text: a.text.clone() })?;
+        engine.perform(ctx, &Action::TypeText { text: a.text.clone() })?;
     }
     if a.submit {
-        engine.backend.perform(&Action::key(Key::Return))?;
+        engine.perform(ctx, &Action::key(Key::Return))?;
     }
     Ok(ToolOutput::text(format!(
         "typed {} characters{}",
@@ -630,7 +640,7 @@ fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
     let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
     for _ in 0..repeat {
         ctx.check_cancelled()?;
-        engine.backend.perform(&Action::Key { chord })?;
+        engine.perform(ctx, &Action::Key { chord })?;
     }
     Ok(ToolOutput::text(if repeat == 1 {
         format!("pressed {chord}")
@@ -716,24 +726,24 @@ fn select(_tree: &cu_core::Tree, _selector: &str) -> Result<Vec<*const cu_core::
     Err(ToolError::Invalid("selectors are not available in this build; use text and/or role".into()))
 }
 
-fn press_element(engine: &Engine, a: PressArgs) -> R {
+fn press_element(engine: &Engine, a: PressArgs, ctx: &Ctx<'_>) -> R {
     let id = engine.resolve_id(&a.element)?;
     too_long("action", a.action.as_deref().map_or(0, str::len), 64)?;
     let action = ax_action(a.action.as_deref().unwrap_or("press"));
-    engine.backend.perform(&Action::Press { element: id.clone(), action: Some(action.clone()) })?;
+    engine.perform(ctx, &Action::Press { element: id.clone(), action: Some(action.clone()) })?;
     Ok(ToolOutput::text(format!("performed {action} on {id}")))
 }
 
-fn set_value(engine: &Engine, a: SetValueArgs) -> R {
+fn set_value(engine: &Engine, a: SetValueArgs, ctx: &Ctx<'_>) -> R {
     let id = engine.resolve_id(&a.element)?;
     too_long("value", a.value.chars().count(), MAX_VALUE_CHARS)?;
-    engine.backend.perform(&Action::SetValue { element: id.clone(), value: a.value })?;
+    engine.perform(ctx, &Action::SetValue { element: id.clone(), value: a.value })?;
     Ok(ToolOutput::text(format!("set value of {id}")))
 }
 
-fn focus_element(engine: &Engine, a: ElementArgs) -> R {
+fn focus_element(engine: &Engine, a: ElementArgs, ctx: &Ctx<'_>) -> R {
     let id = engine.resolve_id(&a.element)?;
-    engine.backend.perform(&Action::Focus { element: id.clone() })?;
+    engine.perform(ctx, &Action::Focus { element: id.clone() })?;
     Ok(ToolOutput::text(format!("focused {id}")))
 }
 
@@ -833,12 +843,13 @@ pub(super) fn check_url<'a>(allowed: &[String], url: &'a str) -> Result<&'a str,
     )))
 }
 
-fn launch_app(engine: &Engine, a: LaunchArgs) -> R {
-    let pid = engine.backend.apps.launch(check_app(&a.app)?)?;
+fn launch_app(engine: &Engine, a: LaunchArgs, ctx: &Ctx<'_>) -> R {
+    let app = check_app(&a.app)?;
+    let pid = engine.act(ctx, Intent::Launch(app.to_string()), || engine.backend.apps.launch(app))?;
     Ok(ToolOutput::json(json!({ "pid": pid })))
 }
 
-fn activate_app(engine: &Engine, a: ActivateArgs) -> R {
+fn activate_app(engine: &Engine, a: ActivateArgs, ctx: &Ctx<'_>) -> R {
     let pid = match (a.pid, a.app) {
         (Some(p), None) => p,
         (None, Some(name)) => {
@@ -860,18 +871,19 @@ fn activate_app(engine: &Engine, a: ActivateArgs) -> R {
         }
         _ => return Err(ToolError::Invalid("give exactly one of pid or app".into())),
     };
-    engine.backend.apps.activate(pid)?;
+    engine.act(ctx, Intent::Activate(pid), || engine.backend.apps.activate(pid))?;
     Ok(ToolOutput::text(format!("activated pid {pid}")))
 }
 
-fn focus_window(engine: &Engine, a: FocusWindowArgs) -> R {
-    engine.backend.apps.focus_window(WindowId(a.window_id))?;
+fn focus_window(engine: &Engine, a: FocusWindowArgs, ctx: &Ctx<'_>) -> R {
+    let id = WindowId(a.window_id);
+    engine.act(ctx, Intent::FocusWindow(id), || engine.backend.apps.focus_window(id))?;
     Ok(ToolOutput::text(format!("focused window {}", a.window_id)))
 }
 
-fn open_url(engine: &Engine, a: OpenArgs) -> R {
+fn open_url(engine: &Engine, a: OpenArgs, ctx: &Ctx<'_>) -> R {
     let url = check_url(&engine.config.open_url_schemes, &a.url)?;
-    engine.backend.apps.open(url)?;
+    engine.act(ctx, Intent::Open(url.to_string()), || engine.backend.apps.open(url))?;
     Ok(ToolOutput::text(format!("opened {url}")))
 }
 
@@ -966,6 +978,10 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     let mut failed = false;
     for (i, step) in a.actions.iter().enumerate() {
         ctx.check_cancelled()?;
+        if ctx.input_required.borrow().is_some() {
+            // The call is answered with a request for confirmation; it will be retried whole.
+            return Ok(ToolOutput::error(summary));
+        }
         let (name, line, ok) = match step {
             Value::Object(obj) => {
                 let mut args = obj.clone();
@@ -1019,6 +1035,9 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
         }
     }
     ctx.check_cancelled()?;
+    if ctx.input_required.borrow().is_some() {
+        return Ok(ToolOutput::error(summary));
+    }
     ctx.progress(n as f64, Some(n as f64 + 1.0), "observing");
     let mut content = Vec::new();
     match a.observe {

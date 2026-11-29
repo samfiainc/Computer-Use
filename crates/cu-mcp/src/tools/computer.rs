@@ -12,6 +12,7 @@ use super::exec::{num, screenshot_output, Direction};
 use super::{Annotations, ToolDef, ToolError, ToolOutput};
 use crate::config::Config;
 use crate::engine::{Ctx, Engine};
+use crate::gate::Intent;
 
 pub const ACTIONS: [&str; 17] = [
     "screenshot",
@@ -178,7 +179,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
         }
         "mouse_move" => {
             let p = need(a.coordinate, "coordinate")?;
-            input.perform(&Action::MouseMove { to: p })?;
+            engine.perform(ctx, &Action::MouseMove { to: p })?;
             ok("moved".into())
         }
         "left_click" | "right_click" | "middle_click" | "double_click" | "triple_click" => {
@@ -190,27 +191,26 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
                 _ => (MouseButton::Left, 1),
             };
             let at = point(a.coordinate)?;
-            input.perform(&Action::Click {
-                at,
-                button,
-                count,
-                modifiers: held_modifiers(a.text.as_deref())?,
-            })?;
+            engine.perform(
+                ctx,
+                &Action::Click { at, button, count, modifiers: held_modifiers(a.text.as_deref())? },
+            )?;
             ok(format!("{} done", a.action))
         }
         "left_click_drag" => {
             let from = need(a.start_coordinate, "start_coordinate")?;
             let to = need(a.coordinate, "coordinate")?;
             let path: Vec<Point> = (0..=8).map(|i| from.lerp(to, f64::from(i) / 8.0)).collect();
-            input.perform(&Action::Drag { path, button: MouseButton::Left, duration_ms: 0 })?;
+            engine.perform(ctx, &Action::Drag { path, button: MouseButton::Left, duration_ms: 0 })?;
             ok("dragged".into())
         }
         "left_mouse_down" => {
-            input.perform(&Action::MouseDown { at: point(a.coordinate)?, button: MouseButton::Left })?;
+            engine
+                .perform(ctx, &Action::MouseDown { at: point(a.coordinate)?, button: MouseButton::Left })?;
             ok("mouse down".into())
         }
         "left_mouse_up" => {
-            input.perform(&Action::MouseUp { at: point(a.coordinate)?, button: MouseButton::Left })?;
+            engine.perform(ctx, &Action::MouseUp { at: point(a.coordinate)?, button: MouseButton::Left })?;
             ok("mouse up".into())
         }
         "scroll" => {
@@ -224,12 +224,25 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             let at = point(a.coordinate)?;
             let (dx, dy) = dir.delta(amount);
             let keys = modifier_keys(held_modifiers(a.text.as_deref())?);
+            let mut pressed = Vec::with_capacity(keys.len());
+            let mut scrolled = Ok(());
             for k in &keys {
-                input.input.key_down(*k, Modifiers::NONE)?;
+                match engine.act(ctx, Intent::Input(Action::KeyDown { key: *k }), || {
+                    input.input.key_down(*k, Modifiers::NONE)
+                }) {
+                    Ok(()) => pressed.push(*k),
+                    Err(e) => {
+                        scrolled = Err(e);
+                        break;
+                    }
+                }
             }
-            let scrolled = input.perform(&Action::Scroll { at, dx, dy });
-            // Release held modifiers even if the scroll failed.
-            let released = keys.iter().rev().try_for_each(|k| input.input.key_up(*k, Modifiers::NONE));
+            if scrolled.is_ok() {
+                scrolled = engine.perform(ctx, &Action::Scroll { at, dx, dy });
+            }
+            // Release held modifiers even if the scroll failed or was refused. Releases are
+            // never gated: refusing one would leave a key down.
+            let released = pressed.iter().rev().try_for_each(|k| input.input.key_up(*k, Modifiers::NONE));
             scrolled?;
             released?;
             ok("scrolled".into())
@@ -244,7 +257,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             }
             for chord in chords {
                 ctx.check_cancelled()?;
-                input.perform(&Action::Key { chord })?;
+                engine.perform(ctx, &Action::Key { chord })?;
             }
             ok("pressed".into())
         }
@@ -252,8 +265,11 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             let chord: KeyChord =
                 text()?.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
             let hold = duration(engine, a.duration, 0.5)?;
-            input.input.key_down(chord.key, chord.modifiers)?;
+            engine.act(ctx, Intent::Input(Action::Key { chord }), || {
+                input.input.key_down(chord.key, chord.modifiers)
+            })?;
             let completed = ctx.cancel.sleep(hold);
+            // Never gated: refusing a release would leave the key down.
             input.input.key_up(chord.key, chord.modifiers)?;
             if !completed {
                 return Err(ToolError::Cancelled);
@@ -262,7 +278,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
         }
         "type" => {
             let t = text()?;
-            input.perform(&Action::TypeText { text: t.to_string() })?;
+            engine.perform(ctx, &Action::TypeText { text: t.to_string() })?;
             ok(format!("typed {} characters", t.chars().count()))
         }
         "wait" => {

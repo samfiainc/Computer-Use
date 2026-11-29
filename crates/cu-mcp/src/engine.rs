@@ -1,6 +1,8 @@
 //! Shared server state and the per-request context handed to tool handlers.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "wait")]
 use std::sync::RwLock;
@@ -12,6 +14,7 @@ use serde_json::{json, Value};
 
 use crate::config::{Config, CoordinateSpace};
 use crate::coords::{Mapping, MappingStore};
+use crate::gate::{ActionGate, GateOutcome, GateRequest, Intent, Verdict};
 use crate::image::{fit_within, EncodeOptions, EncodedImage, ImageEncoder, ImageFormat};
 use crate::log::{LogLevel, Logger};
 use crate::observe::{ElementTable, Previous, Slot};
@@ -70,6 +73,23 @@ impl CancelToken {
 /// Sends request-scoped notifications (progress, log messages) back to the client.
 pub type Notifier<'a> = &'a (dyn Fn(Value) + Sync);
 
+/// Sends a request to the client and waits for its result (`None`: no answer, cancelled, or
+/// the client returned an error).
+pub type Requester<'a> = &'a (dyn Fn(&str, Value) -> Option<Value> + Sync);
+
+/// How a confirmation can be asked of the person behind the client during one request.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Elicit<'a> {
+    /// Not through the protocol: the gate's own `confirm` decides.
+    #[default]
+    None,
+    /// 2026-07-28 multi round-trip: answer `input_required` and let the client retry.
+    Retry,
+    /// Legacy revisions on a bidirectional transport: send `elicitation/create` and wait.
+    /// The flag says whether the revision knows the `mode` field (2025-11-25).
+    Request(Requester<'a>, bool),
+}
+
 /// Everything a handler needs to know about the request it is serving.
 pub struct Ctx<'a> {
     /// Minimum level for `notifications/message`; `None` means the client did not ask for logs.
@@ -81,6 +101,16 @@ pub struct Ctx<'a> {
     /// returns one observation at the end.
     pub(crate) in_batch: Cell<bool>,
     last_progress: Cell<f64>,
+    /// The tool whose actions are being gated (a batch step reports its own tool).
+    pub(crate) tool: Cell<&'static str>,
+    /// Something was put to the backend during this call (so it can no longer be retried).
+    pub(crate) performed: Cell<bool>,
+    /// The person's answer to this call's confirmation, from a retried request.
+    pub(crate) confirmation: Cell<Option<bool>>,
+    pub(crate) elicit: Elicit<'a>,
+    /// Set when the call must stop and ask the client for input (multi round-trip): the
+    /// `elicitation/create` params. No further action runs in this call.
+    pub(crate) input_required: RefCell<Option<Value>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -97,6 +127,11 @@ impl<'a> Ctx<'a> {
             notify,
             in_batch: Cell::new(false),
             last_progress: Cell::new(f64::NEG_INFINITY),
+            tool: Cell::new(""),
+            performed: Cell::new(false),
+            confirmation: Cell::new(None),
+            elicit: Elicit::None,
+            input_required: RefCell::new(None),
         }
     }
 
@@ -132,6 +167,30 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// The params of the `elicitation/create` form that asks for a confirmation.
+fn elicitation_params(message: &str, with_mode: bool) -> Value {
+    let mut params = json!({
+        "message": message,
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "approve": { "type": "boolean", "title": "Allow this action", "default": false }
+            },
+            "required": ["approve"]
+        }
+    });
+    if with_mode {
+        params["mode"] = "form".into();
+    }
+    params
+}
+
+/// Whether an `ElicitResult` grants the confirmation: accepted, and not with `approve: false`.
+pub(crate) fn accepted(result: &Value) -> bool {
+    result.get("action").and_then(Value::as_str) == Some("accept")
+        && result.pointer("/content/approve").and_then(Value::as_bool) != Some(false)
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct State {
     pub mappings: MappingStore,
@@ -157,6 +216,17 @@ pub(crate) struct Engine {
     /// sources attached; see [`crate::Server::with_waiter`]).
     #[cfg(feature = "wait")]
     waiter: RwLock<cu_wait::Waiter>,
+    gate: std::sync::RwLock<Option<Arc<dyn ActionGate>>>,
+    /// Keys the fingerprints that tie a confirmation to the call it was asked for.
+    secret: RandomState,
+}
+
+/// What became of a confirmation request.
+enum Confirmation {
+    Granted,
+    Refused,
+    /// Asked of the client through an `input_required` result; the call stops here.
+    Pending,
 }
 
 /// One captured-and-encoded screenshot plus the mapping it registered.
@@ -181,6 +251,110 @@ impl Engine {
             action_lock: Mutex::new(()),
             #[cfg(feature = "wait")]
             waiter: RwLock::new(cu_wait::Waiter::new(backend_for_waiter)),
+            gate: std::sync::RwLock::new(None),
+            secret: RandomState::new(),
+        }
+    }
+
+    pub fn set_gate(&self, gate: Option<Arc<dyn ActionGate>>) {
+        *self.gate.write().unwrap_or_else(|e| e.into_inner()) = gate;
+    }
+
+    fn gate(&self) -> Option<Arc<dyn ActionGate>> {
+        self.gate.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The opaque `requestState` that ties a confirmation to one exact tool call.
+    pub fn call_fingerprint(&self, tool: &str, args: Option<&Value>) -> String {
+        let args = args.map(Value::to_string).unwrap_or_default();
+        format!("cu-mcp/confirm/v1/{:016x}", self.secret.hash_one((tool, args)))
+    }
+
+    /// Perform `action`, through the gate.
+    pub fn perform(&self, ctx: &Ctx<'_>, action: &cu_core::Action) -> Result<(), ToolError> {
+        self.act(ctx, Intent::Input(action.clone()), || self.backend.perform(action))
+    }
+
+    /// Run `run`, which performs `intent`, after the gate (if any) allows it; audit the
+    /// outcome. Every tool that changes the machine goes through here.
+    pub fn act<T>(
+        &self,
+        ctx: &Ctx<'_>,
+        intent: Intent,
+        run: impl FnOnce() -> cu_core::Result<T>,
+    ) -> Result<T, ToolError> {
+        if ctx.input_required.borrow().is_some() {
+            return Err(ToolError::Invalid("not executed: waiting for the user's confirmation".into()));
+        }
+        let Some(gate) = self.gate() else {
+            ctx.performed.set(true);
+            return Ok(run()?);
+        };
+        let intents = [intent];
+        let request = GateRequest { tool: ctx.tool.get(), intents: &intents };
+        match gate.check(&request) {
+            Verdict::Allow => {}
+            Verdict::Deny(reason) => {
+                gate.audit(&request, &GateOutcome::Denied(&reason));
+                return Err(ToolError::Invalid(format!("not executed: {reason}")));
+            }
+            Verdict::Confirm(reason) => match self.confirm(ctx, &*gate, &request, &reason)? {
+                Confirmation::Granted => {}
+                Confirmation::Pending => {
+                    return Err(ToolError::Invalid(
+                        "not executed: waiting for the user's confirmation".into(),
+                    ))
+                }
+                Confirmation::Refused => {
+                    gate.audit(&request, &GateOutcome::NotConfirmed(&reason));
+                    return Err(ToolError::Invalid(format!(
+                        "not executed: this needs the user's confirmation ({reason}), which was not given"
+                    )));
+                }
+            },
+        }
+        ctx.performed.set(true);
+        let result = run();
+        match &result {
+            Ok(_) => gate.audit(&request, &GateOutcome::Performed),
+            Err(e) => gate.audit(&request, &GateOutcome::Failed(e)),
+        }
+        Ok(result?)
+    }
+
+    /// Get a person's answer to a confirmation, the best way this request allows.
+    fn confirm(
+        &self,
+        ctx: &Ctx<'_>,
+        gate: &dyn ActionGate,
+        request: &GateRequest<'_>,
+        reason: &str,
+    ) -> Result<Confirmation, ToolError> {
+        if let Some(answer) = ctx.confirmation.get() {
+            return Ok(if answer { Confirmation::Granted } else { Confirmation::Refused });
+        }
+        let what: Vec<String> = request.intents.iter().map(Intent::describe).collect();
+        let message = format!(
+            "The AI model wants to {} (tool `{}`). This needs your confirmation: {reason}. Allow it?",
+            what.join(", "),
+            request.tool
+        );
+        match ctx.elicit {
+            // A retry would repeat what this call already did, so only ask before acting.
+            Elicit::Retry if !ctx.performed.get() => {
+                *ctx.input_required.borrow_mut() = Some(elicitation_params(&message, true));
+                Ok(Confirmation::Pending)
+            }
+            Elicit::Request(ask, with_mode) => {
+                let answer = ask("elicitation/create", elicitation_params(&message, with_mode));
+                ctx.check_cancelled()?;
+                let granted = answer.as_ref().is_some_and(accepted);
+                ctx.confirmation.set(Some(granted));
+                Ok(if granted { Confirmation::Granted } else { Confirmation::Refused })
+            }
+            _ => {
+                Ok(if gate.confirm(request, reason) { Confirmation::Granted } else { Confirmation::Refused })
+            }
         }
     }
 

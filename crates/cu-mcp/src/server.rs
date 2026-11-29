@@ -7,7 +7,7 @@ use cu_core::Backend;
 use serde_json::{json, Map, Value};
 
 use crate::config::{Config, ToolProfile};
-use crate::engine::{CancelToken, Ctx, Engine, Notifier};
+use crate::engine::{CancelToken, Ctx, Elicit, Engine, Notifier};
 use crate::image::ImageEncoder;
 use crate::jsonrpc::{self, Message, RpcError, INVALID_PARAMS, INVALID_REQUEST, PARSE_ERROR};
 use crate::log::LogLevel;
@@ -40,17 +40,36 @@ impl std::fmt::Debug for Server {
     }
 }
 
+/// Sends a request to the client over a bidirectional transport and waits for its result
+/// (`None` on an error response, no answer, or cancellation of the request being served).
+pub(crate) type ClientRequest = Arc<dyn Fn(&str, Value, &CancelToken) -> Option<Value> + Send + Sync>;
+
 /// Per-connection state used only by legacy (`initialize`-based) clients. Modern requests are
 /// fully described by their own `_meta`.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Session {
     pub legacy: Option<Version>,
     pub log_level: Option<LogLevel>,
+    /// The client declared form elicitation in `initialize`.
+    pub elicitation: bool,
+    /// Set by transports that can send the client requests (stdio).
+    pub requester: Option<ClientRequest>,
+}
+
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("legacy", &self.legacy)
+            .field("log_level", &self.log_level)
+            .field("elicitation", &self.elicitation)
+            .field("requester", &self.requester.is_some())
+            .finish()
+    }
 }
 
 impl Session {
     pub fn legacy(version: Version) -> Self {
-        Self { legacy: Some(version), log_level: None }
+        Self { legacy: Some(version), ..Self::default() }
     }
 }
 
@@ -67,6 +86,11 @@ pub(crate) enum Inbound {
     },
     /// A JSON-RPC batch array (2025-03-26 only, accepted from any client).
     Batch(Vec<Value>),
+    /// A response to a request this server sent; `result` is `None` for an error response.
+    Response {
+        id: Value,
+        result: Option<Value>,
+    },
     /// Send this error response back immediately.
     Reply(Value),
     Ignore,
@@ -87,7 +111,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Inbound {
     }
 }
 
-pub(crate) fn classify(v: Value) -> Inbound {
+pub(crate) fn classify(mut v: Value) -> Inbound {
+    let is_response = v.get("method").is_none()
+        && v.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+        && v.get("id").is_some_and(|id| id.is_string() || id.is_number())
+        && (v.get("result").is_some() || v.get("error").is_some());
+    if is_response {
+        let id = v["id"].take();
+        return Inbound::Response { id, result: v.get_mut("result").map(Value::take) };
+    }
     match jsonrpc::classify(v) {
         Ok(Message::Request { id, method, params }) => Inbound::Request { id, method, params },
         Ok(Message::Notification { method, params }) => Inbound::Notification { method, params },
@@ -112,6 +144,18 @@ impl Server {
 
     pub fn config(&self) -> &Config {
         &self.engine.config
+    }
+
+    /// Put every action a tool call performs to `gate` first (see [`crate::gate`]). Applies
+    /// to every clone of this server.
+    pub fn with_gate(self, gate: Arc<dyn crate::gate::ActionGate>) -> Self {
+        self.engine.set_gate(Some(gate));
+        self
+    }
+
+    /// Install, replace (`Some`) or remove (`None`) the action gate.
+    pub fn set_gate(&self, gate: Option<Arc<dyn crate::gate::ActionGate>>) {
+        self.engine.set_gate(gate);
     }
 
     /// Run settles and condition waits through `waiter` instead of a plain polling one over
@@ -250,10 +294,14 @@ impl Server {
             return self.initialize(params, session).map(Some);
         }
         let meta = protocol::read_meta(params)?;
+        let mut requester = None;
         let (version, log_level) = match meta.version {
             Some(v) => (v, meta.log_level),
             None => {
                 let s = session.lock().unwrap_or_else(|e| e.into_inner());
+                if s.elicitation {
+                    requester = s.requester.clone();
+                }
                 match s.legacy {
                     Some(v) => (v, s.log_level),
                     // The handshake-era revisions allow `ping` at any time, including before
@@ -299,8 +347,35 @@ impl Server {
                 if args.is_some_and(|a| !a.is_object()) {
                     return Err(RpcError::invalid_params("tool arguments must be an object"));
                 }
-                let ctx = Ctx::new(log_level, meta.progress_token.clone(), cancel, notify);
+                let mut ctx = Ctx::new(log_level, meta.progress_token.clone(), cancel, notify);
+                let ask =
+                    requester.as_ref().map(|r| move |method: &str, params: Value| r(method, params, cancel));
+                if version.is_modern() {
+                    if protocol::supports_form_elicitation(meta.client_capabilities.as_ref()) {
+                        ctx.elicit = Elicit::Retry;
+                    }
+                    // A retry carrying the answer to the confirmation this exact call asked for.
+                    let state = p.and_then(|p| p.get("requestState")).and_then(Value::as_str);
+                    if state.is_some_and(|s| s == engine.call_fingerprint(name, args)) {
+                        if let Some(answer) =
+                            p.and_then(|p| p.get("inputResponses")).and_then(|r| r.get("confirm"))
+                        {
+                            ctx.confirmation.set(Some(crate::engine::accepted(answer)));
+                        }
+                    }
+                } else if let Some(ask) = &ask {
+                    ctx.elicit = Elicit::Request(ask, version >= Version::V2025_11_25);
+                }
                 match tools::call(engine, name, args, &ctx) {
+                    Some(_) if version.is_modern() && ctx.input_required.borrow().is_some() => {
+                        let params = ctx.input_required.borrow_mut().take();
+                        let result = json!({
+                            "resultType": "input_required",
+                            "inputRequests": { "confirm": { "method": "elicitation/create", "params": params } },
+                            "requestState": engine.call_fingerprint(name, args),
+                        });
+                        (result, None)
+                    }
                     Some(out) => (out.into_value(version), None),
                     None => return Ok(None),
                 }
@@ -338,7 +413,7 @@ impl Server {
         };
         if version.is_modern() {
             let obj = result.as_object_mut().expect("results are objects");
-            obj.insert("resultType".into(), "complete".into());
+            obj.entry("resultType").or_insert_with(|| "complete".into());
             let meta = obj.entry("_meta").or_insert_with(|| Value::Object(Map::new()));
             if let Some(m) = meta.as_object_mut() {
                 m.insert(META_SERVER_INFO.into(), self.server_info());
@@ -455,7 +530,13 @@ impl Server {
             .ok_or_else(|| RpcError::new(INVALID_PARAMS, "initialize needs params"))?;
         let requested = p.get("protocolVersion").and_then(Value::as_str);
         let version = protocol::negotiate_initialize(requested);
-        session.lock().unwrap_or_else(|e| e.into_inner()).legacy = Some(version);
+        {
+            let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+            s.legacy = Some(version);
+            // Elicitation arrived in 2025-06-18.
+            s.elicitation =
+                version >= Version::V2025_06_18 && protocol::supports_form_elicitation(p.get("capabilities"));
+        }
         let client = p.get("clientInfo").cloned().unwrap_or(Value::Null);
         self.engine.logger.log(
             LogLevel::Info,
@@ -511,7 +592,7 @@ impl Connection {
                     None
                 }
                 Inbound::Reply(v) => Some(v),
-                Inbound::Batch(_) | Inbound::Ignore => None,
+                Inbound::Batch(_) | Inbound::Ignore | Inbound::Response { .. } => None,
             }
         };
         match decode(line.as_bytes()) {

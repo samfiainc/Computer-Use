@@ -671,7 +671,7 @@ fn handle(
     }
     match decode(&req.body) {
         Inbound::Reply(v) => json_response(w, 400, &cors, &v, ka).map(|_| ka),
-        Inbound::Ignore => write_response(w, 202, &cors, b"", ka).map(|_| ka),
+        Inbound::Ignore | Inbound::Response { .. } => write_response(w, 202, &cors, b"", ka).map(|_| ka),
         Inbound::Notification { method, params } => {
             if method == "notifications/cancelled" {
                 if let Some(id) = params.as_ref().and_then(|p| p.get("requestId")) {

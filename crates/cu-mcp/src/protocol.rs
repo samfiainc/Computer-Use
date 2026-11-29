@@ -108,6 +108,17 @@ pub struct RequestMeta {
     pub version: Option<Version>,
     pub log_level: Option<LogLevel>,
     pub progress_token: Option<Value>,
+    /// `io.modelcontextprotocol/clientCapabilities` of a modern request.
+    pub client_capabilities: Option<Value>,
+}
+
+/// Whether a client's capabilities allow form-mode elicitation: `elicitation` is declared and
+/// either lists `form` or, as clients before 2025-11-25 do, lists no mode at all.
+pub fn supports_form_elicitation(capabilities: Option<&Value>) -> bool {
+    capabilities
+        .and_then(|c| c.get("elicitation"))
+        .and_then(Value::as_object)
+        .is_some_and(|e| e.contains_key("form") || !e.contains_key("url"))
 }
 
 /// Read `params._meta`. Validates the modern fields when a protocol version is present.
@@ -134,6 +145,7 @@ pub fn read_meta(params: Option<&Value>) -> Result<RequestMeta, RpcError> {
             ));
         }
         out.version = Some(version);
+        out.client_capabilities = meta.get(META_CLIENT_CAPABILITIES).cloned();
     }
     if let Some(level) = meta.get(META_LOG_LEVEL) {
         let parsed = level.as_str().and_then(LogLevel::parse);
