@@ -69,6 +69,67 @@ function actionJson(action) {
   }
 }
 
+/**
+ * `value` as JSON for the native layer, strictly: a number JSON cannot carry (NaN, Infinity)
+ * would silently become `null`, which the toolkit reads as "use the default", so it is
+ * refused here, as is anything `JSON.stringify` cannot represent (BigInt, cycles, nesting
+ * deeper than the stack).
+ */
+function strictJson(value, what) {
+  let json;
+  try {
+    json = JSON.stringify(value, (key, v) => {
+      if (typeof v === 'number' && !Number.isFinite(v)) {
+        throw new InvalidArgumentError(`invalid argument: ${what}${key ? ` (${key})` : ''} must be a finite number, got ${v}`);
+      }
+      return v;
+    });
+  } catch (error) {
+    if (error instanceof InvalidArgumentError) throw error;
+    throw new InvalidArgumentError(`invalid argument: ${what} cannot be serialized: ${error.message}`, { cause: error });
+  }
+  if (json === undefined) throw new InvalidArgumentError(`invalid argument: ${what} cannot be serialized`);
+  return json;
+}
+
+/**
+ * An options bag for a toolkit operation as JSON, without its `signal`; `undefined` (all
+ * defaults) when there is none. Keys are camelCase here and re-keyed to the toolkit's
+ * snake_case by the native layer, which also accepts snake_case as is.
+ */
+function optionsJson(options, what) {
+  if (options == null) return undefined;
+  if (typeof options !== 'object' || Array.isArray(options)) {
+    throw new InvalidArgumentError(`invalid argument: ${what} must be an object, got ${Array.isArray(options) ? 'an array' : typeof options}`);
+  }
+  const { signal, ...rest } = options;
+  return strictJson(rest, what);
+}
+
+function actionsJson(actions) {
+  if (!Array.isArray(actions)) throw new InvalidArgumentError('invalid argument: actions must be an array of actions');
+  return strictJson(actions, 'actions');
+}
+
+/** A short text for a native cancellation, from whatever an AbortSignal was aborted with. */
+function reasonText(reason) {
+  try {
+    return reason instanceof Error ? reason.message : String(reason);
+  } catch {
+    return 'aborted';
+  }
+}
+
+/**
+ * For a call whose native work can be cancelled: the token to pass to the native layer and
+ * the `onAbort` hook that fires it. Both are `undefined` when the call has no signal.
+ */
+function cancellation(options) {
+  if (signalOf(options) === undefined) return [undefined, undefined];
+  const token = new native.NativeCancel();
+  return [token, (reason) => token.cancel(reasonText(reason))];
+}
+
 function chordString(chord) {
   return Array.isArray(chord) ? chord.join('+') : chord;
 }
@@ -237,6 +298,50 @@ class Screenshot {
     return this.#computer.ocr(this, options);
   }
 
+  #annotate(marks, style, sync) {
+    const styleJson = optionsJson(style, 'style');
+    const source = marks instanceof Observation ? marks : marks?.observation instanceof Observation ? marks.observation : null;
+    if (source) {
+      const handle = source.native;
+      return sync ? this.#frame.annotateObservationSync(handle, styleJson) : this.#frame.annotateObservation(handle, styleJson);
+    }
+    if (!Array.isArray(marks)) {
+      throw new InvalidArgumentError('invalid argument: marks must be an array of { rect, label } or an Observation');
+    }
+    const marksJson = strictJson(marks, 'marks');
+    return sync ? this.#frame.annotateSync(marksJson, styleJson) : this.#frame.annotate(marksJson, styleJson);
+  }
+
+  #other(other) {
+    if (!(other instanceof Screenshot)) throw new InvalidArgumentError('invalid argument: expected a Screenshot to compare with');
+    return other.native;
+  }
+
+  async annotate(marks, style, options) {
+    const call = options ?? style;
+    return new Screenshot(await run(() => this.#annotate(marks, style, false), call), this.#computer);
+  }
+
+  annotateSync(marks, style) {
+    return new Screenshot(sync(() => this.#annotate(marks, style, true)), this.#computer);
+  }
+
+  async diff(other, options) {
+    return JSON.parse(await run(() => this.#frame.diff(this.#other(other), optionsJson(options, 'diff options')), options));
+  }
+
+  diffSync(other, options) {
+    return JSON.parse(sync(() => this.#frame.diffSync(this.#other(other), optionsJson(options, 'diff options'))));
+  }
+
+  async contentHash(options) {
+    return run(() => this.#frame.contentHash(), options);
+  }
+
+  contentHashSync() {
+    return sync(() => this.#frame.contentHashSync());
+  }
+
   get [Symbol.toStringTag]() {
     return 'Screenshot';
   }
@@ -295,10 +400,12 @@ class UIElement {
 /** An LLM-ready snapshot: rendered text plus the numbered marks it refers to. */
 class Observation {
   #computer;
+  #marks;
 
   /** @internal */
-  constructor(computer, payload, frame) {
+  constructor(computer, payload, frame, marks) {
     this.#computer = computer;
+    this.#marks = marks;
     const { observation, rendered, actions } = payload;
     this.text = rendered.text;
     this.tokens = rendered.tokens;
@@ -314,6 +421,11 @@ class Observation {
     this.timings = observation.timings;
     this.stats = observation.stats;
     this.screenshot = frame ? new Screenshot(frame, computer) : null;
+  }
+
+  /** @internal The native marks, for `Screenshot.annotate`. */
+  get native() {
+    return this.#marks;
   }
 
   mark(index) {
@@ -333,6 +445,251 @@ class Observation {
   }
 }
 
+/** An `Observation` out of a native observation package. */
+function observationOf(computer, nativeObservation) {
+  return new Observation(computer, JSON.parse(nativeObservation.json), nativeObservation.frame(), nativeObservation.marks());
+}
+
+// What `Computer.step` needs from an `Observer` it is handed: its native half and a way to
+// record the turn the step made.
+const OBSERVERS = new WeakMap();
+
+/**
+ * Observes turn after turn: mark numbers stay stable while an element stays on screen, and
+ * every turn after the first renders as a delta when that is shorter. See
+ * {@link Computer.observer}.
+ */
+class Observer {
+  #n;
+  #host;
+  #turns = 0;
+  #last = null;
+  // Bumped by reset(), so a turn that was in flight across a reset does not resurrect state.
+  #epoch = 0;
+
+  /** @internal */
+  constructor(nativeObserver, host) {
+    this.#n = nativeObserver;
+    this.#host = host;
+    OBSERVERS.set(this, {
+      native: nativeObserver,
+      host,
+      epoch: () => this.#epoch,
+      record: (epoch, summary, observation) => this.#record(epoch, summary, observation),
+    });
+  }
+
+  #record(epoch, summary, observation) {
+    if (epoch === this.#epoch) {
+      this.#turns = summary.turn;
+      this.#last = observation;
+    }
+    this.#host.seen(observation);
+    return { ...summary, observation };
+  }
+
+  async observe(renderOptions, options) {
+    const call = options ?? renderOptions;
+    const [token, onAbort] = cancellation(call);
+    const epoch = this.#epoch;
+    const report = await run(() => this.#n.observe(optionsJson(renderOptions, 'render options'), token), call, onAbort);
+    return this.#record(epoch, JSON.parse(report.json), observationOf(this.#host.computer, report.observation()));
+  }
+
+  reset() {
+    this.#n.reset();
+    this.#epoch++;
+    this.#turns = 0;
+    this.#last = null;
+  }
+
+  setOptions(options) {
+    sync(() => this.#n.setOptions(optionsJson(options ?? {}, 'observe options')));
+  }
+
+  get turns() {
+    return this.#turns;
+  }
+
+  get last() {
+    return this.#last;
+  }
+
+  get [Symbol.toStringTag]() {
+    return 'Observer';
+  }
+}
+
+const DONE = Object.freeze({ value: undefined, done: true });
+// Removes the abort listener of a subscription that was garbage collected without close().
+const SUBSCRIPTION_SIGNALS = new FinalizationRegistry(({ signal, onabort }) => signal.removeEventListener('abort', onabort));
+
+// The state of a subscription lives apart from the `Subscription` object, because the native
+// wake-up callback has to reach it and that callback is a garbage-collection root for as long
+// as the reader thread runs. The state therefore points at the native subscription only
+// while a `next()` is pending (`native`); an idle, abandoned subscription stays collectable,
+// and collecting it closes the daemon connection and ends its thread.
+function subscriptionState(computer) {
+  return { computer, waiters: [], done: false, failure: null, native: null, timer: null, cleanup: null };
+}
+
+function subscriptionIdle(state) {
+  if (state.timer !== null) clearInterval(state.timer);
+  state.timer = null;
+  state.native = null;
+}
+
+/** End a subscription: with `failure`, the oldest pending (or else the next) `next()` rejects once. */
+function subscriptionFinish(state, native, failure) {
+  if (state.done) return;
+  state.done = true;
+  const waiters = state.waiters.splice(0);
+  if (failure) {
+    if (waiters.length) waiters.shift().reject(failure.error);
+    else state.failure = failure;
+  }
+  for (const waiter of waiters) waiter.resolve(DONE);
+  subscriptionIdle(state);
+  if (state.cleanup) state.cleanup();
+  state.cleanup = null;
+  if (native) {
+    try {
+      native.close();
+    } catch {
+      // Closing is best effort; the finalizer closes it again.
+    }
+  }
+}
+
+/** The native wake-up: hand every answer that arrived to the `next()` that asked for it. */
+function subscriptionDrain(state) {
+  const native = state.native;
+  if (!native) return;
+  while (state.waiters.length) {
+    let answer;
+    try {
+      answer = native.take();
+    } catch (error) {
+      subscriptionFinish(state, native, { error: convert(error) });
+      return;
+    }
+    if (answer == null) return;
+    const json = answer.json;
+    if (json == null) {
+      subscriptionFinish(state, native);
+      return;
+    }
+    let event;
+    try {
+      event = JSON.parse(json);
+      const frame = answer.frame();
+      if (frame) event.screenshot = new Screenshot(frame, state.computer);
+    } catch (error) {
+      subscriptionFinish(state, native, { error: convert(error) });
+      return;
+    }
+    state.waiters.shift().resolve({ value: event, done: false });
+  }
+  subscriptionIdle(state);
+}
+
+/**
+ * Events pushed by a daemon, as an async iterator. See {@link Computer.subscribe}.
+ */
+class Subscription {
+  #native = null;
+  #state;
+
+  /** @internal */
+  constructor(computer, nativeComputer, request, signal) {
+    const state = subscriptionState(computer);
+    this.#state = state;
+    if (signal !== undefined && signal.aborted) {
+      // Nothing is opened; the first next() reports why.
+      state.done = true;
+      state.failure = { error: abortReason(signal) };
+      return;
+    }
+    const nativeSubscription = sync(() =>
+      nativeComputer.subscribe(strictJson(request, 'subscribe request'), () => {
+        try {
+          subscriptionDrain(state);
+        } catch {
+          // Nothing may escape into the native caller.
+        }
+      }),
+    );
+    this.#native = nativeSubscription;
+    if (signal !== undefined) {
+      const weak = new WeakRef(nativeSubscription);
+      const onabort = () => subscriptionFinish(state, weak.deref(), { error: abortReason(signal) });
+      signal.addEventListener('abort', onabort, { once: true });
+      state.cleanup = () => {
+        signal.removeEventListener('abort', onabort);
+        SUBSCRIPTION_SIGNALS.unregister(this);
+      };
+      SUBSCRIPTION_SIGNALS.register(this, { signal, onabort }, this);
+    }
+  }
+
+  next() {
+    const state = this.#state;
+    if (state.failure) {
+      const { error } = state.failure;
+      state.failure = null;
+      return Promise.reject(error);
+    }
+    if (state.done) return Promise.resolve(DONE);
+    return new Promise((resolve, reject) => {
+      state.waiters.push({ resolve, reject });
+      state.native = this.#native;
+      // A pending next() is the one thing about a subscription that keeps the process alive.
+      if (state.timer === null) state.timer = setInterval(noop, 0x7fffffff);
+      let asked = false;
+      try {
+        asked = this.#native.request();
+      } catch {
+        // Treated as closed.
+      }
+      if (!asked) subscriptionFinish(state, this.#native);
+    });
+  }
+
+  return() {
+    this.close();
+    return Promise.resolve(DONE);
+  }
+
+  close() {
+    this.#state.failure = null;
+    if (this.#state.done) return;
+    subscriptionFinish(this.#state, this.#native);
+  }
+
+  get closed() {
+    return this.#state.done;
+  }
+
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+
+  get [Symbol.toStringTag]() {
+    return 'Subscription';
+  }
+}
+
+// Node.js 18.17 has no Symbol.asyncDispose.
+if (typeof Symbol.asyncDispose === 'symbol') {
+  Object.defineProperty(Subscription.prototype, Symbol.asyncDispose, {
+    value() {
+      return this.return().then(noop);
+    },
+    writable: true,
+    configurable: true,
+  });
+}
+
 /** A daemon hosted by this process; see {@link Computer.serve}. */
 class Daemon {
   #daemon;
@@ -345,6 +702,14 @@ class Daemon {
 
   stop(options) {
     return run(() => this.#daemon.stop(), options);
+  }
+
+  setKillSwitch(engaged, reason) {
+    sync(() => this.#daemon.setKillSwitch(engaged === true, reason == null ? undefined : String(reason)));
+  }
+
+  notify(topic) {
+    sync(() => this.#daemon.notify(topic));
   }
 
   [Symbol.asyncDispose]() {
@@ -383,6 +748,14 @@ class MockControls {
 
   setTrusted(trusted) {
     this.#n.mockSetTrusted(trusted);
+  }
+
+  setTree(tree) {
+    sync(() => this.#n.mockSetTree(strictJson(tree, 'tree')));
+  }
+
+  setText(regions) {
+    sync(() => this.#n.mockSetText(strictJson(regions, 'text regions')));
   }
 }
 
@@ -432,17 +805,21 @@ class Computer {
    * comes. A signal that aborts while the action is still waiting for its turn guarantees the
    * native call is never made.
    */
-  #act(options, prepare) {
-    return run(() => {
-      const signal = signalOf(options);
-      const go = prepare();
-      const turn = this.#tail.then(() => {
-        if (signal !== undefined && signal.aborted) throw abortReason(signal);
-        return go();
-      });
-      this.#tail = turn.then(noop, noop);
-      return turn;
-    }, options);
+  #act(options, prepare, onAbort) {
+    return run(
+      () => {
+        const signal = signalOf(options);
+        const go = prepare();
+        const turn = this.#tail.then(() => {
+          if (signal !== undefined && signal.aborted) throw abortReason(signal);
+          return go();
+        });
+        this.#tail = turn.then(noop, noop);
+        return turn;
+      },
+      options,
+      onAbort,
+    );
   }
 
   #perform(options, build) {
@@ -612,9 +989,113 @@ class Computer {
 
   async observe(options) {
     const result = await run(() => this.#n.observe(bag(options)), options);
-    const observation = new Observation(this, JSON.parse(result.json), result.frame());
+    const observation = observationOf(this, result);
     this.#observation = observation;
     return observation;
+  }
+
+  observer(options) {
+    const nativeObserver = sync(() => this.#n.observer(optionsJson(options, 'observe options')));
+    return new Observer(nativeObserver, {
+      computer: this,
+      seen: (observation) => {
+        this.#observation = observation;
+      },
+    });
+  }
+
+  // --- Waiting, and acting in one call -------------------------------------------------------
+
+  #settled(report) {
+    const frame = report.frame();
+    return { ...JSON.parse(report.json), screenshot: frame ? new Screenshot(frame, this) : null };
+  }
+
+  async settle(options) {
+    const [token, onAbort] = cancellation(options);
+    return this.#settled(await run(() => this.#n.settle(optionsJson(options, 'settle options'), token), options, onAbort));
+  }
+
+  async actAndSettle(actions, options) {
+    const [token, onAbort] = cancellation(options);
+    const report = await this.#act(
+      options,
+      () => {
+        const [actionsText, optionsText] = [actionsJson(actions), optionsJson(options, 'settle options')];
+        return () => this.#n.actAndSettle(actionsText, optionsText, token);
+      },
+      onAbort,
+    );
+    return this.#settled(report);
+  }
+
+  async waitFor(condition, options) {
+    const [token, onAbort] = cancellation(options);
+    const json = await run(
+      () => {
+        if (condition == null || typeof condition !== 'object' || Array.isArray(condition)) {
+          throw new InvalidArgumentError('invalid argument: condition must be an object with a type');
+        }
+        return this.#n.waitFor(strictJson(condition, 'condition'), optionsJson(options, 'wait options'), token);
+      },
+      options,
+      onAbort,
+    );
+    return JSON.parse(json);
+  }
+
+  async waitForElement(selector, options) {
+    const { state, value, signal, ...wait } = bag(options) ?? {};
+    const matcher = typeof selector === 'string' ? { selector } : selector;
+    if (matcher == null || typeof matcher !== 'object') {
+      throw new InvalidArgumentError('invalid argument: expected a selector string or an element matcher');
+    }
+    const waited = await this.waitFor({ ...matcher, type: 'element', state, value }, { ...wait, signal });
+    return waited.value ? new UIElement(this, waited.value) : null;
+  }
+
+  async step(actions, options) {
+    // `step(actions, options)`, or `step(request)` with the actions inside the request.
+    const request = Array.isArray(actions) || actions == null ? { ...bag(options), actions: actions ?? [] } : actions;
+    if (typeof request !== 'object') {
+      throw new InvalidArgumentError('invalid argument: step takes an array of actions and options, or one request object');
+    }
+    const [token, onAbort] = cancellation(request);
+    let internals;
+    let epoch;
+    const report = await this.#act(
+      request,
+      () => {
+        const { observer, signal, ...wire } = request;
+        if (observer != null) {
+          internals = OBSERVERS.get(observer);
+          if (!internals || internals.host.computer !== this) {
+            throw new InvalidArgumentError('invalid argument: observer must come from this computer\'s observer()');
+          }
+          epoch = internals.epoch();
+        }
+        const text = strictJson(wire, 'step request');
+        return () => this.#n.step(text, internals?.native, token);
+      },
+      onAbort,
+    );
+    const result = this.#settled(report);
+    const made = report.observation();
+    if (made) {
+      const observation = observationOf(this, made);
+      if (internals) result.observation = internals.record(epoch, result.observation, observation);
+      else {
+        this.#observation = observation;
+        result.observation = { ...result.observation, observation };
+      }
+    }
+    return result;
+  }
+
+  // --- Daemon events -------------------------------------------------------------------------
+
+  subscribe(topics, options) {
+    return new Subscription(this, this.#n, topics, signalOf(options));
   }
 
   /** The most recent result of `observe()`, which `clickMark` resolves against. */
@@ -786,6 +1267,8 @@ module.exports = {
   Screenshot,
   UIElement,
   Observation,
+  Observer,
+  Subscription,
   Daemon,
   FIT_PRESETS,
   fitSize,

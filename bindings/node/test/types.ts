@@ -143,3 +143,85 @@ async function main(): Promise<void> {
 }
 
 void main;
+
+// --- Waiting, observers, steps, annotation, subscriptions ---------------------------------------
+import type {
+  ActAndSettleReport,
+  DaemonEvent,
+  FrameDiff,
+  Observer,
+  ObserverTurn,
+  Screenshot,
+  Settled,
+  StepResult,
+  Subscription,
+  UIElement as Element,
+  Waited,
+} from 'computer-use-native';
+
+export async function bridge(computer: Computer, signal: AbortSignal): Promise<void> {
+  const settled: Settled = await computer.settle({ quietMs: 50, maxWaitMs: 500, region: { x: 0, y: 0, width: 10, height: 10 }, signal });
+  const outcome: 'stable' | 'timeout' = settled.outcome;
+  const acted: ActAndSettleReport = await computer.actAndSettle([{ type: 'click', at: { x: 1, y: 2 } }], { pollMs: 5, signal });
+  const waited: Waited = await computer.waitFor({ type: 'element', selector: 'button', state: 'enabled' }, { timeoutMs: 100, signal });
+  await computer.waitFor({ type: 'window', title: { exact: 'Save' }, state: 'gone' });
+  await computer.waitFor({ type: 'app', bundleId: 'com.apple.TextEdit', state: 'frontmost' });
+  await computer.waitFor({ type: 'text', text: 'Submit', gone: true });
+  await computer.waitFor({ type: 'delay', ms: 5 });
+  const element: Element | null = await computer.waitForElement('button', { state: 'value', value: { contains: 'x' }, timeoutMs: 10 });
+  void [outcome, acted.effect, acted.screenshot?.width, waited.polls, element?.id];
+
+  const observer: Observer = computer.observer({ ocr: 'off', screenshot: true, tree: { maxDepth: 12 } });
+  const turn: ObserverTurn = await observer.observe({ format: 'compact', tokenBudget: 800, signal });
+  await observer.observe(undefined, { signal });
+  await turn.observation.click(turn.marks[0]);
+  observer.setOptions({ ocr: 'auto' });
+  observer.reset();
+  const turns: number = observer.turns;
+  void [turns, observer.last?.text, turn.delta?.appeared[0]?.index];
+
+  const step: StepResult = await computer.step([{ type: 'key', chord: 'cmd+s' }], {
+    settle: { quietMs: 80 },
+    waitFor: { type: 'element', selector: 'button[title="Done"]' },
+    wait: { timeoutMs: 2000 },
+    observe: { format: 'outline', options: { ocr: 'off' } },
+    signal,
+  });
+  await computer.step([], { observe: true, observer, settle: false });
+  await computer.step({ actions: [{ type: 'type_text', text: 'x' }], observe: true });
+  void [step.performed, step.effect, step.waited?.value, step.observation?.observation.marks, step.screenshot?.pixels];
+
+  const shot = await computer.screenshot();
+  const marked: Screenshot = await shot.annotate(turn, { thickness: 2, palette: ['#ff0000', [0, 0, 255]] }, { signal });
+  shot.annotateSync([{ rect: { x: 0, y: 0, width: 5, height: 5 }, label: '1' }]);
+  await shot.annotate(turn.observation);
+  const diff: FrameDiff = await shot.diff(marked, { tile: 16, signal });
+  const hash: string = await shot.contentHash({ signal });
+  void [diff.bounds?.width, shot.diffSync(marked).rects, hash, shot.contentHashSync()];
+
+  const subscription: Subscription = computer.subscribe(['focus', 'kill_switch'], { signal });
+  computer.subscribe({ topics: ['frames'], intervalMs: 50, transport: 'inline', capture: { maxDimension: 640 } });
+  for await (const event of subscription) {
+    const each: DaemonEvent = event;
+    if (each.event === 'focus_changed') void each.data.app.pid;
+    else if (each.event === 'frame') void each.screenshot?.width;
+    else if (each.event === 'kill_switch') void each.data.engaged;
+    break;
+  }
+  subscription.close();
+  const closed: boolean = subscription.closed;
+  void closed;
+
+  computer.mock?.setTree(await computer.tree());
+  computer.mock?.setText([{ text: 'OK', bounds: { x: 0, y: 0, width: 1, height: 1 }, confidence: 1 }]);
+  const daemon = computer.serve();
+  daemon.setKillSwitch(true, 'stop');
+  daemon.notify('focus');
+
+  // @ts-expect-error unknown condition type
+  await computer.waitFor({ type: 'weather' });
+  // @ts-expect-error an element condition needs a matcher
+  await computer.waitFor({ type: 'element' });
+  // @ts-expect-error unknown topic
+  computer.subscribe(['weather']);
+}

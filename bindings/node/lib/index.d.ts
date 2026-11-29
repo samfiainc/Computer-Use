@@ -41,6 +41,11 @@ export interface Rect {
  *   runs. For an action or a read that had already been handed to the native layer, the work
  *   cannot be recalled: it runs to completion and its outcome is discarded, so the action
  *   **may have happened**. Actions issued afterwards still wait for it to finish.
+ * - The waiting calls ({@link Computer.settle}, {@link Computer.actAndSettle},
+ *   {@link Computer.waitFor}, {@link Computer.step}, {@link Observer.observe}) go further: an
+ *   abort **cancels the native work** within milliseconds, so the thread it ran on is free
+ *   again. Input that a cancelled `actAndSettle` or `step` had already performed stays
+ *   performed.
  * - No listener stays behind on the signal, so one signal can be reused for any number of calls.
  */
 export interface CallOptions {
@@ -271,6 +276,86 @@ export class Screenshot {
   jpegSync(options?: number | Omit<EncodeOptions, 'format'>): Buffer;
   /** Recognize the text in this frame. */
   ocr(options?: CallOptions): Promise<TextRegion[]>;
+  /**
+   * A copy of this screenshot with a set-of-marks overlay: an outline and a numbered tag per
+   * mark, so a model can say "click 12" about the picture. Pass an {@link Observation} (or an
+   * {@link ObserverTurn}) to draw its marks, or your own `{ rect, label }` boxes in global
+   * points. Marks outside the frame are clipped away; this screenshot is not modified. Runs
+   * off the event loop.
+   * @throws {InvalidArgumentError} on malformed marks or style, or an empty frame.
+   */
+  annotate(marks: Observation | ObserverTurn | readonly AnnotationMark[], style?: AnnotateStyle & CallOptions, options?: CallOptions): Promise<Screenshot>;
+  annotateSync(marks: Observation | ObserverTurn | readonly AnnotationMark[], style?: AnnotateStyle): Screenshot;
+  /**
+   * What changed between this screenshot and `other` (same size and format required), tile
+   * by tile. Runs off the event loop.
+   * @throws {InvalidArgumentError} when the two differ in size or format.
+   */
+  diff(other: Screenshot, options?: DiffOptions & CallOptions): Promise<FrameDiff>;
+  diffSync(other: Screenshot, options?: DiffOptions): FrameDiff;
+  /**
+   * A 64-bit hash of the pixels (size, format and every visible byte; row padding and
+   * metadata do not count) as 16 lowercase hex digits. Equal screenshots hash equal, across
+   * processes and across the Rust, C, Python and Node surfaces. Not cryptographic.
+   */
+  contentHash(options?: CallOptions): Promise<string>;
+  contentHashSync(): string;
+}
+
+/** One box of a set-of-marks overlay. */
+export interface AnnotationMark {
+  /** Where to draw, in global points. */
+  rect: Rect;
+  /** The tag text (at most 64 bytes). Defaults to `index`, then to the mark's position in the list. */
+  label?: string | number;
+  index?: number;
+}
+
+/** A colour as `"#rrggbb"`, `"#rrggbbaa"`, `[r, g, b]` or `[r, g, b, a]` (0-255). */
+export type AnnotationColor = string | readonly [number, number, number] | readonly [number, number, number, number];
+
+export interface AnnotateStyle {
+  /** Outline thickness in points (at most 64). */
+  thickness?: number;
+  /** Tag text size, 1-16; chosen from the frame's scale when omitted. */
+  fontScale?: number;
+  /** Opacity of a fill inside each box, 0 (none, the default) to 255. */
+  fillAlpha?: number;
+  /** Colours cycled through the marks (1-256 of them). */
+  palette?: readonly AnnotationColor[];
+}
+
+export interface DiffOptions {
+  /** Tile edge in pixels, 1-4096 (default 32). */
+  tile?: number;
+  /** Per-channel difference that still counts as equal, 0-255 (default 0). */
+  tolerance?: number;
+  /** Report at most this many rectangles, 1-1024 (default 8). */
+  maxRects?: number;
+  /** How readily neighbouring changed areas are merged into one rectangle (default 0.25). */
+  mergeSlack?: number;
+}
+
+/** A rectangle in the pixels of a screenshot. */
+export interface PixelRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FrameDiff {
+  identical: boolean;
+  /** Share of the tiles that changed, 0-1. */
+  changedFraction: number;
+  changedTiles: number;
+  totalTiles: number;
+  /** Where the change is, in pixels. */
+  rects: PixelRect[];
+  /** Bounding box of all change in pixels; null when identical. */
+  bounding: PixelRect | null;
+  /** {@link bounding} in global points (through the second screenshot's bounds); null when identical. */
+  bounds: Rect | null;
 }
 
 // --- Input ---------------------------------------------------------------------------------------
@@ -511,6 +596,353 @@ export class Observation {
   toString(): string;
 }
 
+// --- Waiting, stateful observation and steps -----------------------------------------------------
+//
+// The option objects in this section are the toolkit's own (the same ones the C and Python
+// bindings take), spelled in camelCase here. snake_case keys (`quiet_ms`) are accepted as
+// well. They are strict: an unknown key, a wrong type, or a NaN is an InvalidArgumentError
+// before anything happens. Durations are milliseconds; one day at most.
+
+/** Capture options in the toolkit's wire shape, as the nested `capture` of other options. */
+export interface WireCaptureOptions {
+  /** What to capture (default the main display). */
+  target?: 'main_display' | { display: number } | { window: number } | { region: Rect };
+  maxDimension?: number;
+  showCursor?: boolean;
+  maxAgeMs?: number;
+}
+
+/** Tree options in the toolkit's wire shape, as the nested `tree` of {@link ObserverOptions}. */
+export interface WireTreeOptions {
+  /** Whose tree to read (default the frontmost application). */
+  target?: 'focused_app' | { app: number } | { window: number };
+  maxDepth?: number | null;
+  maxNodes?: number | null;
+  visibleOnly?: boolean;
+  timeoutMs?: number;
+}
+
+export interface SettleOptions extends CallOptions {
+  /** The screen counts as settled once nothing changed for this long (default 100). */
+  quietMs?: number;
+  /** Never return before this long has passed (default 0). */
+  minWaitMs?: number;
+  /** Give up, with `outcome: 'timeout'`, after this long (default 3000). */
+  maxWaitMs?: number;
+  /**
+   * Keep watching at least this long for a first change before concluding that nothing
+   * happened (default 0 for {@link Computer.settle}, 250 after actions).
+   */
+  reactionWindowMs?: number;
+  /** Watch only this region, in global points. */
+  region?: Rect;
+  /** Capture only the watched region rather than the display (default true). */
+  cropCapture?: boolean;
+  capture?: WireCaptureOptions;
+  /** Sample at this fixed interval instead of the adaptive default. */
+  pollMs?: number;
+  /** Regions whose change is ignored (a clock, a video), in global points. */
+  masks?: readonly Rect[];
+  /** Ignore change smaller than this many square points. */
+  ignoreArea?: number;
+  /** Write off perpetually changing spots such as spinners and carets (default true). */
+  noise?: boolean;
+}
+
+/** What a settle saw. */
+export interface SettleReport {
+  /** `timeout`: `maxWaitMs` passed before the screen went quiet. Not an error. */
+  outcome: 'stable' | 'timeout';
+  elapsedMs: number;
+  /** Significant change was seen at some point. */
+  changed: boolean;
+  /** The final frame differs from the first one; `changed && !netChanged` means it changed back. */
+  netChanged: boolean;
+  firstChangeAfterMs: number | null;
+  lastChangeAfterMs: number | null;
+  /** How long the screen had been quiet at the last sample. */
+  quietForMs: number;
+  /** Bounding box of all significant change, in global points. */
+  changedBounds: Rect | null;
+  /** Where it changed: up to eight rectangles in global points. */
+  changedRects: Rect[];
+  /** Share of the watched area that changed, 0-1. */
+  changedFraction: number;
+  /** Regions written off as noise. */
+  noiseRects: Rect[];
+  /** Frames captured. */
+  samples: number;
+}
+
+/** A {@link SettleReport} plus the last frame captured: after `stable`, the settled screen. */
+export interface Settled extends SettleReport {
+  screenshot: Screenshot | null;
+}
+
+/** `no_change`: nothing on screen reacted. `unsettled`: it was still changing at the deadline. */
+export type ActEffect = 'no_change' | 'settled' | 'unsettled';
+
+export interface ActAndSettleReport {
+  effect: ActEffect;
+  /** How many of the actions were performed. */
+  performed: number;
+  actionMs: number;
+  elapsedMs: number;
+  settle: SettleReport | null;
+  /** The settled screen. */
+  screenshot: Screenshot | null;
+}
+
+/** How text is matched: a string is a case-insensitive substring. */
+export type TextMatcher = string | { exact: string } | { contains: string } | { containsIgnoreCase: string };
+
+/** Which element: a selector, an id, a role with a title, or a label. Exactly one of the four. */
+export type ElementMatcher = { selector: string } | { id: string } | { role: string; title: string } | { label: string };
+
+export type ElementState = 'exists' | 'gone' | 'enabled' | 'disabled' | 'focused' | 'value';
+
+/** What {@link Computer.waitFor} waits for. */
+export type WaitCondition =
+  | ({ type: 'element'; state?: ElementState; /** For `state: 'value'`. */ value?: TextMatcher } & ElementMatcher)
+  | {
+      type: 'window';
+      title?: TextMatcher;
+      app?: string;
+      pid?: number;
+      id?: number;
+      includeOffscreen?: boolean;
+      state?: 'exists' | 'gone' | 'frontmost';
+    }
+  | ({ type: 'app'; state?: 'running' | 'gone' | 'frontmost' } & ({ name: string } | { bundleId: string } | { pid: number }))
+  | { type: 'text'; text: TextMatcher; region?: Rect; /** Wait for it to disappear. */ gone?: boolean; minConfidence?: number }
+  | { type: 'screen_change'; region?: Rect; minArea?: number; masks?: readonly Rect[] }
+  | { type: 'focus_change' }
+  | { type: 'delay'; ms: number };
+
+export interface WaitOptions extends CallOptions {
+  /** Reject with {@link TimeoutError} after this long (default 5000). */
+  timeoutMs?: number;
+  /** Check at this fixed interval instead of the adaptive default. */
+  pollMs?: number;
+}
+
+/**
+ * The result of a wait. `value` is what matched: the element ({@link ElementData} without
+ * children), {@link WindowInfo}, {@link AppInfo}, {@link TextRegion}, the changed rectangles
+ * for `screen_change`, the newly focused element for `focus_change`; `null` for `gone`
+ * states and `delay`.
+ */
+export interface Waited<T = unknown> {
+  elapsedMs: number;
+  polls: number;
+  value: T;
+}
+
+export interface WaitForElementOptions extends WaitOptions {
+  /** Default `exists`. */
+  state?: ElementState;
+  /** The value to wait for, with `state: 'value'`. */
+  value?: TextMatcher;
+}
+
+/** How a turn or an observation is rendered. Defaults depend on `format`. */
+export interface RenderOptions {
+  format?: ObserveFormat;
+  /** Include non-interactive text and headings. */
+  includeText?: boolean;
+  /** Include structural containers (tree formats only). */
+  includeContainers?: boolean;
+  coords?: 'none' | 'point' | 'frame';
+  /** Truncate labels / values to this many characters. */
+  maxLabel?: number;
+  maxValue?: number;
+  maxElements?: number | null;
+  tokenBudget?: number | null;
+  /** Head each run of elements with its window and region (flat formats). */
+  groupHeadings?: boolean;
+  /** Add the "what can I do here" lines after the header. */
+  affordances?: boolean;
+}
+
+/** What an {@link Observer} looks at. Patches the toolkit's defaults at any depth. */
+export interface ObserverOptions {
+  /** When to run OCR (default `auto`). */
+  ocr?: 'off' | 'auto' | 'always';
+  /** Capture a screenshot every turn, returned on the turn's observation. */
+  screenshot?: boolean;
+  capture?: WireCaptureOptions;
+  tree?: WireTreeOptions;
+  /** Keep at most this many windows in the summary (default 8). */
+  maxWindows?: number;
+  /** The toolkit's other observe settings (`prune`, `marks`, `fuse`, ...), in its wire shape. */
+  [setting: string]: unknown;
+}
+
+/** What changed between two turns of an {@link Observer}. */
+export interface ObservationDelta {
+  /** New marks, with their numbers. */
+  appeared: Omit<Mark, 'action'>[];
+  /** Marks that are gone, with their old numbers. */
+  disappeared: Omit<Mark, 'action'>[];
+  changed: Record<string, unknown>[];
+  /** Surviving marks whose number changed: `[old, new]`. */
+  renumbered: [number, number][];
+  /** `[previous, current]` descriptions when focus moved. */
+  focus: [string | null, string | null] | null;
+  textAppeared: string[];
+  textDisappeared: string[];
+  /** Marks present and identical in both turns. */
+  unchanged: number;
+  /** App or window switches. */
+  context: string[];
+}
+
+/** One turn of an {@link Observer}. */
+export interface ObserverTurn {
+  /** What to show the model: the full observation on the first turn (or when a delta would not be shorter), otherwise only what changed. */
+  text: string;
+  /** Estimated tokens of {@link text}. */
+  tokens: number;
+  /** Whether {@link text} is a full observation rather than a delta. */
+  full: boolean;
+  /** 1 for the first turn since creation or {@link Observer.reset}. */
+  turn: number;
+  /** The numbers of every mark now on screen. */
+  marks: number[];
+  /** Null on a first turn. */
+  delta: ObservationDelta | null;
+  /**
+   * The whole observation behind this turn, with the stable numbers: `observation.text` is
+   * always the full rendering, `observation.click(n)` acts on a mark.
+   */
+  observation: Observation;
+}
+
+/**
+ * Observes turn after turn. A mark keeps its number for as long as its element stays on
+ * screen (retired numbers are not reused), and each turn after the first is rendered as a
+ * delta when that is the shorter message. Create one with {@link Computer.observer}.
+ */
+export class Observer {
+  private constructor();
+  /**
+   * Observe and render one turn. Also becomes the computer's {@link Computer.lastObservation},
+   * so {@link Computer.clickMark} works on its numbers. Missing permissions do not reject: the
+   * observation carries less and says why in its notes. An aborted call may still have
+   * consumed a turn.
+   */
+  observe(render?: RenderOptions & CallOptions, options?: CallOptions): Promise<ObserverTurn>;
+  /**
+   * Forget everything: the next turn is a first turn and numbering starts over. Call it when
+   * the model's context is cleared, since the old numbers then mean nothing to it. Never
+   * blocks: a turn in flight finishes with the old numbering.
+   */
+  reset(): void;
+  /** Patch the observe options for later turns; numbering continues. */
+  setOptions(options: ObserverOptions): void;
+  /** Turns completed since creation or the last {@link reset}. */
+  readonly turns: number;
+  /** The observation of the latest turn, or null before the first. */
+  readonly last: Observation | null;
+}
+
+export interface StepOptions extends CallOptions {
+  /**
+   * Wait for the screen to react and settle after the actions: `true` (default) with the
+   * after-action defaults, an object for your own, `false` to skip (also the way to act when
+   * the screen cannot be captured).
+   */
+  settle?: boolean | Omit<SettleOptions, 'signal'>;
+  /** Then wait for this condition; a timeout rejects with {@link TimeoutError}. */
+  waitFor?: WaitCondition;
+  /** Deadline and polling of {@link waitFor}. */
+  wait?: Omit<WaitOptions, 'signal'>;
+  /**
+   * Then observe: `true` with defaults, or render options, plus `options` to patch what is
+   * observed (not together with {@link observer}, which has its own).
+   */
+  observe?: boolean | (RenderOptions & { options?: ObserverOptions });
+  /** Make the observation a turn of this observer: stable numbers and deltas across steps. */
+  observer?: Observer;
+}
+
+/** {@link Computer.step} with everything in one object. */
+export interface StepRequest extends StepOptions {
+  actions?: readonly Action[];
+}
+
+export interface StepResult {
+  /** How many actions were performed. */
+  performed: number;
+  /** `performed` when no settle ran. */
+  effect: ActEffect | 'performed';
+  settle: SettleReport | null;
+  waited: Waited | null;
+  /** The observation as a turn (turn 1, full, unless an observer was given); null unless asked for. */
+  observation: ObserverTurn | null;
+  /** The settled screen, or the observation's screenshot when its options asked for one. */
+  screenshot: Screenshot | null;
+}
+
+// --- Daemon events -------------------------------------------------------------------------------
+
+export type EventTopic = 'frames' | 'focus' | 'apps' | 'kill_switch';
+
+export interface SubscribeRequest {
+  topics: readonly EventTopic[];
+  /** Poll interval for `frames`, `focus` and `apps`; 0 or omitted is the daemon's default. */
+  intervalMs?: number;
+  /** What `frames` captures. */
+  capture?: WireCaptureOptions;
+  /**
+   * How frame events carry pixels: `auto` (default: shared memory when the daemon grants it,
+   * otherwise metadata only), `inline` (over the socket), `shm`, or `none` (metadata only).
+   */
+  transport?: 'auto' | 'inline' | 'shm' | 'none';
+}
+
+interface EventBase {
+  /** Per-subscription counter from 1; a gap means the daemon dropped events you did not read in time. */
+  seq: number;
+}
+
+/** One event pushed by the daemon. */
+export type DaemonEvent = EventBase &
+  (
+    | {
+        event: 'frame';
+        data: { frameId: number; width: number; height: number; stride: number; format: 'bgra8' | 'rgba8'; bounds: Rect; sequence: number; [key: string]: unknown };
+        /** The pixels, when the transport delivers them. */
+        screenshot?: Screenshot;
+      }
+    | { event: 'focus_changed' | 'app_launched' | 'app_terminated'; data: { app: AppInfo } }
+    | { event: 'kill_switch'; data: { engaged: boolean; reason?: string } }
+    | { event: 'shutdown'; data: { reason: string } }
+  );
+
+/**
+ * Events from a daemon as an async iterator: `for await (const event of subscription)`.
+ * Leaving the loop (`break`, `return`, a throw) closes it. See {@link Computer.subscribe} for
+ * its lifetime rules.
+ */
+export class Subscription implements AsyncIterableIterator<DaemonEvent> {
+  private constructor();
+  /**
+   * The next event. Rejects once with the error that ended the stream (the daemon went away:
+   * {@link IoError}; the signal aborted: its reason), and resolves `{ done: true }` ever after.
+   */
+  next(): Promise<IteratorResult<DaemonEvent, undefined>>;
+  /** Close; what `break` calls. */
+  return(): Promise<IteratorResult<DaemonEvent, undefined>>;
+  /** End the subscription and its daemon connection. Pending `next()` calls resolve `{ done: true }`. Idempotent. */
+  close(): void;
+  /** True once closed or ended. */
+  readonly closed: boolean;
+  [Symbol.asyncIterator](): this;
+  /** `await using subscription = computer.subscribe(...)`. Absent on Node.js 18.17. */
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
 // --- Applications, windows, displays, text -------------------------------------------------------
 
 export interface AppInfo {
@@ -627,6 +1059,10 @@ export interface MockControls {
   releaseAllCount(): number;
   /** Simulate granting or revoking the Accessibility permission. */
   setTrusted(trusted: boolean): void;
+  /** Replace the accessibility tree the mock reports (the shape {@link Computer.tree} returns). */
+  setTree(tree: Tree): void;
+  /** Replace the text the mock's OCR finds. */
+  setText(regions: readonly TextRegion[]): void;
 }
 
 /** A daemon hosted by this process; see {@link Computer.serve}. */
@@ -636,6 +1072,18 @@ export class Daemon {
   readonly socketPath: string;
   /** Shut down gracefully; resolves once the daemon has stopped. Safe to call twice. */
   stop(options?: CallOptions): Promise<void>;
+  /**
+   * Engage or release the kill switch: while engaged, every request that would change the
+   * machine fails with {@link BlockedError}, and `kill_switch` subscribers are told. Wire it
+   * to a hotkey or a stop button. Does nothing once the daemon has stopped.
+   */
+  setKillSwitch(engaged: boolean, reason?: string): void;
+  /**
+   * Tell subscribers of a topic to look now rather than at their next poll: call it from
+   * whatever already notices the change in your process. An event is only sent if something
+   * did change.
+   */
+  notify(topic: 'frames' | 'focus' | 'apps'): void;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -747,8 +1195,70 @@ export class Computer {
   tree(options?: TreeOptions): Promise<Tree>;
   /** Prune, mark and render what is on screen into a few hundred tokens of text. */
   observe(options?: ObserveOptions): Promise<Observation>;
-  /** The most recent {@link observe} result, which {@link clickMark} resolves against. */
+  /**
+   * The most recent observation, which {@link clickMark} resolves against: from
+   * {@link observe}, from a turn of one of this computer's observers, or from a {@link step}.
+   */
   readonly lastObservation: Observation | null;
+  /**
+   * A stateful observer: stable mark numbers across turns, and deltas instead of repeating
+   * the whole screen to the model every turn.
+   * @throws {InvalidArgumentError} on unknown or malformed options.
+   */
+  observer(options?: ObserverOptions): Observer;
+
+  // Waiting
+  /**
+   * Wait until the screen has been quiet for `quietMs`. Running out of `maxWaitMs` is not an
+   * error (`outcome` says so). Needs screen capture. Aborting cancels the native wait.
+   */
+  settle(options?: SettleOptions): Promise<Settled>;
+  /**
+   * Perform the actions in order, then wait for the screen to react and settle. Part of the
+   * action queue, like every other input call. An action that fails rejects with its error
+   * (earlier ones were performed). Aborting cancels at the next action boundary or mid-settle:
+   * what was performed stays performed.
+   */
+  actAndSettle(actions: readonly Action[], options?: SettleOptions): Promise<ActAndSettleReport>;
+  /**
+   * Wait for a condition, with a deadline.
+   * @throws {TimeoutError} when `timeoutMs` (default 5000) passes first,
+   * {@link InvalidArgumentError} for a malformed condition (before any waiting).
+   */
+  waitFor(condition: WaitCondition, options?: WaitOptions): Promise<Waited>;
+  /**
+   * {@link waitFor} for an element, by selector (or another {@link ElementMatcher}). Resolves
+   * to the element, or to null when waiting for it to be `gone`.
+   */
+  waitForElement(selector: string | ElementMatcher, options?: WaitForElementOptions): Promise<UIElement | null>;
+  /**
+   * One agent step in one call: perform the actions, wait for the UI (settle, then an
+   * optional condition), and observe. Everything is validated before the first action, so a
+   * typo costs no input. Part of the action queue. Aborting cancels the native work at
+   * whichever stage it is in.
+   */
+  step(actions?: readonly Action[] | null, options?: StepOptions): Promise<StepResult>;
+  step(request: StepRequest): Promise<StepResult>;
+
+  // Daemon events
+  /**
+   * Subscribe to events of the daemon this computer is connected to. Returns at once; the
+   * connection is made when the first event is asked for, and a failure to connect is
+   * reported by that `next()`.
+   *
+   * Lifetime: each subscription reads on a thread of its own (never the libuv pool). A
+   * pending `next()` (a running `for await`) keeps the process alive, like any pending
+   * read; a subscription nobody is waiting on does not. Close it (`break`, `close()`,
+   * `await using`) when done; one that is dropped without closing is closed by the garbage
+   * collector, eventually. Events you do not ask for in time are dropped by the daemon, and
+   * `seq` shows the gap.
+   *
+   * `signal` ends the subscription: the pending (or else the next) `next()` rejects with its
+   * reason.
+   * @throws {UnsupportedError} unless this computer came from {@link Computer.connect} /
+   * {@link Computer.connectTcp}; {@link InvalidArgumentError} for unknown topics.
+   */
+  subscribe(topics: readonly EventTopic[] | SubscribeRequest, options?: CallOptions): Subscription;
   /** Act on mark `index` of the most recent {@link observe} result. */
   clickMark(index: number, options?: CallOptions): Promise<void>;
   /**

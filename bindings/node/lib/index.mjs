@@ -6,6 +6,8 @@ export const {
   Screenshot,
   UIElement,
   Observation,
+  Observer,
+  Subscription,
   Daemon,
   FIT_PRESETS,
   fitSize,
