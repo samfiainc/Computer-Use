@@ -534,17 +534,23 @@ impl Stream {
         }
         .map_err(|e| error_from_retained(&e, "adding stream output"))?;
 
-        let (tx, rx) = sync_channel(1);
+        // Not waited for: the start completion arrives together with the first frame (measured
+        // 100–150 ms after the call, the frame 5–8 ms later), and the engine already waits a
+        // bounded time for that frame before serving the capture another way. A start that
+        // fails later marks the stream failed; one that never finishes is retired by the engine
+        // once it has stayed silent for the configured timeout.
+        let failed = shared.clone();
         let started = RcBlock::new(move |error: *mut NSError| {
-            let result = if error.is_null() { Ok(()) } else { Err(error_from_ns(error, "starting stream")) };
-            let _ = tx.try_send(result);
+            if !error.is_null() {
+                let reason = error_from_ns(error, "starting stream").to_string();
+                let _ = catch_unwind(AssertUnwindSafe(|| failed.fail(reason)));
+            }
         });
         // SAFETY: the handler matches the expected signature and is copied by the callee.
         unsafe { stream.startCaptureWithCompletionHandler(Some(&started)) };
+        // Dropping `this` (e.g. when the engine gives up on the stream) stops whatever started.
         let this =
             Self { shared: shared.clone(), stream: Shared(stream), _output: Shared(output), _queue: queue };
-        // If starting failed or timed out, dropping `this` stops whatever did start.
-        wait(&rx, config.timeout, "starting stream")??;
         Ok(this)
     }
 }

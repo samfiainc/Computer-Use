@@ -628,6 +628,21 @@ fn a_stream_that_has_not_delivered_yet_is_kept_and_used_once_it_does() {
 }
 
 #[test]
+fn a_stream_that_never_delivers_anything_is_retired_and_restarted_after_a_back_off() {
+    let config = CaptureConfig { timeout: Duration::from_millis(50), ..CaptureConfig::default() };
+    let (engine, state) = engine_with(config);
+    state.silent_start.store(true, Ordering::SeqCst);
+    engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
+    let first = only_stream(&state);
+    std::thread::sleep(Duration::from_millis(50 * 4 + 20));
+    // Served by a one-shot; the silent stream is retired as a failed start, not restarted yet.
+    assert_eq!(engine.capture(&fresh(CaptureTarget::MainDisplay)).unwrap().rgba(0, 0)[0], TAG_SHOT);
+    assert!(!first.is_running());
+    assert_eq!((attempts(&state), engine.stats().stream_errors), (1, 1));
+    assert_eq!(engine.stats().active_streams, 0);
+}
+
+#[test]
 fn a_stream_that_dies_while_starting_is_an_error_and_is_stopped() {
     let (engine, state) = engine();
     state.silent_start.store(true, Ordering::SeqCst);

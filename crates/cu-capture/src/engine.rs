@@ -31,6 +31,8 @@ const STREAM_RETRY_BACKOFF_MAX: Duration = Duration::from_secs(30);
 /// completes; a one-shot costs about 50 ms, so waiting much longer than this only loses time. A
 /// stream that stays silent is kept: it becomes usable as soon as it does deliver.
 const FIRST_FRAME_WAIT_MIN: Duration = Duration::from_millis(100);
+/// A stream silent since its start for this many [`CaptureConfig::timeout`]s is retired.
+const STALLED_START_TIMEOUTS: u32 = 4;
 /// Delivery latency assumed for a stream that has not delivered a sample yet.
 const DEFAULT_DELIVERY_LATENCY: Duration = Duration::from_millis(10);
 /// Bounds on the slack added to the quiet window for delivery latency (see
@@ -171,6 +173,8 @@ pub(crate) struct StreamShared {
     /// Display refresh interval in nanoseconds; 0 = unknown (a window, or the platform cannot
     /// tell).
     refresh: AtomicU64,
+    /// When the stream was asked to start.
+    started_at: Instant,
     /// Fresh waits that timed out since the last confirmation.
     silent_waits: AtomicU32,
     idle_stop: Option<Duration>,
@@ -219,6 +223,7 @@ impl StreamShared {
             delivery_latency: AtomicU64::new(0),
             current: AtomicBool::new(false),
             refresh: AtomicU64::new(0),
+            started_at: Instant::now(),
             silent_waits: AtomicU32::new(0),
             idle_stop: config.idle_stop,
             state: AtomicU8::new(STATE_RUNNING),
@@ -317,6 +322,14 @@ impl StreamShared {
         };
         self.delivery_latency.store(smoothed.saturating_add(1), Ordering::Relaxed);
         self.current.store(current, Ordering::Release);
+    }
+
+    /// Whether the stream has been running for longer than `limit` without delivering a single
+    /// sample: its start never really completed.
+    fn stalled(&self, now: Instant, limit: Duration) -> bool {
+        self.is_running()
+            && self.last_sample.load(Ordering::Relaxed) == 0
+            && now.saturating_duration_since(self.started_at) > limit
     }
 
     /// Record the refresh interval of the display this stream captures.
@@ -969,6 +982,15 @@ impl<P: Platform> Engine<P> {
     fn stream_for(&self, key: StreamKey, bounds: Rect, scale: f64) -> Result<Arc<ActiveStream<P>>> {
         let is_window = matches!(key.source, FrameSource::Window(_));
         let mut streams = lock(&self.streams.list);
+        // A stream that has delivered nothing at all for several timeouts never really started
+        // (a still screen still gets its first frame within milliseconds): retire it, and
+        // restart it only after the usual back-off.
+        let now = Instant::now();
+        let limit = self.config.timeout.saturating_mul(STALLED_START_TIMEOUTS);
+        for stream in streams.iter().filter(|s| s.shared.stalled(now, limit)) {
+            stream.shared.fail("stream delivered nothing after starting".into());
+            self.note_start_failure(stream.shared.key.source);
+        }
         self.streams.retain(&mut streams, |shared| {
             // A window that changed size needs a stream of the new size; the old one is useless.
             let resized = is_window
@@ -1004,20 +1026,24 @@ impl<P: Platform> Engine<P> {
             Err(error) => {
                 if !matches!(error, Error::PermissionDenied(_)) {
                     bump(&self.counters.stream_errors);
-                    let mut failures = lock(&self.start_failures);
-                    // Sources come and go (windows close); keep only pauses still in force.
-                    failures.retain(|(source, f)| *source == key.source || f.backing_off());
-                    let index =
-                        failures.iter().position(|(source, _)| *source == key.source).unwrap_or_else(|| {
-                            failures.push((key.source, StartFailures::default()));
-                            failures.len() - 1
-                        });
-                    failures[index].1.count += 1;
-                    failures[index].1.last = Some(Instant::now());
+                    self.note_start_failure(key.source);
                 }
                 Err(error)
             }
         }
+    }
+
+    /// Count a failed start of `source`, pausing further attempts (see [`StartFailures`]).
+    fn note_start_failure(&self, source: FrameSource) {
+        let mut failures = lock(&self.start_failures);
+        // Sources come and go (windows close); keep only pauses still in force.
+        failures.retain(|(s, f)| *s == source || f.backing_off());
+        let index = failures.iter().position(|(s, _)| *s == source).unwrap_or_else(|| {
+            failures.push((source, StartFailures::default()));
+            failures.len() - 1
+        });
+        failures[index].1.count += 1;
+        failures[index].1.last = Some(Instant::now());
     }
 
     /// Start a stream and give it a moment to deliver its first frame.
