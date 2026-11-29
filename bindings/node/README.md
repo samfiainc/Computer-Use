@@ -53,6 +53,18 @@ computer.mock.takeEvents();
 //   { type: 'mouse_up', ... } ]
 ```
 
+`computer.mock` also has `events()` (the same without clearing), `clearEvents()`,
+`releaseAllCount()` (how often `releaseAll()` ran; releases are not events), `setTrusted(bool)`
+to simulate the Accessibility permission, and `canonicalEvents({ take })`, which returns the
+log in the toolkit's canonical form shared by the Rust, C and Python surfaces:
+
+```ts
+computer.mock.canonicalEvents();
+// [ { event: 'mouse_move', data: { x: 10, y: 20 } },
+//   { event: 'mouse_down', data: { at: { x: 10, y: 20 }, button: 'left', click_count: 1, modifiers: {} } },
+//   ... ]
+```
+
 ## API tour
 
 Full signatures and doc comments are in [`lib/index.d.ts`](lib/index.d.ts).
@@ -72,8 +84,23 @@ await shot.encode({ format: 'webp', fit: 'claude' });   // { data, width, height
 `fit` shrinks before encoding: a preset (`'claude'`, `'claude-high-res'`, `'openai'`,
 `'points'`) or `{ maxLongEdge, maxShortEdge, maxPixels, maxPixelsPerPoint }`.
 
-`shot.pixels` aliases the capture backend's own allocation (`stride * height` bytes; rows may be
-padded). Screenshots of the same frame return the same `Buffer`. Do not write to it.
+`shot.pixels` aliases the capture backend's own allocation: row `y` starts at `y * stride`, rows
+may be padded, and screenshots of the same frame return the same `Buffer`. The Buffer keeps the
+pixels alive by itself, after the `Screenshot` and the `Computer` are gone.
+
+**Do not write to it.** JavaScript has no read-only Buffers, so a write goes straight into
+memory that other screenshots of the same frame, capture caches and encoders on other threads
+are reading. Use `shot.rgba()` or `Buffer.from(shot.pixels)` for pixels of your own.
+
+You get a private copy instead of a view when a view is impossible: in runtimes that forbid
+external buffers (Electron), in a `worker_threads` worker while another thread holds the view of
+the same frame, and after someone detached the view (`pixels.buffer.transfer()`). External
+buffers cannot be transferred to another thread; `postMessage` copies them or throws.
+
+Native frame memory is reported to V8 and collected under its pressure, but Node.js only runs
+native finalizers between event-loop turns. A loop that takes screenshots with `screenshotSync()`
+and never awaits anything therefore holds every frame until it yields: in long synchronous loops,
+`await` something (or use `screenshot()`) now and then.
 
 ### Input
 
@@ -92,6 +119,58 @@ await computer.perform({ type: 'key_down', key: 'shift' });   // the full action
 Sync twins: `clickSync`, `doubleClickSync`, `rightClickSync`, `moveSync`, `scrollSync`,
 `typeSync`, `keySync`, `cursorPositionSync`, `performSync`, `screenshotSync`, `displaysSync`,
 `appsSync`, `windowsSync`, `permissionsSync`.
+
+#### Ordering
+
+Actions (pointer, keyboard, `perform`, `releaseAll`, element actions, app and window control)
+run **in the order you issue them, one at a time, per `Computer`**, whether or not you await
+each one: `computer.type('a'); computer.type('b')` types `ab`, and a click's move/down/up is
+never interleaved with another action. A failed action does not hold up the ones behind it.
+Arguments are read when you make the call, not when its turn comes.
+
+Three things are outside that queue. Reads (`screenshot`, `tree`, `observe`, `find*`,
+`cursorPosition`, ...) run concurrently on the thread pool, so await an action before reading
+its effect. The `*Sync` twins run immediately on the calling thread; do not mix them with
+asynchronous input that is still pending. And two `Computer` objects for the same machine do
+not know about each other.
+
+The thread pool is libuv's (4 threads unless `UV_THREADPOOL_SIZE` says otherwise) and is shared
+with `fs`, `dns.lookup` and `crypto`; a native call that blocks for long (a `wait` action, a
+slow accessibility tree) occupies one of its threads for that time.
+
+Numbers are checked rather than coerced: ids (`pid`, `window`, `display`) must be exact
+integers, coordinates must be finite and come in pairs, limits must be non-negative (fractions
+round down, `Infinity` means "no limit"). Anything else is an `InvalidArgumentError`, never a
+silently different target.
+
+### Cancellation
+
+Every promise-returning call takes an `AbortSignal`, in its options bag or as a trailing
+`{ signal }` argument:
+
+```ts
+const controller = new AbortController();
+await computer.click(640, 400, { signal: controller.signal });
+await computer.type('hello', { signal: controller.signal });
+await computer.observe({ format: 'compact', signal: AbortSignal.timeout(2000) });
+await shot.jpeg(80, { signal: controller.signal });
+```
+
+- A signal that is **already aborted** rejects with `signal.reason` (an `AbortError`
+  `DOMException` by default) and nothing is sent to the machine.
+- Aborting **while an action waits its turn** behind earlier actions rejects at once, and the
+  action is guaranteed never to run. This is how to drop a backlog: abort, then
+  `await computer.releaseAll()`.
+- Aborting **after the native call has started** also rejects at once, but the work cannot be
+  recalled: it finishes in the background and its result is discarded. For input this means the
+  action **may have happened** (or may still happen within the next moments); look at the screen
+  before assuming either. Later actions still wait for it to finish, so order is preserved.
+- No listener is left on the signal, so one long-lived signal can serve any number of calls.
+
+The adapters take the same option (`adapter.execute(block, { signal })`,
+`executeAnthropicToolCall(computer, block, options, { signal })`, and the AI SDK's own
+`{ abortSignal }`). There an abort rejects instead of being reported to the model as a failed
+action, stops the rest of a batch, cuts `wait` actions short, and still releases held keys.
 
 ### Accessibility, observations and selectors
 
@@ -157,6 +236,7 @@ Every failure is a `ComputerUseError` subclass with a stable `.code`:
 | `PlatformError` | `platform` | `.platformCode` |
 | `IoError` | `io` | |
 | `AmbiguousError` | `ambiguous` | `.count` (selector matched several elements) |
+| `InternalError` | `internal` | a bug in the native layer (see below) |
 
 ```ts
 try {
@@ -167,7 +247,23 @@ try {
 }
 ```
 
-Async methods always reject (never throw synchronously), including for bad arguments.
+Async methods always reject (never throw synchronously), including for bad arguments. A sync
+twin throws the same class with the same code and message its async counterpart rejects with.
+Codes this version does not know (the toolkit may add some) surface as a plain
+`ComputerUseError` with the new `.code`.
+
+A Rust panic never takes the process down: the addon is built with unwinding, every entry point
+catches, and the panic becomes an `InternalError` thrown from the call (or rejecting its
+promise). The computer, its screenshots and every other object stay usable afterwards. Rust
+still prints the panic message to stderr; please report it.
+
+## Threads
+
+The addon can be loaded in the main thread and in any number of `worker_threads` workers at
+once; each gets its own classes, and `Computer` objects cannot be passed between threads (create
+one per thread; mock computers are then independent, `Computer.system()` and daemon connections
+address the same machine). Terminating a worker while its native calls are in flight is safe:
+the calls finish on the pool and their results are dropped.
 
 ## Tool adapters
 
@@ -255,6 +351,7 @@ the objects you then send to a provider yourself. The test suite and benchmark u
 | `npm test` | `node --test` suite against the mock |
 | `npm run typecheck` | Compiles `test/types.ts` against the published typings |
 | `npm run bench` | Call-overhead benchmark against the mock |
+| `scripts/verify-pack.sh` | Packs both npm packages as a release would, installs the tarballs into a throwaway project and smoke-tests them through `require`, `import` and `tsc` |
 
 Requirements: Node.js >= 18.17 and a Rust toolchain. `cargo build --no-default-features` (or
 `npm run build -- --no-default-features`) leaves out the real macOS backend and builds only the
@@ -264,16 +361,24 @@ The package is laid out for prebuilt binaries the usual napi-rs way: `npm/darwin
 `npm/darwin-x64` are the per-platform packages, `napi.targets` in `package.json` lists the
 triples, and `lib/native.cjs` loads a local build first and the platform package second. A
 release would build each target (`npm run build -- --target x86_64-apple-darwin`), collect the
-binaries with `napi artifacts`, and let `napi prepublish` add the `optionalDependencies`.
-Nothing here has been published.
+binaries with `napi artifacts`, and let `napi prepublish` add the `optionalDependencies`; the
+steps are written down in [`RELEASING.md`](RELEASING.md). Nothing here has been published.
 
 ## Layout
 
 ```
-src/            Rust: NativeComputer, frames and zero-copy buffers, async tasks, error encoding
+src/            Rust: NativeComputer, frames and zero-copy buffers, async tasks, error encoding,
+                checked number conversions, test-only hooks
 lib/native.*    addon loader and the generated native typings
 lib/index.*     the public API (CJS implementation, ESM wrapper, hand-written typings)
+lib/abort.cjs   AbortSignal plumbing shared by every asynchronous call
 lib/adapters.*  Anthropic, OpenAI and AI SDK tool adapters
 test/           node:test suites and compile-time type checks
 bench/          call-overhead benchmark
+scripts/        packaging verification
+npm/            the per-platform packages that carry the prebuilt addon
 ```
+
+The addon also exports a handful of underscore-prefixed functions (`_testPanic`,
+`_testViewCount`, `_mockSetFrame`, ...). They exist for the test suite, are absent from the
+typings, and are not API.
