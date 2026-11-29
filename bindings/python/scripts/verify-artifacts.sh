@@ -100,7 +100,8 @@ case "$(basename "$WHEEL")" in
 esac
 unzip -Z1 "$WHEEL" | sort >"$OUT/wheel-files.txt"
 for needed in computer_use/__init__.py computer_use/_native.abi3.so computer_use/_native.pyi \
-              computer_use/py.typed computer_use/errors.py computer_use/pyautogui.py computer_use/tools.py; do
+              computer_use/py.typed computer_use/errors.py computer_use/pyautogui.py computer_use/tools.py \
+              computer_use/aio.py computer_use/aio.pyi computer_use/_results.py; do
     grep -qx "$needed" "$OUT/wheel-files.txt" || fail "wheel lacks $needed"
 done
 stray="$(grep -Ev '^computer_use/[A-Za-z_]+\.(py|pyi)$|^computer_use/py\.typed$|^computer_use/_native\.abi3\.so$|^computer_use-[0-9][^/]*\.dist-info/' "$OUT/wheel-files.txt" || true)"
@@ -126,23 +127,35 @@ for needed in pyproject.toml PKG-INFO Cargo.toml bindings/python/Cargo.toml bind
               python/computer_use/_native.pyi; do
     grep -qx "$needed" "$OUT/sdist-files.txt" || fail "sdist lacks $needed"
 done
-# Every path dependency in the lock file (a package without a registry source) must ship.
-awk '/^\[\[package\]\]/{name=""; src=0} /^name = /{gsub(/"/,"",$3); name=$3} /^source = /{src=1}
-     /^$/{if(name!="" && !src) print name; name=""} END{if(name!="" && !src) print name}' "$HERE/Cargo.lock" |
-while read -r crate; do
-    [ "$crate" = computer-use-python ] && continue
-    grep -qx "crates/$crate/Cargo.toml" "$OUT/sdist-files.txt" || { echo "FAIL: sdist lacks path dependency crates/$crate" >&2; exit 1; }
-done || FAILED=1
+# Every path dependency (a package without a registry source) must ship, at the path cargo
+# resolves it to: not all of them sit directly under crates/ (cu-bridge is crates/cu-ffi/bridge).
+(cd "$HERE" && cargo metadata --format-version 1 --locked 2>"$OUT/metadata.log") |
+"$BUILD_VENV/bin/python" -c '
+import json, os, sys
+repo = os.path.realpath(sys.argv[1])
+for package in json.load(sys.stdin)["packages"]:
+    if package["source"] is None:
+        print(package["name"], os.path.relpath(os.path.realpath(package["manifest_path"]), repo))
+' "$REPO" >"$OUT/path-deps.txt" || { cat "$OUT/metadata.log" >&2; fail "cargo metadata"; }
+[ "$(wc -l <"$OUT/path-deps.txt")" -gt 5 ] || fail "implausibly few path dependencies: $(cat "$OUT/path-deps.txt")"
+while read -r crate manifest; do
+    grep -qx "$manifest" "$OUT/sdist-files.txt" || fail "sdist lacks path dependency $crate ($manifest)"
+    # Its sources too, not only the manifest.
+    grep -q "^$(dirname "$manifest")/src/.*\.rs$" "$OUT/sdist-files.txt" || fail "sdist lacks the sources of $crate"
+done <"$OUT/path-deps.txt"
 if grep -Eq '(^|/)(target|\.venv[^/]*|dist|__pycache__)/|\.so$|\.whl$|\.png$' "$OUT/sdist-files.txt"; then
     fail "build products in the sdist: $(grep -E '(^|/)(target|\.venv[^/]*|dist|__pycache__)/|\.so$|\.whl$|\.png$' "$OUT/sdist-files.txt" | head -5)"
 fi
-echo "  $(wc -l <"$OUT/sdist-files.txt" | tr -d ' ') files, every path dependency present"
+echo "  $(wc -l <"$OUT/sdist-files.txt" | tr -d ' ') files, all $(wc -l <"$OUT/path-deps.txt" | tr -d ' ') path dependencies present"
 
 say "twine check"
 "$BUILD_VENV/bin/python" -m twine check "$WHEEL" "$SDIST" || fail "twine check"
 
 # ----- install and test -----------------------------------------------------------------------
 
+VECTORS="$REPO/crates/cu-ffi/conformance/vectors.json"
+[ -f "$VECTORS" ] || { echo "missing $VECTORS" >&2; exit 2; }
+VECTOR_CASES="$("$BUILD_VENV/bin/python" -c 'import json, sys; print(len(json.load(open(sys.argv[1]))["cases"]))' "$VECTORS")"
 MATRIX="$OUT/matrix.txt"
 printf '%-12s %-9s %-7s %-7s %-7s %-7s %s\n' python artifact passed failed skipped errors result >"$MATRIX"
 
@@ -165,7 +178,8 @@ run_suite() {  # <version> <python> <label> <artifact>
             || echo "  note: $dep not installable here; tests needing it will skip"
     done
     # Run from a scratch directory holding only a copy of the tests, so the source tree's
-    # python/ directory cannot be imported by accident.
+    # python/ directory cannot be imported by accident. The copy is outside the repository, so
+    # the cross-language conformance vectors are pointed at explicitly.
     cp -R "$HERE/tests" "$work/tests"
     (
         cd "$work"
@@ -180,8 +194,21 @@ for module in (computer_use, _native):
     assert not path.startswith(lane + os.sep), path
 print(f"  installed at {os.path.dirname(os.path.realpath(computer_use.__file__))}")
 PY
-        "$venv/bin/python" -m pytest tests -q -p no:cacheprovider -ra >pytest.log 2>&1
+        CU_CONFORMANCE_VECTORS="$VECTORS" \
+            "$venv/bin/python" -m pytest tests -q -p no:cacheprovider -ra >pytest.log 2>&1
     ) && status=ok || status=FAILED
+    # The vectors must have been replayed against this artifact, not skipped.
+    if [ "$status" = ok ]; then
+        (cd "$work" && CU_CONFORMANCE_VECTORS="$VECTORS" "$venv/bin/python" -m pytest \
+            tests/test_conformance.py -q -p no:cacheprovider -rA >conformance.log 2>&1) || status=FAILED
+        cases="$(grep -c '^PASSED tests/test_conformance.py::test_conformance\[' "$work/conformance.log" || true)"
+        if [ "$cases" != "$VECTOR_CASES" ]; then
+            fail "conformance: $cases of $VECTOR_CASES cases passed"
+            status=FAILED
+        else
+            echo "  conformance: $cases/$VECTOR_CASES cases"
+        fi
+    fi
     local summary
     summary="$(tail -1 "$work/pytest.log" 2>/dev/null || true)"
     count() { echo "$summary" | grep -Eo "[0-9]+ $1" | grep -Eo '[0-9]+' || echo 0; }
