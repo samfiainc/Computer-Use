@@ -59,6 +59,10 @@ if(ComputerUse_FOUND AND NOT TARGET ComputerUse::computer_use)
     # (`--print native-static-libs`); set ComputerUse_STATIC_LIBS yourself to override.
     if(NOT DEFINED ComputerUse_STATIC_LIBS AND EXISTS "${_cu_config_dir}/ComputerUseStaticLibs.txt")
       file(STRINGS "${_cu_config_dir}/ComputerUseStaticLibs.txt" _cu_static_libs LIMIT_COUNT 1)
+      # CMake de-duplicates repeated link items, which would strip the `-framework` words from
+      # `-framework A -framework B`; pass each pair as one item instead.
+      string(REGEX REPLACE "-framework +([A-Za-z0-9_.]+)" "-Wl,-framework,\\1"
+        _cu_static_libs "${_cu_static_libs}")
       separate_arguments(ComputerUse_STATIC_LIBS NATIVE_COMMAND "${_cu_static_libs}")
     endif()
     if(ComputerUse_STATIC_LIBS)
