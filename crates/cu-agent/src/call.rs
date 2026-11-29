@@ -154,7 +154,7 @@ impl ToolCall {
                 OutputPayload::Gemini(gemini::FunctionResult::text(c, &result.text, result.is_error))
             }
         };
-        ToolOutput { payload, error: result.is_error.then_some(result.text), observation: None }
+        ToolOutput { payload, error: result.is_error.then_some(result.text), observation: None, note: None }
     }
 }
 
@@ -178,11 +178,35 @@ pub struct ToolOutput {
     pub error: Option<String>,
     /// The screenshot embedded in `payload`, if any.
     pub observation: Option<Observation>,
+    /// Text for the model that has no place in `payload` (OpenAI computer call outputs carry
+    /// only a screenshot); the OpenAI client sends it after the outputs, like `error`.
+    pub note: Option<String>,
 }
 
 impl ToolOutput {
     pub fn is_error(&self) -> bool {
         self.error.is_some()
+    }
+
+    /// Add a note for the model to this result: a text block (Anthropic), a `note` field
+    /// (Gemini, custom-function results), or — OpenAI computer call outputs have no text
+    /// field — a line in the user message the OpenAI client sends after the outputs.
+    pub fn add_note(&mut self, note: &str) {
+        match &mut self.payload {
+            OutputPayload::Anthropic(r) => r.push_blocks(vec![anthropic::ResultBlock::text(note)]),
+            OutputPayload::Gemini(r) => r.set_field("note", serde_json::json!(note)),
+            OutputPayload::OpenAiFunction(r) => {
+                r.output.push_str("\n");
+                r.output.push_str(note);
+            }
+            OutputPayload::OpenAi(_) => match &mut self.error {
+                Some(error) => {
+                    error.push('\n');
+                    error.push_str(note);
+                }
+                None => self.note = Some(note.to_string()),
+            },
+        }
     }
 
     /// The payload as the JSON object the provider expects.

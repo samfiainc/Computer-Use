@@ -98,6 +98,9 @@ pub struct Limits {
     pub max_retries: u32,
     /// Pause before the first retry; doubles each time.
     pub retry_backoff: Duration,
+    /// Upper bound on any one pause between retries, including one the server asked for with
+    /// `Retry-After` (a longer request is cut to this).
+    pub max_retry_wait: Duration,
 }
 
 impl Default for Limits {
@@ -108,6 +111,7 @@ impl Default for Limits {
             max_duration: None,
             max_retries: 2,
             retry_backoff: Duration::from_secs(2),
+            max_retry_wait: Duration::from_secs(60),
         }
     }
 }
@@ -143,6 +147,98 @@ pub enum StopReason {
     ApprovalStopped,
     /// The provider asked for human confirmation and it was not given.
     SafetyDeclined,
+    /// The conversation outgrew the client's context or image budget (see
+    /// [`AgentError::ContextBudget`]).
+    ContextBudget(String),
+    /// The model repeated the same actions with no effect on the screen (see
+    /// [`StuckPolicy`]).
+    Stuck,
+}
+
+/// What to do when the model is stuck: the same tool calls, turn after turn, with the screen
+/// unchanged after each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StuckPolicy {
+    /// Consecutive identical, ineffective turns that count as stuck (at least 2).
+    pub repeats: u32,
+    pub action: StuckAction,
+}
+
+impl Default for StuckPolicy {
+    fn default() -> Self {
+        Self { repeats: 3, action: StuckAction::Warn }
+    }
+}
+
+/// See [`StuckPolicy`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StuckAction {
+    /// Tell the model, in the turn's results, that its actions are having no visible effect.
+    Warn,
+    /// End the run with [`StopReason::Stuck`].
+    Stop,
+}
+
+/// The note added to a turn's results under [`StuckAction::Warn`].
+pub const STUCK_NOTE: &str =
+    "Note: the last few turns repeated the same actions and the screen did not change. \
+     They are not having the intended effect; try a different approach.";
+
+/// Something that happened during a run, for a [`TranscriptRecorder`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum TranscriptEvent<'a> {
+    RunStarted {
+        task: &'a str,
+    },
+    /// About to send `input` as model request number `step`.
+    Request {
+        step: u32,
+        input: &'a TurnInput,
+    },
+    /// The model answered.
+    Response {
+        step: u32,
+        turn: &'a ModelTurn,
+    },
+    /// A request failed and will be retried after `wait`.
+    Retry {
+        step: u32,
+        attempt: u32,
+        error: &'a AgentError,
+        wait: Duration,
+    },
+    /// A tool call was answered (run, declined or skipped) in `elapsed`.
+    ToolResult {
+        step: u32,
+        call: &'a ToolCall,
+        output: &'a ToolOutput,
+        elapsed: Duration,
+    },
+    /// Keys or buttons the model left held were released.
+    Released {
+        held_keys: usize,
+        held_buttons: usize,
+    },
+    RunFinished {
+        outcome: &'a RunOutcome,
+    },
+    /// The run ended with an error.
+    RunFailed {
+        error: &'a AgentError,
+    },
+}
+
+/// Receives every [`TranscriptEvent`] of a run, in order. A plain trait so recording and
+/// replay crates can plug in without this crate depending on them.
+pub trait TranscriptRecorder {
+    fn record(&mut self, event: &TranscriptEvent<'_>);
+}
+
+impl<F: FnMut(&TranscriptEvent<'_>)> TranscriptRecorder for F {
+    fn record(&mut self, event: &TranscriptEvent<'_>) {
+        self(event)
+    }
 }
 
 /// The result of [`Agent::run`].
@@ -193,22 +289,56 @@ pub struct Agent<C: ModelClient> {
     custom: Option<CustomHook>,
     stop_when: Option<StopHook>,
     sleeper: Arc<dyn Fn(Duration) + Send + Sync>,
+    recorder: Option<Box<dyn TranscriptRecorder>>,
+    stuck: Option<StuckPolicy>,
+    /// (signature of the last turn's calls, screen fingerprint after it, repeats so far)
+    last_turn: Option<(u64, Option<u64>, u32)>,
+    step: u32,
+    /// How long each call of the current turn took.
+    call_times: Vec<Duration>,
 }
 
 impl<C: ModelClient> Agent<C> {
-    pub fn new(client: C, executor: Executor) -> Self {
+    /// An agent over `client` and `executor`. The executor is given this agent's interrupt
+    /// handle so model-requested waits stop as soon as it is set.
+    pub fn new(client: C, mut executor: Executor) -> Self {
+        let interrupt = Arc::new(AtomicBool::new(false));
+        executor.set_interrupt(Some(interrupt.clone()));
         Self {
             client,
             executor,
             limits: Limits::default(),
             initial_screenshot: true,
-            interrupt: Arc::new(AtomicBool::new(false)),
+            interrupt,
             on_step: None,
             approve: None,
             confirm_safety: None,
             custom: None,
             stop_when: None,
             sleeper: Arc::new(std::thread::sleep),
+            recorder: None,
+            stuck: None,
+            last_turn: None,
+            step: 0,
+            call_times: Vec::new(),
+        }
+    }
+
+    /// Send every [`TranscriptEvent`] of each run to `recorder`.
+    pub fn with_recorder(mut self, recorder: impl TranscriptRecorder + 'static) -> Self {
+        self.recorder = Some(Box::new(recorder));
+        self
+    }
+
+    /// Detect a model stuck repeating ineffective actions (off by default).
+    pub fn detect_stuck(mut self, policy: StuckPolicy) -> Self {
+        self.stuck = Some(policy);
+        self
+    }
+
+    fn emit(&mut self, event: TranscriptEvent<'_>) {
+        if let Some(recorder) = self.recorder.as_mut() {
+            recorder.record(&event);
         }
     }
 
@@ -293,13 +423,24 @@ impl<C: ModelClient> Agent<C> {
     fn send(&mut self, input: TurnInput) -> Result<ModelTurn, AgentError> {
         let mut backoff = self.limits.retry_backoff;
         let mut input = Some(input);
+        let step = self.step;
+        if let (Some(recorder), Some(input)) = (self.recorder.as_mut(), input.as_ref()) {
+            recorder.record(&TranscriptEvent::Request { step, input });
+        }
         for attempt in 0.. {
             // Inputs carry screenshots; clone one only while a retry is still possible.
             let last = attempt >= self.limits.max_retries;
             let Some(this) = (if last { input.take() } else { input.clone() }) else { break };
             match self.client.send(this) {
                 Err(e) if e.is_retryable() && !last && !self.interrupted() => {
-                    (self.sleeper)(backoff);
+                    // Honour the server's Retry-After when it asks for longer than the schedule.
+                    let wait = self
+                        .client
+                        .retry_after()
+                        .map_or(backoff, |hint| hint.max(backoff))
+                        .min(self.limits.max_retry_wait);
+                    self.emit(TranscriptEvent::Retry { step, attempt: attempt + 1, error: &e, wait });
+                    (self.sleeper)(wait);
                     backoff = backoff.saturating_mul(2);
                 }
                 other => return other,
@@ -312,61 +453,132 @@ impl<C: ModelClient> Agent<C> {
     /// afterwards, why.
     fn run_calls(&mut self, calls: &[ToolCall]) -> (Vec<ToolOutput>, Option<StopReason>) {
         self.executor.begin_turn();
+        self.call_times.clear();
         let mut outputs = Vec::with_capacity(calls.len());
         let mut halt: Option<StopReason> = None;
         let mut failed = false;
         for call in calls {
-            if failed {
-                outputs.push(self.executor.skip(call));
-                continue;
+            let started = Instant::now();
+            let before = outputs.len();
+            self.run_call(call, &mut outputs, &mut failed, &mut halt);
+            if outputs.len() > before {
+                self.call_times.push(started.elapsed());
             }
-            if self.interrupted() {
-                outputs.push(self.executor.decline(call, "Not executed: the user interrupted the run."));
-                (failed, halt) = (true, Some(StopReason::Interrupted));
-                continue;
-            }
-            match self.approve.as_mut().map_or(Decision::Allow, |hook| hook(call)) {
-                Decision::Allow => {}
-                Decision::Deny(reason) => {
-                    outputs.push(
-                        self.executor
-                            .decline(call, &format!("Not executed: the user declined this action. {reason}")),
-                    );
-                    failed = true;
-                    continue;
-                }
-                Decision::Stop => {
-                    outputs.push(self.executor.decline(call, "Not executed: the user stopped the run."));
-                    (failed, halt) = (true, Some(StopReason::ApprovalStopped));
-                    continue;
-                }
-            }
-            let prompts = call.safety_prompts();
-            let acknowledged =
-                !prompts.is_empty() && self.confirm_safety.as_mut().is_some_and(|hook| hook(call, &prompts));
-            if !prompts.is_empty() && !acknowledged {
-                outputs.push(self.executor.decline(
-                    call,
-                    "Not executed: this action requires user confirmation, which was not given.",
-                ));
-                (failed, halt) = (true, Some(StopReason::SafetyDeclined));
-                continue;
-            }
-            let output = match (call.custom(), self.custom.as_mut()) {
-                (Some(custom), Some(handler)) => call.custom_output(handler(&custom)),
-                _ => self.executor.execute(call, acknowledged),
-            };
-            failed = output.is_error();
-            outputs.push(output);
         }
         self.executor.finish_turn(&mut outputs);
+        if failed {
+            // The rest of the turn was skipped; do not leave anything held while the model
+            // replans.
+            self.release_held();
+        }
         (outputs, halt)
+    }
+
+    /// Answer one call of a turn: skip, decline, or run it.
+    fn run_call(
+        &mut self,
+        call: &ToolCall,
+        outputs: &mut Vec<ToolOutput>,
+        failed: &mut bool,
+        halt: &mut Option<StopReason>,
+    ) {
+        if *failed {
+            outputs.push(self.executor.skip(call));
+            return;
+        }
+        if self.interrupted() {
+            outputs.push(self.executor.decline(call, "Not executed: the user interrupted the run."));
+            (*failed, *halt) = (true, Some(StopReason::Interrupted));
+            return;
+        }
+        match self.approve.as_mut().map_or(Decision::Allow, |hook| hook(call)) {
+            Decision::Allow => {}
+            Decision::Deny(reason) => {
+                outputs.push(
+                    self.executor
+                        .decline(call, &format!("Not executed: the user declined this action. {reason}")),
+                );
+                *failed = true;
+                return;
+            }
+            Decision::Stop => {
+                outputs.push(self.executor.decline(call, "Not executed: the user stopped the run."));
+                (*failed, *halt) = (true, Some(StopReason::ApprovalStopped));
+                return;
+            }
+        }
+        let prompts = call.safety_prompts();
+        let acknowledged =
+            !prompts.is_empty() && self.confirm_safety.as_mut().is_some_and(|hook| hook(call, &prompts));
+        if !prompts.is_empty() && !acknowledged {
+            outputs.push(
+                self.executor.decline(
+                    call,
+                    "Not executed: this action requires user confirmation, which was not given.",
+                ),
+            );
+            (*failed, *halt) = (true, Some(StopReason::SafetyDeclined));
+            return;
+        }
+        let output = match (call.custom(), self.custom.as_mut()) {
+            (Some(custom), Some(handler)) => call.custom_output(handler(&custom)),
+            _ => self.executor.execute(call, acknowledged),
+        };
+        *failed = output.is_error();
+        outputs.push(output);
+    }
+
+    /// Release anything the model left held, telling the recorder.
+    fn release_held(&mut self) {
+        let (keys, buttons) = self.executor.held_input();
+        let (held_keys, held_buttons) = (keys.len(), buttons.len());
+        let _ = self.executor.release_held();
+        if held_keys + held_buttons > 0 {
+            self.emit(TranscriptEvent::Released { held_keys, held_buttons });
+        }
+    }
+
+    /// Update stuck tracking after a turn; true when the policy's threshold is reached.
+    fn stuck_after(&mut self, turn: &ModelTurn) -> bool {
+        let Some(policy) = self.stuck else { return false };
+        if turn.calls.is_empty() {
+            self.last_turn = None;
+            return false;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for call in &turn.calls {
+            std::hash::Hash::hash(&call.name(), &mut hasher);
+            std::hash::Hash::hash(&call.input().to_string(), &mut hasher);
+        }
+        let signature = std::hash::Hasher::finish(&hasher);
+        let screen = self.executor.last_screen_fingerprint();
+        let repeats = match self.last_turn {
+            Some((sig, before, n)) if sig == signature && before == screen && screen.is_some() => n + 1,
+            _ => 1,
+        };
+        self.last_turn = Some((signature, screen, repeats));
+        repeats >= policy.repeats.max(2)
     }
 
     /// Give the model a task and loop until it finishes or a limit, hook or interrupt stops it.
     /// Tool failures are reported to the model, not returned; `Err` means the model could not
     /// be reached (after retries) or the screen could not be captured at all.
+    ///
+    /// However the run ends — completed, limited, interrupted, or with an error — every key
+    /// and mouse button the model left held is released before this returns.
     pub fn run(&mut self, task: &str) -> Result<RunOutcome, AgentError> {
+        self.emit(TranscriptEvent::RunStarted { task });
+        self.last_turn = None;
+        let result = self.run_inner(task);
+        self.release_held();
+        match &result {
+            Ok(outcome) => self.emit(TranscriptEvent::RunFinished { outcome }),
+            Err(error) => self.emit(TranscriptEvent::RunFailed { error }),
+        }
+        result
+    }
+
+    fn run_inner(&mut self, task: &str) -> Result<RunOutcome, AgentError> {
         let started = Instant::now();
         let screenshot = if self.initial_screenshot { Some(self.executor.observe()?) } else { None };
         self.client.prepare(self.executor.coord_map()?.space);
@@ -394,7 +606,16 @@ impl<C: ModelClient> Agent<C> {
                 return Ok(outcome);
             }
 
-            let turn = self.send(input)?;
+            self.step = outcome.steps + 1;
+            let turn = match self.send(input) {
+                Ok(turn) => turn,
+                Err(AgentError::ContextBudget(why)) => {
+                    outcome.stop = StopReason::ContextBudget(why);
+                    return Ok(outcome);
+                }
+                Err(e) => return Err(e),
+            };
+            self.emit(TranscriptEvent::Response { step: self.step, turn: &turn });
             outcome.steps += 1;
             outcome.usage.add(&turn.usage);
             if !turn.text.trim().is_empty() {
@@ -405,8 +626,26 @@ impl<C: ModelClient> Agent<C> {
                 TurnStop::Refusal(category) => Some(StopReason::Refused(category.clone())),
                 _ => None,
             };
-            let (outputs, halt) =
+            let (mut outputs, mut halt) =
                 if refused.is_some() { (Vec::new(), None) } else { self.run_calls(&turn.calls) };
+            if refused.is_none() && halt.is_none() && self.stuck_after(&turn) {
+                match self.stuck.map(|p| p.action) {
+                    Some(StuckAction::Stop) => halt = Some(StopReason::Stuck),
+                    _ => {
+                        if let Some(last) = outputs.last_mut() {
+                            last.add_note(STUCK_NOTE);
+                        }
+                    }
+                }
+            }
+            if self.recorder.is_some() {
+                let step = self.step;
+                let times = std::mem::take(&mut self.call_times);
+                for (i, (call, output)) in turn.calls.iter().zip(&outputs).enumerate() {
+                    let elapsed = times.get(i).copied().unwrap_or_default();
+                    self.emit(TranscriptEvent::ToolResult { step, call, output, elapsed });
+                }
+            }
             if let Some(hook) = self.on_step.as_mut() {
                 hook(&StepEvent {
                     step: outcome.steps,

@@ -804,6 +804,7 @@ impl Executor {
                     payload: OutputPayload::Anthropic(ToolResult::blocks(call, blocks)),
                     error: None,
                     observation,
+                    note: None,
                 }
             }
             Err(e) => {
@@ -812,6 +813,7 @@ impl Executor {
                     payload: OutputPayload::Anthropic(ToolResult::text(call, &text, true)),
                     error: Some(text),
                     observation: None,
+                    note: None,
                 }
             }
         }

@@ -614,7 +614,12 @@ impl Executor {
             }
             self.pending_screenshots.push(call.id.clone().unwrap_or_default());
             let result = FunctionResult::new(call, &body, None, error.is_some());
-            return ToolOutput { payload: OutputPayload::Gemini(result), error, observation: None };
+            return ToolOutput {
+                payload: OutputPayload::Gemini(result),
+                error,
+                observation: None,
+                note: None,
+            };
         }
         let observation = match self.observe() {
             Ok(obs) => Some(obs),
@@ -630,7 +635,7 @@ impl Executor {
         if let Some(obs) = &observation {
             result.attach_screenshot(obs, self.config.skip_unchanged);
         }
-        ToolOutput { payload: OutputPayload::Gemini(result), error, observation }
+        ToolOutput { payload: OutputPayload::Gemini(result), error, observation, note: None }
     }
 
     /// Execute a Gemini predefined computer-use function and build its `function_result`: a

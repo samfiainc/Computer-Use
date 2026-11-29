@@ -53,7 +53,8 @@ pub mod scale;
 pub mod transport;
 
 pub use agent::{
-    Agent, Decision, Limits, ModelClient, ModelTurn, RunOutcome, StepEvent, StopReason, TurnInput, TurnStop,
+    Agent, Decision, Limits, ModelClient, ModelTurn, RunOutcome, StepEvent, StopReason, StuckAction,
+    StuckPolicy, TranscriptEvent, TranscriptRecorder, TurnInput, TurnStop,
 };
 pub use call::{CustomCall, CustomResult, OutputPayload, SafetyPrompt, ToolCall, ToolOutput};
 pub use exec::{Executor, ExecutorConfig, Observation, Produced, ScreenChange, Settle};

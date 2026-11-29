@@ -400,6 +400,7 @@ impl Executor {
                 payload: OutputPayload::OpenAi(ComputerCallOutput::new(&call.call_id, &empty, acknowledged)),
                 error,
                 observation: None,
+                note: None,
             };
         }
         // The API requires a screenshot for every computer call, even one that failed.
@@ -420,6 +421,7 @@ impl Executor {
             payload: OutputPayload::OpenAi(ComputerCallOutput::new(&call.call_id, &image, acknowledged)),
             error,
             observation,
+            note: None,
         }
     }
 
@@ -790,6 +792,7 @@ impl<T: Transport> ModelClient for OpenAiClient<T> {
                             items.push(output.to_json());
                             // Computer call outputs have no error field; say it in words.
                             notes.extend(output.error.clone());
+                            notes.extend(output.note.clone());
                         }
                         OutputPayload::OpenAiFunction(_) => items.push(output.to_json()),
                         _ => {
