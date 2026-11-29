@@ -1,12 +1,14 @@
 //! Policy, guardrails, kill switch and audit log for computer-use actions.
 
 mod abort;
+mod audit;
 mod glob;
 mod policy;
 mod rate;
 mod rules;
 
 pub use abort::AbortHandle;
+pub use audit::{AuditLog, AuditReader, AuditRecord, Outcome, TextDigest};
 pub use glob::Pattern;
 pub use policy::{
     ActionToggles, AppRules, AuditOptions, KeyRules, Limits, Policy, RegionRules, Resolution,
