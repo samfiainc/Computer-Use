@@ -179,7 +179,7 @@ impl Script {
         for step in &self.steps {
             if let Some(c) = &step.comment {
                 for line in c.lines() {
-                    let _ = writeln!(s, "    // {line}");
+                    let _ = writeln!(s, "    // {}", comment_text(line));
                 }
             }
             if step.delay_ms > 0 {
@@ -243,6 +243,26 @@ impl Script {
         s.push_str("    Ok(())\n}\n");
         s
     }
+}
+
+/// A comment line as safe comment text: control characters, Unicode line and paragraph
+/// separators and bidirectional-override characters are written as `\u{..}` escapes. Raw,
+/// they would end the comment in some viewers but not for the compiler (code that reads
+/// differently than it compiles), and rustc rejects bidi controls in comments outright.
+fn comment_text(line: &str) -> std::borrow::Cow<'_, str> {
+    let printable = |c: char| matches!(c, '\\' | '"' | '\'') || c.escape_debug().next() != Some('\\');
+    if line.chars().all(printable) {
+        return std::borrow::Cow::Borrowed(line);
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for c in line.chars() {
+        if printable(c) {
+            out.push(c);
+        } else {
+            let _ = write!(out, "{}", c.escape_unicode());
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 fn rust_f64(v: f64) -> String {
