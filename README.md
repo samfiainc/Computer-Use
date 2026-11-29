@@ -8,17 +8,20 @@ ABI, Python and Node bindings, and adapters for LLM providers' computer-use tool
 It is a library first. Every capability sits behind a small trait in one platform-free crate
 (`cu-core`), so the same agent code runs against the real machine or against an in-memory mock.
 
-> **Status: not yet validated against the real OS.** The capture, accessibility and input paths
-> have **not been executed against a real screen, a real application or real input delivery**.
-> The development environment had no Screen Recording and no Accessibility permission, and
-> injecting input on the development machine was off limits. What has run is everything that
-> needs neither: unit tests, tests against the mock and against in-process fixtures, read-only
-> OS calls, and benchmarks on synthetic data. The steps a person with a permitted Mac has to run
-> are in the validation checklist [`crates/cu-apps/VALIDATION.md`](crates/cu-apps/VALIDATION.md)
-> and the benchmark runbook [`docs/benchmarks/RUNBOOK.md`](docs/benchmarks/RUNBOOK.md).
+> **Status: read paths have run against the real OS; input delivery has not.** With Screen
+> Recording and Accessibility granted, ScreenCaptureKit capture and cross-process accessibility
+> reads have now executed on a real screen: the first read-only run is recorded in
+> [the permissions report](docs/benchmarks/results/2026-11-29-mac17-9-macos26.6-permissions/REPORT.md) (numbers and
+> caveats under [Measured numbers](#measured-numbers)). On that machine `cu-capture`'s live
+> read-only tests passed 16 of 17 and `cu-ax`'s 13 of 14; both failures are being fixed.
+> **What has still not been executed is real input delivery (mouse, keyboard, accessibility
+> actions) and launching, quitting or focusing applications.** Those steps are in the
+> validation checklist [`crates/cu-apps/VALIDATION.md`](crates/cu-apps/VALIDATION.md) and the
+> benchmark runbook [`docs/benchmarks/RUNBOOK.md`](docs/benchmarks/RUNBOOK.md).
 > [docs/status.md](docs/status.md) says, crate by crate, what is verified and what is not, and
-> [docs/ci-status.md](docs/ci-status.md) describes the state of CI. Nothing is published, APIs
-> will change, and no licence has been chosen. See [Open items](#open-items).
+> [docs/ci-status.md](docs/ci-status.md) describes the state of CI, including the tests that
+> fail on GitHub's hosted runners. Nothing is published, APIs will change, and no licence has
+> been chosen. See [Open items](#open-items).
 
 ## Contents
 
@@ -293,17 +296,47 @@ cu_computer_destroy(computer);
 
 These are the measurements that exist today. Read the caveats before the numbers:
 
-- **Every run was taken on a heavily loaded machine**: about twenty agents were compiling on
-  the same Mac. Medians are pessimistic and tails are inflated.
-- **No capture, accessibility-tree or input-delivery number exists.** They need Screen Recording,
-  Accessibility or real input, and have not been measured. Nothing below says how long a real
-  screenshot, a real AX snapshot or a real click takes.
+- **Every run was taken on a loaded machine.** For the non-live run about twenty agents were
+  compiling on the same Mac; for the real-screen run the 1-minute load average ranged from 3.8
+  to 10.1 on 15 logical CPUs and the report carries its own warning. Medians are pessimistic
+  and tails are inflated.
+- **Real-screen numbers exist for read-only operations only** (capture and accessibility
+  reads, one session). **No input-delivery number exists**: nothing below says how long a real
+  click or keystroke takes to arrive. The input rows time event planning, not posting.
 - Rows are labelled with what they ran on: the mock backend (protocol and transport overhead
   only, nothing about the OS), a synthetic frame, hand-built fixture trees, or read-only calls
   to the live OS.
 - No comparison with other tools is made here. For the landscape of existing tools and how a
   fair comparison would be run, see [docs/research/landscape.md](docs/research/landscape.md) and
   [docs/research/benchmarks.md](docs/research/benchmarks.md).
+
+### Real screen, read-only (Screen Recording and Accessibility granted)
+
+Source: [the permissions report](docs/benchmarks/results/2026-11-29-mac17-9-macos26.6-permissions/REPORT.md).
+Apple M5 Pro, macOS 26.6, bare metal, release build at `62702f8`, 2026-11-29, two displays
+(1512x982 pt at 2x, 1920x1080 pt at 1x). One session, on a loaded machine: load average 5.18
+before and 8.01 after, and the report warns to "treat medians as pessimistic". The benchmark
+wrapper refuses every input and app-control call. T0, warm unless stated.
+
+| What | p50 | p90 | Data |
+| --- | ---: | ---: | --- |
+| Capture main display, cached (`max_age` 50 ms) | 42 ns | 84 ns | live screen |
+| **Capture main display, fresh (`max_age` 0)** | **149 ms** | 162 ms | live screen; being fixed, see below |
+| Capture main display, fresh, first call in a fresh process | 3.21 s | 3.23 s | live screen; 6 samples, 85.7% succeeded (one timed out after 3 s) |
+| Capture a 400x300 pt region, fresh | 149 ms | 159 ms | live screen |
+| Capture the frontmost window | 41.6 ms | 51.0 ms | live screen |
+| Fresh capture, JPEG q80 at the Claude size, base64 | 150 ms | 161 ms | live screen |
+| List displays | 69.0 µs | 206 µs | live OS |
+| `element_at` the centre of the main display | 189 µs | 411 µs | live OS |
+| `focused_element` | 96.0 µs | 335 µs | live OS; 90% of calls succeeded (the rest: no focused element) |
+| Accessibility tree of Finder: full (822 nodes) / visible only (382) / limited to 200 | 177 ms / 29.3 ms / 17.1 ms | 245 ms / 42.8 ms / 29.4 ms | live OS |
+| Accessibility tree of the frontmost app, first call in a fresh process | 72.3 ms | 129 ms | live OS |
+| Running apps (10) / window list (43) | 37.2 µs / 1.79 µs | 68.5 µs / 2.17 µs | live OS |
+
+The fresh-capture figures are the unflattering ones and are stated as measured: a fresh frame
+of a still screen took 149 ms at the median, and the first capture in a new process took over
+three seconds and timed out once in seven attempts. Both are being worked on. The cached
+capture row measures returning the stream's latest frame, not producing one.
 
 ### The `cu-bench` suite, non-live run
 
@@ -416,8 +449,9 @@ to grant each permission to a terminal, an app bundle or a daemon, and how absen
 
 ## Open items
 
-- **Real-OS validation is pending.** Capture, accessibility and input against the real system
-  have not been run (see the note at the top). The checklist is
+- **Real-OS validation is partial.** Capture and accessibility reads have run on a real screen
+  (one session; one live test failing in each of `cu-capture` and `cu-ax`, being fixed). Input
+  delivery and app launch, quit and focus have not been run. The checklist is
   [`crates/cu-apps/VALIDATION.md`](crates/cu-apps/VALIDATION.md); the live benchmark procedure
   is [`docs/benchmarks/RUNBOOK.md`](docs/benchmarks/RUNBOOK.md).
 - **The licence has not been chosen.** Until the owner adds one, no licence is granted for this
