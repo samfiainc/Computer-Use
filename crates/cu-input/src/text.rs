@@ -1,7 +1,7 @@
 //! Splitting text into keyboard events.
 //!
 //! Text is sent as Unicode payloads on keyboard events (`CGEventKeyboardSetUnicodeString`),
-//! at most [`MAX_UNICODE_UNITS`](crate::event::MAX_UNICODE_UNITS) UTF-16 units each. Chunks
+//! at most [`MAX_UNICODE_UNITS`] UTF-16 units each. Chunks
 //! break only between grapheme clusters, so an emoji with skin tone or a ZWJ family, a flag, or
 //! a letter with combining marks is never split across events (apps may otherwise render the
 //! halves separately). A single cluster longer than one event — rare, e.g. heavy stacks of
@@ -10,7 +10,7 @@
 //! Newlines and tabs become real Return / Tab key presses by default, since many apps ignore
 //! `"\n"` or `"\t"` delivered as text.
 
-use unicode_segmentation::{GraphemeIndices, UnicodeSegmentation};
+use unicode_segmentation::{Graphemes, UnicodeSegmentation};
 
 use crate::event::{UnicodeChunk, MAX_UNICODE_UNITS};
 
@@ -49,7 +49,7 @@ pub enum TextItem {
 
 /// Iterator splitting text into [`TextItem`]s without allocating.
 pub struct TextChunker<'a> {
-    graphemes: GraphemeIndices<'a>,
+    graphemes: Graphemes<'a>,
     /// A cluster that did not fit in the previous chunk.
     pending: Option<&'a str>,
     /// Remainder of a cluster too long for any single chunk.
@@ -64,7 +64,7 @@ impl<'a> TextChunker<'a> {
     /// (clusters wider than one unit still go out whole when they fit an event).
     pub fn new(text: &'a str, max_units: usize, newline: NewlineMode, tab: TabMode) -> Self {
         Self {
-            graphemes: text.grapheme_indices(true),
+            graphemes: text.graphemes(true),
             pending: None,
             oversize: None,
             max_units: max_units.clamp(1, MAX_UNICODE_UNITS),
@@ -112,7 +112,7 @@ impl Iterator for TextChunker<'_> {
             let g = match self.pending.take() {
                 Some(g) => g,
                 None => match self.graphemes.next() {
-                    Some((_, g)) => g,
+                    Some(g) => g,
                     None => break,
                 },
             };

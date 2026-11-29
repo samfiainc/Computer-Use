@@ -140,7 +140,7 @@ pub struct InputConfig {
 }
 
 /// How the system sink creates and delivers events (fixed at construction except the target,
-/// which [`CgSink::set_target`](crate::SystemSink) can change later).
+/// which [`CgSink::set_target`](crate::CgSink::set_target) can change later).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PostOptions {
     pub target: PostTarget,
