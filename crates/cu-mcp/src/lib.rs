@@ -37,6 +37,7 @@ mod engine;
 pub mod gate;
 pub mod image;
 pub mod jsonrpc;
+mod keys;
 pub mod log;
 pub mod observe;
 pub mod paging;

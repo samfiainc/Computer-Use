@@ -34,6 +34,11 @@ pub const ACTIONS: [&str; 17] = [
     "wait",
 ];
 
+/// Points scrolled per `scroll_amount` click, as cu-agent scrolls for the same Anthropic action
+/// (the only documented wheel unit, OpenAI's reference handler, is 100 px). The granular
+/// `scroll` tool keeps its own documented ~40-point notches.
+pub const SCROLL_POINTS_PER_CLICK: f64 = 100.0;
+
 pub fn definition(config: &Config) -> ToolDef {
     let coord = json!({ "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 });
     ToolDef {
@@ -83,24 +88,10 @@ pub(super) struct ComputerArgs {
     region: Option<[f64; 4]>,
 }
 
-/// Parse held modifiers from `text` ("shift", "cmd+shift").
+/// Parse held modifiers from `text` ("shift", "cmd+shift", "super").
 fn held_modifiers(text: Option<&str>) -> Result<Modifiers, ToolError> {
     let Some(t) = text.map(str::trim).filter(|t| !t.is_empty()) else { return Ok(Modifiers::NONE) };
-    // Reuse the chord parser: "cmd+shift" parses as modifier cmd + key shift.
-    let chord: KeyChord = t.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
-    let key_as_mod = match chord.key {
-        Key::Command => Modifiers::CMD,
-        Key::Shift => Modifiers::SHIFT,
-        Key::Alt => Modifiers::ALT,
-        Key::Control => Modifiers::CTRL,
-        Key::Function => Modifiers { function: true, ..Modifiers::NONE },
-        other => {
-            return Err(ToolError::Invalid(format!(
-                "{other} is not a modifier; text must name modifiers to hold"
-            )))
-        }
-    };
-    Ok(chord.modifiers.union(key_as_mod))
+    crate::keys::parse_modifiers(t).map_err(|e| ToolError::Invalid(e.to_string()))
 }
 
 fn modifier_keys(m: Modifiers) -> Vec<Key> {
@@ -222,7 +213,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
                 return Err(ToolError::Invalid("scroll_amount must be in 1..=100".into()));
             }
             let at = point(a.coordinate)?;
-            let (dx, dy) = dir.delta(amount);
+            let (dx, dy) = dir.delta(amount * SCROLL_POINTS_PER_CLICK / super::exec::NOTCH_POINTS);
             let keys = modifier_keys(held_modifiers(a.text.as_deref())?);
             let mut pressed = Vec::with_capacity(keys.len());
             let mut scrolled = Ok(());
@@ -250,7 +241,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
         "key" => {
             let chords = text()?
                 .split_whitespace()
-                .map(|s| s.parse::<KeyChord>().map_err(|e| ToolError::Invalid(e.to_string())))
+                .map(|s| crate::keys::parse_chord(s).map_err(|e| ToolError::Invalid(e.to_string())))
                 .collect::<Result<Vec<_>, _>>()?;
             if chords.is_empty() {
                 return Err(ToolError::Invalid("key requires a non-empty text".into()));
@@ -263,7 +254,7 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
         }
         "hold_key" => {
             let chord: KeyChord =
-                text()?.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
+                crate::keys::parse_chord(text()?).map_err(|e| ToolError::Invalid(e.to_string()))?;
             let hold = duration(engine, a.duration, 0.5)?;
             engine.act(ctx, Intent::Input(Action::Key { chord }), || {
                 input.input.key_down(chord.key, chord.modifiers)

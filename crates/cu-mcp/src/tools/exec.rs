@@ -636,7 +636,7 @@ fn type_text(engine: &Engine, a: TypeArgs, ctx: &Ctx<'_>) -> R {
 
 fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
     too_long("key", a.key.len(), 64)?;
-    let chord: KeyChord = a.key.parse().map_err(|e: cu_core::Error| ToolError::Invalid(e.to_string()))?;
+    let chord: KeyChord = crate::keys::parse_chord(&a.key).map_err(|e| ToolError::Invalid(e.to_string()))?;
     let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
     for _ in 0..repeat {
         ctx.check_cancelled()?;

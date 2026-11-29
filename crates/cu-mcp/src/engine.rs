@@ -458,6 +458,12 @@ impl Engine {
                 self.coords_label(m)
             )));
         }
+        if self.config.coordinates == CoordinateSpace::Screenshot {
+            // The far edge (x == width) is accepted because models round up to it; it names the
+            // last pixel, not the first point past the image (which may be another display).
+            let (w, h) = (f64::from(m.width), f64::from(m.height));
+            return Ok(m.to_point(x.min(w - 0.5), y.min(h - 0.5)));
+        }
         Ok(m.to_point(x, y))
     }
 

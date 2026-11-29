@@ -221,7 +221,7 @@ fn pointer_keyboard_tools() {
     let ev = c.mock.take_events();
     assert_eq!(ev.len(), 4);
     assert_eq!(ev[0], InputEvent::KeyDown { key: Key::Char('t'), modifiers: m });
-    assert!(c.tool_error("press_key", json!({ "key": "hyper+x" })).contains("unknown modifier"));
+    assert!(c.tool_error("press_key", json!({ "key": "banana+x" })).contains("unknown key"));
     assert!(c.mock.events().is_empty());
 }
 
@@ -399,12 +399,16 @@ fn computer_tool() {
     );
     c.ok("computer", json!({ "action": "triple_click", "coordinate": [1, 1] }));
     assert_eq!(c.mock.take_events().len(), 7);
-    c.ok("computer", json!({ "action": "key", "text": "ctrl+a Delete" }));
+    // xdotool keysyms, as Anthropic's tool emits them: `Delete` is forward delete, `BackSpace`
+    // the Mac delete key (the same as cu-agent; see the shared vectors).
+    c.ok("computer", json!({ "action": "key", "text": "ctrl+a Delete BackSpace" }));
     assert_eq!(
         c.mock.take_events(),
         [
             InputEvent::KeyDown { key: Key::Char('a'), modifiers: Modifiers::CTRL },
             InputEvent::KeyUp { key: Key::Char('a'), modifiers: Modifiers::CTRL },
+            InputEvent::KeyDown { key: Key::ForwardDelete, modifiers: Modifiers::NONE },
+            InputEvent::KeyUp { key: Key::ForwardDelete, modifiers: Modifiers::NONE },
             InputEvent::KeyDown { key: Key::Delete, modifiers: Modifiers::NONE },
             InputEvent::KeyUp { key: Key::Delete, modifiers: Modifiers::NONE },
         ]
@@ -416,7 +420,8 @@ fn computer_tool() {
         c.mock.take_events(),
         [
             InputEvent::KeyDown { key: Key::Command, modifiers: Modifiers::NONE },
-            InputEvent::Scroll { at: Some(Point::new(20.0, 20.0)), dx: 0.0, dy: -200.0 },
+            // 100 points per wheel click, as cu-agent scrolls for the same Anthropic action.
+            InputEvent::Scroll { at: Some(Point::new(20.0, 20.0)), dx: 0.0, dy: -500.0 },
             InputEvent::KeyUp { key: Key::Command, modifiers: Modifiers::NONE },
         ]
     );
