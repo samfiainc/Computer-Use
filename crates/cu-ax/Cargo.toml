@@ -8,3 +8,17 @@ repository.workspace = true
 
 [dependencies]
 cu-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", features = ["CFArray", "CFAttributedString", "CFBase", "CFCGTypes", "CFDate", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFURL"] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "HIServices", "AXError", "AXUIElement", "AXValue", "libc"] }
+libc = "0.2"
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGDirectDisplay", "CGError", "CGGeometry", "CGWindow"] }
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+serde_json.workspace = true
+
+[[bench]]
+name = "snapshot"
+harness = false
