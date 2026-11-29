@@ -196,7 +196,7 @@ impl ToolOutput {
             OutputPayload::Anthropic(r) => r.push_blocks(vec![anthropic::ResultBlock::text(note)]),
             OutputPayload::Gemini(r) => r.set_field("note", serde_json::json!(note)),
             OutputPayload::OpenAiFunction(r) => {
-                r.output.push_str("\n");
+                r.output.push('\n');
                 r.output.push_str(note);
             }
             OutputPayload::OpenAi(_) => match &mut self.error {
