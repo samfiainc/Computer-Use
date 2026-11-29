@@ -44,6 +44,10 @@ png = "0.18"
 name = "pipeline"
 harness = false
 
+[[bench]]
+name = "settle"
+harness = false
+
 [[example]]
 name = "anthropic_agent"
 required-features = ["http"]
