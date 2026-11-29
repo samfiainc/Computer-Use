@@ -1,0 +1,104 @@
+//! A blocking HTTPS [`Transport`] and one-line agent constructors (feature `http`).
+//!
+//! ```no_run
+//! # fn main() -> Result<(), cu_agent::AgentError> {
+//! # let backend: cu_core::Backend = unimplemented!();
+//! let key = std::env::var("ANTHROPIC_API_KEY").expect("set ANTHROPIC_API_KEY");
+//! let mut agent = cu_agent::http::anthropic_agent(backend, key, cu_agent::anthropic::DEFAULT_MODEL)
+//!     .on_step(|step| println!("step {}: {}", step.step, step.turn.text));
+//! let outcome = agent.run("Open TextEdit and write a haiku about the sea.")?;
+//! println!("{:?}: {}", outcome.stop, outcome.final_text);
+//! # Ok(())
+//! # }
+//! ```
+
+use std::time::Duration;
+
+use cu_core::Backend;
+
+use crate::agent::Agent;
+use crate::anthropic::{self, AnthropicClient, AnthropicConfig};
+use crate::exec::{Executor, ExecutorConfig};
+use crate::gemini::{GeminiClient, GeminiConfig};
+use crate::openai::{OpenAiClient, OpenAiConfig};
+use crate::scale::ScalePolicy;
+use crate::transport::{AgentError, HttpRequest, HttpResponse, Transport};
+
+/// A blocking transport over `ureq` (rustls). Reads the whole response body, so streaming
+/// requests are delivered when the stream ends.
+#[derive(Debug, Clone)]
+pub struct UreqTransport {
+    agent: ureq::Agent,
+}
+
+impl UreqTransport {
+    /// A transport whose requests may take up to `timeout` end to end. Model turns can run
+    /// for minutes; the default constructor allows ten.
+    pub fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            agent: ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(20))
+                .timeout(timeout)
+                .build(),
+        }
+    }
+}
+
+impl Default for UreqTransport {
+    fn default() -> Self {
+        Self::with_timeout(Duration::from_secs(600))
+    }
+}
+
+impl Transport for UreqTransport {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
+        let mut call = self.agent.request(request.method, &request.url);
+        for (name, value) in &request.headers {
+            call = call.set(name, value);
+        }
+        let response = match call.send_string(&request.body.to_string()) {
+            Ok(response) => response,
+            // Error statuses are data for the caller, not transport failures.
+            Err(ureq::Error::Status(_, response)) => response,
+            Err(ureq::Error::Transport(e)) => return Err(AgentError::Transport(e.to_string())),
+        };
+        let status = response.status();
+        let body = response.into_string().map_err(|e| AgentError::Transport(e.to_string()))?;
+        Ok(HttpResponse { status, body })
+    }
+}
+
+/// An agent on Anthropic's Messages API with the tool version, image limits and history policy
+/// the documentation lists for `model`.
+pub fn anthropic_agent(
+    backend: Backend,
+    api_key: impl Into<String>,
+    model: &str,
+) -> Agent<AnthropicClient<UreqTransport>> {
+    let client = AnthropicClient::new(AnthropicConfig::new(api_key, model), UreqTransport::default());
+    Agent::new(
+        client,
+        Executor::new(backend, ExecutorConfig::with_policy(anthropic::scale_policy_for_model(model))),
+    )
+}
+
+/// An agent on OpenAI's Responses API using the GA `computer` tool.
+pub fn openai_agent(
+    backend: Backend,
+    api_key: impl Into<String>,
+    model: &str,
+) -> Agent<OpenAiClient<UreqTransport>> {
+    let client = OpenAiClient::new(OpenAiConfig::new(api_key, model), UreqTransport::default());
+    Agent::new(client, Executor::new(backend, ExecutorConfig::with_policy(ScalePolicy::openai())))
+}
+
+/// An agent on Gemini's Interactions API using the `computer_use` tool in the desktop
+/// environment.
+pub fn gemini_agent(
+    backend: Backend,
+    api_key: impl Into<String>,
+    model: &str,
+) -> Agent<GeminiClient<UreqTransport>> {
+    let client = GeminiClient::new(GeminiConfig::new(api_key, model), UreqTransport::default());
+    Agent::new(client, Executor::new(backend, ExecutorConfig::with_policy(ScalePolicy::gemini())))
+}

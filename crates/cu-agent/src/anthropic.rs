@@ -1,0 +1,1342 @@
+//! Anthropic: the `computer_toolset_20260801` toolset, the earlier `computer_20251124` /
+//! `computer_20250124` tools, the companion bash and text-editor tools, and the Messages API.
+//!
+//! Shapes follow the documentation recorded in `PROVIDERS.md`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use cu_core::{Action, Error, Modifiers, MouseButton, Point, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+use crate::agent::{ModelClient, ModelTurn, TurnInput, TurnStop};
+use crate::call::{OutputPayload, ToolCall, ToolOutput};
+use crate::exec::{Executor, Produced};
+use crate::image::{EncodedImage, ImageEncoder, PngEncoder, RgbImage};
+use crate::keys::{parse_combo, parse_modifiers, parse_sequence, KeyOptions};
+use crate::ops::{self, InputTuning, Op};
+use crate::scale::{CoordMap, ImageSize, ScalePolicy};
+use crate::transport::{
+    check_status, error_message, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
+};
+
+/// The `toolset_name` carried by computer toolset calls and echoed on their results.
+pub const TOOLSET_NAME: &str = "computer";
+/// The tool name of the earlier single-tool versions.
+pub const LEGACY_TOOL_NAME: &str = "computer";
+/// The exact text the toolset contract prescribes for calls skipped after a failure in a batch.
+pub const HALT_TEXT: &str = "Not executed: an earlier computer action in this turn failed.";
+/// Default model: the one the current documentation's examples use.
+pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// The API version the current documentation's quick start sends.
+pub const DEFAULT_API_VERSION: &str = "2026-10-21";
+pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
+
+/// The 17 member tools of `computer_toolset_20260801`.
+pub const MEMBERS: [&str; 17] = [
+    "screenshot",
+    "zoom",
+    "left_click",
+    "right_click",
+    "middle_click",
+    "double_click",
+    "triple_click",
+    "left_click_drag",
+    "mouse_move",
+    "left_mouse_down",
+    "left_mouse_up",
+    "cursor_position",
+    "scroll",
+    "type",
+    "key",
+    "hold_key",
+    "wait",
+];
+
+/// A published version of the computer use tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ComputerToolVersion {
+    /// `computer_toolset_20260801`: GA client toolset, no beta header, member tool calls.
+    Toolset20260801,
+    /// `computer_20251124`: beta, single `computer` tool with `input.action`, optional zoom.
+    Computer20251124,
+    /// `computer_20250124`: beta, single `computer` tool with `input.action`, no zoom.
+    Computer20250124,
+}
+
+fn bare_model(model: &str) -> &str {
+    // Bedrock ids carry an `anthropic.` prefix (and sometimes a region prefix before it).
+    model.rsplit_once("anthropic.").map_or(model, |(_, rest)| rest)
+}
+
+impl ComputerToolVersion {
+    /// The `type` string of the tool definition.
+    pub fn type_name(self) -> &'static str {
+        match self {
+            Self::Toolset20260801 => "computer_toolset_20260801",
+            Self::Computer20251124 => "computer_20251124",
+            Self::Computer20250124 => "computer_20250124",
+        }
+    }
+
+    /// The `anthropic-beta` value this version requires, if any.
+    pub fn beta_header(self) -> Option<&'static str> {
+        match self {
+            Self::Toolset20260801 => None,
+            Self::Computer20251124 => Some("computer-use-2025-11-24"),
+            Self::Computer20250124 => Some("computer-use-2025-01-24"),
+        }
+    }
+
+    /// The version to use with a model on the Claude API, per the documentation's support
+    /// tables: the toolset wherever it is accepted, otherwise the beta tool listed for the
+    /// model. Unknown (newer) models get the toolset.
+    pub fn for_model(model: &str) -> Self {
+        let m = bare_model(model);
+        let has = |needles: &[&str]| needles.iter().any(|n| m.contains(n));
+        if has(&["opus-4-7", "opus-4-6", "sonnet-4-6", "opus-4-5"]) {
+            Self::Computer20251124
+        } else if has(&["sonnet-4-5", "haiku-4-5", "opus-4-1", "sonnet-4-2", "opus-4-2"]) {
+            Self::Computer20250124
+        } else {
+            Self::Toolset20260801
+        }
+    }
+}
+
+/// The image limits for a model: the high-resolution tier for Claude 4.7 and later, the
+/// standard tier for the earlier models that still support computer use.
+pub fn scale_policy_for_model(model: &str) -> ScalePolicy {
+    let m = bare_model(model);
+    let standard = [
+        "opus-4-6",
+        "sonnet-4-6",
+        "opus-4-5",
+        "sonnet-4-5",
+        "haiku-4-5",
+        "opus-4-1",
+        "sonnet-4-2",
+        "opus-4-2",
+    ];
+    if standard.iter().any(|n| m.contains(n)) {
+        ScalePolicy::anthropic_standard()
+    } else {
+        ScalePolicy::anthropic_high_res()
+    }
+}
+
+/// Models on which the documentation says not to prune screenshots client-side, because
+/// removing an earlier screenshot invalidates every later thinking block.
+pub fn requires_append_only_history(model: &str) -> bool {
+    let m = bare_model(model);
+    ["fable-5-2", "mythos-5-2", "fable-5-1", "mythos-5-1", "opus-5-5", "sonnet-5-5", "haiku-5-5"]
+        .iter()
+        .any(|n| m.contains(n))
+}
+
+/// `{"type": "ephemeral"}` with an optional TTL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheControl {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl: Option<String>,
+}
+
+impl CacheControl {
+    pub fn ephemeral() -> Self {
+        Self { kind: "ephemeral".into(), ttl: None }
+    }
+}
+
+/// Per-member settings inside a toolset entry's `configs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MemberConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_loading: Option<bool>,
+}
+
+/// A `tools` array entry. Unknown entries (your own tools, newer Anthropic tools) round-trip
+/// through [`ToolDefinition::Other`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ToolDefinition {
+    #[serde(rename = "computer_toolset_20260801")]
+    ComputerToolset {
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        configs: BTreeMap<String, MemberConfig>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allowed_callers: Option<Vec<String>>,
+    },
+    #[serde(rename = "computer_20251124")]
+    Computer20251124 {
+        name: String,
+        display_width_px: u32,
+        display_height_px: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_number: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enable_zoom: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    #[serde(rename = "computer_20250124")]
+    Computer20250124 {
+        name: String,
+        display_width_px: u32,
+        display_height_px: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_number: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    #[serde(rename = "bash_20250124")]
+    Bash {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    #[serde(rename = "text_editor_20250728")]
+    TextEditor {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_characters: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    /// Anything else, verbatim (user-defined tools have no `type` or `type: "custom"`).
+    #[serde(untagged)]
+    Other(Value),
+}
+
+impl ToolDefinition {
+    /// The computer tool entry for a version. `display` is the pixel size of the screenshots
+    /// you will send; the toolset ignores it (coordinates are always in screenshot pixels) and
+    /// the earlier versions require it. `zoom` enables the zoom action/member.
+    pub fn computer(version: ComputerToolVersion, display: ImageSize, zoom: bool) -> Self {
+        match version {
+            ComputerToolVersion::Toolset20260801 => {
+                let mut configs = BTreeMap::new();
+                if !zoom {
+                    configs.insert(
+                        "zoom".to_string(),
+                        MemberConfig { enabled: Some(false), defer_loading: None },
+                    );
+                }
+                Self::ComputerToolset { configs, cache_control: None, allowed_callers: None }
+            }
+            ComputerToolVersion::Computer20251124 => Self::Computer20251124 {
+                name: LEGACY_TOOL_NAME.into(),
+                display_width_px: display.width,
+                display_height_px: display.height,
+                display_number: None,
+                enable_zoom: zoom.then_some(true),
+                cache_control: None,
+            },
+            ComputerToolVersion::Computer20250124 => Self::Computer20250124 {
+                name: LEGACY_TOOL_NAME.into(),
+                display_width_px: display.width,
+                display_height_px: display.height,
+                display_number: None,
+                cache_control: None,
+            },
+        }
+    }
+
+    /// `{"type": "bash_20250124", "name": "bash"}`.
+    pub fn bash() -> Self {
+        Self::Bash { name: "bash".into(), cache_control: None }
+    }
+
+    /// `{"type": "text_editor_20250728", "name": "str_replace_based_edit_tool"}`.
+    pub fn text_editor(max_characters: Option<u32>) -> Self {
+        Self::TextEditor { name: "str_replace_based_edit_tool".into(), max_characters, cache_control: None }
+    }
+
+    /// A user-defined tool.
+    pub fn custom(name: &str, description: &str, input_schema: Value) -> Self {
+        Self::Other(json!({"name": name, "description": description, "input_schema": input_schema}))
+    }
+}
+
+/// Input of the bash tool: run `command`, or restart the session.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BashInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<bool>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Input of the text editor tool (`str_replace_based_edit_tool`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case")]
+pub enum TextEditorInput {
+    View {
+        path: String,
+        /// 1-indexed `[start, end]`; `-1` as the end means "to the end of the file".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_range: Option<[i64; 2]>,
+    },
+    StrReplace {
+        path: String,
+        old_str: String,
+        #[serde(default)]
+        new_str: String,
+    },
+    Create {
+        path: String,
+        file_text: String,
+    },
+    Insert {
+        path: String,
+        /// Line after which to insert (0 = beginning of file).
+        insert_line: i64,
+        insert_text: String,
+    },
+}
+
+/// A `tool_use` content block. Fields this crate does not know are preserved in `extra`, so a
+/// block serializes back exactly as it arrived.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolUse {
+    pub id: String,
+    pub name: String,
+    /// `"computer"` on computer toolset member calls; absent on every other tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolset_name: Option<String>,
+    #[serde(default)]
+    pub input: Value,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl ToolUse {
+    /// Whether this is a computer use call of any tool version. Dispatches on the pair
+    /// (`toolset_name`, `name`) as the docs require: a custom tool may share a member's name.
+    pub fn is_computer(&self) -> bool {
+        match self.toolset_name.as_deref() {
+            Some(toolset) => toolset == TOOLSET_NAME,
+            None => self.name == LEGACY_TOOL_NAME,
+        }
+    }
+
+    /// The action name: the member name (toolset) or `input.action` (earlier versions).
+    pub fn computer_action_name(&self) -> Option<&str> {
+        match self.toolset_name.as_deref() {
+            Some(TOOLSET_NAME) => Some(&self.name),
+            None if self.name == LEGACY_TOOL_NAME => self.input.get("action").and_then(Value::as_str),
+            _ => None,
+        }
+    }
+
+    /// Parse the computer action. `None` when this is not a computer call.
+    pub fn computer_action(&self) -> Option<Result<ComputerAction>> {
+        if !self.is_computer() {
+            return None;
+        }
+        Some(match self.computer_action_name() {
+            Some(name) => ComputerAction::parse(name, &self.input),
+            None => Err(Error::InvalidArgument("computer tool call has no `action`".into())),
+        })
+    }
+}
+
+/// Scroll direction, as the content moves into view (`down` reveals what is further down).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Which click a click member performs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClickKind {
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    DoubleClick,
+    TripleClick,
+}
+
+/// A computer action, identical across tool versions apart from where its name travels.
+/// Coordinates are in screenshot pixels.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ComputerAction {
+    Screenshot,
+    Zoom {
+        /// `[x0, y0, x1, y1]`: top-left and bottom-right corners.
+        region: [f64; 4],
+    },
+    LeftClickDrag {
+        start_coordinate: [f64; 2],
+        coordinate: [f64; 2],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    MouseMove {
+        coordinate: [f64; 2],
+    },
+    LeftMouseDown {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coordinate: Option<[f64; 2]>,
+    },
+    LeftMouseUp {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coordinate: Option<[f64; 2]>,
+    },
+    CursorPosition,
+    Scroll {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coordinate: Option<[f64; 2]>,
+        scroll_direction: ScrollDirection,
+        /// Wheel clicks.
+        scroll_amount: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    Type {
+        text: String,
+    },
+    Key {
+        text: String,
+        /// 1..=100, default 1.
+        repeat: u32,
+    },
+    HoldKey {
+        text: String,
+        /// Seconds.
+        duration: f64,
+    },
+    Wait {
+        /// Seconds.
+        duration: f64,
+    },
+    /// Any of the five click members; serializes with its own name as `action`.
+    #[serde(untagged)]
+    Click {
+        action: ClickKind,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        coordinate: Option<[f64; 2]>,
+        /// Modifier keys held during the click (`shift`, `ctrl+shift`, ...).
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        // Models occasionally quote numbers.
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|n| n.is_finite())
+}
+
+fn numbers<const N: usize>(input: &Value, key: &str) -> Result<Option<[f64; N]>> {
+    let Some(value) = input.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let bad = || Error::InvalidArgument(format!("`{key}` must be an array of {N} numbers, got {value}"));
+    let items = value.as_array().filter(|a| a.len() == N).ok_or_else(bad)?;
+    let mut out = [0.0; N];
+    for (slot, item) in out.iter_mut().zip(items) {
+        *slot = number(item).ok_or_else(bad)?;
+    }
+    Ok(Some(out))
+}
+
+fn required<T>(value: Option<T>, action: &str, key: &str) -> Result<T> {
+    value.ok_or_else(|| Error::InvalidArgument(format!("`{action}` requires `{key}`")))
+}
+
+fn string(input: &Value, key: &str) -> Option<String> {
+    input.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+impl ComputerAction {
+    /// Parse an action from its name and input object. Unknown fields are ignored; unknown
+    /// action names are an [`Error::Unsupported`] the model is told about.
+    pub fn parse(name: &str, input: &Value) -> Result<Self> {
+        let click = |action| -> Result<Self> {
+            Ok(Self::Click {
+                action,
+                coordinate: numbers(input, "coordinate")?,
+                text: string(input, "text").filter(|t| !t.is_empty()),
+            })
+        };
+        Ok(match name {
+            "screenshot" => Self::Screenshot,
+            "zoom" => Self::Zoom { region: required(numbers(input, "region")?, name, "region")? },
+            "left_click" => click(ClickKind::LeftClick)?,
+            "right_click" => click(ClickKind::RightClick)?,
+            "middle_click" => click(ClickKind::MiddleClick)?,
+            "double_click" => click(ClickKind::DoubleClick)?,
+            "triple_click" => click(ClickKind::TripleClick)?,
+            "left_click_drag" => Self::LeftClickDrag {
+                start_coordinate: required(numbers(input, "start_coordinate")?, name, "start_coordinate")?,
+                coordinate: required(numbers(input, "coordinate")?, name, "coordinate")?,
+                text: string(input, "text").filter(|t| !t.is_empty()),
+            },
+            "mouse_move" => {
+                Self::MouseMove { coordinate: required(numbers(input, "coordinate")?, name, "coordinate")? }
+            }
+            "left_mouse_down" => Self::LeftMouseDown { coordinate: numbers(input, "coordinate")? },
+            "left_mouse_up" => Self::LeftMouseUp { coordinate: numbers(input, "coordinate")? },
+            "cursor_position" => Self::CursorPosition,
+            "scroll" => {
+                let direction = required(string(input, "scroll_direction"), name, "scroll_direction")?;
+                Self::Scroll {
+                    coordinate: numbers(input, "coordinate")?,
+                    scroll_direction: match direction.to_ascii_lowercase().as_str() {
+                        "up" => ScrollDirection::Up,
+                        "down" => ScrollDirection::Down,
+                        "left" => ScrollDirection::Left,
+                        "right" => ScrollDirection::Right,
+                        other => {
+                            return Err(Error::InvalidArgument(format!("unknown scroll_direction {other:?}")))
+                        }
+                    },
+                    scroll_amount: required(
+                        input.get("scroll_amount").and_then(number),
+                        name,
+                        "scroll_amount",
+                    )?
+                    .max(0.0),
+                    text: string(input, "text").filter(|t| !t.is_empty()),
+                }
+            }
+            "type" => Self::Type { text: required(string(input, "text"), name, "text")? },
+            "key" => Self::Key {
+                text: required(string(input, "text"), name, "text")?,
+                repeat: input.get("repeat").and_then(number).map_or(1, |n| n.clamp(1.0, 100.0) as u32),
+            },
+            "hold_key" => Self::HoldKey {
+                text: required(string(input, "text"), name, "text")?,
+                duration: required(input.get("duration").and_then(number), name, "duration")?,
+            },
+            "wait" => Self::Wait { duration: input.get("duration").and_then(number).unwrap_or(1.0) },
+            other => return Err(Error::Unsupported(format!("unknown computer action `{other}`"))),
+        })
+    }
+
+    /// The action name on the wire.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Screenshot => "screenshot",
+            Self::Zoom { .. } => "zoom",
+            Self::Click { action, .. } => match action {
+                ClickKind::LeftClick => "left_click",
+                ClickKind::RightClick => "right_click",
+                ClickKind::MiddleClick => "middle_click",
+                ClickKind::DoubleClick => "double_click",
+                ClickKind::TripleClick => "triple_click",
+            },
+            Self::LeftClickDrag { .. } => "left_click_drag",
+            Self::MouseMove { .. } => "mouse_move",
+            Self::LeftMouseDown { .. } => "left_mouse_down",
+            Self::LeftMouseUp { .. } => "left_mouse_up",
+            Self::CursorPosition => "cursor_position",
+            Self::Scroll { .. } => "scroll",
+            Self::Type { .. } => "type",
+            Self::Key { .. } => "key",
+            Self::HoldKey { .. } => "hold_key",
+            Self::Wait { .. } => "wait",
+        }
+    }
+
+    /// Lower the action to executor ops. `map` must describe the screenshot the model saw.
+    pub fn translate(&self, map: &CoordMap, tuning: &InputTuning, keys: KeyOptions) -> Result<Vec<Op>> {
+        let point = |c: &[f64; 2]| -> Result<Point> {
+            if !map.in_range(c[0], c[1]) {
+                return Err(Error::InvalidArgument(format!(
+                    "coordinate ({}, {}) is outside the {}x{} screenshot",
+                    c[0], c[1], map.space.width, map.space.height
+                )));
+            }
+            Ok(map.to_point(c[0], c[1]))
+        };
+        let maybe_point = |c: &Option<[f64; 2]>| c.as_ref().map(point).transpose();
+        let modifiers = |text: &Option<String>| -> Result<Modifiers> {
+            text.as_deref().map_or(Ok(Modifiers::NONE), |t| parse_modifiers(t, keys))
+        };
+        Ok(match self {
+            Self::Screenshot => vec![Op::Screenshot],
+            Self::Zoom { region } => {
+                let rect = map.rect_to_points(region[0], region[1], region[2], region[3]);
+                if rect.is_empty() {
+                    return Err(Error::InvalidArgument(format!("zoom region {region:?} is empty")));
+                }
+                vec![Op::Zoom(rect)]
+            }
+            Self::Click { action, coordinate, text } => {
+                let (button, count) = match action {
+                    ClickKind::LeftClick => (MouseButton::Left, 1),
+                    ClickKind::RightClick => (MouseButton::Right, 1),
+                    ClickKind::MiddleClick => (MouseButton::Middle, 1),
+                    ClickKind::DoubleClick => (MouseButton::Left, 2),
+                    ClickKind::TripleClick => (MouseButton::Left, 3),
+                };
+                vec![ops::click(maybe_point(coordinate)?, button, count, modifiers(text)?)]
+            }
+            Self::LeftClickDrag { start_coordinate, coordinate, text } => ops::drag(
+                &[point(start_coordinate)?, point(coordinate)?],
+                MouseButton::Left,
+                modifiers(text)?,
+                tuning,
+            ),
+            Self::MouseMove { coordinate } => vec![Op::Act(Action::MouseMove { to: point(coordinate)? })],
+            Self::LeftMouseDown { coordinate } => {
+                vec![Op::Act(Action::MouseDown { at: maybe_point(coordinate)?, button: MouseButton::Left })]
+            }
+            Self::LeftMouseUp { coordinate } => {
+                vec![Op::Act(Action::MouseUp { at: maybe_point(coordinate)?, button: MouseButton::Left })]
+            }
+            Self::CursorPosition => vec![Op::CursorPosition],
+            Self::Scroll { coordinate, scroll_direction, scroll_amount, text } => {
+                let d = scroll_amount * tuning.scroll_points_per_click;
+                let (dx, dy) = match scroll_direction {
+                    ScrollDirection::Up => (0.0, -d),
+                    ScrollDirection::Down => (0.0, d),
+                    ScrollDirection::Left => (-d, 0.0),
+                    ScrollDirection::Right => (d, 0.0),
+                };
+                ops::scroll(maybe_point(coordinate)?, dx, dy, modifiers(text)?)
+            }
+            Self::Type { text } => vec![Op::Act(Action::type_text(text.clone()))],
+            Self::Key { text, repeat } => ops::press(&parse_sequence(text, keys)?, *repeat),
+            Self::HoldKey { text, duration } => {
+                vec![ops::hold(&parse_combo(text, keys)?, ops::seconds(*duration))]
+            }
+            Self::Wait { duration } => vec![Op::Sleep(ops::seconds(*duration))],
+        })
+    }
+}
+
+/// `source` of an image block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageSource {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub media_type: String,
+    pub data: String,
+}
+
+/// A block inside a tool result (only `text` and `image` are allowed there).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResultBlock {
+    Text { text: String },
+    Image { source: ImageSource },
+}
+
+impl ResultBlock {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::Text { text: text.into() }
+    }
+
+    pub fn image(image: &EncodedImage) -> Self {
+        Self::Image {
+            source: ImageSource {
+                kind: "base64".into(),
+                media_type: image.media_type.into(),
+                data: image.base64.clone(),
+            },
+        }
+    }
+}
+
+/// `content` of a tool result: a plain string or a list of blocks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ResultContent {
+    Text(String),
+    Blocks(Vec<ResultBlock>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+enum ToolResultTag {
+    #[default]
+    #[serde(rename = "tool_result")]
+    ToolResult,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A `tool_result` content block.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolResult {
+    #[serde(rename = "type")]
+    tag: ToolResultTag,
+    pub tool_use_id: String,
+    /// Echoes `"computer"` for toolset member calls; must be absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toolset_name: Option<String>,
+    pub content: ResultContent,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub is_error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
+    /// Whether this answers a computer call (legacy results carry no marker on the wire).
+    #[serde(skip)]
+    computer: bool,
+}
+
+impl ToolResult {
+    fn new(call: &ToolUse, content: ResultContent, is_error: bool) -> Self {
+        Self {
+            tag: ToolResultTag::ToolResult,
+            tool_use_id: call.id.clone(),
+            toolset_name: call.toolset_name.clone(),
+            content,
+            is_error,
+            cache_control: None,
+            computer: call.is_computer(),
+        }
+    }
+
+    /// A text result for `call`, echoing its `toolset_name`.
+    pub fn text(call: &ToolUse, text: &str, is_error: bool) -> Self {
+        let content = if is_error {
+            ResultContent::Text(text.into())
+        } else {
+            ResultContent::Blocks(vec![ResultBlock::text(text)])
+        };
+        Self::new(call, content, is_error)
+    }
+
+    /// A result made of blocks.
+    pub fn blocks(call: &ToolUse, blocks: Vec<ResultBlock>) -> Self {
+        Self::new(call, ResultContent::Blocks(blocks), false)
+    }
+
+    /// Whether this result answers a computer use call.
+    pub fn is_computer(&self) -> bool {
+        self.computer
+    }
+
+    /// Append an image block (turning string content into a text block first).
+    pub fn push_image(&mut self, image: &EncodedImage) {
+        let mut blocks = match std::mem::replace(&mut self.content, ResultContent::Blocks(Vec::new())) {
+            ResultContent::Text(t) => vec![ResultBlock::text(t)],
+            ResultContent::Blocks(b) => b,
+        };
+        blocks.push(ResultBlock::image(image));
+        self.content = ResultContent::Blocks(blocks);
+    }
+
+    /// True when the content includes an image.
+    pub fn has_image(&self) -> bool {
+        matches!(&self.content, ResultContent::Blocks(b) if b.iter().any(|b| matches!(b, ResultBlock::Image { .. })))
+    }
+}
+
+impl Executor {
+    /// Execute one Anthropic computer call (`tool_use` of any tool version) and build its
+    /// `tool_result`. `screenshot` and `zoom` answer with an image, `cursor_position` with
+    /// `X=…, Y=…` in screenshot pixels, everything else with `OK`. Failures — including a
+    /// call that is not a computer call at all — become `is_error` results.
+    pub fn execute_anthropic(&mut self, call: &ToolUse) -> ToolOutput {
+        let (tuning, keys) = (self.config.tuning, self.config.keys);
+        let run = |exec: &mut Executor| -> Result<Vec<Produced>> {
+            let action = call.computer_action().unwrap_or_else(|| {
+                Err(Error::Unsupported(format!("`{}` is not a computer use tool call", call.name)))
+            })?;
+            let map = exec.coord_map()?;
+            let ops = action.translate(&map, &tuning, keys)?;
+            exec.run(&ops)
+        };
+        match run(self) {
+            Ok(produced) => {
+                let mut blocks = Vec::with_capacity(produced.len().max(1));
+                let mut observation = None;
+                for item in produced {
+                    match item {
+                        Produced::Screenshot(obs) => {
+                            blocks.push(ResultBlock::image(&obs.image));
+                            observation = Some(obs);
+                        }
+                        Produced::Zoom(image) => blocks.push(ResultBlock::image(&image)),
+                        Produced::Cursor { x, y } => blocks.push(ResultBlock::text(format!("X={x}, Y={y}"))),
+                    }
+                }
+                if blocks.is_empty() {
+                    blocks.push(ResultBlock::text("OK"));
+                }
+                ToolOutput {
+                    payload: OutputPayload::Anthropic(ToolResult::blocks(call, blocks)),
+                    error: None,
+                    observation,
+                }
+            }
+            Err(e) => {
+                let text = format!("Error: {e}");
+                ToolOutput {
+                    payload: OutputPayload::Anthropic(ToolResult::text(call, &text, true)),
+                    error: Some(text),
+                    observation: None,
+                }
+            }
+        }
+    }
+}
+
+/// How the client bounds the screenshots it resends on every request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryPolicy {
+    /// Never edit earlier messages. Required on the models for which
+    /// [`requires_append_only_history`] is true.
+    AppendOnly,
+    /// Every `every_turns` tool turns, replace all but the newest `keep_last` screenshots with
+    /// a short text placeholder. Batching keeps the cached prefix stable between prunes.
+    Prune { keep_last: usize, every_turns: u32 },
+    /// Like `Prune`, but swap old screenshots for their thumbnails when the executor provided
+    /// them ([`crate::ExecutorConfig::thumbnail_long_edge`]), so the model keeps a visual trace.
+    Downsize { keep_last: usize, every_turns: u32 },
+}
+
+impl HistoryPolicy {
+    /// The documentation's defaults: append-only where pruning would invalidate thinking
+    /// blocks, otherwise keep the last three screenshots and prune every 25 turns.
+    pub fn for_model(model: &str) -> Self {
+        if requires_append_only_history(model) {
+            Self::AppendOnly
+        } else {
+            Self::Prune { keep_last: 3, every_turns: 25 }
+        }
+    }
+}
+
+/// Text left in place of a pruned screenshot.
+pub const PRUNED_TEXT: &str = "[screenshot removed to save context]";
+
+/// Replace every image block in `messages` except the newest `keep_last` using `replace`, which
+/// receives the `tool_use_id` of the enclosing tool result (if any) and returns the block to
+/// put there. Returns how many images were replaced.
+pub fn compact_images(
+    messages: &mut [Value],
+    keep_last: usize,
+    replace: &mut dyn FnMut(Option<&str>) -> Value,
+) -> usize {
+    fn visit(blocks: &mut [Value], owner: Option<&str>, f: &mut dyn FnMut(&mut Value, Option<&str>)) {
+        for block in blocks.iter_mut().rev() {
+            match block.get("type").and_then(Value::as_str) {
+                Some("image") => f(block, owner),
+                Some("tool_result") => {
+                    let id = block.get("tool_use_id").and_then(Value::as_str).map(str::to_string);
+                    if let Some(inner) = block.get_mut("content").and_then(Value::as_array_mut) {
+                        visit(inner, id.as_deref(), f);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (mut seen, mut replaced) = (0usize, 0usize);
+    // Newest first, so the first `keep_last` images encountered are the ones to keep.
+    for message in messages.iter_mut().rev() {
+        if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+            visit(blocks, None, &mut |block, owner| {
+                seen += 1;
+                if seen > keep_last {
+                    *block = replace(owner);
+                    replaced += 1;
+                }
+            });
+        }
+    }
+    replaced
+}
+
+/// Everything that shapes a Messages API request apart from the conversation itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnthropicConfig {
+    pub api_key: String,
+    pub base_url: String,
+    /// `anthropic-version` header.
+    pub api_version: String,
+    pub model: String,
+    pub max_tokens: u32,
+    pub system: Option<String>,
+    pub tool_version: ComputerToolVersion,
+    /// Screenshot size, required by the earlier tool versions' `display_*_px` fields.
+    pub display: ImageSize,
+    /// Offer the zoom member / action.
+    pub zoom: bool,
+    /// Tools besides computer use (bash, text editor, your own).
+    pub extra_tools: Vec<ToolDefinition>,
+    /// Additional `anthropic-beta` values (the tool version's own header is added for you).
+    pub betas: Vec<String>,
+    /// `output_config.effort` (`low` … `max`). `None` uses the model's default.
+    pub effort: Option<String>,
+    /// `thinking.display` (`summarized` to get readable reasoning). `None` omits `thinking`.
+    pub thinking_display: Option<String>,
+    /// Request a server-sent-event stream (avoids HTTP timeouts on long turns).
+    pub stream: bool,
+    /// Place prompt-cache breakpoints (system/tools, and the last tool result of the three
+    /// most recent tool turns).
+    pub cache: bool,
+    /// At most one tool call per turn (`tool_choice.disable_parallel_tool_use`).
+    pub disable_parallel_tool_use: bool,
+    /// Extra top-level body fields, merged last (e.g. `fallbacks`, `context_management`).
+    pub extra_body: Map<String, Value>,
+}
+
+impl AnthropicConfig {
+    /// Defaults for `model`: the tool version and limits the docs list for it, 4096 output
+    /// tokens, caching on.
+    pub fn new(api_key: impl Into<String>, model: impl Into<String>) -> Self {
+        let model = model.into();
+        Self {
+            api_key: api_key.into(),
+            base_url: DEFAULT_BASE_URL.into(),
+            api_version: DEFAULT_API_VERSION.into(),
+            tool_version: ComputerToolVersion::for_model(&model),
+            model,
+            max_tokens: 4096,
+            system: None,
+            display: ImageSize::new(1280, 800),
+            zoom: true,
+            extra_tools: Vec::new(),
+            betas: Vec::new(),
+            effort: None,
+            thinking_display: None,
+            stream: false,
+            cache: true,
+            disable_parallel_tool_use: false,
+            extra_body: Map::new(),
+        }
+    }
+
+    /// The `tools` array this configuration declares.
+    pub fn tools(&self) -> Vec<ToolDefinition> {
+        let mut tools = vec![ToolDefinition::computer(self.tool_version, self.display, self.zoom)];
+        tools.extend(self.extra_tools.iter().cloned());
+        tools
+    }
+}
+
+fn mark_cache(block: &mut Value) {
+    if let Some(object) = block.as_object_mut() {
+        object.insert("cache_control".into(), json!({"type": "ephemeral"}));
+    }
+}
+
+/// Build a `POST /v1/messages` request for `messages` (the full conversation, oldest first).
+/// Pure: no I/O, and `messages` is not modified — cache breakpoints are added to a copy.
+pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpRequest {
+    let mut tools: Vec<Value> =
+        config.tools().iter().map(|t| serde_json::to_value(t).unwrap_or(Value::Null)).collect();
+    let mut messages = messages.to_vec();
+    let mut body = Map::new();
+    body.insert("model".into(), json!(config.model));
+    body.insert("max_tokens".into(), json!(config.max_tokens));
+    match (&config.system, config.cache) {
+        (Some(system), true) => {
+            // Tools render before the system prompt, so one breakpoint here covers both.
+            body.insert(
+                "system".into(),
+                json!([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]),
+            );
+        }
+        (Some(system), false) => {
+            body.insert("system".into(), json!(system));
+        }
+        (None, true) => {
+            if let Some(last) = tools.last_mut() {
+                mark_cache(last);
+            }
+        }
+        (None, false) => {}
+    }
+    if config.cache {
+        // The last tool_result of each of the three most recent tool turns.
+        let mut marked = 0;
+        for message in messages.iter_mut().rev() {
+            if marked == 3 {
+                break;
+            }
+            let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else { continue };
+            let last_result = blocks
+                .iter_mut()
+                .rev()
+                .find(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"));
+            if let Some(block) = last_result {
+                mark_cache(block);
+                marked += 1;
+            }
+        }
+    }
+    body.insert("tools".into(), Value::Array(tools));
+    if config.disable_parallel_tool_use {
+        body.insert("tool_choice".into(), json!({"type": "auto", "disable_parallel_tool_use": true}));
+    }
+    if let Some(display) = &config.thinking_display {
+        body.insert("thinking".into(), json!({"type": "adaptive", "display": display}));
+    }
+    if let Some(effort) = &config.effort {
+        body.insert("output_config".into(), json!({"effort": effort}));
+    }
+    if config.stream {
+        body.insert("stream".into(), json!(true));
+    }
+    body.insert("messages".into(), Value::Array(messages));
+    for (key, value) in &config.extra_body {
+        body.insert(key.clone(), value.clone());
+    }
+
+    let mut headers = vec![
+        ("content-type".to_string(), "application/json".to_string()),
+        ("x-api-key".to_string(), config.api_key.clone()),
+        ("anthropic-version".to_string(), config.api_version.clone()),
+    ];
+    let mut betas: Vec<&str> = config.tool_version.beta_header().into_iter().collect();
+    for beta in &config.betas {
+        if !betas.contains(&beta.as_str()) {
+            betas.push(beta);
+        }
+    }
+    if !betas.is_empty() {
+        headers.push(("anthropic-beta".to_string(), betas.join(",")));
+    }
+    HttpRequest {
+        method: "POST",
+        url: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
+        headers,
+        body: Value::Object(body),
+    }
+}
+
+/// The `usage` object of a Messages response.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MessagesUsage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub cache_read_input_tokens: Option<u64>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl From<&MessagesUsage> for Usage {
+    fn from(u: &MessagesUsage) -> Self {
+        Usage {
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            cached_input_tokens: u.cache_read_input_tokens.unwrap_or(0),
+            cache_write_tokens: u.cache_creation_input_tokens.unwrap_or(0),
+        }
+    }
+}
+
+/// A Messages API response. `content` blocks are kept as raw JSON so they can be appended to
+/// the conversation byte-for-byte (thinking blocks must be replayed unchanged).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MessagesResponse {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub content: Vec<Value>,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub usage: MessagesUsage,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl MessagesResponse {
+    /// All `text` blocks joined.
+    pub fn text(&self) -> String {
+        let parts: Vec<&str> = self
+            .content
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect();
+        parts.join("")
+    }
+
+    /// Every `tool_use` block, in order.
+    pub fn tool_uses(&self) -> std::result::Result<Vec<ToolUse>, AgentError> {
+        self.content
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+            .map(|b| serde_json::from_value(b.clone()).map_err(AgentError::parse("tool_use block")))
+            .collect()
+    }
+
+    /// The refusal category, when the request was declined by a safety classifier.
+    pub fn refusal_category(&self) -> Option<String> {
+        self.extra.get("stop_details")?.get("category")?.as_str().map(str::to_string)
+    }
+}
+
+/// Parse a non-streaming Messages response body.
+pub fn parse_response(body: &str) -> std::result::Result<MessagesResponse, AgentError> {
+    let value: Value = serde_json::from_str(body).map_err(AgentError::parse("Messages response"))?;
+    if value.get("type").and_then(Value::as_str) == Some("error") {
+        return Err(AgentError::Api {
+            status: 200,
+            message: error_message(&value).unwrap_or_else(|| body.to_string()),
+        });
+    }
+    serde_json::from_value(value).map_err(AgentError::parse("Messages response"))
+}
+
+/// Rebuilds a [`MessagesResponse`] from streaming events. Feed every event in order, then call
+/// [`finish`](Self::finish).
+#[derive(Debug, Default)]
+pub struct StreamAccumulator {
+    message: Option<Map<String, Value>>,
+    blocks: Vec<Value>,
+    partial_json: HashMap<usize, String>,
+    stopped: bool,
+}
+
+impl StreamAccumulator {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Apply one event. Unknown event and delta types are ignored, as the API asks.
+    pub fn push(&mut self, event: &SseEvent) -> std::result::Result<(), AgentError> {
+        if event.data.is_empty() {
+            return Ok(());
+        }
+        let data: Value = serde_json::from_str(&event.data).map_err(AgentError::parse("stream event"))?;
+        let kind = data.get("type").and_then(Value::as_str).unwrap_or(&event.event);
+        let index = data.get("index").and_then(Value::as_u64).map(|i| i as usize);
+        match kind {
+            "message_start" => {
+                self.message = data.get("message").and_then(Value::as_object).cloned();
+            }
+            "content_block_start" => {
+                let Some(i) = index else { return Ok(()) };
+                if self.blocks.len() <= i {
+                    self.blocks.resize(i + 1, Value::Null);
+                }
+                self.blocks[i] = data.get("content_block").cloned().unwrap_or(Value::Null);
+            }
+            "content_block_delta" => {
+                let (Some(i), Some(delta)) = (index, data.get("delta")) else { return Ok(()) };
+                let Some(block) = self.blocks.get_mut(i).and_then(Value::as_object_mut) else {
+                    return Ok(());
+                };
+                let append = |block: &mut Map<String, Value>, key: &str, piece: Option<&str>| {
+                    if let Some(piece) = piece {
+                        let current = block.get(key).and_then(Value::as_str).unwrap_or("");
+                        block.insert(key.into(), json!(format!("{current}{piece}")));
+                    }
+                };
+                match delta.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => append(block, "text", delta.get("text").and_then(Value::as_str)),
+                    Some("thinking_delta") => {
+                        append(block, "thinking", delta.get("thinking").and_then(Value::as_str))
+                    }
+                    Some("signature_delta") => {
+                        if let Some(signature) = delta.get("signature") {
+                            block.insert("signature".into(), signature.clone());
+                        }
+                    }
+                    Some("input_json_delta") => {
+                        if let Some(piece) = delta.get("partial_json").and_then(Value::as_str) {
+                            self.partial_json.entry(i).or_default().push_str(piece);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let Some(i) = index else { return Ok(()) };
+                if let Some(json_text) = self.partial_json.remove(&i).filter(|t| !t.trim().is_empty()) {
+                    let input: Value =
+                        serde_json::from_str(&json_text).map_err(AgentError::parse("streamed tool input"))?;
+                    if let Some(block) = self.blocks.get_mut(i).and_then(Value::as_object_mut) {
+                        block.insert("input".into(), input);
+                    }
+                }
+            }
+            "message_delta" => {
+                let message = self.message.get_or_insert_with(Map::new);
+                if let Some(delta) = data.get("delta").and_then(Value::as_object) {
+                    for (key, value) in delta {
+                        message.insert(key.clone(), value.clone());
+                    }
+                }
+                if let Some(usage) = data.get("usage").and_then(Value::as_object) {
+                    let target = message.entry("usage").or_insert_with(|| json!({}));
+                    if let Some(target) = target.as_object_mut() {
+                        for (key, value) in usage {
+                            target.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+            "message_stop" => self.stopped = true,
+            "error" => {
+                return Err(AgentError::Api {
+                    status: 200,
+                    message: error_message(&data).unwrap_or_else(|| event.data.clone()),
+                });
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The assembled response. Fails if the stream ended before `message_stop`.
+    pub fn finish(self) -> std::result::Result<MessagesResponse, AgentError> {
+        if !self.stopped {
+            return Err(AgentError::Protocol("stream ended before message_stop".into()));
+        }
+        let mut message = self.message.unwrap_or_default();
+        message.insert(
+            "content".into(),
+            Value::Array(self.blocks.into_iter().filter(|b| !b.is_null()).collect()),
+        );
+        serde_json::from_value(Value::Object(message)).map_err(AgentError::parse("streamed message"))
+    }
+}
+
+/// Parse a complete streaming response body.
+pub fn parse_stream(body: &str) -> std::result::Result<MessagesResponse, AgentError> {
+    let mut acc = StreamAccumulator::new();
+    for event in SseParser::parse_all(body) {
+        acc.push(&event)?;
+    }
+    acc.finish()
+}
+
+/// A [`ModelClient`] for the Messages API. Owns the conversation history.
+pub struct AnthropicClient<T: Transport> {
+    pub config: AnthropicConfig,
+    pub history_policy: HistoryPolicy,
+    transport: T,
+    messages: Vec<Value>,
+    thumbnails: HashMap<String, Arc<RgbImage>>,
+    tool_turns_since_compaction: u32,
+    encoder: Arc<dyn ImageEncoder>,
+}
+
+impl<T: Transport> AnthropicClient<T> {
+    pub fn new(config: AnthropicConfig, transport: T) -> Self {
+        let history_policy = HistoryPolicy::for_model(&config.model);
+        Self {
+            config,
+            history_policy,
+            transport,
+            messages: Vec::new(),
+            thumbnails: HashMap::new(),
+            tool_turns_since_compaction: 0,
+            encoder: Arc::new(PngEncoder::default()),
+        }
+    }
+
+    /// The conversation so far, as it will be sent.
+    pub fn messages(&self) -> &[Value] {
+        &self.messages
+    }
+
+    fn compact(&mut self) {
+        let (keep_last, every, downsize) = match self.history_policy {
+            HistoryPolicy::AppendOnly => return,
+            HistoryPolicy::Prune { keep_last, every_turns } => (keep_last, every_turns, false),
+            HistoryPolicy::Downsize { keep_last, every_turns } => (keep_last, every_turns, true),
+        };
+        if self.tool_turns_since_compaction < every.max(1) {
+            return;
+        }
+        self.tool_turns_since_compaction = 0;
+        let (thumbnails, encoder) = (&mut self.thumbnails, self.encoder.as_ref());
+        compact_images(&mut self.messages, keep_last, &mut |owner| {
+            let thumb = owner.filter(|_| downsize).and_then(|id| thumbnails.remove(id));
+            match thumb.and_then(|t| EncodedImage::encode(&t, encoder).ok()) {
+                Some(small) => serde_json::to_value(ResultBlock::image(&small)).unwrap_or(Value::Null),
+                None => json!({"type": "text", "text": PRUNED_TEXT}),
+            }
+        });
+    }
+
+    fn push_input(&mut self, input: TurnInput) -> std::result::Result<(), AgentError> {
+        match input {
+            TurnInput::User { text, screenshot } => {
+                // Instruction text goes before the image: the docs note this improves accuracy.
+                let mut content = vec![json!({"type": "text", "text": text})];
+                if let Some(obs) = screenshot {
+                    content.push(serde_json::to_value(ResultBlock::image(&obs.image)).unwrap_or(Value::Null));
+                }
+                self.messages.push(json!({"role": "user", "content": content}));
+            }
+            TurnInput::ToolOutputs(outputs) => {
+                let mut content = Vec::with_capacity(outputs.len());
+                for output in outputs {
+                    let OutputPayload::Anthropic(result) = &output.payload else {
+                        return Err(AgentError::Protocol(
+                            "a non-Anthropic tool output was passed to the Anthropic client".into(),
+                        ));
+                    };
+                    if let Some(thumb) = output.observation.as_ref().and_then(|o| o.thumbnail.clone()) {
+                        self.thumbnails.insert(result.tool_use_id.clone(), thumb);
+                    }
+                    content.push(output.to_json());
+                }
+                self.messages.push(json!({"role": "user", "content": content}));
+                self.tool_turns_since_compaction += 1;
+                self.compact();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<T: Transport> ModelClient for AnthropicClient<T> {
+    fn prepare(&mut self, screen: ImageSize) {
+        self.config.display = screen;
+    }
+
+    fn send(&mut self, input: TurnInput) -> std::result::Result<ModelTurn, AgentError> {
+        self.push_input(input)?;
+        let request = build_request(&self.config, &self.messages);
+        let response = self.transport.send(&request)?;
+        check_status(&response)?;
+        let message =
+            if self.config.stream { parse_stream(&response.body)? } else { parse_response(&response.body)? };
+        let calls: Vec<ToolCall> = message.tool_uses()?.into_iter().map(ToolCall::Anthropic).collect();
+        // Replay the assistant turn exactly as received.
+        self.messages.push(json!({"role": "assistant", "content": message.content}));
+        let stop = match message.stop_reason.as_deref() {
+            Some("tool_use") => TurnStop::ToolUse,
+            Some("end_turn") | Some("stop_sequence") | None => TurnStop::EndTurn,
+            Some("max_tokens") | Some("model_context_window_exceeded") => TurnStop::MaxTokens,
+            Some("refusal") => TurnStop::Refusal(message.refusal_category()),
+            Some(other) => TurnStop::Other(other.to_string()),
+        };
+        Ok(ModelTurn {
+            text: message.text(),
+            calls,
+            usage: Usage::from(&message.usage),
+            stop,
+            raw: serde_json::to_value(&message).unwrap_or(Value::Null),
+        })
+    }
+}
