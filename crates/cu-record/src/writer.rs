@@ -362,7 +362,15 @@ impl TrajectoryWriter {
 
     /// Hash a tree's canonical JSON and, if `store` and new, write it.
     pub fn add_tree(&mut self, tree: &Tree, store: bool) -> Result<TreeRef> {
-        let json = serde_json::to_vec(tree)?;
+        // Trees are stored at most MAX_TREE_DEPTH levels deep (and marked truncated beyond).
+        let json = if crate::depth::depth_of(&tree.root) > crate::MAX_TREE_DEPTH {
+            let copy = crate::depth::bounded_copy(tree);
+            let json = serde_json::to_vec(&copy);
+            crate::depth::dismantle(vec![copy.root]);
+            json?
+        } else {
+            serde_json::to_vec(tree)?
+        };
         let hash = ContentHash::of_bytes(&json);
         let mut stored = self.trees.contains(&hash);
         if store && !stored {

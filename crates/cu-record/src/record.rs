@@ -598,6 +598,7 @@ fn handle(
                     Outcome::Ok(Ret::Frame(w.add_frame(stored.as_ref().unwrap_or(&f), store)?))
                 }
                 Ok(PRet::Tree(mut t)) => {
+                    crate::depth::bound_tree(&mut t);
                     redactor.tree(&mut t);
                     Outcome::Ok(Ret::Tree(w.add_tree(&t, trees == TreeCapture::Full)?))
                 }
@@ -670,6 +671,8 @@ impl RecordingBackend {
             let (queued, done) = (queued_bytes.clone(), writer_done.clone());
             std::thread::Builder::new()
                 .name("cu-record-writer".into())
+                // Room to serialize a tree of MAX_TREE_DEPTH levels (serde recurses per level).
+                .stack_size(8 << 20)
                 .spawn(move || writer_loop(writer, rx, trees, dropped, error, redactor, queued, done))?
         };
         let shared = Arc::new(Shared {
@@ -934,6 +937,11 @@ impl Accessibility for RecordingBackend {
             || self.inner.accessibility.tree(options),
             |t| match self.shared.opts.trees {
                 TreeCapture::Off => PRet::Plain(Ret::Tree(tree_ref(t, None, false))),
+                // A tree deeper than is stored is copied only as deep as it is stored, which
+                // also keeps the derived (recursive) Clone away from hostile depths.
+                _ if crate::depth::depth_of(&t.root) > crate::MAX_TREE_DEPTH => {
+                    PRet::Tree(crate::depth::bounded_copy(t))
+                }
                 _ => PRet::Tree(t.clone()),
             },
         )

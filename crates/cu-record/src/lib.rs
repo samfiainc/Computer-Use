@@ -115,6 +115,7 @@
 pub mod check;
 pub mod codec;
 pub mod delta;
+mod depth;
 pub mod diff;
 mod error;
 mod event;
@@ -140,6 +141,7 @@ pub use codec::ImageEncoder;
 pub use codec::DEFAULT_MAX_PIXELS;
 pub use codec::{Codecs, FrameEncoder, QoiEncoder, RawEncoder, RawImage};
 pub use delta::DeltaOptions;
+pub use depth::MAX_TREE_DEPTH;
 pub use diff::{DiffOptions, TrajectoryDiff};
 pub use error::{RecordError, Result};
 pub use event::*;

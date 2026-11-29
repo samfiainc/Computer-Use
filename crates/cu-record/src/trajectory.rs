@@ -353,7 +353,7 @@ impl Trajectory {
     pub fn tree(&self, r: &TreeRef) -> Result<Tree> {
         let hash = r.hash.ok_or_else(|| RecordError::MissingBlob("tree was not recorded".into()))?;
         let bytes = self.tree_blob(&hash)?;
-        serde_json::from_slice(&bytes).map_err(|e| RecordError::Corrupt(format!("tree {hash}: {e}")))
+        crate::depth::tree_from_json(&bytes).map_err(|e| RecordError::Corrupt(format!("tree {hash}: {e}")))
     }
 
     /// Write this trajectory to `sink`, copying only the blobs its events reference (encoded

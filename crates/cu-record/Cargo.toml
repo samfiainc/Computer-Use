@@ -9,7 +9,8 @@ repository.workspace = true
 [dependencies]
 cu-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `unbounded_depth`: loading trees deeper than serde_json's default limit (see `MAX_TREE_DEPTH`).
+serde_json = { workspace = true, features = ["unbounded_depth"] }
 thiserror.workspace = true
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 cu-image = { path = "../cu-image", version = "0.1.0", optional = true }
