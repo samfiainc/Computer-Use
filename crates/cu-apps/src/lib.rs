@@ -26,6 +26,7 @@ use std::time::Duration;
 use cu_core::{AppControl, AppInfo, Error, Pid, Point, Rect, Result, Size, WindowId, WindowInfo};
 use serde::{Deserialize, Serialize};
 
+pub mod attribution;
 pub mod changes;
 pub mod occlusion;
 pub mod permissions;

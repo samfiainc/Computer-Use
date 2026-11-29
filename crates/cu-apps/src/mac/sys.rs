@@ -64,7 +64,6 @@ pub fn list_pids(out: &mut Vec<Pid>) -> bool {
 }
 
 /// The executable path of a process (`proc_pidpath`).
-#[allow(dead_code)] // used by permission attribution
 pub fn pid_path(pid: Pid) -> Option<String> {
     let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer is PROC_PIDPATHINFO_MAXSIZE bytes long.
@@ -108,7 +107,6 @@ pub fn bsd_info(pid: Pid) -> Option<BsdInfo> {
 }
 
 dyn_fn! {
-    #[allow(dead_code)]
     /// PRIVATE (libsystem, used by Apple's own tools): the pid TCC attributes a process's
     /// privacy permissions to.
     fn responsibility_get_pid_responsible_for_pid_fn(pid: Pid) -> Pid = b"responsibility_get_pid_responsible_for_pid\0";
@@ -116,7 +114,6 @@ dyn_fn! {
 
 /// PRIVATE API: the "responsible" process of `pid` — the one macOS privacy (TCC) checks are
 /// attributed to. `None` if the symbol is missing or the call fails.
-#[allow(dead_code)] // used by permission attribution
 pub fn responsible_pid(pid: Pid) -> Option<Pid> {
     let f = responsibility_get_pid_responsible_for_pid_fn()?;
     // SAFETY: takes a pid by value; returns a pid or a negative value on failure.

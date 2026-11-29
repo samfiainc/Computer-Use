@@ -98,8 +98,22 @@ fn resolves_without_launching() {
 
 #[test]
 fn permissions_report_without_prompting() {
+    let t = Instant::now();
     let s = permissions::status();
-    eprintln!("{s:?}");
+    eprintln!("{s:?} (cold {:?})", t.elapsed());
+    let t = Instant::now();
+    for _ in 0..1000 {
+        assert_eq!(permissions::status(), s);
+    }
+    let warm = t.elapsed() / 1000;
+    eprintln!("warm status(): {warm:?}");
+    assert!(warm < Duration::from_millis(1), "status() should be served from cache: {warm:?}");
+    let a = permissions::attribution();
+    eprintln!("attribution: {:?} via {:?}: {}", a.host, a.method, a.explain(Permission::ScreenRecording));
+    assert_eq!(a.process.pid, std::process::id() as i32);
+    for p in [Permission::ScreenRecording, Permission::Accessibility] {
+        assert!(!permissions::caveats(p).is_empty());
+    }
     assert_eq!(s.accessibility, permissions::check(Permission::Accessibility));
     // Finder is always running, so this answers definitively (never prompts with ask = false).
     let finder = permissions::automation("com.apple.finder", false);
