@@ -205,6 +205,30 @@ fn concurrent_calls_are_safe() {
     });
 }
 
+/// Vision releases the `CGImage` (and with it the frame's pixel buffer) asynchronously, after
+/// `performRequests:` returns. Every path must still release it: a leaked provider, image,
+/// handler or pooled result would pin the frame's buffer forever.
+#[test]
+fn frame_buffers_are_released_after_recognition() {
+    let (frame, _) =
+        Canvas::retina(400.0, 300.0).render(&[label("Hello there world", 20.0, 20.0, 18.0)], &[]);
+    let ocr = VisionOcr::new().with_cache_capacity(0);
+    for level in [RecognitionLevel::Fast, RecognitionLevel::Accurate] {
+        let opts = OcrOptions { level, word_boxes: true, ..OcrOptions::default() };
+        assert_eq!(ocr.recognize_with(&frame, &opts).unwrap().text(), "Hello there world");
+        let regions = [Rect::new(0.0, 0.0, 200.0, 60.0), Rect::new(0.0, 100.0, 200.0, 60.0)];
+        ocr.recognize_regions(&frame, &regions, &opts).unwrap();
+    }
+    ocr.detect_text_boxes(&frame, None).unwrap();
+    ocr.detect_rectangles(&frame, None, 0.1, 4).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while Arc::strong_count(&frame.data) > 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The recogniser (and its request pool) is still alive here.
+    assert_eq!(Arc::strong_count(&frame.data), 1, "pixel buffer still referenced");
+}
+
 #[test]
 fn candidates_and_blocks() {
     let ls = vec![

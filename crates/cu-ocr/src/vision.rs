@@ -295,12 +295,16 @@ pub(crate) fn supported_revisions() -> (Vec<usize>, usize) {
     static REVISIONS: OnceLock<(Vec<usize>, usize)> = OnceLock::new();
     REVISIONS
         .get_or_init(|| {
-            let class = VNRecognizeTextRequest::class();
-            // SAFETY: `+supportedRevisions` and `+defaultRevision` are class properties of every
-            // VNRequest subclass; sent to the subclass so they describe text recognition.
-            let (set, default): (Retained<NSIndexSet>, usize) =
-                unsafe { (msg_send![class, supportedRevisions], msg_send![class, defaultRevision]) };
-            ((1..=16).filter(|&r| set.containsIndex(r)).collect(), default)
+            // Callers (e.g. `VisionOcr::supported_revisions`) may be on a thread with no pool.
+            autoreleasepool(|_| {
+                let class = VNRecognizeTextRequest::class();
+                // SAFETY: `+supportedRevisions` and `+defaultRevision` are class properties of
+                // every VNRequest subclass; sent to the subclass so they describe text
+                // recognition.
+                let (set, default): (Retained<NSIndexSet>, usize) =
+                    unsafe { (msg_send![class, supportedRevisions], msg_send![class, defaultRevision]) };
+                ((1..=16).filter(|&r| set.containsIndex(r)).collect(), default)
+            })
         })
         .clone()
 }
