@@ -184,6 +184,8 @@ fn cmake_package_finds_the_library() {
         return;
     };
     let build = out_dir("cmake");
+    // A CMake cache remembers absolute paths; start clean so a moved checkout cannot break it.
+    let _ = std::fs::remove_dir_all(&build);
     run(Command::new(&cmake)
         .arg("-S")
         .arg(crate_dir().join("cmake/example"))
