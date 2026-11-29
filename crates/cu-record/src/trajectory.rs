@@ -182,6 +182,7 @@ impl Trajectory {
         self.blobs.iter().any(|b| b.has_frame(hash))
     }
 
+    /// Whether the tree blob for `hash` is available.
     pub fn has_tree(&self, hash: &ContentHash) -> bool {
         self.blobs.iter().any(|b| b.has_tree(hash))
     }

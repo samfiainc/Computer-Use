@@ -53,6 +53,7 @@ impl ContentHash {
         self.0.to_be_bytes()
     }
 
+    /// Inverse of [`to_bytes`](Self::to_bytes).
     pub fn from_bytes(b: [u8; 16]) -> Self {
         ContentHash(u128::from_be_bytes(b))
     }

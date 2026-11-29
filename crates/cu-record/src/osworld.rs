@@ -16,8 +16,8 @@
 //! **Export** writes `computer_13` actions (the only executable, structured form). Actions with
 //! no `computer_13` equivalent (accessibility set-value, app control, raw keycodes) are skipped
 //! and listed in [`OsWorldExport::skipped`]; element presses become clicks at the element's
-//! recorded centre when a recorded tree locates it. Screenshots are written as (uncompressed)
-//! PNGs.
+//! recorded centre when a recorded tree locates it. Screenshots are written as PNGs (lightly
+//! compressed, see [`crate::codec::encode_png_rgba`]).
 //!
 //! **Import** turns `computer_13` steps into `perform` calls, `response` into reasoning, and
 //! `WAIT`/`DONE`/`FAIL` into waits and notes. pyautogui code strings are kept as notes tagged

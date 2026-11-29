@@ -114,6 +114,7 @@ impl Event {
         }
     }
 
+    /// The call record, if this is a call event.
     pub fn as_call(&self) -> Option<&CallRecord> {
         match &self.kind {
             EventKind::Call(c) => Some(c),
@@ -223,6 +224,7 @@ pub enum FrameReason {
     Manual,
 }
 
+/// A frame captured by the recorder itself (before/after an action, or added manually).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrameObservation {
     pub frame: FrameRef,
@@ -232,6 +234,7 @@ pub struct FrameObservation {
     pub call: Option<u64>,
 }
 
+/// App / window / cursor / display state at one moment. Fields are `None` when the query failed.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ContextSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +346,7 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// Whether the call succeeded.
     pub fn is_ok(&self) -> bool {
         matches!(self, Outcome::Ok(_))
     }
@@ -623,6 +627,7 @@ pub enum AppOp {
 }
 
 impl AppOp {
+    /// The equivalent [`Call`], e.g. for execution.
     pub fn to_call(&self) -> Call {
         match self.clone() {
             AppOp::Launch { app } => Call::Launch { app },

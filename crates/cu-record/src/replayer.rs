@@ -1,18 +1,4 @@
 //! [`Replayer`]: re-execute a recorded trajectory's actions against a live [`Backend`].
-//!
-//! Each recorded action becomes a [`ReplayStep`]. Before executing a step the replayer can:
-//!
-//! * wait to reproduce the recorded pacing (scaled by `speed`, capped by `max_gap`);
-//! * **verify** that the live screen and/or accessibility tree match what was recorded just
-//!   before the action, within a tolerance, polling until a timeout;
-//! * **re-resolve** element ids that went stale (element handles rarely survive across runs)
-//!   by finding the element in the live tree that best matches the recorded one's role,
-//!   identifier, title, description, position, and ancestry;
-//! * optionally **retarget** coordinate actions by locating the element that was under the
-//!   recorded point and moving the point with it.
-//!
-//! Stepping, pausing, resuming, and cancelling from another thread go through
-//! [`ReplayControl`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
@@ -61,6 +47,7 @@ impl Default for Verify {
     }
 }
 
+/// [`Replayer`] configuration. The default replays in real time with re-resolution on and no verification.
 #[derive(Debug, Clone)]
 pub struct ReplayerOptions {
     /// Playback speed relative to the recording: 1.0 real time, 2.0 twice as fast. 0.0 (or any
@@ -108,6 +95,7 @@ pub struct ElementDescriptor {
 }
 
 impl ElementDescriptor {
+    /// Describe `e`, given its ancestors' roles from the root down.
     pub fn from_element(e: &Element, ancestors: Vec<String>) -> Self {
         ElementDescriptor {
             role: e.role.clone(),
@@ -194,6 +182,7 @@ pub struct ReplayStep {
     pub point_target: Option<ElementDescriptor>,
 }
 
+/// How a step ended.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StepStatus {
     Ok,
@@ -205,6 +194,7 @@ pub enum StepStatus {
     VerifyFailed,
 }
 
+/// Result of pre-step verification.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VerifyResult {
     pub frame_diff: Option<f64>,
@@ -239,6 +229,7 @@ pub struct ReplayRun {
 }
 
 impl ReplayRun {
+    /// Steps that failed or did not pass verification.
     pub fn failures(&self) -> impl Iterator<Item = &StepOutcome> {
         self.outcomes.iter().filter(|o| matches!(o.status, StepStatus::Failed(_) | StepStatus::VerifyFailed))
     }
@@ -262,11 +253,13 @@ impl ReplayControl {
         self.inner.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Pause before the next step (the current one finishes).
     pub fn pause(&self) {
         self.ctl().paused = true;
         self.inner.1.notify_all();
     }
 
+    /// Resume after [`pause`](Self::pause).
     pub fn resume(&self) {
         self.ctl().paused = false;
         self.inner.1.notify_all();
@@ -278,15 +271,18 @@ impl ReplayControl {
         self.inner.1.notify_all();
     }
 
+    /// Stop the run before the next step; waits and verification polls wake immediately.
     pub fn cancel(&self) {
         self.ctl().cancelled = true;
         self.inner.1.notify_all();
     }
 
+    /// Whether the replay is paused.
     pub fn is_paused(&self) -> bool {
         self.ctl().paused
     }
 
+    /// Whether the replay was cancelled.
     pub fn is_cancelled(&self) -> bool {
         self.ctl().cancelled
     }
@@ -326,7 +322,21 @@ impl ReplayControl {
     }
 }
 
-/// Re-executes a trajectory's actions. See the [module docs](self).
+/// Re-executes a recorded trajectory's actions against a live [`Backend`].
+///
+/// Each recorded action becomes a [`ReplayStep`]. Before executing a step the replayer can:
+///
+/// * wait to reproduce the recorded pacing (scaled by `speed`, capped by `max_gap`);
+/// * **verify** that the live screen and/or accessibility tree match what was recorded just
+///   before the action, within a tolerance, polling until a timeout;
+/// * **re-resolve** element ids that went stale (element handles rarely survive across runs)
+///   by finding the element in the live tree that best matches the recorded one's role,
+///   identifier, title, description, position, and ancestry;
+/// * optionally **retarget** coordinate actions by locating the element that was under the
+///   recorded point and moving the point with it.
+///
+/// Stepping, pausing, resuming, and cancelling from another thread go through
+/// [`ReplayControl`].
 pub struct Replayer {
     traj: Arc<Trajectory>,
     steps: Vec<ReplayStep>,
@@ -350,6 +360,7 @@ impl Replayer {
         Replayer { traj, steps, pos: 0, opts, control: ReplayControl::default(), last_t: None }
     }
 
+    /// All steps, in order.
     pub fn steps(&self) -> &[ReplayStep] {
         &self.steps
     }
@@ -359,6 +370,7 @@ impl Replayer {
         self.pos
     }
 
+    /// Whether every step has run.
     pub fn is_done(&self) -> bool {
         self.pos >= self.steps.len()
     }
@@ -369,10 +381,12 @@ impl Replayer {
         self.last_t = None;
     }
 
+    /// A handle for pausing, single-stepping, and cancelling [`run`](Self::run) from another thread.
     pub fn control(&self) -> ReplayControl {
         self.control.clone()
     }
 
+    /// Change options between steps.
     pub fn options_mut(&mut self) -> &mut ReplayerOptions {
         &mut self.opts
     }

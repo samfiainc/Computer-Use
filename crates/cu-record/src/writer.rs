@@ -109,10 +109,12 @@ impl TrajectoryWriter {
         })
     }
 
+    /// The header as written.
     pub fn header(&self) -> &Header {
         &self.header
     }
 
+    /// Counters so far.
     pub fn stats(&self) -> &WriteStats {
         &self.stats
     }

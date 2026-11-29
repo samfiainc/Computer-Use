@@ -1,18 +1,4 @@
 //! [`ReplayBackend`]: serve a recorded trajectory back as a [`Backend`], fully offline.
-//!
-//! The recording is treated as a timeline split into segments by action calls. Observation
-//! calls (capture, tree, windows...) are answered from the current segment, in order, falling
-//! back to the most recent earlier answer for the same op ("the screen hasn't changed since").
-//! Action calls must match the next recorded action; a match advances the timeline and returns
-//! the recorded result (including recorded errors).
-//!
-//! * [`MatchMode::Strict`]: actions must be identical; a mismatch returns an error and does not
-//!   advance. Queries with no recorded answer fail with `NotFound`.
-//! * [`MatchMode::Lenient`]: actions match by canonical equivalence within a point tolerance,
-//!   up to `lookahead` recorded actions may be skipped, mismatches are reported but succeed, and
-//!   unanswered queries are synthesized from recorded trees, context snapshots, and frames.
-//!
-//! Every deviation is logged as a [`Divergence`] in the [`ReplayReport`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -37,6 +23,7 @@ pub enum MatchMode {
     Lenient,
 }
 
+/// [`ReplayBackend`] configuration.
 #[derive(Debug, Clone)]
 pub struct ReplayOptions {
     pub mode: MatchMode,
@@ -53,15 +40,18 @@ impl Default for ReplayOptions {
 }
 
 impl ReplayOptions {
+    /// Strict matching (the default).
     pub fn strict() -> Self {
         Self::default()
     }
 
+    /// Lenient matching with the default tolerance (4pt) and lookahead (3).
     pub fn lenient() -> Self {
         ReplayOptions { mode: MatchMode::Lenient, ..Self::default() }
     }
 }
 
+/// The kind of a [`Divergence`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DivergenceKind {
     /// The action did not match the next recorded action.
@@ -110,6 +100,7 @@ impl ReplayReport {
         self.divergences.is_empty() && self.matched == self.total_actions
     }
 
+    /// Recorded actions not yet matched.
     pub fn remaining(&self) -> usize {
         self.total_actions.saturating_sub(self.matched)
     }
@@ -145,6 +136,7 @@ impl std::fmt::Debug for ReplayHandle {
 }
 
 impl ReplayHandle {
+    /// A snapshot of progress and divergences so far.
     pub fn report(&self) -> ReplayReport {
         self.inner.lock().report.clone()
     }
@@ -169,7 +161,21 @@ impl ReplayHandle {
     }
 }
 
-/// A [`Backend`] that answers from a recorded [`Trajectory`]. See the [module docs](self).
+/// Serves a recorded trajectory back as a [`Backend`], fully offline.
+///
+/// The recording is treated as a timeline split into segments by action calls. Observation
+/// calls (capture, tree, windows...) are answered from the current segment, in order, falling
+/// back to the most recent earlier answer for the same op ("the screen hasn't changed since").
+/// Action calls must match the next recorded action; a match advances the timeline and returns
+/// the recorded result (including recorded errors).
+///
+/// * [`MatchMode::Strict`]: actions must be identical; a mismatch returns an error and does not
+///   advance. Queries with no recorded answer fail with `NotFound`.
+/// * [`MatchMode::Lenient`]: actions match by canonical equivalence within a point tolerance,
+///   up to `lookahead` recorded actions may be skipped, mismatches are reported but succeed, and
+///   unanswered queries are synthesized from recorded trees, context snapshots, and frames.
+///
+/// Every deviation is logged as a [`Divergence`] in the [`ReplayReport`].
 pub struct ReplayBackend {
     inner: Arc<Inner>,
 }

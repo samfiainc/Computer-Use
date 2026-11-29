@@ -118,6 +118,7 @@ impl Codecs {
         self.by_name.insert(codec.name().to_string(), codec);
     }
 
+    /// Look up a codec by name; `UnknownCodec` if none is registered.
     pub fn get(&self, name: &str) -> Result<&Arc<dyn FrameEncoder>> {
         self.by_name.get(name).ok_or_else(|| RecordError::UnknownCodec(name.to_string()))
     }

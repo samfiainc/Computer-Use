@@ -295,10 +295,12 @@ impl Recorder {
         self.shared.dropped.load(Ordering::Relaxed)
     }
 
+    /// Record a free-form note.
     pub fn note(&self, text: impl Into<String>) {
         self.shared.push_event(EventKind::Note { text: text.into(), tag: None });
     }
 
+    /// Record a note with a tag (e.g. `"plan"`, `"observation"`) for later filtering.
     pub fn note_tagged(&self, tag: impl Into<String>, text: impl Into<String>) {
         self.shared.push_event(EventKind::Note { text: text.into(), tag: Some(tag.into()) });
     }
@@ -315,6 +317,7 @@ impl Recorder {
         step
     }
 
+    /// Mark the end of `step`, optionally with its outcome and a closing note.
     pub fn step_end(&self, step: u64, success: Option<bool>, note: Option<&str>) {
         self.shared.push_event(EventKind::StepEnd { step, success, note: note.map(str::to_string) });
     }

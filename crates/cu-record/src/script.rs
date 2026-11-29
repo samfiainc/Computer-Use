@@ -20,6 +20,7 @@ pub enum ScriptOp {
     App(AppOp),
 }
 
+/// One step of a [`Script`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScriptStep {
     /// Pause before this step.
@@ -45,6 +46,7 @@ pub struct Script {
     pub steps: Vec<ScriptStep>,
 }
 
+/// How [`Trajectory::to_script`] converts a recording.
 #[derive(Debug, Clone)]
 pub struct ScriptOptions {
     /// Keep the recorded pauses between actions as `delay_ms`.
@@ -107,10 +109,12 @@ impl Trajectory {
 }
 
 impl Script {
+    /// Pretty-printed JSON.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(self).expect("scripts always serialize")
     }
 
+    /// Parse a script written by [`to_json`](Self::to_json) (or by hand).
     pub fn from_json(s: &str) -> serde_json::Result<Script> {
         serde_json::from_str(s)
     }
