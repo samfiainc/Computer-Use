@@ -162,8 +162,32 @@ checks are declined unless you pass `safety_acknowledged=True` after a human app
 ## Threads
 
 Every native call releases the GIL, so a capture or an encode never blocks other Python
-threads, and `Computer`, `Screenshot`, `Tree`, `Element` and `Observation` can be shared
-between threads.
+threads, and `Computer`, `Screenshot`, `Tree`, `Element`, `Observation`, `ToolExecutor` and
+the mock controls can be shared between threads and freed on any thread. All of them are
+immutable handles onto reference-counted toolkit data (a `ToolExecutor` serialises its calls
+on an internal lock, taken only while the GIL is released); none holds a reference to another
+Python object, so they cannot form reference cycles.
+
+### Ctrl-C
+
+A native call is not interruptible while it runs: `KeyboardInterrupt` is raised when the call
+returns. Individual calls are short, with these exceptions: `perform()` checks for signals
+between actions and during `{"type": "wait"}` actions, so a long script stops within about
+50 ms (the remaining actions are skipped; `with computer:` releases anything left held).
+`drag(duration=...)`, a `ToolExecutor` call that waits or settles, and a request to a stalled
+daemon (60 s timeout) run to completion first.
+
+## Argument validation
+
+Bad values raise before anything reaches the OS:
+
+- Coordinates, rectangles and scroll deltas must be finite (`InvalidArgumentError` for NaN or
+  infinity). Integers outside their range (`clicks=-1`, `window=2**32`) raise `OverflowError`,
+  wrong types `TypeError`, strings with lone surrogates `UnicodeEncodeError`. A NUL inside a
+  string is ordinary data.
+- `Screenshot.resize()` and `Mock.set_screen_size()` refuse more than 2^28 pixels (1 GiB).
+- Dicts and lists passed to `perform()`, the tool executors and the mock setters may nest at
+  most 256 levels (which also rejects containers that contain themselves).
 
 ## Testing your agent without touching the machine
 
