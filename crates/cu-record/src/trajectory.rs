@@ -382,16 +382,6 @@ impl Trajectory {
         out.recovery.clean_end = true;
         Ok(out)
     }
-
-    /// The call records whose op is an action, with their event index.
-    pub(crate) fn action_indices(&self) -> Vec<usize> {
-        self.events
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.as_call().is_some_and(|c| c.call.is_action()))
-            .map(|(i, _)| i)
-            .collect()
-    }
 }
 
 fn append_end(events: &mut Vec<Event>) {
