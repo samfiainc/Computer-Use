@@ -49,6 +49,7 @@
 //! On other platforms everything compiles and returns [`Error::Unsupported`](cu_core::Error).
 
 mod config;
+mod engine;
 pub mod layout;
 pub mod pixels;
 mod slot;
@@ -57,12 +58,12 @@ mod stats;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-use macos as imp;
+use macos::{self as imp, MacPlatform as NativePlatform};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(test, not(target_os = "macos")))]
 mod unsupported;
 #[cfg(not(target_os = "macos"))]
-use unsupported as imp;
+use unsupported::{self as imp, UnsupportedPlatform as NativePlatform};
 
 use cu_core::{CaptureOptions, DisplayInfo, Frame, Result, ScreenCapture};
 
@@ -92,7 +93,7 @@ pub fn request_permission() -> bool {
 /// `Send + Sync`); each instance runs its own streams, which stop when it is dropped.
 pub struct ScreenCapturer {
     config: CaptureConfig,
-    inner: imp::Inner,
+    inner: engine::Engine<NativePlatform>,
 }
 
 impl ScreenCapturer {
@@ -110,7 +111,7 @@ impl ScreenCapturer {
     /// (see [`CaptureConfig::normalized`]).
     pub fn with_config(config: CaptureConfig) -> Self {
         let config = config.normalized();
-        Self { inner: imp::Inner::new(config.clone()), config }
+        Self { inner: engine::Engine::new(NativePlatform::default(), config.clone()), config }
     }
 
     /// The configuration in effect.

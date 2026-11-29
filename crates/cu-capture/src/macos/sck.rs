@@ -3,13 +3,12 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use cu_core::{DisplayInfo, Error, Frame, Permission, PixelFormat, Rect, Result};
+use cu_core::{Error, Frame, Permission, PixelFormat, Rect, Result};
 use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -26,8 +25,8 @@ use objc2_screen_capture_kit::{
 
 use super::{clock, pixel_buffer};
 use crate::config::{CaptureConfig, ColorSpace};
-use crate::slot::FrameSlot;
-use crate::stats::{bump, set_duration, Counters};
+use crate::engine::StreamShared;
+use crate::stats::{bump, set_duration};
 
 /// `SCStreamErrorUserDeclined`: the user has not granted Screen Recording.
 const SC_ERROR_USER_DECLINED: isize = -3801;
@@ -251,129 +250,44 @@ fn presentation_instant(sample: &CMSampleBuffer) -> Option<Instant> {
 // Streams
 // ---------------------------------------------------------------------------------------------
 
-pub(crate) const STATE_RUNNING: u8 = 1;
-pub(crate) const STATE_STOPPED: u8 = 2;
-pub(crate) const STATE_FAILED: u8 = 3;
-
-/// What identifies a stream: one display at one output size with or without the cursor.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct StreamKey {
-    pub display: u32,
-    pub width: u32,
-    pub height: u32,
-    pub show_cursor: bool,
-}
-
-/// State shared between a stream's callback object and the capturer.
-pub(crate) struct StreamShared {
-    pub key: StreamKey,
-    /// Bounds of the display in global points when the stream was started.
-    pub bounds: Rect,
-    /// Pixels per point of the display when the stream was started.
-    pub scale: f64,
-    pub slot: FrameSlot,
-    state: AtomicU8,
-    /// Nanoseconds since `epoch` of the last capture served from this stream.
-    last_access: AtomicU64,
-    epoch: Instant,
-    format: PixelFormat,
-    frame_interval: Duration,
-    idle_stop: Option<Duration>,
-    counters: Arc<Counters>,
-    error: Mutex<Option<String>>,
-}
-
-impl StreamShared {
-    /// Whether this stream was started for `display` as it is laid out now.
-    pub fn matches(&self, display: &DisplayInfo) -> bool {
-        display.id.0 == self.key.display && display.bounds == self.bounds && display.scale == self.scale
+/// Handle one sample from a stream's queue: publish new pixels, or confirm the held frame.
+fn on_sample(shared: &StreamShared, stream: &SCStream, sample: &CMSampleBuffer) {
+    if !shared.is_running() {
+        return;
     }
-
-    pub fn is_running(&self) -> bool {
-        self.state.load(Ordering::Acquire) == STATE_RUNNING
-    }
-
-    /// Note that a capture was just served, keeping the stream from idling out.
-    #[inline]
-    pub fn touch(&self, now: Instant) {
-        let nanos = now.saturating_duration_since(self.epoch).as_nanos() as u64;
-        self.last_access.store(nanos, Ordering::Relaxed);
-    }
-
-    pub fn last_access(&self) -> u64 {
-        self.last_access.load(Ordering::Relaxed)
-    }
-
-    /// The reason the stream stopped, if it failed.
-    pub fn error(&self) -> Option<String> {
-        lock(&self.error).clone()
-    }
-
-    fn idle_for(&self, now: Instant) -> Duration {
-        let nanos = now.saturating_duration_since(self.epoch).as_nanos() as u64;
-        Duration::from_nanos(nanos.saturating_sub(self.last_access()))
-    }
-
-    /// Leave the running state. Returns false if something else already ended the stream.
-    fn finish(&self, state: u8) -> bool {
-        let ended = self
-            .state
-            .compare_exchange(STATE_RUNNING, state, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok();
-        if ended {
-            self.slot.clear();
-            self.slot.notify();
-        }
-        ended
-    }
-
-    /// Handle one sample from the stream's queue.
-    fn on_sample(&self, stream: &SCStream, sample: &CMSampleBuffer) {
-        if !self.is_running() {
-            return;
-        }
-        let arrival = Instant::now();
-        let (status, display_time) = frame_info(sample);
-        let displayed_at = clock::display_instant(
-            [display_time.map(clock::instant_from_mach), presentation_instant(sample)],
-            arrival,
-            self.frame_interval,
-        );
-        // A sample without a status attachment but with pixels is a complete frame.
-        let status = status.unwrap_or(SCFrameStatus::Complete);
-        // SAFETY: plain accessor on a live sample buffer.
-        let image = unsafe { sample.image_buffer() };
-        match (status, image) {
-            (SCFrameStatus::Complete | SCFrameStatus::Started, Some(image)) => {
-                match pixel_buffer::publish(&self.slot, &image, self.bounds, self.format, displayed_at) {
-                    Ok(_) => {
-                        let done = Instant::now();
-                        bump(&self.counters.frames_received);
-                        set_duration(&self.counters.last_copy_time, done - arrival);
-                        set_duration(&self.counters.last_frame_latency, done.saturating_duration_since(displayed_at));
-                    }
-                    Err(_) => bump(&self.counters.frames_rejected),
+    let arrival = Instant::now();
+    let (status, display_time) = frame_info(sample);
+    let displayed_at = clock::display_instant(
+        [display_time.map(clock::instant_from_mach), presentation_instant(sample)],
+        arrival,
+        shared.frame_interval,
+    );
+    // A sample without a status attachment but with pixels is a complete frame.
+    let status = status.unwrap_or(SCFrameStatus::Complete);
+    // SAFETY: plain accessor on a live sample buffer.
+    let image = unsafe { sample.image_buffer() };
+    match (status, image) {
+        (SCFrameStatus::Complete | SCFrameStatus::Started, Some(image)) => {
+            match pixel_buffer::publish(&shared.slot, &image, shared.bounds, shared.format, displayed_at) {
+                Ok(_) => {
+                    let done = Instant::now();
+                    bump(&shared.counters.frames_received);
+                    set_duration(&shared.counters.last_copy_time, done - arrival);
+                    set_duration(&shared.counters.last_frame_latency, done.saturating_duration_since(displayed_at));
                 }
+                Err(_) => bump(&shared.counters.frames_rejected),
             }
-            (SCFrameStatus::Idle, _) => {
-                // Nothing changed on screen: the frame we hold is still current.
-                bump(&self.counters.idle_frames);
-                self.slot.confirm(displayed_at);
-            }
-            _ => {}
         }
-        if self.idle_stop.is_some_and(|limit| self.idle_for(arrival) > limit) && self.finish(STATE_STOPPED) {
-            bump(&self.counters.streams_stopped);
-            // SAFETY: stopping is asynchronous and allowed from the sample queue.
-            unsafe { stream.stopCaptureWithCompletionHandler(None) };
+        (SCFrameStatus::Idle, _) => {
+            // Nothing changed on screen: the frame we hold is still current.
+            bump(&shared.counters.idle_frames);
+            shared.slot.confirm(displayed_at);
         }
+        _ => {}
     }
-
-    fn on_stopped(&self, error: &NSError) {
-        *lock(&self.error) = Some(error_from_retained(error, "stream stopped").to_string());
-        if self.finish(STATE_FAILED) {
-            bump(&self.counters.stream_errors);
-        }
+    if shared.should_idle_stop(arrival) {
+        // SAFETY: stopping is asynchronous and allowed from the sample queue.
+        unsafe { stream.stopCaptureWithCompletionHandler(None) };
     }
 }
 
@@ -395,7 +309,7 @@ define_class!(
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn stream_did_output(&self, stream: &SCStream, sample: &CMSampleBuffer, kind: SCStreamOutputType) {
             if kind == SCStreamOutputType::Screen {
-                self.ivars().shared.on_sample(stream, sample);
+                on_sample(&self.ivars().shared, stream, sample);
             }
         }
     }
@@ -403,7 +317,7 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         fn stream_did_stop(&self, _stream: &SCStream, error: &NSError) {
-            self.ivars().shared.on_stopped(error);
+            self.ivars().shared.fail(error_from_retained(error, "stream stopped").to_string());
         }
     }
 );
@@ -418,7 +332,7 @@ impl StreamOutput {
 
 /// A running ScreenCaptureKit stream for one display. Stops when dropped.
 pub(crate) struct Stream {
-    pub shared: Arc<StreamShared>,
+    shared: Arc<StreamShared>,
     stream: Shared<SCStream>,
     /// The stream holds its delegate weakly; this keeps the callback object alive.
     _output: Shared<StreamOutput>,
@@ -426,33 +340,13 @@ pub(crate) struct Stream {
 }
 
 impl Stream {
-    /// Start capturing `key.display` and wait for its first frame.
-    pub fn start(
-        key: StreamKey,
-        display: &DisplayInfo,
-        config: &CaptureConfig,
-        content: &ContentCache,
-        counters: Arc<Counters>,
-        sequence: Arc<AtomicU64>,
-    ) -> Result<Self> {
+    /// Start capturing `shared.key.display` into `shared.slot`; returns once ScreenCaptureKit
+    /// reports the stream as started.
+    pub fn start(shared: &Arc<StreamShared>, config: &CaptureConfig, content: &ContentCache) -> Result<Self> {
         clock::init();
+        let key = shared.key;
         let filter = content.display_filter(key.display, config.exclude_own_windows, config.timeout)?;
         let stream_config = configuration(key.width, key.height, key.show_cursor, config);
-        let epoch = Instant::now();
-        let shared = Arc::new(StreamShared {
-            key,
-            bounds: display.bounds,
-            scale: display.scale,
-            slot: FrameSlot::with_sequence(sequence),
-            state: AtomicU8::new(STATE_RUNNING),
-            last_access: AtomicU64::new(0),
-            epoch,
-            format: config.pixel_format,
-            frame_interval: config.frame_interval(),
-            idle_stop: config.idle_stop,
-            counters: counters.clone(),
-            error: Mutex::new(None),
-        });
         let output = StreamOutput::new(shared.clone());
         let attr = DispatchQueueAttr::with_qos_class(DispatchQueueAttr::SERIAL, DispatchQoS::UserInteractive, 0);
         let queue = DispatchQueue::new("cu-capture.stream", Some(&attr));
@@ -484,29 +378,17 @@ impl Stream {
         });
         // SAFETY: the handler matches the expected signature and is copied by the callee.
         unsafe { stream.startCaptureWithCompletionHandler(Some(&started)) };
-        let this = Self { shared, stream: Shared(stream), _output: Shared(output), _queue: queue };
-        // On any failure below `this` is dropped, which stops the stream.
+        let this = Self { shared: shared.clone(), stream: Shared(stream), _output: Shared(output), _queue: queue };
+        // If starting failed or timed out, dropping `this` stops whatever did start.
         wait(&rx, config.timeout, "starting stream")??;
-        bump(&counters.streams_started);
-
-        let shared = &this.shared;
-        let got_frame =
-            shared.slot.wait_until(config.timeout, || shared.slot.latest_sequence().is_some() || !shared.is_running());
-        if !shared.is_running() {
-            return Err(Error::other(shared.error().unwrap_or_else(|| "stream stopped while starting".into())));
-        }
-        if !got_frame {
-            return Err(Error::Timeout(config.timeout, "waiting for the first stream frame".into()));
-        }
         Ok(this)
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if self.shared.finish(STATE_STOPPED) {
-            bump(&self.shared.counters.streams_stopped);
-            // SAFETY: stopping a started stream; completion is not needed.
+        if self.shared.stop() {
+            // SAFETY: stopping a stream is always allowed; completion is not needed.
             unsafe { self.stream.0.stopCaptureWithCompletionHandler(None) };
         }
     }
@@ -567,12 +449,12 @@ pub(crate) fn display_shot(
     sample_to_frame(&sample, bounds, config.pixel_format, sequence)
 }
 
-/// Pixels per point ScreenCaptureKit would use for `window`.
-pub(crate) fn window_scale(content: &ContentCache, window: u32, timeout: Duration) -> Result<f64> {
-    let filter = content.window_filter(window, timeout)?;
+/// Pixels per point ScreenCaptureKit would use for `window`, if it knows the window.
+pub(crate) fn window_scale(content: &ContentCache, window: u32, timeout: Duration) -> Option<f64> {
+    let filter = content.window_filter(window, timeout).ok()?;
     // SAFETY: `filter` is a live content filter.
     let scale = f64::from(unsafe { filter.0.pointPixelScale() });
-    Ok(if scale.is_finite() && scale > 0.0 { scale } else { 1.0 })
+    (scale.is_finite() && scale > 0.0).then_some(scale)
 }
 
 /// One-shot capture of a single window (without shadow) at `width` × `height` pixels.
@@ -598,22 +480,18 @@ pub(crate) fn window_shot(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::StreamKey;
 
-    fn test_shared(idle_stop: Option<Duration>) -> Arc<StreamShared> {
-        Arc::new(StreamShared {
-            key: StreamKey { display: 1, width: 4, height: 4, show_cursor: false },
+    fn test_shared() -> Arc<StreamShared> {
+        let display = cu_core::DisplayInfo {
+            id: cu_core::DisplayId(1),
             bounds: Rect::new(0.0, 0.0, 2.0, 2.0),
             scale: 2.0,
-            slot: FrameSlot::new(),
-            state: AtomicU8::new(STATE_RUNNING),
-            last_access: AtomicU64::new(0),
-            epoch: Instant::now(),
-            format: PixelFormat::Bgra8,
-            frame_interval: Duration::from_millis(16),
-            idle_stop,
-            counters: Arc::new(Counters::default()),
-            error: Mutex::new(None),
-        })
+            is_main: true,
+            name: None,
+        };
+        let key = StreamKey { display: 1, width: 4, height: 4, show_cursor: false };
+        Arc::new(StreamShared::new(key, &display, &CaptureConfig::default(), Arc::default(), Arc::default()))
     }
 
     #[test]
@@ -638,7 +516,7 @@ mod tests {
 
     #[test]
     fn callback_object_responds_to_the_stream_selectors() {
-        let shared = test_shared(None);
+        let shared = test_shared();
         let output = StreamOutput::new(shared.clone());
         // These are the casts handed to SCStream; they must compile and not disturb the object.
         let _: &ProtocolObject<dyn SCStreamOutput> = ProtocolObject::from_ref(&*output);
@@ -651,26 +529,6 @@ mod tests {
     }
 
     #[test]
-    fn stop_with_error_marks_the_stream_failed_and_wakes_waiters() {
-        let shared = test_shared(None);
-        let error = NSError::new(-3805, objc2_foundation::ns_string!("CUTestDomain"));
-        let waiter = {
-            let shared = shared.clone();
-            std::thread::spawn(move || shared.slot.wait_until(Duration::from_secs(5), || !shared.is_running()))
-        };
-        std::thread::sleep(Duration::from_millis(20));
-        shared.on_stopped(&error);
-        assert!(waiter.join().unwrap());
-        assert!(!shared.is_running());
-        assert_eq!(shared.state.load(Ordering::Acquire), STATE_FAILED);
-        assert!(shared.error().unwrap().contains("-3805"));
-        assert_eq!(shared.counters.snapshot(0).stream_errors, 1);
-        // A second notification is not counted twice.
-        shared.on_stopped(&error);
-        assert_eq!(shared.counters.snapshot(0).stream_errors, 1);
-    }
-
-    #[test]
     fn user_declined_maps_to_permission_denied() {
         let declined = NSError::new(SC_ERROR_USER_DECLINED, objc2_foundation::ns_string!("SCStreamErrorDomain"));
         assert!(matches!(
@@ -680,33 +538,5 @@ mod tests {
         let other = NSError::new(-3802, objc2_foundation::ns_string!("SCStreamErrorDomain"));
         assert!(matches!(error_from_retained(&other, "x"), Error::Platform { code: -3802, .. }));
         assert!(matches!(error_from_ns(std::ptr::null_mut(), "x"), Error::Other(_)));
-    }
-
-    #[test]
-    fn touch_resets_the_idle_clock() {
-        let shared = test_shared(Some(Duration::from_millis(10)));
-        std::thread::sleep(Duration::from_millis(15));
-        let now = Instant::now();
-        assert!(shared.idle_for(now) >= Duration::from_millis(15));
-        shared.touch(now);
-        assert_eq!(shared.idle_for(now), Duration::ZERO);
-    }
-
-    #[test]
-    fn finishing_clears_the_slot_once() {
-        let shared = test_shared(None);
-        let meta = crate::slot::FrameMeta {
-            width: 1,
-            height: 1,
-            stride: 4,
-            format: PixelFormat::Bgra8,
-            bounds: Rect::default(),
-            displayed_at: Instant::now(),
-        };
-        shared.slot.publish(meta, |b| b.fill(1));
-        assert!(shared.finish(STATE_STOPPED));
-        assert!(shared.slot.latest().is_none());
-        assert!(!shared.finish(STATE_FAILED));
-        assert_eq!(shared.state.load(Ordering::Acquire), STATE_STOPPED);
     }
 }
