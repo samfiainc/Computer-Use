@@ -130,7 +130,7 @@ impl MockComputer {
     /// A deterministic BGRA gradient, useful for encoder and diff tests.
     pub fn test_pattern(width: u32, height: u32, bounds: Rect) -> Frame {
         let mut data = vec![0u8; width as usize * height as usize * 4];
-        for (i, px) in data.chunks_exact_mut(4).enumerate() {
+        for (i, px) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (x, y) = (i as u32 % width, i as u32 / width);
             px.copy_from_slice(&[(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255]);
         }

@@ -116,7 +116,9 @@ impl Frame {
             let row = self.row(y);
             match self.format {
                 PixelFormat::Rgba8 => out.extend_from_slice(row),
-                PixelFormat::Bgra8 => out.extend(row.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]])),
+                PixelFormat::Bgra8 => {
+                    out.extend(row.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]))
+                }
             }
         }
         out
