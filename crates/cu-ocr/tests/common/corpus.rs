@@ -195,7 +195,7 @@ fn phrase(pick: &mut Pick) -> &'static str {
     PHRASES[pick.next(PHRASES.len())]
 }
 
-/// Five bands, one per font size 9..=13 pt, three columns of phrases each.
+/// Five bands, one per font size 9..=13 pt, seven rows of three phrases each (745 pt in all).
 fn sizes(name: &'static str, background: Rgb, text: Rgb) -> Scene {
     let groups = ["9pt", "10pt", "11pt", "12pt", "13pt"];
     let mut pick = Pick(7);
@@ -204,7 +204,7 @@ fn sizes(name: &'static str, background: Rgb, text: Rgb) -> Scene {
     for (i, group) in groups.iter().enumerate() {
         let size = 9.0 + i as f64;
         let pitch = (size * 1.75).round();
-        for _ in 0..8 {
+        for _ in 0..7 {
             for x in [24.0, 440.0, 860.0] {
                 labels.push(label(phrase(&mut pick), x, y, size).font(Font::System).color(text).group(group));
             }

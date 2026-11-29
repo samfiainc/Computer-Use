@@ -3,8 +3,8 @@
 //! screen and no permissions are needed.
 //!
 //! Run: `cargo run --release -p cu-ocr --example measure -- [section ...]`
-//! Sections: env scale sizes scenes compute revision batch concurrency hybrid detect tracker
-//! index nonlatin (default: all).
+//! Sections: env scale sizes scenes compute knobs revision batch concurrency hybrid detect
+//! tracker index nonlatin (default: all).
 
 #[cfg(target_os = "macos")]
 #[path = "../tests/common/mod.rs"]
@@ -721,6 +721,69 @@ mod macos {
         println!();
     }
 
+    /// The other request options, one at a time against each level's default.
+    fn knobs(ocr: &VisionOcr, retina: &[Rendered]) {
+        println!("## Other request options (app-light and table, 2560x1600)\n");
+        println!("| level | option | best ms | CPU ms | char acc % | labels found % |");
+        println!("|---|---|---|---|---|---|");
+        let scenes: Vec<&Rendered> =
+            retina.iter().filter(|r| ["app-light", "table"].contains(&r.scene.name)).collect();
+        for (name, base) in [("fast", fast()), ("accurate", accurate())] {
+            let variants: Vec<(&str, OcrOptions)> = vec![
+                ("defaults", base.clone()),
+                ("word_boxes: false", OcrOptions { word_boxes: false, ..base.clone() }),
+                ("language_correction: true", OcrOptions { language_correction: true, ..base.clone() }),
+                ("auto_detect_language: true", OcrOptions { auto_detect_language: true, ..base.clone() }),
+                ("candidates: 5", OcrOptions { candidates: 5, ..base.clone() }),
+                ("revision: 1", OcrOptions { revision: Some(1), ..base.clone() }),
+                ("revision: 2", OcrOptions { revision: Some(2), ..base.clone() }),
+                ("min_text_height: 6 pt", OcrOptions { min_text_height: Some(6.0), ..base.clone() }),
+                ("min_text_height: 9 pt", OcrOptions { min_text_height: Some(9.0), ..base.clone() }),
+                ("min_text_height: 12 pt", OcrOptions { min_text_height: Some(12.0), ..base.clone() }),
+                (
+                    "tiling: 2 bands",
+                    OcrOptions {
+                        tiling: Some(cu_ocr::Tiling { max_band_px: 848, overlap_px: 96 }),
+                        ..base.clone()
+                    },
+                ),
+                (
+                    "tiling: 3 bands",
+                    OcrOptions {
+                        tiling: Some(cu_ocr::Tiling { max_band_px: 600, overlap_px: 96 }),
+                        ..base.clone()
+                    },
+                ),
+                (
+                    "tiling: 4 bands",
+                    OcrOptions {
+                        tiling: Some(cu_ocr::Tiling { max_band_px: 472, overlap_px: 96 }),
+                        ..base.clone()
+                    },
+                ),
+                ("hybrid", OcrOptions { hybrid: true, ..base.clone() }),
+            ];
+            for (vname, opts) in variants {
+                let (mut best, mut cpu, mut sc) = (0.0, 0.0, Score::default());
+                for r in &scenes {
+                    let res = ocr.recognize_uncached(&r.frame, &opts).unwrap();
+                    sc.add(&score(&r.placed, &res.lines, |_| true));
+                    best += time(7, || ocr.recognize_uncached(&r.frame, &opts).unwrap()).1;
+                    cpu += cpu_time(3, || ocr.recognize_uncached(&r.frame, &opts).unwrap());
+                }
+                let n = scenes.len() as f64;
+                println!(
+                    "| {name} | {vname} | {:.1} | {:.0} | {} | {} |",
+                    best / n,
+                    cpu / n,
+                    pct(sc.char_accuracy()),
+                    pct(sc.recall())
+                );
+            }
+        }
+        println!();
+    }
+
     /// Dump what each level returns in the sidebar column (debugging aid).
     fn probe(ocr: &VisionOcr) {
         for (name, cfg) in [
@@ -779,6 +842,9 @@ mod macos {
         }
         if want("compute") {
             compute(&ocr);
+        }
+        if want("knobs") {
+            knobs(&ocr, &retina);
         }
         if want("revision") {
             revision(&ocr, &retina);
