@@ -125,6 +125,8 @@ pub fn displays(ctx: &mut Ctx, _p: &Parsed) -> Result<Out> {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let text =
+        if displays.is_empty() { "no active displays (asleep or headless?)".to_string() } else { text };
     Ok(Out::new(json!({ "displays": displays }), text))
 }
 
