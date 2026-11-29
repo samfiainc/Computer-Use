@@ -1,0 +1,10 @@
+[package]
+name = "cu-agent"
+description = "Adapters between LLM provider computer-use tool schemas and core actions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "cu-ax"
+description = "macOS accessibility tree snapshots and element actions (AXUIElement)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

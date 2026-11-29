@@ -1,0 +1,10 @@
+[package]
+name = "cu-ocr"
+description = "On-device text recognition via the Vision framework"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

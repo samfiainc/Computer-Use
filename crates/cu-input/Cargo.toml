@@ -1,0 +1,10 @@
+[package]
+name = "cu-input"
+description = "Synthetic mouse and keyboard input for macOS (CGEvent)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

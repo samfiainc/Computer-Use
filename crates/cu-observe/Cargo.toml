@@ -1,0 +1,10 @@
+[package]
+name = "cu-observe"
+description = "Compact, LLM-ready observations fused from AX tree, OCR and pixels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

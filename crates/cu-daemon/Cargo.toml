@@ -1,0 +1,10 @@
+[package]
+name = "cu-daemon"
+description = "Wire protocol, persistent daemon and client for out-of-process control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

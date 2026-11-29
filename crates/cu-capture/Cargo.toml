@@ -1,0 +1,10 @@
+[package]
+name = "cu-capture"
+description = "Low-latency macOS screen capture (ScreenCaptureKit / CoreGraphics)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true

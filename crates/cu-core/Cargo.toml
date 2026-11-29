@@ -1,0 +1,18 @@
+[package]
+name = "cu-core"
+description = "Core types and backend traits for the computer-use toolkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+default = ["mock"]
+mock = []
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
