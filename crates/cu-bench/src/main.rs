@@ -1,0 +1,396 @@
+//! `cu-bench`: run the latency suite, generate reports, compare runs.
+//!
+//! ```text
+//! cu-bench run      [options]          non-live suite (safe: no input, no prompts)
+//! cu-bench live     --live [options]   live scenarios against the fixture app (needs CU_LIVE_TESTS=1)
+//! cu-bench report   DIR                regenerate REPORT.md and report.html
+//! cu-bench compare  BASE NEW [opts]    regression check; exit code 1 on regression
+//! cu-bench env                         print the environment block
+//! cu-bench list                        list baseline commands and named ops
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use cu_bench::compare::{compare_paths, CompareOptions};
+use cu_bench::env::{civil_date, Env, EnvOptions, Permissions};
+use cu_bench::report::{self, Pending};
+use cu_bench::results::{load_env, summarize, write_dir};
+use cu_bench::runner::{run, RunOptions};
+use cu_bench::schema::{load_samples, Summary};
+use cu_bench::suite::{plan, SuiteOptions};
+use cu_bench::{baselines, child, ops};
+
+const USAGE: &str = "\
+usage:
+  cu-bench run [--out DIR] [--label L] [--quick] [--scale F] [--max-case-secs S]
+               [--no-pure] [--no-system] [--no-ipc] [--no-spawn] [--no-baselines] [--no-5k]
+               [--ax-app NAME]... [--filter SUBSTR]... [--resamples N] [--seed N]
+               [--cold-gap-ms MS] [--record-app-names]
+  cu-bench live --live [--socket PATH] [--samples N] [--start-delay S] [--no-baselines]
+               [--out DIR] [--label L] [--quick] [--resamples N]
+               (also requires CU_LIVE_TESTS=1; the fixture app must already be running)
+  cu-bench report DIR
+  cu-bench compare BASE NEW [--max-regression PCT] [--max-p99-regression PCT]
+               [--noise-floor-ns NS] [--out FILE]
+  cu-bench env
+  cu-bench list
+";
+
+struct Args(Vec<String>);
+
+impl Args {
+    fn flag(&mut self, name: &str) -> bool {
+        match self.0.iter().position(|a| a == name) {
+            Some(i) => {
+                self.0.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn value(&mut self, name: &str) -> Result<Option<String>, String> {
+        match self.0.iter().position(|a| a == name) {
+            Some(i) if i + 1 < self.0.len() => {
+                let v = self.0.remove(i + 1);
+                self.0.remove(i);
+                Ok(Some(v))
+            }
+            Some(_) => Err(format!("{name} needs a value")),
+            None => Ok(None),
+        }
+    }
+
+    fn values(&mut self, name: &str) -> Result<Vec<String>, String> {
+        let mut out = Vec::new();
+        while let Some(v) = self.value(name)? {
+            out.push(v);
+        }
+        Ok(out)
+    }
+
+    fn parsed<T: std::str::FromStr>(&mut self, name: &str) -> Result<Option<T>, String> {
+        self.value(name)?.map(|v| v.parse().map_err(|_| format!("bad value for {name}: {v}"))).transpose()
+    }
+
+    fn finish(self) -> Result<Vec<String>, String> {
+        if let Some(bad) = self.0.iter().find(|a| a.starts_with("--")) {
+            return Err(format!("unknown option {bad}"));
+        }
+        Ok(self.0)
+    }
+}
+
+fn main() -> ExitCode {
+    let mut argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
+        eprint!("{USAGE}");
+        return ExitCode::from(if argv.is_empty() { 2 } else { 0 });
+    }
+    let cmd = argv.remove(0);
+    let result = match cmd.as_str() {
+        "run" => cmd_run(Args(argv)),
+        "live" => cmd_live(Args(argv)),
+        "report" => cmd_report(Args(argv)),
+        "compare" => return cmd_compare(Args(argv)),
+        "env" => cmd_env(),
+        "list" => cmd_list(),
+        "__once" => {
+            let op = argv.first().cloned().unwrap_or_default();
+            let rep = ops::run_once(&op, false);
+            println!("{}", serde_json::to_string(&rep).unwrap_or_default());
+            return if rep.ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        }
+        "__daemon" => match (argv.first(), argv.get(1).and_then(|k| child::BackendKind::parse(k))) {
+            (Some(sock), Some(kind)) => child::serve_daemon(Path::new(sock), kind).map_err(|e| e.to_string()),
+            _ => Err("usage: __daemon SOCKET mock|system".into()),
+        },
+        "__mcp" => match argv.first().and_then(|k| child::BackendKind::parse(k)) {
+            Some(kind) => child::serve_mcp(kind).map_err(|e| e.to_string()),
+            None => Err("usage: __mcp mock|system".into()),
+        },
+        other => Err(format!("unknown command {other:?}\n{USAGE}")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("cu-bench: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_options(a: &mut Args) -> Result<(RunOptions, usize), String> {
+    let mut o = RunOptions::default();
+    if a.flag("--quick") {
+        o.scale = 0.1;
+        o.max_case_time = Duration::from_secs(3);
+        o.rounds = 5;
+    }
+    if let Some(s) = a.parsed::<f64>("--scale")? {
+        o.scale = s;
+    }
+    if let Some(s) = a.parsed::<f64>("--max-case-secs")? {
+        o.max_case_time = Duration::from_secs_f64(s);
+    }
+    if let Some(s) = a.parsed::<u64>("--seed")? {
+        o.seed = s;
+    }
+    let resamples = a.parsed::<usize>("--resamples")?.unwrap_or(10_000);
+    Ok((o, resamples))
+}
+
+fn default_out(label: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/cu-bench/results")
+        .join(label)
+        .components()
+        .collect()
+}
+
+/// Measurements a non-live run on this machine could not take, with the command for each.
+fn pending(env: &Env, live_done: bool) -> Vec<Pending> {
+    let slug = &env.machine_slug;
+    let date = civil_date(env.started_unix);
+    let base = "CARGO_TARGET_DIR=target/cu-bench cargo run -p cu-bench --release --";
+    let mut v = Vec::new();
+    if !env.permissions.screen_recording || !env.permissions.accessibility {
+        let mut missing = Vec::new();
+        if !env.permissions.screen_recording {
+            missing.push("Screen Recording");
+        }
+        if !env.permissions.accessibility {
+            missing.push("Accessibility");
+        }
+        v.push(Pending {
+            what: "Capture (C2–C4, C6 with capture), AX (A2–A4, F1 observe-live), screencapture / peekaboo baselines".into(),
+            why: format!(
+                "{} not granted to the process that ran this suite. Grant it to the terminal in System Settings ▸ \
+                 Privacy & Security, restart the terminal, then run (read-only, no input):",
+                missing.join(" and ")
+            ),
+            command: format!("{base} run --out docs/benchmarks/results/{date}-{slug}-permissions --ax-app Finder"),
+        });
+    }
+    if !live_done {
+        v.push(Pending {
+            what: "Live scenarios: input→app-received (I3, I8, A6), input→pixels (C7), act→settled observation with stale rate (S2), 10-step script (S8), baseline click tools".into(),
+            why: "These send real input and need Accessibility + Screen Recording. Run on a dedicated machine or VM \
+                  (AGENTS.md); start the fixture, then click its window within the start delay. The interlock \
+                  refuses (and aborts) unless the fixture is frontmost and the target is inside its window."
+                .into(),
+            command: format!(
+                "testapp/build.sh && open -n testapp/build/CUTestApp.app --args --activate && \
+                 CU_LIVE_TESTS=1 {base} live --live --start-delay 5 --out docs/benchmarks/results/{date}-{slug}-live"
+            ),
+        });
+    }
+    v.push(Pending {
+        what: "Session spread".into(),
+        why: "The spec asks for ≥3 independent sessions on different days after a fresh boot, on an idle machine on AC power. \
+              Compare sessions with:"
+            .into(),
+        command: format!("{base} compare docs/benchmarks/results/<session-a> docs/benchmarks/results/<session-b>"),
+    });
+    v
+}
+
+fn write_reports(dir: &Path, env: &Env, summary: &Summary, pending: &[Pending]) -> Result<(), String> {
+    let samples = load_samples(dir).ok();
+    std::fs::write(dir.join("REPORT.md"), report::markdown(env, summary, pending))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("report.html"), report::html(env, summary, samples.as_deref(), pending))
+        .map_err(|e| e.to_string())
+}
+
+fn cmd_run(mut a: Args) -> Result<(), String> {
+    let (run_opts, resamples) = run_options(&mut a)?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut s = SuiteOptions::safe_defaults(exe);
+    s.pure = !a.flag("--no-pure");
+    s.system = !a.flag("--no-system");
+    s.ipc = !a.flag("--no-ipc");
+    s.spawn = !a.flag("--no-spawn");
+    s.baselines = !a.flag("--no-baselines");
+    s.five_k = !a.flag("--no-5k");
+    let apps = a.values("--ax-app")?;
+    if !apps.is_empty() {
+        s.ax_apps = apps;
+    }
+    s.filter = a.values("--filter")?;
+    if let Some(ms) = a.parsed::<u64>("--cold-gap-ms")? {
+        s.cold_gap = Duration::from_millis(ms);
+    }
+    let record_app_names = a.flag("--record-app-names");
+    let label = a.value("--label")?;
+    let out = a.value("--out")?;
+    let rest = a.finish()?;
+    if !rest.is_empty() {
+        return Err(format!("unexpected arguments: {rest:?}"));
+    }
+
+    let mut env = Env::collect(&EnvOptions { record_app_names });
+    if s.baselines {
+        env.tools = baselines::Context::detect(&env.permissions).versions();
+    }
+    let label = label.unwrap_or_else(|| format!("{}-{}", civil_date(env.started_unix), env.machine_slug));
+    let out = out.map(PathBuf::from).unwrap_or_else(|| default_out(&label));
+    eprintln!("cu-bench: {}", env.headline());
+    if let Some(w) = &env.load_warning {
+        eprintln!("cu-bench: WARNING: {w}");
+    }
+    let perms = env.permissions.clone();
+    let p = plan(&s, &perms);
+    eprintln!(
+        "cu-bench: {} cases to run, {} skipped; writing to {}",
+        p.cases.len(),
+        p.skipped.len(),
+        out.display()
+    );
+    env.notes.extend(p.notes.iter().cloned());
+    let results = run(p.cases, &run_opts);
+    drop(p.keep_alive);
+    env.finish();
+    if run_opts.scale < 1.0 {
+        env.notes
+            .push(format!("reduced sample counts (scale {}): p99 values are indicative", run_opts.scale));
+    }
+    let summary = summarize(&label, &results, p.skipped, resamples);
+    write_dir(&out, &env, &results, &summary).map_err(|e| e.to_string())?;
+    write_reports(&out, &env, &summary, &pending(&env, false))?;
+    eprintln!("cu-bench: wrote {}/REPORT.md and report.html", out.display());
+    Ok(())
+}
+
+fn cmd_live(mut a: Args) -> Result<(), String> {
+    let live_flag = a.flag("--live");
+    cu_bench::live::gate(live_flag, std::env::var(cu_bench::live::LIVE_ENV).ok().as_deref())?;
+    let (run_opts, resamples) = run_options(&mut a)?;
+    let mut lo = cu_bench::live::scenarios::LiveOptions::default();
+    if let Some(p) = a.value("--socket")? {
+        lo.socket = PathBuf::from(p);
+    }
+    if let Some(n) = a.parsed::<usize>("--samples")? {
+        lo.samples = n;
+    }
+    lo.baselines = !a.flag("--no-baselines");
+    let delay = a.parsed::<u64>("--start-delay")?.unwrap_or(5);
+    let label = a.value("--label")?;
+    let out = a.value("--out")?;
+    a.finish()?;
+
+    let mut env = Env::collect(&EnvOptions::default());
+    env.tools = baselines::Context::detect(&env.permissions).versions();
+    let label =
+        label.unwrap_or_else(|| format!("{}-{}-live", civil_date(env.started_unix), env.machine_slug));
+    let out = out.map(PathBuf::from).unwrap_or_else(|| default_out(&label));
+    for s in (1..=delay).rev() {
+        eprintln!("cu-bench live: bring the CUTestApp window to the front — starting in {s} s");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    let (results, skipped, abort) = cu_bench::live::scenarios::run(&lo, &run_opts)?;
+    env.finish();
+    if let Some(reason) = &abort {
+        env.notes
+            .push(format!("LIVE RUN ABORTED by the safety interlock: {reason}. Later samples are failures."));
+        eprintln!("cu-bench live: aborted by the interlock: {reason}");
+    }
+    let summary = summarize(&label, &results, skipped, resamples);
+    write_dir(&out, &env, &results, &summary).map_err(|e| e.to_string())?;
+    write_reports(&out, &env, &summary, &pending(&env, true))?;
+    eprintln!("cu-bench live: wrote {}", out.display());
+    Ok(())
+}
+
+fn cmd_report(a: Args) -> Result<(), String> {
+    let rest = a.finish()?;
+    let dir = PathBuf::from(rest.first().ok_or("usage: cu-bench report DIR")?);
+    let env = load_env(&dir).map_err(|e| e.to_string())?;
+    let summary = Summary::load(&dir).map_err(|e| e.to_string())?;
+    let live = summary.cases.iter().any(|c| c.meta.source.contains("live input"));
+    write_reports(&dir, &env, &summary, &pending(&env, live))
+}
+
+fn cmd_compare(mut a: Args) -> ExitCode {
+    let parse = |a: &mut Args| -> Result<(CompareOptions, Option<String>, Vec<String>), String> {
+        let mut o = CompareOptions::default();
+        if let Some(p) = a.parsed::<f64>("--max-regression")? {
+            o.max_p50_regression = p / 100.0;
+        }
+        if let Some(p) = a.parsed::<f64>("--max-p99-regression")? {
+            o.max_p99_regression = p / 100.0;
+        }
+        if let Some(n) = a.parsed::<f64>("--noise-floor-ns")? {
+            o.noise_floor_ns = n;
+        }
+        let out = a.value("--out")?;
+        let rest = std::mem::take(&mut a.0);
+        Ok((o, out, Args(rest).finish()?))
+    };
+    match parse(&mut a) {
+        Ok((o, out, rest)) if rest.len() == 2 => {
+            match compare_paths(Path::new(&rest[0]), Path::new(&rest[1]), &o) {
+                Ok(cmp) => {
+                    let md = cmp.to_markdown();
+                    match out {
+                        Some(f) => {
+                            if let Err(e) = std::fs::write(&f, &md) {
+                                eprintln!("cu-bench: {e}");
+                                return ExitCode::from(2);
+                            }
+                        }
+                        None => print!("{md}"),
+                    }
+                    if cmp.regressions() > 0 {
+                        eprintln!("cu-bench: {} regression(s)", cmp.regressions());
+                        ExitCode::FAILURE
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(e) => {
+                    eprintln!("cu-bench: {e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Ok(_) => {
+            eprint!("{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(e) => {
+            eprintln!("cu-bench: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_env() -> Result<(), String> {
+    let mut env = Env::collect(&EnvOptions::default());
+    env.tools = baselines::Context::detect(&Permissions::current()).versions();
+    println!("{}", serde_json::to_string_pretty(&env).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn cmd_list() -> Result<(), String> {
+    let ctx = baselines::Context::detect(&Permissions::current());
+    println!("baseline commands:");
+    for c in baselines::commands() {
+        let status = baselines::blocker(&c, &ctx).unwrap_or_else(|| "runnable".into());
+        println!(
+            "  {:<12} {:<4} {:<26} {:<3} {}\n      -> {status}",
+            c.tool,
+            c.bench,
+            c.variant,
+            c.tier.to_string(),
+            c.display()
+        );
+    }
+    println!("named ops (cu-bench __once OP):");
+    for o in ops::OPS {
+        println!("  {:<22} {:<4} {}", o.name, o.bench, o.title);
+    }
+    Ok(())
+}
