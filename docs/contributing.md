@@ -20,7 +20,7 @@ which takes precedence where the two differ.
   with its own `Cargo.lock`.
 - `testapp/` — the Swift fixture app that live tests and live benchmarks drive. Not a crate.
 - `docs/` — these pages, `docs/research/`, and `docs/benchmarks/` (results and methodology).
-- `scripts/` — `check.sh`, `doctest-docs.sh`, `loc.sh`, `live-tests.sh`.
+- `scripts/` — `check.sh`, `doctest-docs.sh`, `refresh-lock.sh`, `loc.sh`, `live-tests.sh`.
 
 ## Prerequisites
 
@@ -51,20 +51,32 @@ scripts/check.sh cu-core      # the same, limited to one or more crates
 ```
 
 `scripts/check.sh` clears `CU_LIVE_TESTS`, runs every step even if an earlier one fails, and
-exits non-zero if any failed. Its header comment lists its current steps and options; at the
-time of writing they are:
+exits non-zero if any failed. A step whose tool is missing (maturin, npm, cargo-deny, swiftc,
+the minimum toolchain) is reported as skipped. `scripts/check.sh --rust-only` stops after the
+workspace steps. Its header comment is the reference; at the time of writing the steps are:
 
 | Step | Command |
 | --- | --- |
 | Formatting | `cargo fmt --all -- --check` |
-| Lints | `cargo clippy --workspace --all-targets -- -D warnings` |
-| Tests | `cargo test --workspace` |
-| API docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
-| Examples in Markdown (whole-workspace runs only) | `scripts/doctest-docs.sh` |
-| Dependency audit (if `cargo-deny` is installed) | `cargo deny check advisories bans sources` |
+| Lints | `cargo clippy --workspace --all-targets --locked -- -D warnings` |
+| Tests | `cargo test --workspace --locked --no-fail-fast` |
+| API docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked --keep-going` |
+| Examples in Markdown | `scripts/doctest-docs.sh` |
+| Minimum toolchain (if installed) | `cargo +<rust-version> check --workspace --all-targets --locked` |
+| Dependency audit (if `cargo-deny` is installed) | `cargo deny --all-features --locked check advisories bans sources` |
+| Bindings: formatting | `cargo fmt --manifest-path bindings/<python or node>/Cargo.toml -- --check` |
+| Python binding | wheel built with maturin into a throwaway virtualenv under the target directory, then `pytest` |
+| Node binding | `npm ci --ignore-scripts`, `npm run build`, lock file and typings drift check, the test files by glob, `npm run typecheck` |
+| Fixture app | `testapp/build.sh` (built, never launched) |
 
-CI adds `--locked` to these and runs more jobs than the script; the full list, with the command
-to reproduce each one locally, is under [Continuous integration](#continuous-integration).
+Given crate names (`scripts/check.sh cu-core cu-ax`) it runs only the first four steps, for
+those crates. Unlike CI, the script runs every test, including the ones CI keeps out of its
+blocking steps on hosted runners. Set `CU_CHECK_TOOLCHAIN=1.98.1` to use CI's pinned toolchain.
+
+Because every cargo step uses `--locked`, a manifest change needs its lock file refreshed
+first. `scripts/refresh-lock.sh` does that against a clean export of `HEAD` rather than the
+working tree, so other people's uncommitted manifest edits in a shared checkout do not leak
+into it; `--all` includes the two bindings' lock files and `--check` only reports.
 
 When several people or agents build in the same checkout, give each its own target directory
 so they do not wait on each other's cargo lock, and build one crate at a time:
@@ -246,7 +258,7 @@ Speed is the point of the project, so claims about it need measurements.
   fixture, synthetic or the live OS). Do not write comparisons with other tools that you have
   not run on the same machine in the same session.
 
-`scripts/loc.sh` prints a line count per crate, which is occasionally useful for seeing where
+`scripts/loc.sh` prints a line count per crate, binding and the fixture app, which is occasionally useful for seeing where
 the code is; its header comment says what it counts.
 
 ## Commits
@@ -284,21 +296,23 @@ The `ci.yml` jobs, and how to run the same thing locally:
 | Job | Runner | What it runs |
 | --- | --- | --- |
 | rustfmt | `ubuntu-24.04` | `cargo fmt --all -- --check`, then `cargo fmt --manifest-path bindings/python/Cargo.toml -- --check` and the same for `bindings/node` (the bindings are outside the workspace, so `--all` does not reach them). |
-| `macos-26`, `macos-15` | each | `cargo clippy --workspace --all-targets --locked -- -D warnings`, then `cargo test --workspace --locked --no-fail-fast`. Tests run even when clippy fails. |
+| `macos-26`, `macos-15` | each | `cargo clippy --workspace --all-targets --locked -- -D warnings`, then the tests with `--locked --no-fail-fast` in blocking steps (the workspace without `cu-ax` and `cu-ocr`, minus the tests named in `HOSTED_SKIP`; `cu-ax` without its in-process AppKit fixture; `cu-ocr`, whose Vision tests are advisory on `macos-15`), then advisory steps that run everything that was kept out and print what the runner is permitted to do. Tests run even when clippy fails. [ci-status.md](ci-status.md) explains each exclusion. |
 | rustdoc | `macos-26` | `cargo doc --workspace --no-deps --locked --keep-going` with warnings denied. |
 | docs examples | `macos-26` | `scripts/doctest-docs.sh`. |
 | linux (compile only) | `ubuntu-24.04` | `cargo check --workspace --all-targets --locked`. From a Mac: `rustup target add x86_64-unknown-linux-gnu`, then the same command with `--target x86_64-unknown-linux-gnu`. |
 | msrv | `macos-26` | Checks that `rust-version` in the root manifest equals `RUST_MSRV`, then `cargo check --workspace --all-targets --locked` on that toolchain. |
 | latest stable (advisory) | `macos-26` | `cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings` on current stable. Not blocking. |
 | cu-ffi (header drift, C example) | `macos-26` | `cargo test -p cu-ffi --locked --test header`, then `cargo test -p cu-ffi --locked --test examples`. |
-| python binding | `macos-26`, Python 3.11 | In `bindings/python`: `maturin build --release --locked --out dist`, install the wheel with `pytest`, `numpy` and `pillow`, then `python -m pytest`. The suite uses the mock and a mock-backed in-process daemon only. |
-| node binding | `macos-26`, Node 22 | In `bindings/node`: `npm ci --ignore-scripts`, `npm run build`, `git diff --exit-code -- Cargo.lock lib/native.d.ts` (lock file and generated typings must be up to date), `npm test`, `npm run typecheck`. |
+| python binding | `macos-26`, Python 3.11 | In `bindings/python`: `maturin build --release --out dist`, install the wheel with `pytest`, `numpy` and `pillow`, `python -m pytest`, then `git diff --exit-code -- Cargo.lock` (the build must not have had to change the lock file). The suite uses the mock and a mock-backed in-process daemon only. |
+| node binding | `macos-26`, Node 22 | In `bindings/node`: `npm ci --ignore-scripts`, `npm run build`, `git diff --exit-code -- lib/native.d.ts`, `node --test "test/*.test.mjs" "test/*.test.cjs"` (not `npm test`, whose `node --test test/` fails on Node 22), `npm run typecheck`, then `git diff --exit-code -- Cargo.lock`. |
 | fixture app | `macos-26`, `macos-15` | `testapp/build.sh --force`, then checks that the bundle is complete and signed. The app is never launched. |
 
 **CI never sets `CU_LIVE_TESTS`**, and every job that runs tests asserts that it is unset.
-Hosted runners have neither Screen Recording nor Accessibility, so CI exercises platform-free
-code, mock-backed code, in-process fixtures and read-only OS calls; tests that need a
-permission skip.
+Hosted runners are not permission-less: the runner process holds Accessibility on both
+images and Screen Recording on `macos-15`, so some read-only real-OS paths do execute there,
+on a slow virtual machine with a virtual display. Tests that need a permission the runner
+lacks skip; the ones that fail under those conditions are advisory and listed in
+[ci-status.md](ci-status.md).
 
 Actions are pinned to commit SHAs and updated by Dependabot. Workflows run with a read-only
 token. There is no release or publish automation.
