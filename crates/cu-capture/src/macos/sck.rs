@@ -100,6 +100,15 @@ fn error_from_retained(error: &NSError, what: &str) -> Error {
 
 /// The target exists (the caller looked it up through CoreGraphics) but ScreenCaptureKit does
 /// not offer it. Not `NotFound`: the CoreGraphics fallback may still be able to capture it.
+/// What ScreenCaptureKit's empty display list means (measured on macOS 26: it lists no
+/// displays at all while the screen is locked or the displays sleep).
+fn no_displays_offered() -> Error {
+    Error::Unsupported(
+        "ScreenCaptureKit offers no displays right now (the screen is locked or the displays are asleep)"
+            .into(),
+    )
+}
+
 fn not_shareable(kind: &str, id: u32) -> Error {
     Error::Unsupported(format!("{kind} {id} is not offered for capture by ScreenCaptureKit"))
 }
@@ -169,7 +178,13 @@ impl ContentCache {
         if !content.displays.contains_key(&display) {
             self.refresh(&mut content, timeout)?;
         }
-        let sc_display = content.displays.get(&display).ok_or_else(|| not_shareable("display", display))?;
+        let sc_display = content.displays.get(&display).ok_or_else(|| {
+            if content.displays.is_empty() {
+                no_displays_offered()
+            } else {
+                not_shareable("display", display)
+            }
+        })?;
         let no_windows = NSArray::<SCWindow>::new();
         // SAFETY: all arguments are live objects of the expected classes.
         let filter = unsafe {
