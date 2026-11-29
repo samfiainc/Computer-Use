@@ -190,8 +190,9 @@ pub struct OcrOptions {
     /// unsupported number uses the newest.
     pub revision: Option<usize>,
     /// Run the fast and the accurate level side by side and return the accurate lines plus
-    /// every fast line the accurate level has nothing for. `level` is ignored. Costs one
-    /// accurate pass of wall time (the passes run in parallel) and both passes of CPU.
+    /// every fast line the accurate level has nothing for. `level` is ignored. Costs the two
+    /// passes added together (about 25% more than accurate alone): they are issued in
+    /// parallel, but Vision does not run concurrent requests any faster.
     pub hybrid: bool,
     /// Line order of the result.
     pub order: ReadingOrder,
@@ -231,7 +232,8 @@ impl OcrOptions {
         Self { level: RecognitionLevel::Accurate, ..Self::default() }
     }
 
-    /// Fast and accurate levels in parallel, unioned (see [`OcrOptions::hybrid`]).
+    /// Fast and accurate levels unioned (see [`OcrOptions::hybrid`]): the most complete reading
+    /// of UI text, for about 25% more time than the accurate level.
     pub fn hybrid() -> Self {
         Self { level: RecognitionLevel::Accurate, hybrid: true, ..Self::default() }
     }

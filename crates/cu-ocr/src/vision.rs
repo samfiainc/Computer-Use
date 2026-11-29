@@ -5,7 +5,7 @@
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use cu_core::{Error, Frame, PixelFormat, Rect, Result};
 use objc2::rc::{autoreleasepool, Retained};
@@ -328,6 +328,48 @@ pub(crate) fn supported_languages(level: RecognitionLevel) -> Result<Vec<String>
     })
 }
 
+/// A counting semaphore limiting how many Vision recognitions of one level run at once.
+///
+/// Measured on an M5 Pro (see `BENCHMARKS.md`): Vision does not scale with concurrent
+/// requests. Two fast requests at once yield 1.2x the throughput of one and more yield
+/// nothing; the accurate level yields 1.0x at any thread count. Extra parallel calls only add
+/// latency and memory, so callers beyond the limit wait their turn here instead.
+struct Gate {
+    limit: usize,
+    running: Mutex<usize>,
+    freed: Condvar,
+}
+
+impl Gate {
+    const fn new(limit: usize) -> Self {
+        Self { limit, running: Mutex::new(0), freed: Condvar::new() }
+    }
+
+    fn enter(&self) -> GateGuard<'_> {
+        let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        while *running >= self.limit {
+            running = self.freed.wait(running).unwrap_or_else(|e| e.into_inner());
+        }
+        *running += 1;
+        GateGuard(self)
+    }
+}
+
+struct GateGuard<'a>(&'a Gate);
+
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.running.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// Concurrent recognitions allowed per level, process-wide.
+pub(crate) const FAST_CONCURRENCY: usize = 2;
+pub(crate) const ACCURATE_CONCURRENCY: usize = 1;
+static FAST_GATE: Gate = Gate::new(FAST_CONCURRENCY);
+static ACCURATE_GATE: Gate = Gate::new(ACCURATE_CONCURRENCY);
+
 /// A pool of idle requests; each recognition call checks one out and returns it.
 pub(crate) struct RequestPool {
     free: Mutex<Vec<TextRequest>>,
@@ -389,7 +431,13 @@ impl RequestPool {
                 mappers.push(mapper);
             }
             let refs: Vec<&VNRequest> = reqs.iter().map(|r| -> &VNRequest { &r.request }).collect();
-            perform(&image, &refs)?;
+            {
+                let _turn = match opts.level {
+                    RecognitionLevel::Fast => FAST_GATE.enter(),
+                    RecognitionLevel::Accurate => ACCURATE_GATE.enter(),
+                };
+                perform(&image, &refs)?;
+            }
             Ok(reqs.iter().zip(&mappers).map(|(r, m)| extract(&r.request, m, opts)).collect())
         });
         reqs.into_iter().for_each(|r| self.give(r));
@@ -561,6 +609,29 @@ pub(crate) fn detect_rectangles(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_limits_concurrency() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let gate = Gate::new(2);
+        let (inside, peak) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..50 {
+                        let _turn = gate.enter();
+                        let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, Ordering::SeqCst);
+                        std::thread::yield_now();
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(*gate.running.lock().unwrap(), 0);
+        let peak = peak.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&peak), "peak {peak}");
+    }
 
     #[test]
     fn roi_normalization_flips_y() {
