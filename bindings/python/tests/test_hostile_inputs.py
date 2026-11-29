@@ -194,20 +194,41 @@ def nested_tree(depth: int) -> dict:
 
 
 def test_deep_but_reasonable_tree_works(computer):
-    computer.mock_controls.set_tree(nested_tree(250))
+    computer.mock_controls.set_tree(nested_tree(120))
     tree = computer.tree()
-    assert len(tree) == 251 == len(tree.walk())
+    assert len(tree) == 121 == len(tree.walk())
     assert len(tree.find("AXLeaf")) == 1
     assert tree.to_dict()["root"]["role"] == "AXGroup"
     assert tree.find_one("AXLeaf").selector()
     assert computer.observe().text()
 
 
-@pytest.mark.parametrize("depth", [300, 5_000, 200_000])
+@pytest.mark.parametrize("depth", [128, 5_000, 200_000])
 def test_absurdly_deep_tree_is_rejected_not_a_stack_overflow(computer, depth):
     with pytest.raises(cu.InvalidArgumentError, match="nested"):
         computer.mock_controls.set_tree(nested_tree(depth))
     assert len(computer.tree()) == 4  # unchanged
+
+
+def test_deep_tree_on_a_small_thread_stack():
+    import threading
+
+    result: list = []
+
+    def work() -> None:
+        computer = cu.Computer.mock()
+        computer.mock_controls.set_tree(nested_tree(120))
+        tree = computer.tree()
+        result.append((len(tree), len(tree.find("AXLeaf")), len(tree.to_dict()), len(computer.observe())))
+
+    old = threading.stack_size(512 * 1024)
+    try:
+        t = threading.Thread(target=work)
+        t.start()
+        t.join()
+    finally:
+        threading.stack_size(old)
+    assert result == [(121, 1, 4, 1)]
 
 
 def test_self_referential_containers(computer):

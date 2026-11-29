@@ -14,8 +14,10 @@ pub fn to_py<'py, T: Serialize + ?Sized>(py: Python<'py>, value: &T) -> PyResult
 
 /// How deeply dicts / lists / tuples passed to the toolkit may nest. Conversion (and later
 /// the tree walkers) recurse once per level, and overflowing the native stack kills the
-/// process; 512 levels is far beyond any real UI tree or tool call and needs well under 1 MiB.
-pub const MAX_NESTING: usize = 512;
+/// process. 256 levels (a UI tree about 127 elements deep) is far beyond any real tree or tool
+/// call, and converting that much needs roughly 200 KiB of stack in a release build, which
+/// fits even a thread created with a small `threading.stack_size`.
+pub const MAX_NESTING: usize = 256;
 
 /// Reject containers nested deeper than [`MAX_NESTING`], which also catches containers that
 /// contain themselves. Iterative, so it cannot itself overflow the stack.

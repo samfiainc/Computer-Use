@@ -36,8 +36,14 @@ def _max_gap_during(call) -> tuple[float, float]:
 
 def test_gil_released_during_encode(computer):
     shot = computer.screenshot()
-    # zlib level 9 on 2560x1600 takes long enough to see whether Python threads keep running.
-    duration, gap = _max_gap_during(lambda: [shot.png(9) for _ in range(3)])
+    # zlib level 9 on 2560x1600, repeated until it takes long enough to see whether Python
+    # threads keep running (one encode is ~10 ms in a release build, far more in a debug one).
+    def encode() -> None:
+        deadline = time.perf_counter() + 0.25
+        while time.perf_counter() < deadline:
+            shot.png(9)
+
+    duration, gap = _max_gap_during(encode)
     assert duration > 0.05, "encode too fast to measure"
     # With the GIL held the ticker would stall for the whole call; released, it keeps going
     # (gaps are bounded by the interpreter's switch interval, 5 ms by default).
