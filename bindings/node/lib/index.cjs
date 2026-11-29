@@ -943,12 +943,20 @@ class Computer {
     sync(() => this.#n.keySync(chordString(chord)));
   }
 
+  #keyEvent(key, options, down) {
+    if (options?.modifiers == null) return this.#perform(options, () => ({ type: down ? 'key_down' : 'key_up', key }));
+    return this.#act(options, () => {
+      const modifiers = modifierString(options.modifiers);
+      return () => this.#n.keyEvent(key, modifiers, down);
+    });
+  }
+
   async keyDown(key, options) {
-    return this.#perform(options, () => ({ type: 'key_down', key }));
+    return this.#keyEvent(key, options, true);
   }
 
   async keyUp(key, options) {
-    return this.#perform(options, () => ({ type: 'key_up', key }));
+    return this.#keyEvent(key, options, false);
   }
 
   async mouseDown(options) {

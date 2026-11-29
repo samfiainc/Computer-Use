@@ -376,6 +376,14 @@ export interface ClickOptions extends CallOptions {
   modifiers?: ModifiersInput;
 }
 
+export interface KeyOptions extends CallOptions {
+  /**
+   * Modifier flags on the key event itself, e.g. `a` with `['shift']` while Shift is held.
+   * Without it the event carries no flags.
+   */
+  modifiers?: ModifiersInput;
+}
+
 export interface DragOptions extends CallOptions {
   button?: MouseButton;
   /** Total time to spend moving; 0 (default) is as fast as possible. */
@@ -1181,8 +1189,9 @@ export class Computer {
    */
   key(chord: string | readonly string[], options?: CallOptions): Promise<void>;
   keySync(chord: string | readonly string[]): void;
-  keyDown(key: string, options?: CallOptions): Promise<void>;
-  keyUp(key: string, options?: CallOptions): Promise<void>;
+  /** Press a key without releasing it. `modifiers` sets the modifier flags the event carries. */
+  keyDown(key: string, options?: KeyOptions): Promise<void>;
+  keyUp(key: string, options?: KeyOptions): Promise<void>;
   /** Release every key and button the input driver is holding. */
   releaseAll(options?: CallOptions): Promise<void>;
 

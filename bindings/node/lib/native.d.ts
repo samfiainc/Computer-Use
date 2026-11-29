@@ -65,6 +65,11 @@ export declare class NativeComputer {
   /** Press and release a chord such as `cmd+shift+a` or `Return`. */
   key(chord: string): Promise<void>
   keySync(chord: string): void
+  /**
+   * Press (`down`) or release one key with explicit modifier flags (`shift`, `cmd+alt`):
+   * what `keyDown` / `keyUp` do when given modifiers.
+   */
+  keyEvent(key: string, modifiers: string | undefined | null, down: boolean): Promise<void>
   /** The cursor location as `[x, y]`. */
   cursorPosition(): Promise<number[]>
   cursorPositionSync(): Array<number>

@@ -639,6 +639,23 @@ impl NativeComputer {
         self.backend.input.key_chord(chord).map_err(to_napi)
     }
 
+    /// Press (`down`) or release one key with explicit modifier flags (`shift`, `cmd+alt`):
+    /// what `keyDown` / `keyUp` do when given modifiers.
+    #[napi(catch_unwind, ts_return_type = "Promise<void>")]
+    pub fn key_event(&self, key: String, modifiers: Option<String>, down: bool) -> napi::Result<Task<()>> {
+        let key = cu_core::Key::from_str(&key).map_err(to_napi)?;
+        let modifiers = self::modifiers(modifiers.as_deref()).map_err(to_napi)?;
+        Ok(self.job(
+            move |b| {
+                if down {
+                    b.input.key_down(key, modifiers)
+                } else {
+                    b.input.key_up(key, modifiers)
+                }
+            },
+        ))
+    }
+
     /// The cursor location as `[x, y]`.
     #[napi(catch_unwind, ts_return_type = "Promise<number[]>")]
     pub fn cursor_position(&self) -> Task<Vec<f64>> {
