@@ -1,0 +1,58 @@
+[
+ {
+  "id": 58720260,
+  "pid": 3857,
+  "class": "Chromium",
+  "instance": "chromium",
+  "title": "Example Domain - Chromium",
+  "x": 70,
+  "y": 64,
+  "width": 1850,
+  "height": 1016,
+  "type": "normal",
+  "hidden": false,
+  "active": true
+ },
+ {
+  "id": 52436896,
+  "pid": 3575,
+  "class": "libreoffice-calc",
+  "instance": "libreoffice",
+  "title": "Untitled 2 - LibreOffice Calc",
+  "x": 70,
+  "y": 64,
+  "width": 1850,
+  "height": 1016,
+  "type": "normal",
+  "hidden": false,
+  "active": false
+ },
+ {
+  "id": 52428950,
+  "pid": 3575,
+  "class": "libreoffice-calc",
+  "instance": "libreoffice",
+  "title": "Untitled 1 - LibreOffice Calc",
+  "x": 70,
+  "y": 64,
+  "width": 1850,
+  "height": 1016,
+  "type": "normal",
+  "hidden": false,
+  "active": false
+ },
+ {
+  "id": 48234499,
+  "pid": 1928,
+  "class": "Gjs",
+  "instance": "gjs",
+  "title": "@!0,0;BDHF",
+  "x": 0,
+  "y": 0,
+  "width": 1920,
+  "height": 1080,
+  "type": "desktop",
+  "hidden": false,
+  "active": false
+ }
+]
