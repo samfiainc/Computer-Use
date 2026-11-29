@@ -1,0 +1,327 @@
+//! One-shot subcommands, run through the built binary against the mock computer.
+
+mod common;
+
+use common::*;
+use serde_json::json;
+
+#[test]
+fn help_version_and_usage_errors() {
+    let o = raw(&["--help"]);
+    assert_eq!(code(&o), 0);
+    assert!(stdout(&o).contains("click-element"));
+    let o = raw(&["help", "screenshot"]);
+    assert!(stdout(&o).contains("--max-dim"), "{}", stdout(&o));
+    let o = raw(&["tree", "-h"]);
+    assert!(stdout(&o).contains("--format"));
+
+    let o = raw(&["--version"]);
+    assert_eq!(
+        stdout(&o).trim(),
+        format!("cu {} ({}-{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH)
+    );
+    let v = json_of(&raw(&["version", "--json"]));
+    assert_eq!(v["result"]["name"], "cu");
+    assert_eq!(v["result"]["version"], env!("CARGO_PKG_VERSION"));
+
+    let o = raw(&["clikc", "1", "2"]);
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("did you mean `click`"), "{}", stderr(&o));
+    let o = raw(&["--json", "move", "1"]);
+    assert_eq!(code(&o), 2);
+    let v = json_of(&o);
+    assert_eq!((v["ok"].clone(), v["error"]["code"].clone()), (json!(false), json!("invalid_argument")));
+    assert_eq!(code(&mock(&["click", "--bogus"])), 2);
+    assert_eq!(code(&mock(&["click", "x", "1"])), 2);
+}
+
+#[test]
+fn listing_commands() {
+    let v = mock_json(&["displays"]);
+    assert_eq!(v["result"]["displays"][0]["scale"], 2.0);
+    assert_eq!(v["result"]["displays"][0]["is_main"], true);
+    let v = mock_json(&["apps"]);
+    assert_eq!(v["result"]["apps"][0]["name"], "MockApp");
+    let v = mock_json(&["windows"]);
+    assert_eq!(v["result"]["windows"][0]["title"], "Mock Window");
+    let v = mock_json(&["windows", "--app", "MockApp"]);
+    assert_eq!(v["result"]["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(code(&mock(&["windows", "--app", "Safari"])), 3);
+
+    let o = mock(&["displays"]);
+    assert_eq!(stdout(&o).trim(), "1 (main)  0,0 1280x800  @2x  \"Mock Display\"");
+    let o = mock(&["apps"]);
+    assert!(stdout(&o).contains("4242  MockApp  com.example.MockApp  (active)"));
+}
+
+#[test]
+fn pointer_actions_reach_the_backend() {
+    let v = mock_json(&["click", "10", "20"]);
+    assert_eq!(
+        v["result"]["actions"][0],
+        json!({"type": "click", "at": {"x": 10.0, "y": 20.0}, "button": "left", "count": 1, "modifiers": {}})
+    );
+    let e = events(&v);
+    assert!(e.contains("MouseMove(Point { x: 10.0, y: 20.0 })") && e.contains("MouseUp"), "{e}");
+
+    let v = mock_json(&["click", "5", "6", "--right", "--double", "--mods", "cmd,shift"]);
+    let a = &v["result"]["actions"][0];
+    assert_eq!((a["button"].clone(), a["count"].clone()), (json!("right"), json!(2)));
+    assert_eq!(a["modifiers"], json!({"cmd": true, "shift": true}));
+    assert!(events(&v).contains("click_count: 2"));
+
+    // No coordinates: click where the cursor is (the mock starts at 640,400).
+    let v = mock_json(&["click"]);
+    assert!(events(&v).contains("MouseDown { at: Point { x: 640.0, y: 400.0 }"), "{}", events(&v));
+
+    let v = mock_json(&["move", "-5", "7.5"]);
+    assert_eq!(events(&v), "MouseMove(Point { x: -5.0, y: 7.5 })");
+
+    let v = mock_json(&["drag", "0", "0", "50", "50", "100", "100"]);
+    let e = events(&v);
+    assert!(
+        e.contains("MouseDown")
+            && e.contains("MouseDrag { to: Point { x: 100.0, y: 100.0 }")
+            && e.contains("MouseUp"),
+        "{e}"
+    );
+    assert_eq!(code(&mock(&["drag", "0", "0", "50"])), 2);
+
+    let v = mock_json(&["scroll", "down", "--at", "100,200"]);
+    assert_eq!(events(&v), "Scroll { at: Some(Point { x: 100.0, y: 200.0 }), dx: 0.0, dy: 100.0 }");
+    let v = mock_json(&["scroll", "-30", "45"]);
+    assert_eq!(events(&v), "Scroll { at: None, dx: -30.0, dy: 45.0 }");
+}
+
+#[test]
+fn keyboard_actions_reach_the_backend() {
+    let v = mock_json(&["type", "hello", "world", "--submit"]);
+    let e = events(&v);
+    assert!(e.starts_with("TypeText(\"hello world\")") && e.contains("KeyDown { key: Return"), "{e}");
+    let v = mock_json(&["key", "cmd+shift+t", "escape", "--repeat", "2"]);
+    assert_eq!(v["result"]["actions"].as_array().unwrap().len(), 4);
+    assert!(events(&v).contains("key: Char('t'), modifiers: Modifiers { cmd: true, shift: true"));
+    assert_eq!(code(&mock(&["key", "hyper+x"])), 2);
+    assert_eq!(code(&mock(&["type"])), 2);
+
+    let o = command()
+        .args(["--mock", "--json", "type", "--stdin"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    use std::io::Write;
+    let mut child = o;
+    child.stdin.take().unwrap().write_all("from stdin\n".as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(events(&json_of(&out)).contains("TypeText(\"from stdin\\n\")"));
+}
+
+#[test]
+fn tree_formats() {
+    let o = mock(&["tree"]);
+    assert_eq!(code(&o), 0);
+    let text = stdout(&o);
+    assert!(text.contains("[1] textfield \"Name\"") && text.contains("[2] button \"OK\""), "{text}");
+    let o = mock(&["tree", "--format", "compact", "--coords", "frame"]);
+    assert!(stdout(&o).contains("300,400 80x30"), "{}", stdout(&o));
+    let v = mock_json(&["tree"]);
+    assert_eq!(v["result"]["marks_total"], 2);
+    assert_eq!(v["result"]["observation"]["marks"][1]["label"], "OK");
+    let v = mock_json(&["tree", "--format", "raw"]);
+    assert_eq!(v["result"]["root"]["role"], "AXApplication");
+    assert_eq!(v["result"]["pid"], 4242);
+    let o = mock(&["tree", "--format", "json"]);
+    let marks: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
+    assert_eq!(marks[1], json!({"i": 2, "role": "button", "label": "OK"}));
+    assert_eq!(code(&mock(&["tree", "--format", "yaml"])), 2);
+    let o = mock(&["observe", "--ocr", "always"]);
+    assert_eq!(code(&o), 0);
+    assert!(stdout(&o).contains("button \"OK\""), "{}", stdout(&o));
+}
+
+#[test]
+fn selectors() {
+    let v = mock_json(&["find", "button"]);
+    let m = &v["result"]["matches"][0];
+    assert_eq!(
+        (m["role"].clone(), m["label"].clone(), m["id"].clone()),
+        (json!("AXButton"), json!("OK"), json!("mock:ok"))
+    );
+    assert_eq!(m["center"], json!({"x": 340.0, "y": 415.0}));
+    let o = mock(&["find", r#"window[title~="mock"] button"OK":enabled"#]);
+    assert_eq!(stdout(&o).trim(), "/0/1 button \"OK\" @300,400 80x30 id=mock:ok");
+    let v = mock_json(&["find", "*", "--limit", "2"]);
+    assert_eq!(v["result"]["count"], 2);
+    assert_eq!(mock_json(&["find", "--fuzzy", "ok button"])["result"]["matches"][0]["label"], "OK");
+    let o = mock(&["--json", "find", "*", "--one"]);
+    assert_eq!((code(&o), json_of(&o)["error"]["code"].clone()), (2, json!("invalid_argument")));
+    assert_eq!(code(&mock(&["find", "slider"])), 3);
+    assert_eq!(code(&mock(&["find", "button[title"])), 2);
+}
+
+#[test]
+fn element_actions() {
+    // Mark index: press when the element supports it.
+    let v = mock_json(&["click-element", "2"]);
+    assert_eq!(events(&v), "ElementAction { id: ElementId(\"mock:ok\"), action: \"AXPress\" }");
+    assert_eq!(v["result"]["target"], "[2] button \"OK\"");
+    // Forced mouse click at the element's centre.
+    let v = mock_json(&["click-element", "[2]", "--mouse"]);
+    assert!(events(&v).contains("MouseDown { at: Point { x: 340.0, y: 415.0 }"), "{}", events(&v));
+    // Selector.
+    let v = mock_json(&["press", r#"button"OK""#]);
+    assert!(events(&v).contains("AXPress"));
+    let v = mock_json(&["set-value", "textfield", "Sam"]);
+    assert_eq!(events(&v), "SetValue { id: ElementId(\"mock:field\"), value: \"Sam\" }");
+    let v = mock_json(&["focus-element", "id:mock:field"]);
+    assert_eq!(events(&v), "Focus(ElementId(\"mock:field\"))");
+    // The mock button only supports AXPress: other actions are Unsupported (exit 6).
+    assert_eq!(code(&mock(&["press", "2", "--action", "AXShowMenu"])), 6);
+    // Errors: no such mark, stale id, ambiguous selector, unsupported action.
+    assert_eq!(code(&mock(&["click-element", "9"])), 3);
+    assert_eq!(code(&mock(&["press", "id:gone"])), 8);
+    assert_eq!(code(&mock(&["press", "*"])), 2);
+}
+
+#[test]
+fn ocr_commands() {
+    let v = mock_json(&["ocr"]);
+    assert_eq!(v["result"]["regions"][0]["text"], "OK");
+    assert_eq!(mock_json(&["ocr", "--min-confidence", "1.1"])["result"]["regions"], json!([]));
+    let o = mock(&["find-text", "ok"]);
+    assert_eq!(stdout(&o).trim(), "340,415  \"OK\" @330,408 20x14 (1.00)");
+    let v = mock_json(&["find-text", "OK", "--exact", "--case-sensitive", "--click"]);
+    assert_eq!(v["result"]["clicked"], true);
+    assert!(events(&v).contains("MouseDown { at: Point { x: 340.0, y: 415.0 }"));
+    assert_eq!(code(&mock(&["find-text", "Cancel"])), 3);
+    assert_eq!(code(&mock(&["ocr", "--window", "77"])), 3);
+    assert_eq!(code(&mock(&["ocr", "--window", "1", "--region", "0,0,1,1"])), 2);
+}
+
+#[test]
+fn screenshots() {
+    let dir = temp_dir("shot");
+    let path = dir.join("s.png");
+    let v = mock_json(&["screenshot", "--max-dim", "320", "-o", path.to_str().unwrap()]);
+    assert_eq!((v["result"]["width"].clone(), v["result"]["height"].clone()), (json!(320), json!(200)));
+    let bytes = std::fs::read(&path).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(v["result"]["bytes"], bytes.len());
+
+    // Piped stdout gets the raw image.
+    let o = mock(&["screenshot", "--max-dim", "64", "--format", "qoi"]);
+    assert_eq!(code(&o), 0);
+    assert_eq!(&o.stdout[..4], b"qoif");
+
+    let v = mock_json(&["screenshot", "--max-dim", "64", "--format", "jpeg", "--quality", "50"]);
+    assert_eq!(v["result"]["format"], "image/jpeg");
+    assert!(v["result"]["base64"].as_str().unwrap().starts_with("/9j/"));
+    let o = mock(&["screenshot", "--max-dim", "32", "--data-url"]);
+    assert!(stdout(&o).starts_with("data:image/png;base64,"));
+    let o = mock(&["screenshot", "--max-dim", "32", "--base64", "--region", "10,10,100,100"]);
+    assert!(stdout(&o).trim().starts_with("iVBOR"));
+    assert_eq!(code(&mock(&["screenshot", "--format", "bmp"])), 2);
+    assert_eq!(code(&mock(&["screenshot", "--display", "9", "-o", "-"])), 3);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn app_control() {
+    let v = mock_json(&["launch", "com.example.MockApp"]);
+    assert_eq!(v["result"]["pid"], 4242);
+    assert_eq!(events(&v), "Launch(\"com.example.MockApp\")");
+    assert_eq!(events(&mock_json(&["activate", "MockApp"])), "Activate(4242)");
+    assert_eq!(events(&mock_json(&["quit", "4242"])), "Quit(4242)");
+    assert_eq!(events(&mock_json(&["focus-window", "1"])), "FocusWindow(WindowId(1))");
+    assert_eq!(events(&mock_json(&["open", "https://example.com"])), "Open(\"https://example.com\")");
+    // The mock does not implement hide: Unsupported maps to exit code 6.
+    let o = mock(&["--json", "hide", "MockApp"]);
+    assert_eq!((code(&o), json_of(&o)["error"]["code"].clone()), (6, json!("unsupported")));
+    assert_eq!(code(&mock(&["launch", "Nope"])), 3);
+    assert_eq!(code(&mock(&["focus-window", "abc"])), 2);
+}
+
+#[test]
+fn waiting() {
+    let v = mock_json(&["wait", "1"]);
+    assert!(v["result"]["waited_ms"].as_u64().unwrap() >= 1);
+    let v = mock_json(&["wait", "--window", "mock", "--element", "button"]);
+    assert_eq!(v["result"]["gone"], false);
+    let v = mock_json(&["wait", "--text", "Cancel", "--gone"]);
+    assert_eq!(v["ok"], true);
+    let o = mock(&["--json", "wait", "--app", "Safari", "--timeout", "30", "--interval", "5"]);
+    assert_eq!((code(&o), json_of(&o)["error"]["code"].clone()), (5, json!("timeout")));
+    assert_eq!(code(&mock(&["wait"])), 2);
+}
+
+#[test]
+fn permissions_and_doctor() {
+    let v = mock_json(&["permissions"]);
+    assert_eq!(v["result"]["accessibility"], "granted");
+    assert_eq!(v["result"]["all_granted"], true);
+    let v = mock_json(&["permissions", "open", "screen-recording"]);
+    assert!(v["result"]["opened"].as_str().unwrap().contains("Privacy_ScreenCapture"));
+    assert_eq!(mock_json(&["permissions", "request", "accessibility"])["result"]["state"], "granted");
+    assert_eq!(code(&mock(&["permissions", "request"])), 2);
+    assert_eq!(code(&mock(&["permissions", "request", "camera"])), 2);
+
+    let v = mock_json(&["doctor", "--iterations", "3"]);
+    assert_eq!(v["result"]["backend"], "mock");
+    let names: Vec<&str> =
+        v["result"]["latency"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+    for want in ["displays", "cursor_position", "windows", "tree(300 nodes)", "capture(main display)"] {
+        assert!(names.contains(&want), "{names:?}");
+    }
+    let o = mock(&["doctor", "--iterations", "2"]);
+    assert!(stdout(&o).contains("latency over 2 samples (mock)"), "{}", stdout(&o));
+}
+
+#[test]
+fn completions() {
+    for shell in ["bash", "zsh", "fish"] {
+        let o = raw(&["completions", shell]);
+        assert_eq!(code(&o), 0);
+        assert!(stdout(&o).contains("click-element"));
+    }
+    assert!(stdout(&raw(&["completions", "bash"])).contains("complete -F _cu cu"));
+    assert_eq!(code(&raw(&["completions", "powershell"])), 2);
+}
+
+#[test]
+fn safety_flags() {
+    // Dry run validates but performs nothing.
+    let v = mock_json(&["--dry-run", "click", "1", "2"]);
+    assert_eq!(events(&v), "");
+    // A policy that forbids the mouse blocks clicks with exit code 7, but not keys.
+    let dir = temp_dir("policy");
+    let policy =
+        write(&dir, "p.json", r#"{"actions": {"mouse": false}, "keys": {"deny_chords": ["cmd+q"]}}"#);
+    let o = mock(&["--json", "--policy", policy.to_str().unwrap(), "click", "1", "2"]);
+    assert_eq!((code(&o), json_of(&o)["error"]["code"].clone()), (7, json!("blocked")));
+    let o = mock(&["--policy", policy.to_str().unwrap(), "key", "cmd+q"]);
+    assert_eq!(code(&o), 7);
+    let o = command().args(["--mock", "--json", "key", "return"]).env("CU_POLICY", &policy).output().unwrap();
+    assert_eq!(code(&o), 0);
+    let o = command().args(["--mock", "--json", "click"]).env("CU_POLICY", &policy).output().unwrap();
+    assert_eq!(code(&o), 7);
+    let bad = write(&dir, "bad.json", r#"{"nope": 1}"#);
+    assert_eq!(code(&mock(&["--policy", bad.to_str().unwrap(), "click"])), 2);
+    // CU_MOCK=1 is the same as --mock.
+    let o = command().args(["--json", "displays"]).env("CU_MOCK", "1").output().unwrap();
+    assert_eq!(json_of(&o)["result"]["displays"][0]["name"], "Mock Display");
+    // --timing reports to stderr; -q silences stdout.
+    let o = mock(&["--timing", "-q", "apps"]);
+    assert!(stdout(&o).is_empty() && stderr(&o).contains("cu: apps took"), "{}", stderr(&o));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn forced_daemon_without_one_fails_cleanly() {
+    let dir = temp_dir("nodaemon");
+    let sock = dir.join("d.sock");
+    let o = raw(&["--json", "--daemon", "--socket", sock.to_str().unwrap(), "displays"]);
+    assert_ne!(code(&o), 0);
+    assert_eq!(json_of(&o)["ok"], false);
+    let _ = std::fs::remove_dir_all(dir);
+}

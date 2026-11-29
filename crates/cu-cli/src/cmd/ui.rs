@@ -81,7 +81,13 @@ pub fn observe_for_marks(backend: &Backend, p: Option<&Parsed>) -> Result<Observ
 }
 
 fn observation_out(ctx: &mut Ctx, obs: Observation, p: &Parsed, format: Format) -> Result<Out> {
-    let rendered = obs.render(&render_options(p, format)?);
+    let options = render_options(p, format)?;
+    // JSON output stays parseable: no text header in front of it.
+    let rendered = if format == Format::Json {
+        cu_observe::render(obs.tree.as_ref(), &obs.marks, &options)
+    } else {
+        obs.render(&options)
+    };
     let value = json!({
         "text": rendered.text,
         "tokens": rendered.tokens,
