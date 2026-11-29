@@ -13,6 +13,7 @@
 //!   MCP children, process per call, cold first call);
 //! * [`baselines`] — other tools invoked fairly, auto-skipped when absent or not permitted;
 //! * [`safe`] — the read-only backend wrapper every non-live system case goes through;
+//! * `live` — scripted scenarios against the fixture app behind a safety interlock.
 //!
 //! Results are only as good as their labels: every case carries its tier (in-process,
 //! resident server, spawn per call), its mode (cold or warm) and what data it ran on.
@@ -21,6 +22,8 @@ pub mod baselines;
 pub mod child;
 pub mod compare;
 pub mod env;
+#[cfg(unix)]
+pub mod live;
 pub mod ops;
 pub mod report;
 pub mod results;
