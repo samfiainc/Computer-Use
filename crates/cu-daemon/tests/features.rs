@@ -394,6 +394,7 @@ fn new_methods_degrade_gracefully_against_an_older_daemon() {
     // Nothing the old daemon cannot decode is ever sent.
     assert!(matches!(client.release_all(), Err(Error::Unsupported(_))));
     assert_eq!(client.element_pid(&ElementId::new("x")).unwrap(), None);
+    assert_eq!(cu_core::ScreenCapture::has_permission(&client), None);
     assert!(matches!(client.hide(1), Err(Error::Unsupported(_))));
     assert!(matches!(client.act_and_observe(ActAndObserve::new(vec![])), Err(Error::Unsupported(_))));
     assert!(matches!(client.pipeline(vec![Call::Ping, Call::ReleaseAll]), Err(Error::Unsupported(_))));

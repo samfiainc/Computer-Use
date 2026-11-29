@@ -845,6 +845,18 @@ impl ScreenCapture for Client {
         self.remember(&frame, view.info.frame_id);
         Ok(frame)
     }
+
+    /// The daemon backend's answer. `None` when it cannot tell, when the daemon predates the
+    /// method, or when the daemon cannot be reached.
+    fn has_permission(&self) -> Option<bool> {
+        if !self.has_capability(capability::SCREEN_PERMISSION) {
+            return None;
+        }
+        match self.call(Call::ScreenPermission) {
+            Ok(Reply::MaybeBool(answer)) => answer,
+            _ => None,
+        }
+    }
 }
 
 impl InputDriver for Client {

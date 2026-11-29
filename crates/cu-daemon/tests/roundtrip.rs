@@ -160,6 +160,7 @@ fn every_call() -> Vec<Call> {
         Call::Recognize { source: OcrSource::FrameId(12) },
         Call::Recognize { source: OcrSource::Inline(frame_info(FrameData::Inline { len: 16_384_000 })) },
         Call::ReleaseAll,
+        Call::ScreenPermission,
         Call::ElementPid { id: ElementId::new("ax:1/2") },
         Call::Hide { pid: 77 },
         Call::Unhide { pid: -3 },
@@ -284,6 +285,8 @@ fn every_reply() -> Vec<Reply> {
             wait: None,
             frame: None,
         }),
+        Reply::MaybeBool(None),
+        Reply::MaybeBool(Some(false)),
     ]
 }
 
@@ -336,7 +339,7 @@ fn every_server_message_round_trips() {
     }));
     let replies = every_reply();
     let kinds: HashSet<&str> = replies.iter().map(Reply::kind).collect();
-    assert_eq!(kinds.len(), 19, "a Reply variant has no round-trip sample");
+    assert_eq!(kinds.len(), 20, "a Reply variant has no round-trip sample");
     for (i, reply) in replies.into_iter().enumerate() {
         round_trip(&ServerMessage::Response { id: i as u64, reply });
     }

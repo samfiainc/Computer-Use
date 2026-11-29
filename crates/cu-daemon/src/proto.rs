@@ -40,6 +40,8 @@ pub mod capability {
     pub const APP_VISIBILITY: &str = "app_visibility";
     /// `act_and_observe`: actions, a server-side wait and a capture in one round trip.
     pub const ACT_AND_OBSERVE: &str = "act_and_observe";
+    /// `screen_permission`: whether the daemon's backend may capture the screen.
+    pub const SCREEN_PERMISSION: &str = "screen_permission";
 
     /// Everything a client built from this crate knows how to use. A server that predates a
     /// capability simply does not grant it, and the client then avoids the methods behind it.
@@ -54,6 +56,7 @@ pub mod capability {
         ELEMENT_PID,
         APP_VISIBILITY,
         ACT_AND_OBSERVE,
+        SCREEN_PERMISSION,
     ];
 }
 
@@ -487,6 +490,9 @@ pub enum Call {
     },
     /// Capability `act_and_observe`.
     ActAndObserve(ActAndObserve),
+    /// `ScreenCapture::has_permission` of the daemon's backend, checked without prompting.
+    /// Capability `screen_permission`.
+    ScreenPermission,
 }
 
 impl Call {
@@ -538,6 +544,7 @@ impl Call {
             Call::Hide { .. } => "hide",
             Call::Unhide { .. } => "unhide",
             Call::ActAndObserve(_) => "act_and_observe",
+            Call::ScreenPermission => "screen_permission",
         }
     }
 
@@ -550,6 +557,7 @@ impl Call {
             Call::ElementPid { .. } => Some(capability::ELEMENT_PID),
             Call::Hide { .. } | Call::Unhide { .. } => Some(capability::APP_VISIBILITY),
             Call::ActAndObserve(_) => Some(capability::ACT_AND_OBSERVE),
+            Call::ScreenPermission => Some(capability::SCREEN_PERMISSION),
             _ => None,
         }
     }
@@ -602,6 +610,7 @@ impl Call {
         "hide",
         "unhide",
         "act_and_observe",
+        "screen_permission",
     ];
 
     /// True when the call changes the machine (synthetic input, accessibility writes, app
@@ -814,6 +823,8 @@ pub enum Reply {
     MaybePid(Option<Pid>),
     /// `act_and_observe`.
     Observation(Observation),
+    /// `screen_permission`: `None` when the backend cannot tell.
+    MaybeBool(Option<bool>),
 }
 
 impl Reply {
@@ -839,6 +850,7 @@ impl Reply {
             Reply::Batch(_) => "batch",
             Reply::MaybePid(_) => "maybe_pid",
             Reply::Observation(_) => "observation",
+            Reply::MaybeBool(_) => "maybe_bool",
         }
     }
 }

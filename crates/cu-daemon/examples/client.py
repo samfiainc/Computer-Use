@@ -36,7 +36,7 @@ HEADER = struct.Struct("<BBHII")  # magic, encoding, reserved, payload length, b
 PROTOCOL = 1
 CAPABILITIES = (
     "shm", "events", "batch", "cancel", "ocr", "kill_switch",
-    "release_all", "element_pid", "app_visibility", "act_and_observe",
+    "release_all", "element_pid", "app_visibility", "act_and_observe", "screen_permission",
 )
 # Methods added after the first release, and the capability each needs.
 GATED = {
@@ -45,6 +45,7 @@ GATED = {
     "hide": "app_visibility",
     "unhide": "app_visibility",
     "act_and_observe": "act_and_observe",
+    "screen_permission": "screen_permission",
 }
 METHODS = (
     "ping", "version", "stats", "subscribe", "unsubscribe", "set_kill_switch", "shutdown",
@@ -55,7 +56,7 @@ METHODS = (
     "set_value", "focus",
     "running_apps", "frontmost_app", "windows", "launch", "activate", "quit", "focus_window",
     "open", "recognize",
-    "release_all", "element_pid", "hide", "unhide", "act_and_observe",
+    "release_all", "element_pid", "hide", "unhide", "act_and_observe", "screen_permission",
 )
 
 

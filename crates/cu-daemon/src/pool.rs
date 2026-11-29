@@ -128,6 +128,9 @@ impl ScreenCapture for ClientPool {
     fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
         self.get()?.capture(options)
     }
+    fn has_permission(&self) -> Option<bool> {
+        self.get().ok()?.has_permission()
+    }
 }
 
 impl InputDriver for ClientPool {

@@ -28,7 +28,7 @@ const JSON_ENCODING = 1;
 const HEADER = 12;
 const CAPABILITIES = [
   "events", "batch", "cancel", "ocr", "kill_switch",
-  "release_all", "element_pid", "app_visibility", "act_and_observe",
+  "release_all", "element_pid", "app_visibility", "act_and_observe", "screen_permission",
 ];
 const GATED: Record<string, string> = {
   release_all: "release_all",
@@ -36,6 +36,7 @@ const GATED: Record<string, string> = {
   hide: "app_visibility",
   unhide: "app_visibility",
   act_and_observe: "act_and_observe",
+  screen_permission: "screen_permission",
 };
 
 type Json = any;

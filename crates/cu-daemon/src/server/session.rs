@@ -150,7 +150,8 @@ impl Session {
             | capability::RELEASE_ALL
             | capability::ELEMENT_PID
             | capability::APP_VISIBILITY
-            | capability::ACT_AND_OBSERVE => true,
+            | capability::ACT_AND_OBSERVE
+            | capability::SCREEN_PERMISSION => true,
             _ => false,
         };
         let mut granted: Vec<String> = Vec::new();
@@ -746,6 +747,7 @@ impl Session {
             Call::Unhide { pid } => done(backend.apps.unhide(pid))?,
 
             Call::Recognize { source } => self.recognize(source, blob)?,
+            Call::ScreenPermission => Reply::MaybeBool(backend.screen.has_permission()),
             Call::ActAndObserve(_) => unreachable!("handled above"),
         };
         Ok((reply, None))
