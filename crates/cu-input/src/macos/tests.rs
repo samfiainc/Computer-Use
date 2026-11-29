@@ -362,3 +362,61 @@ fn autorepeat_marker_sets_the_field_and_never_reaches_the_flags() {
         assert_eq!(cg & Flags::MANAGED.0, Flags::SHIFT.0);
     }
 }
+
+/// Uses a private, uniquely named pasteboard: the user's clipboard is never read or written.
+#[test]
+fn unique_pasteboard_save_write_restore() {
+    use crate::pasteboard::{Pasteboard, PasteboardContents, TYPE_CONCEALED, TYPE_STRING, TYPE_TRANSIENT};
+    let pb = SystemPasteboard::unique();
+    assert!(!pb.name().to_ascii_lowercase().contains("general"), "{}", pb.name());
+    assert!(!pb.read_may_prompt());
+    let before = pb.change_count();
+    let custom = "com.example.cu-input.test".to_string();
+    let original = PasteboardContents {
+        items: vec![
+            vec![(TYPE_STRING.to_string(), b"first item".to_vec()), (custom.clone(), vec![0, 1, 2, 255])],
+            vec![(TYPE_STRING.to_string(), "second ✓".as_bytes().to_vec())],
+        ],
+    };
+    let c1 = pb.restore(&original).unwrap();
+    assert!(c1 > before);
+    let saved = pb.save().unwrap();
+    assert_eq!(saved.items.len(), 2);
+    assert_eq!(saved.text(), Some("first item"));
+    assert!(saved.items[0].contains(&(custom.clone(), vec![0, 1, 2, 255])));
+
+    let c2 = pb.write_text("pasted ✨ text").unwrap();
+    assert!(c2 > c1);
+    assert_eq!(pb.change_count(), c2);
+    let now = pb.save().unwrap();
+    assert_eq!(now.text(), Some("pasted ✨ text"));
+    assert!(now.items[0].iter().any(|(t, _)| t == TYPE_TRANSIENT));
+    assert!(now.items[0].iter().any(|(t, _)| t == TYPE_CONCEALED));
+
+    pb.restore(&saved).unwrap();
+    let back = pb.save().unwrap();
+    assert_eq!(back.text(), Some("first item"));
+    assert!(back.items[0].contains(&(custom, vec![0, 1, 2, 255])));
+    assert_eq!(back.items[1].iter().find(|(t, _)| t == TYPE_STRING).unwrap().1, "second ✓".as_bytes());
+
+    pb.restore(&PasteboardContents::default()).unwrap();
+    assert!(pb.save().unwrap().is_empty());
+}
+
+/// Paste typing end to end against a private pasteboard and the recording sink: nothing is
+/// posted and the user's clipboard is not involved.
+#[test]
+fn paste_typing_round_trips_through_a_private_pasteboard() {
+    use crate::pasteboard::Pasteboard;
+    use crate::{Driver, InputConfig, PasteOptions, RecordingSink, TextStrategy};
+    let pb = std::sync::Arc::new(SystemPasteboard::unique());
+    pb.write_text("previous clipboard").unwrap();
+    let d = Driver::with_sink(RecordingSink::new(), InputConfig::default());
+    d.update_config(|c| {
+        c.text.strategy = TextStrategy::Paste(PasteOptions { min_chars: 1, ..Default::default() })
+    });
+    d.set_pasteboard(Some(pb.clone()));
+    cu_core::InputDriver::type_text(&d, "a long paragraph\nwith a newline").unwrap();
+    assert_eq!(d.sink().events().len(), 4, "cmd down, v down, v up, cmd up");
+    assert_eq!(pb.save().unwrap().text(), Some("previous clipboard"));
+}

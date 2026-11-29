@@ -2,6 +2,9 @@
 
 mod ffi;
 mod layout;
+mod pasteboard;
+
+pub use pasteboard::SystemPasteboard;
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;

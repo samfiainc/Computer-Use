@@ -64,3 +64,34 @@ impl EventSink for CgSink {
         Err(unsupported())
     }
 }
+
+/// See the macOS `SystemPasteboard`; on this platform every operation is unsupported.
+#[derive(Debug)]
+pub struct SystemPasteboard {
+    _private: (),
+}
+
+impl SystemPasteboard {
+    pub fn general() -> Self {
+        Self { _private: () }
+    }
+
+    pub fn unique() -> Self {
+        Self { _private: () }
+    }
+}
+
+impl crate::pasteboard::Pasteboard for SystemPasteboard {
+    fn save(&self) -> Result<crate::pasteboard::PasteboardContents> {
+        Err(unsupported())
+    }
+    fn write_text(&self, _text: &str) -> Result<i64> {
+        Err(unsupported())
+    }
+    fn restore(&self, _contents: &crate::pasteboard::PasteboardContents) -> Result<i64> {
+        Err(unsupported())
+    }
+    fn change_count(&self) -> i64 {
+        0
+    }
+}

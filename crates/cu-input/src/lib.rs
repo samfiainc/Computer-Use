@@ -66,9 +66,11 @@ pub use sink::{EventSink, NullSink, RecordingSink, Step};
 pub use text::{NewlineMode, TabMode};
 
 #[cfg(target_os = "macos")]
-pub use macos::{check_access, has_post_access, request_access, CgSink, SYNTHETIC_USER_DATA};
+pub use macos::{
+    check_access, has_post_access, request_access, CgSink, SystemPasteboard, SYNTHETIC_USER_DATA,
+};
 #[cfg(not(target_os = "macos"))]
-pub use unsupported::{check_access, has_post_access, request_access, CgSink};
+pub use unsupported::{check_access, has_post_access, request_access, CgSink, SystemPasteboard};
 #[cfg(target_os = "macos")]
 pub use {objc2_core_foundation, objc2_core_graphics};
 
@@ -83,7 +85,10 @@ impl Driver<CgSink> {
         Self::with_options(PostOptions::default(), InputConfig::default())
     }
 
+    /// Real input with explicit options. Paste-based typing uses the general pasteboard.
     pub fn with_options(options: PostOptions, config: InputConfig) -> cu_core::Result<Self> {
-        Ok(Driver::with_sink(CgSink::new(options)?, config))
+        let driver = Driver::with_sink(CgSink::new(options)?, config);
+        driver.set_pasteboard(Some(std::sync::Arc::new(SystemPasteboard::general())));
+        Ok(driver)
     }
 }

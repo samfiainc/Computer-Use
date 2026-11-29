@@ -267,7 +267,7 @@ mod tests {
         let text = format!("{}e\u{301}x", "a".repeat(18));
         assert_eq!(chunks(&text, 20), [format!("{}e\u{301}", "a".repeat(18)), "x".to_string()]);
         let text = format!("{}e\u{301}x", "a".repeat(17));
-        assert_eq!(chunks(&text, 20), [text.clone()]);
+        assert_eq!(chunks(&text, 20), std::slice::from_ref(&text));
         let text = format!("{}e\u{301}", "a".repeat(19));
         assert_eq!(chunks(&text, 20), ["a".repeat(19), "e\u{301}".to_string()]);
         // Keycap sequence: '1' + U+FE0F + U+20E3 is one cluster.

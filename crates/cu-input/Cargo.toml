@@ -20,13 +20,23 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGRemoteOperation",
     "libc",
 ] }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "NSEvent",
     "NSGraphicsContext",
+    "NSPasteboard",
+    "NSPasteboardItem",
     "objc2-core-graphics",
 ] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSData",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSString",
+] }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }
