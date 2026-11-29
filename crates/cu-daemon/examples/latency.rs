@@ -126,8 +126,8 @@ fn main() -> Result<()> {
     });
     measure("click, binary", 20_000, || drop(client.click(at, MouseButton::Left, 1, Modifiers::NONE)));
     measure("click, JSON", 20_000, || drop(json.click(at, MouseButton::Left, 1, Modifiers::NONE)));
-    measure("100 pings pipelined, per ping", 500, || drop(client.pipeline(vec![Call::Ping; 100])));
-    measure("batch of 10 clicks", 5_000, || drop(client.batch(vec![Action::click(at); 10], true)));
+    measure("100 pings pipelined (total)", 500, || drop(client.pipeline(vec![Call::Ping; 100])));
+    measure("batch of 10 clicks (total)", 5_000, || drop(client.batch(vec![Action::click(at); 10], true)));
     println!("    (divide the two rows above by 100 and 10 for the per-call cost)\n");
 
     println!("2560x1600 BGRA frame, 16.4 MB");
