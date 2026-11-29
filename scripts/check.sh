@@ -79,7 +79,10 @@ in_dir() {
 # shellcheck disable=SC2086
 {
   step fmt $cargo fmt $fmt_scope -- --check
-  step clippy $cargo clippy $scope --all-targets --locked -- -D warnings
+  # The -A list is MSRV_LINTS in .github/workflows/ci.yml; keep the two in step.
+  step clippy $cargo clippy $scope --all-targets --locked --keep-going -- -D warnings \
+    -A clippy::chunks_exact_to_as_chunks -A clippy::unnecessary_map_or \
+    -A clippy::manual_is_multiple_of -A clippy::manual_repeat_n
   step test $cargo test $scope --locked --no-fail-fast
   step doc env RUSTDOCFLAGS="-D warnings" $cargo doc $scope --no-deps --locked --keep-going
 }
