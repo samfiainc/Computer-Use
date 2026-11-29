@@ -4,7 +4,9 @@ use std::ffi::c_void;
 
 use crate::permissions::PermissionState;
 
-#[repr(C)]
+/// `AEDesc` from `<AE/AEDataModel.h>`, which is declared under `#pragma pack(push, 2)`: 12 bytes
+/// with `dataHandle` at offset 4 on 64-bit, not the 16 bytes / offset 8 that `repr(C)` gives.
+#[repr(C, packed(2))]
 struct AEDesc {
     descriptor_type: u32,
     data_handle: *mut c_void,
@@ -68,5 +70,14 @@ mod tests {
         assert_eq!(state_from_status(-1744), PermissionState::NotDetermined);
         assert_eq!(state_from_status(-600), PermissionState::Unknown);
         assert_eq!(TYPE_APPLICATION_BUNDLE_ID, 0x62756e64);
+    }
+
+    #[test]
+    fn ae_desc_matches_the_packed_c_layout() {
+        // Measured with clang against the macOS SDK: sizeof(AEDesc) == 12,
+        // offsetof(AEDesc, dataHandle) == 4.
+        assert_eq!(std::mem::size_of::<AEDesc>(), 12);
+        assert_eq!(std::mem::offset_of!(AEDesc, data_handle), 4);
+        assert_eq!(std::mem::align_of::<AEDesc>(), 2);
     }
 }
