@@ -169,7 +169,7 @@ impl Inbox {
     }
 
     fn wants(&self, event: &ChangeEvent) -> bool {
-        self.pid.map_or(true, |pid| pid == event.pid) && self.mask.contains(event.kind)
+        self.pid.is_none_or(|pid| pid == event.pid) && self.mask.contains(event.kind)
     }
 }
 
@@ -366,7 +366,7 @@ impl ChangeHub {
             return false;
         }
         let subscribers = self.lock();
-        let matches = |p: Option<Pid>| p.map_or(true, |p| p == pid);
+        let matches = |p: Option<Pid>| p.is_none_or(|p| p == pid);
         subscribers.inboxes.iter().filter_map(Weak::upgrade).any(|i| matches(i.pid))
             || subscribers.listeners.iter().filter_map(Weak::upgrade).any(|l| matches(l.pid))
     }
@@ -406,7 +406,7 @@ impl ChangeHub {
             inbox.ready.notify_all();
             delivered += 1;
         }
-        for listener in listeners.iter().filter(|l| l.pid.map_or(true, |p| p == event.pid)) {
+        for listener in listeners.iter().filter(|l| l.pid.is_none_or(|p| p == event.pid)) {
             if listener.mask.contains(event.kind) {
                 (listener.callback)(event);
                 delivered += 1;

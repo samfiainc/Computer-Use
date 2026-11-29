@@ -95,7 +95,7 @@ mod probe {
             match backend.tree_with_stats(options) {
                 Ok((tree, stats)) => {
                     let took = started.elapsed();
-                    if best.as_ref().map_or(true, |(b, _, _)| took < *b) {
+                    if best.as_ref().is_none_or(|(b, _, _)| took < *b) {
                         best = Some((took, tree, stats));
                     }
                 }
