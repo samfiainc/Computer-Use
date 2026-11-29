@@ -308,6 +308,7 @@ impl AxBackend {
             threads: if is_own_process(target.pid) { 1 } else { self.config.effective_threads() },
             root_path: target.root_path,
             hang_threshold: Some(self.config.messaging_timeout.mul_f32(0.8)),
+            ..WalkParams::default()
         };
         let walked = walk::walk(&source, target.root.clone(), &params).map_err(|e| match e {
             // A dead pid answers like a dead element; say what actually happened.
@@ -608,6 +609,14 @@ struct AxSource<'a> {
 impl Source for AxSource<'_> {
     type Handle = AxElement;
 
+    // Real applications do hand out trees with loops: AppKit itself lists the application
+    // element as its own child when none of the process's windows are on the active Space.
+    const DETECTS_CYCLES: bool = true;
+
+    fn same_element(&self, a: &AxElement, b: &AxElement) -> bool {
+        a == b
+    }
+
     fn fetch(&self, handle: &AxElement, remaining: Option<Duration>) -> Result<Fetched<AxElement>> {
         let config = &self.backend.config;
         // Never wait on one element longer than the walk has left.
@@ -624,7 +633,7 @@ impl Source for AxSource<'_> {
 
         let mut hidden = false;
         let children: Vec<Child<AxElement>> = if !self.visible_only {
-            all.into_iter().enumerate().map(|(i, handle)| Child { handle, index: Some(i as u32) }).collect()
+            all.into_iter().enumerate().map(|(i, handle)| Child::new(handle, Some(i as u32))).collect()
         } else if element.role == "AXMenuBarItem" && !element.selected && !config.closed_menus {
             // A menu that is not open: its items exist but nobody can see them.
             Vec::new()
@@ -645,10 +654,10 @@ impl Source for AxSource<'_> {
             let part = |index| subset.as_deref().and_then(|values| element_list(values, index));
             cull::select_children(all, part(VISIBLE_CHILDREN), part(ROWS), part(VISIBLE_ROWS))
                 .into_iter()
-                .map(|(handle, index)| Child { handle, index })
+                .map(|(handle, index)| Child::new(handle, index))
                 .collect()
         };
-        Ok(Fetched { element, children, hidden })
+        Ok(Fetched { hidden, ..Fetched::new(element, children) })
     }
 
     fn finish(&self, handle: &AxElement, element: &mut Element, path: Option<&str>) {

@@ -7,10 +7,35 @@ use cu_core::Rect;
 
 /// Roles whose frame clips their descendants: nothing inside can be visible outside it.
 ///
-/// Windows and sheets clip to their bounds; scroll areas clip their document. Other containers
-/// (groups, toolbars, …) are deliberately absent: their children may legitimately overflow.
+/// Windows, sheets, popovers and drawers clip to their bounds; scroll areas and web areas clip
+/// their document. Other containers (groups, toolbars, …) are deliberately absent: their
+/// children may legitimately overflow.
 pub fn clips_children(role: &str) -> bool {
-    matches!(role, "AXWindow" | "AXScrollArea" | "AXSheet")
+    matches!(role, "AXWindow" | "AXScrollArea" | "AXSheet" | "AXWebArea" | "AXPopover" | "AXDrawer")
+}
+
+/// Roles that scroll their content: what they clip away is usually a long run of siblings
+/// (rows, paragraphs), which is where reading only the structure first pays off.
+pub fn scrolls_content(role: &str) -> bool {
+    matches!(role, "AXScrollArea" | "AXWebArea")
+}
+
+/// Roles that are drawn in a window of their own although the accessibility tree hangs them
+/// below another element: a sheet may be wider than the window it is attached to, a popover or
+/// drawer sits beside it, an open menu (pop-up button, context menu, menu bar) drops out of it.
+/// The clip inherited from their ancestors does not apply to them, only the screen does.
+pub fn escapes_clip(role: &str) -> bool {
+    matches!(role, "AXSheet" | "AXPopover" | "AXDrawer" | "AXMenu" | "AXMenuBar" | "AXWindow")
+}
+
+/// The clip rectangle an element of this role is tested against, given the one inherited from
+/// its ancestors: `None` when the role [escapes it](escapes_clip).
+pub fn effective_clip(role: &str, inherited: Option<Rect>) -> Option<Rect> {
+    if escapes_clip(role) {
+        None
+    } else {
+        inherited
+    }
 }
 
 /// Roles that may report which of their children are on screen (`AXVisibleChildren`,
@@ -149,6 +174,32 @@ mod tests {
         let c = child_clip("AXScrollArea", Some(&outside), Some(window)).unwrap();
         assert!(c.is_empty());
         assert!(!is_visible(Some(&Rect::new(900.0, 900.0, 5.0, 5.0)), Some(&c), &[SCREEN]));
+    }
+
+    #[test]
+    fn attached_surfaces_escape_the_window_clip() {
+        let window = Rect::new(100.0, 100.0, 400.0, 300.0);
+        // A sheet wider than its window, a popover beside it, a menu dropping below it.
+        let sheet = Rect::new(50.0, 120.0, 500.0, 200.0);
+        let popover = Rect::new(520.0, 150.0, 200.0, 100.0);
+        let menu = Rect::new(300.0, 380.0, 150.0, 200.0);
+        for (role, frame) in [("AXSheet", sheet), ("AXPopover", popover), ("AXMenu", menu)] {
+            let clip = effective_clip(role, Some(window));
+            assert_eq!(clip, None, "{role}");
+            assert!(is_visible(Some(&frame), clip.as_ref(), &[SCREEN]), "{role}");
+            // ... but they are still culled when off every screen.
+            let off = Rect::new(5000.0, 0.0, 10.0, 10.0);
+            assert!(!is_visible(Some(&off), clip.as_ref(), &[SCREEN]), "{role}");
+        }
+        // Sheets and popovers clip their own content to themselves, not to the window.
+        assert_eq!(child_clip("AXSheet", Some(&sheet), effective_clip("AXSheet", Some(window))), Some(sheet));
+        assert_eq!(child_clip("AXPopover", Some(&popover), None), Some(popover));
+        // Ordinary content keeps the inherited clip.
+        assert_eq!(effective_clip("AXButton", Some(window)), Some(window));
+        assert!(!is_visible(Some(&popover), effective_clip("AXGroup", Some(window)).as_ref(), &[SCREEN]));
+        assert!(
+            scrolls_content("AXScrollArea") && scrolls_content("AXWebArea") && !scrolls_content("AXWindow")
+        );
     }
 
     #[test]

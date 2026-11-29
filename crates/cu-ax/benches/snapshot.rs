@@ -27,11 +27,11 @@ impl Source for Synthetic {
         let mut element = Element::new("AXGroup");
         element.title = Some("synthetic".to_owned());
         let children = if *depth < self.depth {
-            (0..self.fanout).map(|i| Child { handle: depth + 1, index: Some(i) }).collect()
+            (0..self.fanout).map(|i| Child::new(depth + 1, Some(i))).collect()
         } else {
             Vec::new()
         };
-        Ok(Fetched { element, children, hidden: false })
+        Ok(Fetched::new(element, children))
     }
 
     fn finish(&self, _: &u32, element: &mut Element, path: Option<&str>) {
@@ -49,7 +49,41 @@ fn walker(c: &mut Criterion) {
             b.iter(|| walk(&source, 0, &params).unwrap().nodes);
         });
     }
+    // What `AxBackend` does by default: up to four threads, as many as the latency warrants.
+    let params =
+        WalkParams { threads: 4, adaptive: true, root_path: Some(String::new()), ..Default::default() };
+    group.bench_function("9331_elements_free_source_adaptive", |b| {
+        b.iter(|| walk(&source, 0, &params).unwrap().nodes);
+    });
+    // A source that takes 20 us per element, like a quick application over IPC.
+    let slow = Slow(Synthetic { fanout: 6, depth: 3 }, Duration::from_micros(20));
+    for (name, threads, adaptive) in [("1_thread", 1, false), ("4_threads", 4, false), ("adaptive", 4, true)]
+    {
+        let params = WalkParams { threads, adaptive, root_path: Some(String::new()), ..Default::default() };
+        group.bench_function(format!("259_elements_20us_source_{name}"), |b| {
+            b.iter(|| walk(&slow, 0, &params).unwrap().nodes);
+        });
+    }
     group.finish();
+}
+
+/// [`Synthetic`] with a busy-wait per fetch (sleeping would measure the scheduler instead).
+struct Slow(Synthetic, Duration);
+
+impl Source for Slow {
+    type Handle = u32;
+
+    fn fetch(&self, depth: &u32, remaining: Option<Duration>) -> Result<Fetched<u32>> {
+        let started = std::time::Instant::now();
+        while started.elapsed() < self.1 {
+            std::hint::spin_loop();
+        }
+        self.0.fetch(depth, remaining)
+    }
+
+    fn finish(&self, depth: &u32, element: &mut Element, path: Option<&str>) {
+        self.0.finish(depth, element, path);
+    }
 }
 
 #[cfg(target_os = "macos")]
