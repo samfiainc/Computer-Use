@@ -189,7 +189,19 @@ impl Ctx {
         let mut backend = self.base_backend()?;
         if self.g.policy.is_some() || self.g.dry_run {
             let policy = match &self.g.policy {
-                Some(spec) => crate::cmd::policy::load(spec)?,
+                Some(spec) => {
+                    let policy = crate::cmd::policy::load(spec)?;
+                    // A policy that leaves a real path to harm open says so when it is loaded;
+                    // `cu policy lint` shows the rest.
+                    if !self.g.quiet {
+                        for lint in policy.lint() {
+                            if lint.level == cu_safety::LintLevel::Danger {
+                                eprintln!("cu: policy {}: {lint}", spec.display());
+                            }
+                        }
+                    }
+                    policy
+                }
                 None => cu_safety::Policy::permissive(),
             };
             let guard = GuardedBackend::builder(backend, policy)

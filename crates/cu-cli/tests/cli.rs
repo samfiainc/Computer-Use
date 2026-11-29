@@ -542,3 +542,56 @@ fn doctor_guides_and_bench_passes_through() {
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(empty);
 }
+
+/// `--policy supervised` on a real terminal: the prompt appears on the tty and the answer
+/// decides. `script(1)` provides the pseudo-terminal; the computer is still the mock.
+#[cfg(target_os = "macos")]
+#[test]
+fn supervised_policy_asks_on_the_terminal() {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+
+    for (answer, allowed) in [("y\n", true), ("n\n", false), ("\n", false)] {
+        let mut child = std::process::Command::new("/usr/bin/script")
+            .args([
+                "-q",
+                "/dev/null",
+                BIN,
+                "--mock",
+                "--json",
+                "--policy",
+                "supervised",
+                "click",
+                "340",
+                "415",
+            ])
+            .env_remove("CU_MOCK")
+            .env_remove("CU_POLICY")
+            .env("CU_DAEMON_SOCKET", "/nonexistent/cu-cli-tests/daemon.sock")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut seen = String::new();
+        let mut buf = [0u8; 1024];
+        // Answer only once the question is on the terminal.
+        while !seen.contains("allow? [y/N]") {
+            let n = stdout.read(&mut buf).unwrap();
+            assert!(n > 0, "no prompt; output so far: {seen}");
+            seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        assert!(seen.contains("cu: confirm Click") && seen.contains("in MockApp"), "{seen}");
+        stdin.write_all(answer.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        let mut rest = String::new();
+        stdout.read_to_string(&mut rest).unwrap();
+        drop(stdin);
+        let status = child.wait().unwrap();
+        assert_eq!(status.success(), allowed, "answer {answer:?}: {rest}");
+        assert_eq!(rest.contains("\"ok\":true") && rest.contains("MouseDown"), allowed, "{rest}");
+        assert_eq!(rest.contains("\"code\":\"blocked\""), !allowed, "{rest}");
+    }
+}
