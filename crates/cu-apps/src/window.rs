@@ -2,7 +2,10 @@
 //! hit-testing. The macOS backend feeds real `CFDictionary`s through [`WindowDict`]; tests feed
 //! JSON fixtures with the same keys.
 
+use std::hash::{Hash, Hasher};
+
 use cu_core::{Pid, Point, Rect, WindowId, WindowInfo};
+use serde::{Deserialize, Serialize};
 
 /// The CoreGraphics window-list layer of ordinary application windows.
 pub const NORMAL_LAYER: i32 = 0;
@@ -10,6 +13,12 @@ pub const NORMAL_LAYER: i32 = 0;
 pub const MENU_BAR_LAYER: i32 = 24;
 /// `kCGStatusWindowLevel`: menu bar extras / status items.
 pub const STATUS_LAYER: i32 = 25;
+/// `kCGDockWindowLevel`: the Dock, which also owns a transparent full-display surface here.
+pub const DOCK_LAYER: i32 = 20;
+/// `kCGCursorWindowLevel`: the cursor.
+pub const CURSOR_LAYER: i32 = 2_147_483_630;
+/// The owner name CoreGraphics reports for windows of the window server itself.
+pub const WINDOW_SERVER_OWNER: &str = "Window Server";
 
 /// Which windows to return from a window-list query. Cheap filters (pid, layer, on-screen, alpha,
 /// size) are applied before any string is copied out of the OS dictionaries, so narrow queries
@@ -150,6 +159,126 @@ pub trait WindowDict {
     fn boolean(&self, key: WindowKey) -> Option<bool>;
     /// `kCGWindowBounds`, already in global top-left-origin points.
     fn bounds(&self) -> Option<Rect>;
+    /// A numeric [`DetailKey`] (sharing state, memory usage, ...). Defaults to "absent".
+    fn detail(&self, _key: DetailKey) -> Option<f64> {
+        None
+    }
+}
+
+/// Extra keys of a CoreGraphics window dictionary read for [`WindowDetails`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailKey {
+    /// `kCGWindowSharingState`
+    SharingState,
+    /// `kCGWindowMemoryUsage` (bytes)
+    MemoryUsage,
+}
+
+impl DetailKey {
+    /// The CoreGraphics key string.
+    pub const fn cg_name(self) -> &'static str {
+        match self {
+            DetailKey::SharingState => "kCGWindowSharingState",
+            DetailKey::MemoryUsage => "kCGWindowMemoryUsage",
+        }
+    }
+}
+
+/// `kCGWindowSharingState`: whether other processes may read the window's pixels.
+///
+/// Observed on macOS 26: without Screen Recording permission every window except the window
+/// server's own reports [`SharingState::None`], so this is only meaningful when
+/// [`crate::permissions::check`] says Screen Recording is granted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharingState {
+    /// `kCGWindowSharingNone`: contents cannot be captured (or the caller lacks permission).
+    None,
+    /// `kCGWindowSharingReadOnly`: contents can be captured.
+    ReadOnly,
+    /// `kCGWindowSharingReadWrite`.
+    ReadWrite,
+    /// Key missing or an unknown value.
+    Unknown,
+}
+
+impl SharingState {
+    /// Map the raw CoreGraphics value.
+    pub fn from_raw(v: Option<f64>) -> Self {
+        match v.map(|v| v as i64) {
+            Some(0) => SharingState::None,
+            Some(1) => SharingState::ReadOnly,
+            Some(2) => SharingState::ReadWrite,
+            _ => SharingState::Unknown,
+        }
+    }
+}
+
+/// A [`WindowInfo`] plus the attributes the safety and capture layers need. Serializes flat:
+/// the `WindowInfo` fields followed by the extra ones.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowDetails {
+    #[serde(flatten)]
+    pub info: WindowInfo,
+    /// `kCGWindowAlpha`, 0.0 (invisible) ..= 1.0 (opaque). 1.0 when the OS omits it.
+    pub alpha: f64,
+    pub sharing: SharingState,
+    /// Bundle identifier of the owning app, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
+    /// Whether the window is on the active Space. `Some(true)` for every on-screen window;
+    /// for off-screen windows it is only known through the private Spaces API (see
+    /// [`crate::spaces`]), otherwise `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_active_space: Option<bool>,
+    /// Backing store size in bytes (`kCGWindowMemoryUsage`), if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_usage: Option<u64>,
+}
+
+impl WindowDetails {
+    /// Wrap a plain [`WindowInfo`] (alpha 1, unknown sharing state).
+    pub fn from_info(info: WindowInfo) -> Self {
+        let on_active_space = info.on_screen.then_some(true);
+        Self {
+            info,
+            alpha: 1.0,
+            sharing: SharingState::Unknown,
+            bundle_id: None,
+            on_active_space,
+            memory_usage: None,
+        }
+    }
+}
+
+/// Like [`parse_window`] but also reads alpha, sharing state and memory usage. `bundle_id` is
+/// left `None` (the window dictionary does not carry it).
+pub fn parse_details<D: WindowDict + ?Sized>(dict: &D, query: &WindowQuery) -> Option<WindowDetails> {
+    let info = parse_window(dict, query)?;
+    let alpha = dict.number(WindowKey::Alpha).unwrap_or(1.0);
+    let on_active_space = info.on_screen.then_some(true);
+    Some(WindowDetails {
+        info,
+        alpha,
+        sharing: SharingState::from_raw(dict.detail(DetailKey::SharingState)),
+        bundle_id: None,
+        on_active_space,
+        memory_usage: dict.detail(DetailKey::MemoryUsage).filter(|m| *m >= 0.0).map(|m| m as u64),
+    })
+}
+
+/// A cheap fingerprint of what a window list looks like (ids, owners, order, geometry, layer,
+/// alpha, visibility — not titles). Two lists with equal signatures look the same on screen.
+pub fn signature<'a>(windows: impl IntoIterator<Item = &'a WindowDetails>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for w in windows {
+        let i = &w.info;
+        (i.id.0, i.pid, i.layer, i.on_screen).hash(&mut h);
+        for v in [i.bounds.x, i.bounds.y, i.bounds.width, i.bounds.height, w.alpha] {
+            v.to_bits().hash(&mut h);
+        }
+    }
+    h.finish()
 }
 
 /// Convert one window dictionary into a [`WindowInfo`] if it passes `query`. Returns `None` for
@@ -229,6 +358,9 @@ mod tests {
         fn boolean(&self, key: WindowKey) -> Option<bool> {
             let v = self.get(key.cg_name())?;
             v.as_bool().or_else(|| v.as_i64().map(|n| n != 0))
+        }
+        fn detail(&self, key: DetailKey) -> Option<f64> {
+            self.get(key.cg_name())?.as_f64()
         }
         fn bounds(&self) -> Option<Rect> {
             let b = self.get("kCGWindowBounds")?;
@@ -328,6 +460,47 @@ mod tests {
         assert!(covers_display(&Rect::new(0.0, 0.0, 1728.0, 1117.0), &display));
         assert!(covers_display(&Rect::new(0.2, 0.0, 1728.0, 1117.3), &display));
         assert!(!covers_display(&Rect::new(0.0, 25.0, 1728.0, 1092.0), &display));
+    }
+
+    #[test]
+    fn details_read_alpha_sharing_and_memory() {
+        let all: Vec<WindowDetails> =
+            fixture().iter().filter_map(|d| parse_details(d, &WindowQuery::all())).collect();
+        assert_eq!(all.len(), 10);
+        let safari = all.iter().find(|w| w.info.id == WindowId(4242)).unwrap();
+        assert_eq!(safari.sharing, SharingState::ReadOnly);
+        assert_eq!(safari.alpha, 1.0);
+        assert_eq!(safari.on_active_space, Some(true));
+        assert_eq!(safari.bundle_id, None);
+        let overlay = all.iter().find(|w| w.info.id == WindowId(4300)).unwrap();
+        assert_eq!(overlay.alpha, 0.0);
+        assert_eq!(overlay.sharing, SharingState::Unknown);
+        let minimized = all.iter().find(|w| w.info.id == WindowId(90)).unwrap();
+        assert_eq!(minimized.on_active_space, None, "off screen: unknown without the Spaces API");
+        assert_eq!(SharingState::from_raw(Some(0.0)), SharingState::None);
+        assert_eq!(SharingState::from_raw(Some(2.0)), SharingState::ReadWrite);
+        assert_eq!(SharingState::from_raw(Some(7.0)), SharingState::Unknown);
+        let json = serde_json::to_value(safari).unwrap();
+        assert_eq!(json["id"], 4242);
+        assert_eq!(json["sharing"], "read_only");
+        assert!(json.get("bundle_id").is_none());
+    }
+
+    #[test]
+    fn signature_tracks_geometry_and_order_not_titles() {
+        let base: Vec<WindowDetails> =
+            fixture().iter().filter_map(|d| parse_details(d, &WindowQuery::default())).collect();
+        let sig = signature(&base);
+        let mut retitled = base.clone();
+        retitled[0].info.title = "something else".into();
+        assert_eq!(signature(&retitled), sig);
+        let mut moved = base.clone();
+        moved[3].info.bounds.x += 1.0;
+        assert_ne!(signature(&moved), sig);
+        let mut reordered = base.clone();
+        reordered.swap(0, 1);
+        assert_ne!(signature(&reordered), sig);
+        assert_ne!(signature(&base[1..]), sig);
     }
 
     #[test]

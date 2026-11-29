@@ -27,6 +27,7 @@ use cu_core::{AppControl, AppInfo, Error, Pid, Point, Rect, Result, Size, Window
 use serde::{Deserialize, Serialize};
 
 pub mod changes;
+pub mod occlusion;
 pub mod permissions;
 pub mod resolve;
 pub mod system;
@@ -36,9 +37,10 @@ pub mod window;
 mod mac;
 
 pub use changes::{Change, ChangeEvent, ChangeMask, ChangeSource, InterestGuard, Subscription};
+pub use occlusion::{HitClass, OcclusionOptions, Visibility};
 pub use permissions::{PermissionState, PermissionStatus};
 pub use system::{OsVersion, SystemInfo};
-pub use window::WindowQuery;
+pub use window::{SharingState, WindowDetails, WindowQuery};
 
 /// When [`Apps::launch_with`] considers an app ready.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
