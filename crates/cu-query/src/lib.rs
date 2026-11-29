@@ -47,6 +47,7 @@ mod path;
 mod program;
 mod roles;
 mod selector;
+mod spatial;
 mod text;
 
 pub use error::{CandidateSummary, ParseError, QueryError, Span};

@@ -2,15 +2,39 @@
 //! candidate element first, and only then are ancestors and siblings consulted.
 //!
 //! Matching is generic over a [`Nav`] — "how do I get from an element to its parent and
-//! siblings" — with two implementations: [`Walk`], which keeps the ancestor stack of a
-//! depth-first traversal, and [`Index`](crate::Index), which has parent links precomputed.
+//! siblings" — with two implementations: [`WalkNav`], which keeps the ancestor stack of a
+//! depth-first traversal, and [`Index`](crate::Index), which has parent links precomputed and
+//! dense node ids.
+//!
+//! # Hostile inputs
+//!
+//! Nothing here recurses over the depth of the tree: traversal keeps an explicit stack, and the
+//! search along a chain of combinators keeps one frame per *compound*, not per element. Recursion
+//! depth is bounded by the selector's nesting, which the parser limits.
+//!
+//! Every test is a pure function of the element it is applied to (compilation rewrites `:has`
+//! so that no test depends on where the search came from), so a run can memoize per element:
+//!
+//! * a `:has` step remembers, per element, whether the compound matched and whether the step
+//!   holds, filling whole subtrees per scan — every element is examined O(1) times per step;
+//! * the search along a descendant or subsequent-sibling link remembers its outcome per start
+//!   element once a run has done more than a few walks' worth of steps, which keeps
+//!   `slider button` on a million-deep chain linear instead of quadratic.
+//!
+//! Memo tables need dense node ids, which only the index has. A plain walk counts its steps
+//! instead and, when they exceed a budget proportional to the elements visited, builds an index
+//! and finishes the scan through it.
 
-use cu_core::{Element, Rect};
+use std::cell::{Cell, OnceCell};
+
+use cu_core::Element;
 
 use crate::ast::Combinator;
-use crate::path::{ElementPath, Match};
-use crate::program::{Chain, Compound, Direction, Program, SlotDef, Test};
+use crate::index::Index;
+use crate::path::ElementPath;
+use crate::program::{Chain, Compound, HasStep, Link, Program, SlotDef, Test};
 use crate::roles;
+use crate::spatial::Anchors;
 
 /// Navigation around a cursor.
 pub(crate) trait Nav<'t>: Sized {
@@ -19,103 +43,306 @@ pub(crate) trait Nav<'t>: Sized {
     fn parent(&self, c: Self::Cur) -> Option<Self::Cur>;
     fn prev(&self, c: Self::Cur) -> Option<Self::Cur>;
     fn next(&self, c: Self::Cur) -> Option<Self::Cur>;
-    /// Call `f` for each strict descendant of `c` in document order until it returns true.
-    /// The navigator handed to `f` is the one the cursor is valid for.
-    fn any_descendant(&self, c: Self::Cur, f: &mut dyn FnMut(&Self, Self::Cur) -> bool) -> bool;
-    /// The same, for direct children only.
-    fn any_child(&self, c: Self::Cur, f: &mut dyn FnMut(&Self, Self::Cur) -> bool) -> bool;
+    /// A dense id for memo tables, if this navigator has them.
+    fn id(&self, c: Self::Cur) -> Option<u32>;
+    /// Whether `c` satisfies a `:has` step.
+    fn has(&self, step: &HasStep, c: Self::Cur, ctx: Ctx<'_, 't>) -> bool;
     fn path(&self, c: Self::Cur) -> ElementPath;
 }
 
-/// A visitor over the elements of a [`Source`]; returning true stops the scan.
-pub(crate) type Visit<'a, 't, N> = dyn FnMut(&N, <N as Nav<'t>>::Cur) -> bool + 'a;
+/// One element found by a scan. Building the path is deferred until a caller wants it.
+pub(crate) trait Hit<'t> {
+    fn element(&self) -> &'t Element;
+    fn path(&self) -> ElementPath;
+}
+
+/// A visitor over scan results; returning true stops the scan.
+pub(crate) type Visit<'a, 't> = dyn FnMut(&dyn Hit<'t>) -> bool + 'a;
 
 /// Something a compiled selector can be run against.
 pub(crate) trait Source<'t> {
-    type N: Nav<'t>;
+    /// Fresh memo state for one run of a program with `memos` tables.
+    fn memo(&self, memos: u32) -> Memo;
     /// Call `f`, in document order, with every element matching any of `chains`, until it
     /// returns true.
-    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, Self::N>);
-    /// Run `f` on the element at `path`, if there is one.
-    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, Self::N>) -> Option<bool>;
+    fn scan(&self, chains: &[Chain], ctx: Ctx<'_, 't>, f: &mut Visit<'_, 't>);
+    /// Whether the element at `path` matches any of `chains`; `None` if there is no such element.
+    fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool>;
 }
 
 /// The value a [`SlotDef`] resolved to for one evaluation.
 pub(crate) enum Slot<'t> {
     Element(Option<&'t Element>),
-    Anchors(Vec<(&'t Element, Rect)>),
+    Anchors(Anchors<'t>),
+}
+
+/// One memo table: a byte per element, 0 meaning "not computed yet".
+type Table = OnceCell<Box<[Cell<u8>]>>;
+
+/// Per-run memo tables and work accounting.
+pub(crate) struct Memo {
+    tables: Box<[Table]>,
+    /// Elements in the source; 0 when it has no dense ids (no tables then).
+    size: usize,
+    /// Steps taken walking up or sideways along chains.
+    steps: Cell<u64>,
+    /// Chain-search memo tables are used once `steps` exceeds this.
+    limit: u64,
+}
+
+impl Memo {
+    pub(crate) fn new(memos: u32, size: usize) -> Self {
+        Self {
+            tables: (0..memos).map(|_| OnceCell::new()).collect(),
+            size,
+            steps: Cell::new(0),
+            limit: 4 * size as u64 + 4096,
+        }
+    }
+
+    /// The memo table `slot`, allocated on first use. Only valid when `size > 0`.
+    #[inline]
+    pub(crate) fn table(&self, slot: u32) -> &[Cell<u8>] {
+        self.tables[slot as usize].get_or_init(|| vec![Cell::new(0u8); self.size].into_boxed_slice())
+    }
+
+    #[inline]
+    pub(crate) fn steps(&self) -> u64 {
+        self.steps.get()
+    }
+
+    #[inline]
+    fn step(&self) {
+        self.steps.set(self.steps.get() + 1);
+    }
+
+    #[inline]
+    fn chain_tables(&self) -> bool {
+        self.size > 0 && self.steps.get() > self.limit
+    }
+
+    pub(crate) fn memos(&self) -> u32 {
+        self.tables.len() as u32
+    }
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct Ctx<'a, 't> {
-    bound: &'a [Slot<'t>],
-    scope: Option<&'t Element>,
-}
-
-impl<'a, 't> Ctx<'a, 't> {
-    pub(crate) fn new(bound: &'a [Slot<'t>]) -> Self {
-        Self { bound, scope: None }
-    }
+    pub(crate) bound: &'a [Slot<'t>],
+    pub(crate) memo: &'a Memo,
 }
 
 #[inline]
 pub(crate) fn chain_matches<'t, N: Nav<'t>>(nav: &N, chain: &Chain, cur: N::Cur, ctx: Ctx<'_, 't>) -> bool {
     compound_matches(nav, &chain.subject, cur, ctx)
-        && left_matches(nav, &chain.left, cur, ctx) == Outcome::Matched
+        && (chain.left.is_empty() || left_matches(nav, &chain.left, cur, ctx) == Outcome::Matched)
 }
 
 /// The result of matching the part of a chain to the left of some element. The failures say
 /// how much of the remaining search is futile, which keeps chains of descendant combinators
 /// from backtracking exponentially (the scheme browsers use for CSS).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Outcome {
-    Matched,
+    Matched = 1,
     /// This candidate failed; an earlier sibling or a higher ancestor may still work.
-    Retry,
+    Retry = 2,
     /// Failed in a way no sibling of the candidate can fix; a higher ancestor may still work.
-    RetryAbove,
+    RetryAbove = 3,
     /// Failed in a way no candidate further left or further up can fix.
-    GiveUp,
+    GiveUp = 4,
 }
 
-fn left_matches<'t, N: Nav<'t>>(
-    nav: &N,
-    left: &[(Combinator, Compound)],
-    cur: N::Cur,
-    ctx: Ctx<'_, 't>,
-) -> Outcome {
-    let Some(((combinator, compound), rest)) = left.split_first() else { return Outcome::Matched };
-    let sideways = matches!(combinator, Combinator::NextSibling | Combinator::SubsequentSibling);
-    let step = |c: N::Cur| if sideways { nav.prev(c) } else { nav.parent(c) };
-    let mut at = step(cur);
-    loop {
-        let Some(candidate) = at else {
-            // Ran out of siblings: only elements with other siblings can help. Ran out of
-            // ancestors: every remaining candidate has a subset of them, so nothing can.
-            return if sideways { Outcome::RetryAbove } else { Outcome::GiveUp };
-        };
-        let outcome = if compound_matches(nav, compound, candidate, ctx) {
-            left_matches(nav, rest, candidate, ctx)
+impl Outcome {
+    fn from_memo(v: u8) -> Option<Outcome> {
+        Some(match v {
+            1 => Outcome::Matched,
+            2 => Outcome::Retry,
+            3 => Outcome::RetryAbove,
+            4 => Outcome::GiveUp,
+            _ => return None,
+        })
+    }
+}
+
+/// What to do after examining one candidate along a link.
+enum Decision {
+    Return(Outcome),
+    Continue,
+}
+
+#[inline]
+fn decide(outcome: Outcome, comb: Combinator) -> Decision {
+    match (outcome, comb) {
+        (Outcome::Matched | Outcome::GiveUp, _) | (_, Combinator::NextSibling) => Decision::Return(outcome),
+        // There is exactly one parent; siblings of the start share it.
+        (_, Combinator::Child) => Decision::Return(Outcome::RetryAbove),
+        // Earlier siblings have the same ancestors as this one.
+        (Outcome::RetryAbove, Combinator::SubsequentSibling) => Decision::Return(outcome),
+        (_, Combinator::SubsequentSibling | Combinator::Descendant) => Decision::Continue,
+    }
+}
+
+/// The search along one link: `S(level, start)` is being computed, `at` is the candidate under
+/// examination and `steps` counts how far past the first candidate the search has moved.
+#[derive(Clone, Copy)]
+struct Frame<C> {
+    start: C,
+    at: Option<C>,
+    steps: u32,
+}
+
+/// A stack that keeps its first few entries inline.
+struct Frames<C: Copy> {
+    inline: [Option<Frame<C>>; 8],
+    len: usize,
+    spill: Vec<Frame<C>>,
+}
+
+impl<C: Copy> Frames<C> {
+    fn new() -> Self {
+        Self { inline: [None; 8], len: 0, spill: Vec::new() }
+    }
+
+    fn push(&mut self, f: Frame<C>) {
+        if self.len < 8 {
+            self.inline[self.len] = Some(f);
         } else {
-            Outcome::Retry
-        };
-        match (outcome, combinator) {
-            (Outcome::Matched | Outcome::GiveUp, _) | (_, Combinator::NextSibling) => return outcome,
-            // There is exactly one parent; siblings of `cur` share it.
-            (_, Combinator::Child) => return Outcome::RetryAbove,
-            // Earlier siblings have the same ancestors as this one.
-            (Outcome::RetryAbove, Combinator::SubsequentSibling) => return outcome,
-            (_, Combinator::SubsequentSibling | Combinator::Descendant) => {}
+            self.spill.push(f);
         }
-        at = step(candidate);
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<Frame<C>> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        if self.len < 8 {
+            self.inline[self.len].take()
+        } else {
+            self.spill.pop()
+        }
+    }
+
+    fn top(&mut self) -> &mut Frame<C> {
+        let i = self.len - 1;
+        if i < 8 {
+            self.inline[i].as_mut().expect("frames below len are set")
+        } else {
+            &mut self.spill[i - 8]
+        }
     }
 }
 
 #[inline]
-fn compound_matches<'t, N: Nav<'t>>(nav: &N, compound: &Compound, cur: N::Cur, ctx: Ctx<'_, 't>) -> bool {
+fn link_step<'t, N: Nav<'t>>(nav: &N, comb: Combinator, c: N::Cur) -> Option<N::Cur> {
+    match comb {
+        Combinator::NextSibling | Combinator::SubsequentSibling => nav.prev(c),
+        Combinator::Descendant | Combinator::Child => nav.parent(c),
+    }
+}
+
+/// The memo cell for searching link `link` from `c`, when chain memoization is active.
+#[inline]
+fn link_cell<'a, 't, N: Nav<'t>>(nav: &N, link: &Link, c: N::Cur, memo: &'a Memo) -> Option<&'a Cell<u8>> {
+    let slot = link.memo?;
+    if !memo.chain_tables() {
+        return None;
+    }
+    let id = nav.id(c)?;
+    memo.table(slot).get(id as usize)
+}
+
+/// Match the links of a chain to the left of `cur`. Iterative: one frame per link, never one
+/// per element.
+fn left_matches<'t, N: Nav<'t>>(nav: &N, left: &[Link], cur: N::Cur, ctx: Ctx<'_, 't>) -> Outcome {
+    enum State {
+        Examine,
+        Decide(Outcome),
+        Finish(Outcome),
+    }
+    let memo = ctx.memo;
+    if let Some(o) = link_cell(nav, &left[0], cur, memo).and_then(|c| Outcome::from_memo(c.get())) {
+        return o;
+    }
+    let mut frames: Frames<N::Cur> = Frames::new();
+    frames.push(Frame { start: cur, at: link_step(nav, left[0].comb, cur), steps: 0 });
+    let mut state = State::Examine;
+    loop {
+        let level = frames.len - 1;
+        let link = &left[level];
+        state = match state {
+            State::Examine => {
+                let frame = *frames.top();
+                match frame.at {
+                    None => State::Finish(match link.comb {
+                        Combinator::NextSibling | Combinator::SubsequentSibling => Outcome::RetryAbove,
+                        Combinator::Descendant | Combinator::Child => Outcome::GiveUp,
+                    }),
+                    Some(at) if compound_matches(nav, &link.compound, at, ctx) => match left.get(level + 1) {
+                        None => State::Decide(Outcome::Matched),
+                        Some(up) => match link_cell(nav, up, at, memo)
+                            .and_then(|c| Outcome::from_memo(c.get()))
+                        {
+                            Some(o) => State::Decide(o),
+                            None => {
+                                frames.push(Frame { start: at, at: link_step(nav, up.comb, at), steps: 0 });
+                                State::Examine
+                            }
+                        },
+                    },
+                    Some(_) => State::Decide(Outcome::Retry),
+                }
+            }
+            State::Decide(outcome) => match decide(outcome, link.comb) {
+                Decision::Return(o) => State::Finish(o),
+                Decision::Continue => {
+                    let frame = frames.top();
+                    let at = frame.at.expect("a decision follows an examined candidate");
+                    // Searching on from `at` is exactly the search that starts at `at`.
+                    match link_cell(nav, link, at, memo).and_then(|c| Outcome::from_memo(c.get())) {
+                        Some(o) => State::Finish(o),
+                        None => {
+                            memo.step();
+                            frame.steps += 1;
+                            frame.at = link_step(nav, link.comb, at);
+                            State::Examine
+                        }
+                    }
+                }
+            },
+            State::Finish(outcome) => {
+                let frame = frames.pop().expect("a frame is being finished");
+                if link_cell(nav, link, frame.start, memo).is_some() {
+                    // Every element the search passed through on the way has the same outcome.
+                    let mut x = Some(frame.start);
+                    for _ in 0..=frame.steps {
+                        let Some(c) = x else { break };
+                        if let Some(cell) = link_cell(nav, link, c, memo) {
+                            cell.set(outcome as u8);
+                        }
+                        x = link_step(nav, link.comb, c);
+                    }
+                }
+                if frames.len == 0 {
+                    return outcome;
+                }
+                State::Decide(outcome)
+            }
+        };
+    }
+}
+
+#[inline]
+pub(crate) fn compound_matches<'t, N: Nav<'t>>(
+    nav: &N,
+    compound: &Compound,
+    cur: N::Cur,
+    ctx: Ctx<'_, 't>,
+) -> bool {
     let el = nav.el(cur);
     if let Some(role) = &compound.role {
-        if !roles::matches(&el.role, role) {
+        if !role.matches(&el.role) {
             return false;
         }
     }
@@ -124,7 +351,7 @@ fn compound_matches<'t, N: Nav<'t>>(nav: &N, compound: &Compound, cur: N::Cur, c
 
 /// Whether the element has a frame with positive area.
 #[inline]
-pub(crate) fn visible_frame(el: &Element) -> Option<Rect> {
+pub(crate) fn visible_frame(el: &Element) -> Option<cu_core::Rect> {
     el.frame.filter(|f| f.width > 0.0 && f.height > 0.0)
 }
 
@@ -136,7 +363,6 @@ fn test_matches<'t, N: Nav<'t>>(
     ctx: Ctx<'_, 't>,
 ) -> bool {
     match test {
-        Test::Scope => ctx.scope.is_some_and(|s| std::ptr::eq(s, el)),
         Test::Is(slot) => {
             matches!(ctx.bound.get(*slot), Some(Slot::Element(Some(e))) if std::ptr::eq(*e, el))
         }
@@ -154,94 +380,71 @@ fn test_matches<'t, N: Nav<'t>>(
             [&el.title, &el.value, &el.description].into_iter().flatten().any(|s| needle.contained_in(s))
         }
         Test::Within(rect) => visible_frame(el).is_some_and(|f| rect.contains_rect(&f)),
-        Test::Near(slot, max) => {
-            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot))
-            else {
-                return false;
-            };
-            anchors.iter().any(|(a, r)| !std::ptr::eq(*a, el) && gap(&frame, r) <= *max)
-        }
-        Test::Direction(slot, dir) => {
-            let (Some(frame), Some(Slot::Anchors(anchors))) = (visible_frame(el), ctx.bound.get(*slot))
-            else {
-                return false;
-            };
-            anchors.iter().any(|(a, r)| !std::ptr::eq(*a, el) && is_direction(&frame, r, *dir))
-        }
+        Test::Spatial(slot) => match (visible_frame(el), ctx.bound.get(*slot)) {
+            (Some(frame), Some(Slot::Anchors(anchors))) => anchors.test(el, &frame),
+            _ => false,
+        },
         Test::Not(chains) => !chains.iter().any(|c| chain_matches(nav, c, cur, ctx)),
-        Test::Has(rels) => {
-            let inner = Ctx { scope: Some(el), ..ctx };
-            rels.iter().any(|(leading, chain)| match leading {
-                // `:has(> x)`: only the children can be the subject.
-                Combinator::Child if chain.left.len() == 1 => {
-                    nav.any_child(cur, &mut |n, d| chain_matches(n, chain, d, inner))
-                }
-                Combinator::Descendant | Combinator::Child => {
-                    nav.any_descendant(cur, &mut |n, d| chain_matches(n, chain, d, inner))
-                }
-                Combinator::NextSibling | Combinator::SubsequentSibling => {
-                    // The subject may be a following sibling or anything inside one.
-                    let mut at = nav.next(cur);
-                    while let Some(sibling) = at {
-                        if chain_matches(nav, chain, sibling, inner)
-                            || nav.any_descendant(sibling, &mut |n, d| chain_matches(n, chain, d, inner))
-                        {
-                            return true;
-                        }
-                        at = nav.next(sibling);
-                    }
-                    false
-                }
-            })
-        }
+        Test::Has(steps) => steps.iter().any(|s| nav.has(s, cur, ctx)),
     }
 }
 
-/// Slack, in points, allowed when deciding that one frame lies wholly on one side of another.
-const EDGE_TOLERANCE: f64 = 1.0;
-
-/// The distance between the closest edges of two rectangles (0 when they touch or overlap).
-pub(crate) fn gap(a: &Rect, b: &Rect) -> f64 {
-    let dx = (b.x - a.right()).max(a.x - b.right()).max(0.0);
-    let dy = (b.y - a.bottom()).max(a.y - b.bottom()).max(0.0);
-    dx.hypot(dy)
-}
-
-/// Whether `frame` lies in direction `dir` from `anchor` *and* lines up with it: something
-/// "below" the anchor must share some horizontal extent with it, something "right of" it some
-/// vertical extent.
-pub(crate) fn is_direction(frame: &Rect, anchor: &Rect, dir: Direction) -> bool {
-    let overlap_x = frame.x < anchor.right() && anchor.x < frame.right();
-    let overlap_y = frame.y < anchor.bottom() && anchor.y < frame.bottom();
-    match dir {
-        Direction::Below => overlap_x && frame.y >= anchor.bottom() - EDGE_TOLERANCE,
-        Direction::Above => overlap_x && frame.bottom() <= anchor.y + EDGE_TOLERANCE,
-        Direction::RightOf => overlap_y && frame.x >= anchor.right() - EDGE_TOLERANCE,
-        Direction::LeftOf => overlap_y && frame.right() <= anchor.x + EDGE_TOLERANCE,
+/// `:has` without memo tables: look at the related elements directly.
+fn has_direct<'t>(nav: &WalkNav<'t>, step: &HasStep, c: WalkCur<'t>, ctx: Ctx<'_, 't>) -> bool {
+    let matches = |n: &WalkNav<'t>, x: WalkCur<'t>| compound_matches(n, &step.compound, x, ctx);
+    match step.comb {
+        Combinator::NextSibling => nav.next(c).is_some_and(|x| matches(nav, x)),
+        Combinator::SubsequentSibling => {
+            let mut at = nav.next(c);
+            while let Some(x) = at {
+                if matches(nav, x) {
+                    return true;
+                }
+                at = nav.next(x);
+            }
+            false
+        }
+        Combinator::Child | Combinator::Descendant => {
+            if c.el.children.is_empty() {
+                return false;
+            }
+            let mut below = WalkNav { stack: nav.stack[..c.depth as usize].to_vec() };
+            if step.comb == Combinator::Child {
+                below.stack.push((c.el, c.idx));
+                return c
+                    .el
+                    .children
+                    .iter()
+                    .enumerate()
+                    .any(|(i, el)| matches(&below, WalkCur { el, depth: c.depth + 1, idx: i as u32 }));
+            }
+            below.walk_below(c, &mut |n, x| matches(n, x))
+        }
     }
 }
 
 /// Resolve every slot of `program` against `src`.
-pub(crate) fn bind<'t, S: Source<'t>>(src: &S, program: &Program) -> Vec<Slot<'t>> {
+pub(crate) fn bind<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program, memo: &Memo) -> Vec<Slot<'t>> {
     let mut bound: Vec<Slot<'t>> = Vec::with_capacity(program.slots.len());
     for def in &program.slots {
+        let ctx = Ctx { bound: &bound, memo };
         let slot = match def {
             SlotDef::Positional { chain, nth } => {
                 let chains = std::slice::from_ref(chain);
                 let mut found = None;
                 if let Ok(target) = usize::try_from(nth.0) {
                     let mut seen = 0;
-                    src.scan(chains, &bound, &mut |n, c| {
+                    src.scan(chains, ctx, &mut |h| {
                         if seen == target {
-                            found = Some(n.el(c));
+                            found = Some(h.element());
                         }
                         seen += 1;
                         found.is_some()
                     });
                 } else {
                     let mut all = Vec::new();
-                    src.scan(chains, &bound, &mut |n, c| {
-                        all.push(n.el(c));
+                    src.scan(chains, ctx, &mut |h| {
+                        all.push(h.element());
                         false
                     });
                     let from_end = usize::try_from(nth.0.unsigned_abs()).unwrap_or(usize::MAX);
@@ -249,16 +452,16 @@ pub(crate) fn bind<'t, S: Source<'t>>(src: &S, program: &Program) -> Vec<Slot<'t
                 }
                 Slot::Element(found)
             }
-            SlotDef::Anchors(chains) => {
-                let mut anchors = Vec::new();
-                src.scan(chains, &bound, &mut |n, c| {
-                    let el = n.el(c);
+            SlotDef::Anchors { chains, query } => {
+                let mut items = Vec::new();
+                src.scan(chains, ctx, &mut |h| {
+                    let el = h.element();
                     if let Some(frame) = visible_frame(el) {
-                        anchors.push((el, frame));
+                        items.push((el, frame));
                     }
                     false
                 });
-                Slot::Anchors(anchors)
+                Slot::Anchors(Anchors::new(items, *query))
             }
         };
         bound.push(slot);
@@ -267,26 +470,21 @@ pub(crate) fn bind<'t, S: Source<'t>>(src: &S, program: &Program) -> Vec<Slot<'t
 }
 
 /// Run `program` over `src`, calling `f` with each match in document order until it returns true.
-pub(crate) fn run<'t, S: Source<'t>>(src: &S, program: &Program, f: &mut dyn FnMut(Match<'t>) -> bool) {
-    let bound = bind(src, program);
-    src.scan(&program.chains, &bound, &mut |n, c| f(Match { element: n.el(c), path: n.path(c) }));
-}
-
-/// Like [`run`], without building paths.
-pub(crate) fn run_elements<'t, S: Source<'t>>(
-    src: &S,
-    program: &Program,
-    f: &mut dyn FnMut(&'t Element) -> bool,
-) {
-    let bound = bind(src, program);
-    src.scan(&program.chains, &bound, &mut |n, c| f(n.el(c)));
+pub(crate) fn run<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program, f: &mut Visit<'_, 't>) {
+    let memo = src.memo(program.memos);
+    let bound = bind(src, program, &memo);
+    src.scan(&program.chains, Ctx { bound: &bound, memo: &memo }, f);
 }
 
 /// Whether the element at `path` matches `program`. `None` if the path does not exist.
-pub(crate) fn test_path<'t, S: Source<'t>>(src: &S, program: &Program, path: &[usize]) -> Option<bool> {
-    let bound = bind(src, program);
-    let ctx = Ctx::new(&bound);
-    src.at(path, &mut |n, c| program.chains.iter().any(|chain| chain_matches(n, chain, c, ctx)))
+pub(crate) fn test_path<'t, S: Source<'t> + ?Sized>(
+    src: &S,
+    program: &Program,
+    path: &[usize],
+) -> Option<bool> {
+    let memo = src.memo(program.memos);
+    let bound = bind(src, program, &memo);
+    src.test_at(path, &program.chains, Ctx { bound: &bound, memo: &memo })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,7 +492,17 @@ pub(crate) fn test_path<'t, S: Source<'t>>(src: &S, program: &Program, path: &[u
 // ---------------------------------------------------------------------------------------------
 
 /// A plain tree, queried by walking it.
-pub(crate) struct Walk<'t>(pub &'t Element);
+pub(crate) struct Walk<'t> {
+    root: &'t Element,
+    /// Built if the walk turns out to need memo tables.
+    fallback: OnceCell<Index<'t>>,
+}
+
+impl<'t> Walk<'t> {
+    pub(crate) fn new(root: &'t Element) -> Self {
+        Self { root, fallback: OnceCell::new() }
+    }
+}
 
 /// The ancestors of the walk's current position: `stack[k]` is the ancestor at depth `k` and
 /// its index among its siblings.
@@ -316,21 +524,38 @@ impl<'t> WalkNav<'t> {
         parent.children.get(idx).map(|el| WalkCur { el, depth: c.depth, idx: idx as u32 })
     }
 
-    /// Visit the strict descendants of `cur`, keeping the stack in step.
-    fn descend(&mut self, cur: WalkCur<'t>, f: &mut dyn FnMut(&Self, WalkCur<'t>) -> bool) -> bool {
-        if cur.el.children.is_empty() {
-            return false;
-        }
-        self.stack.push((cur.el, cur.idx));
-        for (i, el) in cur.el.children.iter().enumerate() {
-            let child = WalkCur { el, depth: cur.depth + 1, idx: i as u32 };
-            if f(self, child) || self.descend(child, f) {
-                self.stack.pop();
+    /// Visit the strict descendants of `top` in document order until `f` returns true, keeping
+    /// the stack in step. Iterative; the stack is restored before returning.
+    fn walk_below(&mut self, top: WalkCur<'t>, f: &mut dyn FnMut(&Self, WalkCur<'t>) -> bool) -> bool {
+        let Some(first) = top.el.children.first() else { return false };
+        let base = top.depth as usize;
+        self.stack.truncate(base);
+        self.stack.push((top.el, top.idx));
+        let mut cur = WalkCur { el: first, depth: top.depth + 1, idx: 0 };
+        loop {
+            if f(self, cur) {
+                self.stack.truncate(base);
                 return true;
             }
+            if let Some(child) = cur.el.children.first() {
+                self.stack.push((cur.el, cur.idx));
+                cur = WalkCur { el: child, depth: cur.depth + 1, idx: 0 };
+                continue;
+            }
+            loop {
+                let (parent, parent_idx) = *self.stack.last().expect("below the top element");
+                let next = cur.idx as usize + 1;
+                if let Some(el) = parent.children.get(next) {
+                    cur = WalkCur { el, depth: cur.depth, idx: next as u32 };
+                    break;
+                }
+                self.stack.pop();
+                if self.stack.len() == base {
+                    return false;
+                }
+                cur = WalkCur { el: parent, depth: cur.depth - 1, idx: parent_idx };
+            }
         }
-        self.stack.pop();
-        false
     }
 }
 
@@ -359,58 +584,98 @@ impl<'t> Nav<'t> for WalkNav<'t> {
         self.sibling(c, c.idx as usize + 1)
     }
 
-    fn any_descendant(&self, c: WalkCur<'t>, f: &mut dyn FnMut(&Self, WalkCur<'t>) -> bool) -> bool {
-        if c.el.children.is_empty() {
-            return false;
-        }
-        // Descending needs a stack of its own; the ancestors above `c` are shared.
-        let mut below = WalkNav { stack: self.stack[..c.depth as usize].to_vec() };
-        below.descend(c, f)
+    #[inline]
+    fn id(&self, _: WalkCur<'t>) -> Option<u32> {
+        None
     }
 
-    fn any_child(&self, c: WalkCur<'t>, f: &mut dyn FnMut(&Self, WalkCur<'t>) -> bool) -> bool {
-        if c.el.children.is_empty() {
-            return false;
-        }
-        let mut below = WalkNav { stack: self.stack[..c.depth as usize].to_vec() };
-        below.stack.push((c.el, c.idx));
-        let children = c.el.children.iter().enumerate();
-        children.into_iter().any(|(i, el)| f(&below, WalkCur { el, depth: c.depth + 1, idx: i as u32 }))
+    fn has(&self, step: &HasStep, c: WalkCur<'t>, ctx: Ctx<'_, 't>) -> bool {
+        has_direct(self, step, c, ctx)
     }
 
     fn path(&self, c: WalkCur<'t>) -> ElementPath {
         if c.depth == 0 {
             return ElementPath::root();
         }
-        let mut path: Vec<usize> = self.stack[1..c.depth as usize].iter().map(|&(_, i)| i as usize).collect();
+        let mut path = Vec::with_capacity(c.depth as usize);
+        path.extend(self.stack[1..c.depth as usize].iter().map(|&(_, i)| i as usize));
         path.push(c.idx as usize);
         ElementPath(path)
     }
 }
 
-impl<'t> Source<'t> for Walk<'t> {
-    type N = WalkNav<'t>;
+struct WalkHit<'a, 't> {
+    nav: &'a WalkNav<'t>,
+    cur: WalkCur<'t>,
+}
 
-    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, WalkNav<'t>>) {
-        let ctx = Ctx::new(bound);
+impl<'t> Hit<'t> for WalkHit<'_, 't> {
+    fn element(&self) -> &'t Element {
+        self.cur.el
+    }
+
+    fn path(&self) -> ElementPath {
+        self.nav.path(self.cur)
+    }
+}
+
+/// Steps a walk may take beyond a constant per visited element before switching to an index.
+fn walk_budget(visited: u64) -> u64 {
+    8 * visited + 65_536
+}
+
+impl<'t> Source<'t> for Walk<'t> {
+    fn memo(&self, memos: u32) -> Memo {
+        Memo::new(memos, 0)
+    }
+
+    fn scan(&self, chains: &[Chain], ctx: Ctx<'_, 't>, f: &mut Visit<'_, 't>) {
         let mut nav = WalkNav { stack: Vec::with_capacity(32) };
-        let root = WalkCur { el: self.0, depth: 0, idx: 0 };
-        let mut visit = |n: &WalkNav<'t>, c: WalkCur<'t>| {
-            chains.iter().any(|chain| chain_matches(n, chain, c, ctx)) && f(n, c)
-        };
-        if !visit(&nav, root) {
-            nav.descend(root, &mut visit);
+        let mut cur = WalkCur { el: self.root, depth: 0, idx: 0 };
+        let start = ctx.memo.steps();
+        let mut visited: u64 = 0;
+        loop {
+            if chains.iter().any(|chain| chain_matches(&nav, chain, cur, ctx))
+                && f(&WalkHit { nav: &nav, cur })
+            {
+                return;
+            }
+            visited += 1;
+            if ctx.memo.steps() - start > walk_budget(visited) {
+                // Long searches along chains: finish through an index, whose memo tables make
+                // them linear. Node ids are pre-order positions, so the walk resumes exactly.
+                let index = self.fallback.get_or_init(|| Index::new(self.root));
+                let memo = Memo::new(ctx.memo.memos(), index.len());
+                let from = u32::try_from(visited).unwrap_or(u32::MAX);
+                index.scan_from(chains, Ctx { bound: ctx.bound, memo: &memo }, from, f);
+                return;
+            }
+            if let Some(child) = cur.el.children.first() {
+                nav.stack.push((cur.el, cur.idx));
+                cur = WalkCur { el: child, depth: cur.depth + 1, idx: 0 };
+                continue;
+            }
+            loop {
+                let Some(&(parent, parent_idx)) = nav.stack.last() else { return };
+                let next = cur.idx as usize + 1;
+                if let Some(el) = parent.children.get(next) {
+                    cur = WalkCur { el, depth: cur.depth, idx: next as u32 };
+                    break;
+                }
+                nav.stack.pop();
+                cur = WalkCur { el: parent, depth: cur.depth - 1, idx: parent_idx };
+            }
         }
     }
 
-    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, WalkNav<'t>>) -> Option<bool> {
+    fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool> {
         let mut nav = WalkNav { stack: Vec::with_capacity(path.len()) };
-        let mut cur = WalkCur { el: self.0, depth: 0, idx: 0 };
+        let mut cur = WalkCur { el: self.root, depth: 0, idx: 0 };
         for &i in path {
             let el = cur.el.children.get(i)?;
             nav.stack.push((cur.el, cur.idx));
             cur = WalkCur { el, depth: cur.depth + 1, idx: u32::try_from(i).ok()? };
         }
-        Some(f(&nav, cur))
+        Some(chains.iter().any(|chain| chain_matches(&nav, chain, cur, ctx)))
     }
 }

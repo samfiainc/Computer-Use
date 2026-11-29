@@ -67,29 +67,46 @@ impl Selector {
 
     /// Every matching element, in document order.
     pub fn select_all<'t>(&self, tree: &'t (impl AsRoot + ?Sized)) -> Vec<Match<'t>> {
-        all(&Walk(tree.as_root()), &self.program)
+        all(&*source(tree.as_root(), &self.program), &self.program)
     }
 
     /// The first matching element in document order. Stops walking as soon as it is found.
     pub fn select_first<'t>(&self, tree: &'t (impl AsRoot + ?Sized)) -> Option<Match<'t>> {
-        first(&Walk(tree.as_root()), &self.program)
+        first(&*source(tree.as_root(), &self.program), &self.program)
     }
 
     /// The single matching element. Fails with [`QueryError::NotFound`] when nothing matches
     /// and [`QueryError::Ambiguous`] (listing the candidates) when several elements do.
     pub fn select_one<'t>(&self, tree: &'t (impl AsRoot + ?Sized)) -> Result<Match<'t>, QueryError> {
         let root = tree.as_root();
-        one(self, all(&Walk(root), &self.program), &mut |s| count(&Walk(root), &s.program), None, root)
+        let matches = all(&*source(root, &self.program), &self.program);
+        if matches.len() == 1 {
+            return one(self, matches, &mut |_| 1, None, root);
+        }
+        // Error path: an index makes the follow-up queries cheap.
+        let index = Index::new(root);
+        one(self, matches, &mut |s| count(&index, &s.program), Some(&index), root)
     }
 
     /// Number of matching elements (cheaper than `select_all(..).len()`: no paths are built).
     pub fn count(&self, tree: &(impl AsRoot + ?Sized)) -> usize {
-        count(&Walk(tree.as_root()), &self.program)
+        count(&*source(tree.as_root(), &self.program), &self.program)
     }
 
     /// Whether the element at `path` matches. False if the path does not exist.
     pub fn matches(&self, tree: &(impl AsRoot + ?Sized), path: &ElementPath) -> bool {
-        eval::test_path(&Walk(tree.as_root()), &self.program, path.indices()).unwrap_or(false)
+        eval::test_path(&*source(tree.as_root(), &self.program), &self.program, path.indices())
+            .unwrap_or(false)
+    }
+}
+
+/// How to run `program` over a plain tree: by walking it, or through a structural index when
+/// the program looks below elements (`:has`), which an index answers in linear time.
+fn source<'t>(root: &'t Element, program: &Program) -> Box<dyn Source<'t> + 't> {
+    if program.looks_down {
+        Box::new(Index::new(root))
+    } else {
+        Box::new(Walk::new(root))
     }
 }
 
@@ -120,27 +137,27 @@ impl<'t> Index<'t> {
     }
 }
 
-fn all<'t, S: Source<'t>>(src: &S, program: &Program) -> Vec<Match<'t>> {
+pub(crate) fn all<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program) -> Vec<Match<'t>> {
     let mut out = Vec::new();
-    eval::run(src, program, &mut |m| {
-        out.push(m);
+    eval::run(src, program, &mut |h| {
+        out.push(Match { element: h.element(), path: h.path() });
         false
     });
     out
 }
 
-fn first<'t, S: Source<'t>>(src: &S, program: &Program) -> Option<Match<'t>> {
+fn first<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program) -> Option<Match<'t>> {
     let mut out = None;
-    eval::run(src, program, &mut |m| {
-        out = Some(m);
+    eval::run(src, program, &mut |h| {
+        out = Some(Match { element: h.element(), path: h.path() });
         true
     });
     out
 }
 
-fn count<'t, S: Source<'t>>(src: &S, program: &Program) -> usize {
+pub(crate) fn count<'t, S: Source<'t> + ?Sized>(src: &S, program: &Program) -> usize {
     let mut n = 0;
-    eval::run_elements(src, program, &mut |_| {
+    eval::run(src, program, &mut |_| {
         n += 1;
         false
     });

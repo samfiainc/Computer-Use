@@ -133,7 +133,8 @@ impl Index<'_> {
     fn is_unique(&self, selector: &Selector, node: u32) -> bool {
         let target = self.el(node);
         let (mut hits, mut found) = (0, false);
-        eval::run_elements(self, selector.program(), &mut |el| {
+        eval::run(self, selector.program(), &mut |h| {
+            let el = h.element();
             hits += 1;
             found |= std::ptr::eq(el, target);
             hits > 1
@@ -150,7 +151,8 @@ impl Index<'_> {
     ) -> Option<Selector> {
         let target = self.el(node);
         let (mut position, mut found) = (0i64, false);
-        eval::run_elements(self, build(anchor, compound.clone()).program(), &mut |el| {
+        eval::run(self, build(anchor, compound.clone()).program(), &mut |h| {
+            let el = h.element();
             found = std::ptr::eq(el, target);
             if !found {
                 position += 1;

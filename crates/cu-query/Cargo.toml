@@ -10,6 +10,7 @@ repository.workspace = true
 cu-core.workspace = true
 serde.workspace = true
 regex-lite = "0.1"
+memchr = "2"
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -1,12 +1,16 @@
 //! The compiled form of a selector: flat, right-to-left match chains plus the "slots" that
 //! positional and spatial pseudo-classes resolve to once per evaluation.
+//!
+//! Compilation also rewrites every `:has(...)` argument into nested single-compound steps
+//! (`:has(a > b)` becomes `:has(a:has(> b))`), which makes every test a pure function of the
+//! element it is applied to. That is what lets a run memoize intermediate results per element
+//! and keeps hostile selectors linear (see `eval.rs`).
 
 use cu_core::Rect;
-use regex_lite::Regex;
 
 use crate::ast::*;
 use crate::roles;
-use crate::text::Needle;
+use crate::text::TextMatcher;
 
 /// A compiled selector list.
 #[derive(Debug, Clone)]
@@ -16,6 +20,11 @@ pub(crate) struct Program {
     /// Sub-queries to evaluate before matching, in dependency order: a slot only ever refers
     /// to slots with a smaller index.
     pub slots: Vec<SlotDef>,
+    /// How many memo tables a run of this program may use.
+    pub memos: u32,
+    /// Matching needs to look *below* elements (`:has`), which a plain depth-first walk cannot
+    /// do cheaply; such programs always run over an [`Index`](crate::Index).
+    pub looks_down: bool,
 }
 
 /// A complex selector stored subject-first.
@@ -24,21 +33,78 @@ pub(crate) struct Chain {
     /// The compound the selected element must match.
     pub subject: Compound,
     /// Moving left from the subject: the combinator to cross and the compound found there.
-    pub left: Vec<(Combinator, Compound)>,
+    pub left: Vec<Link>,
+}
+
+/// One step to the left in a [`Chain`].
+#[derive(Debug, Clone)]
+pub(crate) struct Link {
+    /// The combinator between this compound and the one to its right.
+    pub comb: Combinator,
+    pub compound: Compound,
+    /// Memo table for the outcome of searching from an element along this link. Only links that
+    /// iterate (descendant and subsequent-sibling) have one.
+    pub memo: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Compound {
     /// Canonical (lowercase, no `AX`) role, if the compound names one.
-    pub role: Option<Box<str>>,
-    /// Remaining tests, cheapest first.
+    pub role: Option<RoleAtom>,
+    /// Remaining tests, in evaluation order (cheapest and most selective first).
     pub tests: Vec<Test>,
+}
+
+/// A role test compiled for fast comparison against raw role strings.
+#[derive(Debug, Clone)]
+pub(crate) struct RoleAtom {
+    /// Canonical form: lowercase, no `AX` prefix.
+    pub canonical: Box<str>,
+    /// `AX` + canonical with the first letter upper-cased (`AXButton`): the usual spelling,
+    /// compared byte-for-byte before falling back to case-insensitive comparison.
+    pub usual: Box<str>,
+}
+
+impl RoleAtom {
+    pub(crate) fn new(canonical: String) -> Self {
+        let mut usual = String::with_capacity(canonical.len() + 2);
+        usual.push_str("AX");
+        let mut chars = canonical.chars();
+        if let Some(c) = chars.next() {
+            usual.push(c.to_ascii_uppercase());
+            usual.push_str(chars.as_str());
+        }
+        Self { canonical: canonical.into(), usual: usual.into() }
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, actual: &str) -> bool {
+        // Most trees spell roles `AXButton`; that length check rejects nearly everything else.
+        if actual.len() == self.usual.len() {
+            if actual.as_bytes()[2..] == self.usual.as_bytes()[2..] && actual.starts_with("AX") {
+                return true;
+            }
+            return roles::matches(actual, &self.canonical);
+        }
+        actual.len() == self.canonical.len() && actual.eq_ignore_ascii_case(&self.canonical)
+    }
+}
+
+/// A relative step of a `:has(...)` argument: some element standing in relation `comb` to the
+/// tested one matches `compound` (which may itself contain further steps).
+#[derive(Debug, Clone)]
+pub(crate) struct HasStep {
+    pub comb: Combinator,
+    pub compound: Compound,
+    /// Memo table: does `compound` match this element?
+    pub memo_match: u32,
+    /// Memo table: does this element satisfy the step (descendant: does its subtree contain a
+    /// match; subsequent sibling: does a later sibling match)?
+    pub memo_rel: u32,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Test {
-    /// The element is the one `:has` is being evaluated for.
-    Scope,
     /// The element is the one a positional slot resolved to.
     Is(usize),
     Enabled(bool),
@@ -50,28 +116,37 @@ pub(crate) enum Test {
     Id(Box<str>),
     Label(Box<str>),
     Attr(Attr, Option<Matcher>),
-    Text(Needle),
+    Text(TextMatcher),
     Within(Rect),
-    Near(usize, f64),
-    Direction(usize, Direction),
+    /// A spatial relation to the anchors a slot resolved to (`:near`, `:below`, …).
+    Spatial(usize),
     Not(Vec<Chain>),
-    Has(Vec<(Combinator, Chain)>),
+    Has(Vec<HasStep>),
 }
 
 impl Test {
-    /// Rough evaluation cost, used to order the tests of a compound.
-    fn cost(&self) -> u8 {
+    /// Evaluation cost divided by the chance of rejecting an element: tests that are cheap and
+    /// usually fail run first.
+    fn rank(&self) -> u32 {
         match self {
-            Test::Scope | Test::Is(_) => 0,
-            Test::Enabled(_) | Test::Focused | Test::Selected | Test::Visible | Test::Actionable => 1,
-            Test::Within(_) => 2,
-            Test::Id(_) | Test::Label(_) | Test::HasAction(_) => 3,
-            Test::Attr(_, Some(m)) if m.regex.is_some() => 6,
-            Test::Attr(..) => 4,
-            Test::Text(_) => 5,
-            Test::Near(..) | Test::Direction(..) => 7,
-            Test::Not(_) => 8,
-            Test::Has(_) => 9,
+            Test::Is(_) => 0,
+            Test::Id(_) => 2,
+            Test::Focused => 3,
+            Test::Enabled(false) => 4,
+            Test::Selected => 5,
+            Test::Label(_) => 6,
+            Test::Attr(_, Some(m)) if m.is_exact() => 7,
+            Test::HasAction(_) => 10,
+            Test::Within(_) => 11,
+            Test::Attr(_, Some(m)) if m.regex.is_some() => 30,
+            Test::Attr(..) => 14,
+            Test::Text(_) => 16,
+            Test::Actionable => 18,
+            Test::Visible => 19,
+            Test::Enabled(true) => 20,
+            Test::Spatial(_) => 40,
+            Test::Not(_) => 60,
+            Test::Has(_) => 80,
         }
     }
 }
@@ -87,10 +162,8 @@ pub(crate) enum Direction {
 #[derive(Debug, Clone)]
 pub(crate) struct Matcher {
     pub op: AttrOp,
-    pub value: Box<str>,
-    /// Set when the comparison ignores case.
-    pub needle: Option<Needle>,
-    pub regex: Option<Regex>,
+    pub text: TextMatcher,
+    pub regex: Option<regex_lite::Regex>,
 }
 
 impl Matcher {
@@ -100,27 +173,27 @@ impl Matcher {
             let pattern = if m.case_insensitive { format!("(?i){}", m.value) } else { m.value.clone() };
             // Patterns from the parser were validated there. For hand-built ASTs an invalid
             // pattern becomes one that matches nothing.
-            Regex::new(&pattern).unwrap_or_else(|_| Regex::new(r"[^\s\S]").expect("static pattern"))
+            regex_lite::Regex::new(&pattern)
+                .unwrap_or_else(|_| regex_lite::Regex::new(r"[^\s\S]").expect("static pattern"))
         });
-        Self { op: m.op, value: m.value.as_str().into(), needle: ci.then(|| Needle::new(&m.value)), regex }
+        Self { op: m.op, text: TextMatcher::new(&m.value, ci, false), regex }
+    }
+
+    /// `=` without case folding: selective, and indexable.
+    pub(crate) fn is_exact(&self) -> bool {
+        self.op == AttrOp::Eq && !self.text.folds()
     }
 
     #[inline]
     pub(crate) fn matches(&self, actual: Option<&str>) -> bool {
         let Some(s) = actual else { return self.op == AttrOp::Ne };
-        match (self.op, &self.needle) {
-            (AttrOp::Regex, _) => self.regex.as_ref().is_some_and(|r| r.is_match(s)),
-            (AttrOp::Eq, None) => s == &*self.value,
-            (AttrOp::Ne, None) => s != &*self.value,
-            (AttrOp::Contains, None) => s.contains(&*self.value),
-            (AttrOp::Prefix, None) => s.starts_with(&*self.value),
-            (AttrOp::Suffix, None) => s.ends_with(&*self.value),
-            (AttrOp::Eq, Some(n)) => n.eq(s),
-            (AttrOp::Ne, Some(n)) => !n.eq(s),
-            (AttrOp::Contains | AttrOp::IContains, Some(n)) => n.contained_in(s),
-            (AttrOp::Prefix, Some(n)) => n.prefix_of(s),
-            (AttrOp::Suffix, Some(n)) => n.suffix_of(s),
-            (AttrOp::IContains, None) => false,
+        match self.op {
+            AttrOp::Regex => self.regex.as_ref().is_some_and(|r| r.is_match(s)),
+            AttrOp::Eq => self.text.eq(s),
+            AttrOp::Ne => !self.text.eq(s),
+            AttrOp::Contains | AttrOp::IContains => self.text.contained_in(s),
+            AttrOp::Prefix => self.text.prefix_of(s),
+            AttrOp::Suffix => self.text.suffix_of(s),
         }
     }
 }
@@ -133,8 +206,15 @@ pub(crate) struct Nth(pub i64);
 pub(crate) enum SlotDef {
     /// The n-th element matching `chain`.
     Positional { chain: Chain, nth: Nth },
-    /// The frames of every element matching any of `chains`.
-    Anchors(Vec<Chain>),
+    /// The frames of every element matching any of `chains`, organised for `query`.
+    Anchors { chains: Vec<Chain>, query: AnchorQuery },
+}
+
+/// What a set of anchors will be asked, which decides how it is organised.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum AnchorQuery {
+    Near(f64),
+    Direction(Direction),
 }
 
 /// The default `:near` distance, in points.
@@ -142,112 +222,150 @@ pub(crate) const DEFAULT_NEAR: f64 = 50.0;
 
 impl Program {
     pub(crate) fn compile(list: &SelectorList) -> Program {
-        let mut slots = Vec::new();
-        let chains = compile_list(list, &mut slots);
-        Program { chains, slots }
+        let mut c = Compiler::default();
+        let chains = c.list(list);
+        Program { chains, slots: c.slots, memos: c.memos, looks_down: c.looks_down }
     }
 }
 
-fn compile_list(list: &SelectorList, slots: &mut Vec<SlotDef>) -> Vec<Chain> {
-    list.selectors.iter().map(|s| compile_complex(s, None, slots)).collect()
+#[derive(Default)]
+struct Compiler {
+    slots: Vec<SlotDef>,
+    memos: u32,
+    looks_down: bool,
 }
 
-/// Compile one complex selector. `scope` prepends the implicit `:scope` compound of a relative
-/// selector inside `:has(...)`.
-fn compile_complex(sel: &ComplexSelector, scope: Option<Combinator>, slots: &mut Vec<SlotDef>) -> Chain {
-    // Left to right, so that a positional pseudo-class can capture the selector up to itself.
-    let mut done: Vec<(Combinator, Compound)> = Vec::new();
-    if scope.is_some() {
-        // Each entry stores the combinator on the compound's *left*. The scope compound has
-        // none (the value is never read); the leading combinator belongs to the first real
-        // compound, below.
-        done.push((Combinator::Descendant, Compound { role: None, tests: vec![Test::Scope] }));
+impl Compiler {
+    fn memo(&mut self) -> u32 {
+        self.memos += 1;
+        self.memos - 1
     }
-    let items = std::iter::once((scope.unwrap_or(Combinator::Descendant), &sel.first))
-        .chain(sel.rest.iter().map(|(c, s)| (*c, s)));
-    for (comb, compound) in items {
-        let (mut compiled, positional) = compile_compound(compound, slots);
-        if let Some(nth) = positional {
-            let mut prefix = done.clone();
-            prefix.push((comb, compiled.clone()));
-            slots.push(SlotDef::Positional { chain: to_chain(prefix), nth });
-            compiled.tests.insert(0, Test::Is(slots.len() - 1));
+
+    fn list(&mut self, list: &SelectorList) -> Vec<Chain> {
+        list.selectors.iter().map(|s| self.complex(s)).collect()
+    }
+
+    fn complex(&mut self, sel: &ComplexSelector) -> Chain {
+        // Left to right, so that a positional pseudo-class can capture the selector up to itself.
+        let mut done: Vec<(Combinator, Compound)> = Vec::new();
+        let items = std::iter::once((Combinator::Descendant, &sel.first))
+            .chain(sel.rest.iter().map(|(c, s)| (*c, s)));
+        for (comb, compound) in items {
+            let (mut compiled, positional) = self.compound(compound);
+            if let Some(nth) = positional {
+                let mut prefix = done.clone();
+                prefix.push((comb, compiled.clone()));
+                let chain = self.chain_from(prefix);
+                self.slots.push(SlotDef::Positional { chain, nth });
+                compiled.tests.insert(0, Test::Is(self.slots.len() - 1));
+            }
+            done.push((comb, compiled));
         }
-        done.push((comb, compiled));
+        self.chain_from(done)
     }
-    to_chain(done)
+
+    /// Turn `[(comb_left_of_c0, c0), (comb_left_of_c1, c1), ...]` into a subject-first chain.
+    fn chain_from(&mut self, mut compounds: Vec<(Combinator, Compound)>) -> Chain {
+        let (mut comb, subject) = compounds.pop().expect("a complex selector has at least one compound");
+        let mut left = Vec::with_capacity(compounds.len());
+        while let Some((next_comb, compound)) = compounds.pop() {
+            let memo =
+                matches!(comb, Combinator::Descendant | Combinator::SubsequentSibling).then(|| self.memo());
+            left.push(Link { comb, compound, memo });
+            comb = next_comb;
+        }
+        Chain { subject, left }
+    }
+
+    /// Compile a `:has` argument: `[comb0] c1 comb1 c2 … ck` becomes
+    /// `comb0 c1:has(comb1 c2:has(… ck))`.
+    fn relative(&mut self, rel: &RelativeSelector) -> HasStep {
+        let sel = &rel.selector;
+        let mut items: Vec<(Combinator, &CompoundSelector)> =
+            vec![(rel.combinator.unwrap_or(Combinator::Descendant), &sel.first)];
+        items.extend(sel.rest.iter().map(|(c, s)| (*c, s)));
+        let mut inner: Option<HasStep> = None;
+        while let Some((comb, compound)) = items.pop() {
+            let (mut compiled, _) = self.compound(compound);
+            if let Some(step) = inner.take() {
+                compiled.tests.push(Test::Has(vec![step]));
+            }
+            inner =
+                Some(HasStep { comb, compound: compiled, memo_match: self.memo(), memo_rel: self.memo() });
+        }
+        inner.expect("a relative selector has at least one compound")
+    }
+
+    fn compound(&mut self, c: &CompoundSelector) -> (Compound, Option<Nth>) {
+        let role = c.role.as_ref().and_then(RoleSelector::canonical).map(RoleAtom::new);
+        let mut tests = Vec::with_capacity(c.parts.len());
+        let mut positional = None;
+        for part in &c.parts {
+            tests.push(match &part.kind {
+                PartKind::Id(id) => Test::Id(id.as_str().into()),
+                PartKind::Label(l) => Test::Label(l.as_str().into()),
+                PartKind::Attr(a) => Test::Attr(a.attr, a.matcher.as_ref().map(Matcher::new)),
+                PartKind::Pseudo(p) => match p {
+                    Pseudo::Enabled => Test::Enabled(true),
+                    Pseudo::Disabled => Test::Enabled(false),
+                    Pseudo::Focused => Test::Focused,
+                    Pseudo::Selected => Test::Selected,
+                    Pseudo::Visible => Test::Visible,
+                    Pseudo::Actionable => Test::Actionable,
+                    Pseudo::HasAction(a) => Test::HasAction(roles::canonical_action(a).into()),
+                    Pseudo::Nth(n) => {
+                        positional = Some(Nth(*n));
+                        continue;
+                    }
+                    Pseudo::First => {
+                        positional = Some(Nth(0));
+                        continue;
+                    }
+                    Pseudo::Last => {
+                        positional = Some(Nth(-1));
+                        continue;
+                    }
+                    Pseudo::Has(rels) => {
+                        self.looks_down = true;
+                        Test::Has(rels.iter().map(|r| self.relative(r)).collect())
+                    }
+                    Pseudo::Not(list) => Test::Not(self.list(list)),
+                    Pseudo::Text(t) => Test::Text(TextMatcher::new(t, true, false)),
+                    Pseudo::Near { anchor, distance } => {
+                        let chain = self.complex(anchor);
+                        let distance = distance.unwrap_or(DEFAULT_NEAR);
+                        let query = AnchorQuery::Near(distance);
+                        self.slots.push(SlotDef::Anchors { chains: vec![chain], query });
+                        Test::Spatial(self.slots.len() - 1)
+                    }
+                    Pseudo::Below(l) | Pseudo::Above(l) | Pseudo::LeftOf(l) | Pseudo::RightOf(l) => {
+                        let chains = self.list(l);
+                        let dir = match p {
+                            Pseudo::Below(_) => Direction::Below,
+                            Pseudo::Above(_) => Direction::Above,
+                            Pseudo::LeftOf(_) => Direction::LeftOf,
+                            _ => Direction::RightOf,
+                        };
+                        self.slots.push(SlotDef::Anchors { chains, query: AnchorQuery::Direction(dir) });
+                        Test::Spatial(self.slots.len() - 1)
+                    }
+                    Pseudo::Within { x, y, width, height } => {
+                        Test::Within(Rect::new(*x, *y, *width, *height))
+                    }
+                },
+            });
+        }
+        tests.sort_by_key(Test::rank);
+        (Compound { role, tests }, positional)
+    }
 }
 
-/// Turn `[(comb_left_of_c0, c0), (comb_left_of_c1, c1), ...]` into a subject-first chain.
-fn to_chain(mut compounds: Vec<(Combinator, Compound)>) -> Chain {
-    let (mut comb, subject) = compounds.pop().expect("a complex selector has at least one compound");
-    let mut left = Vec::with_capacity(compounds.len());
-    while let Some((next_comb, compound)) = compounds.pop() {
-        left.push((comb, compound));
-        comb = next_comb;
-    }
-    Chain { subject, left }
+/// Re-exported for the index, which narrows candidates by exact text.
+pub(crate) fn exact_text(m: &Matcher) -> Option<&str> {
+    (m.op == AttrOp::Eq).then(|| m.text.raw())
 }
 
-fn compile_compound(c: &CompoundSelector, slots: &mut Vec<SlotDef>) -> (Compound, Option<Nth>) {
-    let role = c.role.as_ref().and_then(RoleSelector::canonical).map(String::into_boxed_str);
-    let mut tests = Vec::with_capacity(c.parts.len());
-    let mut positional = None;
-    for part in &c.parts {
-        tests.push(match &part.kind {
-            PartKind::Id(id) => Test::Id(id.as_str().into()),
-            PartKind::Label(l) => Test::Label(l.as_str().into()),
-            PartKind::Attr(a) => Test::Attr(a.attr, a.matcher.as_ref().map(Matcher::new)),
-            PartKind::Pseudo(p) => match p {
-                Pseudo::Enabled => Test::Enabled(true),
-                Pseudo::Disabled => Test::Enabled(false),
-                Pseudo::Focused => Test::Focused,
-                Pseudo::Selected => Test::Selected,
-                Pseudo::Visible => Test::Visible,
-                Pseudo::Actionable => Test::Actionable,
-                Pseudo::HasAction(a) => Test::HasAction(roles::canonical_action(a).into()),
-                Pseudo::Nth(n) => {
-                    positional = Some(Nth(*n));
-                    continue;
-                }
-                Pseudo::First => {
-                    positional = Some(Nth(0));
-                    continue;
-                }
-                Pseudo::Last => {
-                    positional = Some(Nth(-1));
-                    continue;
-                }
-                Pseudo::Has(rels) => Test::Has(
-                    rels.iter()
-                        .map(|r| {
-                            let comb = r.combinator.unwrap_or(Combinator::Descendant);
-                            (comb, compile_complex(&r.selector, Some(comb), slots))
-                        })
-                        .collect(),
-                ),
-                Pseudo::Not(list) => Test::Not(compile_list(list, slots)),
-                Pseudo::Text(t) => Test::Text(Needle::new(t)),
-                Pseudo::Near { anchor, distance } => {
-                    let chain = compile_complex(anchor, None, slots);
-                    slots.push(SlotDef::Anchors(vec![chain]));
-                    Test::Near(slots.len() - 1, distance.unwrap_or(DEFAULT_NEAR))
-                }
-                Pseudo::Below(l) | Pseudo::Above(l) | Pseudo::LeftOf(l) | Pseudo::RightOf(l) => {
-                    let chains = compile_list(l, slots);
-                    slots.push(SlotDef::Anchors(chains));
-                    let dir = match p {
-                        Pseudo::Below(_) => Direction::Below,
-                        Pseudo::Above(_) => Direction::Above,
-                        Pseudo::LeftOf(_) => Direction::LeftOf,
-                        _ => Direction::RightOf,
-                    };
-                    Test::Direction(slots.len() - 1, dir)
-                }
-                Pseudo::Within { x, y, width, height } => Test::Within(Rect::new(*x, *y, *width, *height)),
-            },
-        });
-    }
-    tests.sort_by_key(Test::cost);
-    (Compound { role, tests }, positional)
+/// Whether a case-insensitive `=` can use the (ASCII-lowercased) token index.
+pub(crate) fn foldable_text(m: &Matcher) -> Option<&str> {
+    (m.op == AttrOp::Eq && m.text.folds() && m.text.is_ascii() && !m.text.normalizes()).then(|| m.text.raw())
 }

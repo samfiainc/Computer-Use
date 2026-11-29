@@ -75,7 +75,7 @@ impl<'t> Index<'t> {
         // Only elements sharing a (similar) word with the query can score above zero — unless
         // the query is nothing but role words, in which case every element of that role does.
         let mut nodes: Vec<u32> = Vec::new();
-        for (token, list) in &self.tokens {
+        for (token, list) in self.tokens() {
             if query.words.iter().any(|w| word_similarity(w, token) > 0.0) {
                 nodes.extend_from_slice(list);
             }

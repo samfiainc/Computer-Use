@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::OnceLock;
 
 use cu_core::Element;
 
-use crate::ast::{Attr, AttrOp};
-use crate::eval::{chain_matches, Ctx, Nav, Slot, Source, Visit};
+use crate::ast::{Attr, Combinator};
+use crate::eval::{chain_matches, compound_matches, Ctx, Hit, Memo, Nav, Source, Visit};
 use crate::path::{AsRoot, ElementPath};
-use crate::program::{Chain, Compound, Test};
+use crate::program::{exact_text, foldable_text, Chain, Compound, HasStep, Test};
 use crate::roles;
 use crate::text::{for_each_token, MAX_INDEXED_LEN};
 
@@ -29,9 +30,14 @@ impl FxHasher {
 impl Hasher for FxHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            self.add(u64::from_le_bytes(chunk.try_into().expect("8-byte chunk")));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
             let mut buf = [0u8; 8];
-            buf[..chunk.len()].copy_from_slice(chunk);
+            buf[..rest.len()].copy_from_slice(rest);
             self.add(u64::from_le_bytes(buf));
         }
     }
@@ -39,6 +45,16 @@ impl Hasher for FxHasher {
     #[inline]
     fn write_u8(&mut self, i: u8) {
         self.add(u64::from(i));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.add(i);
+    }
+
+    #[inline]
+    fn write_i64(&mut self, i: i64) {
+        self.add(i as u64);
     }
 
     #[inline]
@@ -51,10 +67,15 @@ pub(crate) type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// A flattened, cross-referenced view of a tree.
 ///
-/// Building one costs a single pass over the tree (roughly 150–250 ns per element); afterwards
-/// selectors whose subject names a role, an identifier or an exact label only look at the
-/// elements that can possibly match, instead of walking everything. Build it once per
-/// accessibility snapshot and run every query for that snapshot through it.
+/// Building one is a single pass that records each element's parent, siblings and subtree
+/// extent (a few nanoseconds per element). Lookup tables — by role, subrole, identifier and by
+/// each word of the text attributes — are built lazily, the first time a query can use them,
+/// so an index used only for structural queries never pays for tokenizing text.
+///
+/// Afterwards selectors whose subject (or an ancestor compound) names a role, an identifier or
+/// an exact label only look at the elements that can possibly match, instead of walking
+/// everything. Build it once per accessibility snapshot and run every query for that snapshot
+/// through it; [`Index::update`] reuses one index's allocations for the next snapshot.
 ///
 /// The index borrows the tree, so results are ordinary `&Element` references into it.
 pub struct Index<'t> {
@@ -65,23 +86,27 @@ pub struct Index<'t> {
     end: Vec<u32>,
     prev: Vec<u32>,
     child_idx: Vec<u32>,
+    tables: OnceLock<Tables<'t>>,
+    /// Node ids per lowercased word of title / description / value / identifier.
+    tokens: OnceLock<FxMap<Box<str>, Vec<u32>>>,
+}
+
+/// Lookup tables by exact attribute value, built on first use.
+#[derive(Default)]
+struct Tables<'t> {
     /// Node ids per distinct role string, each ascending.
     roles: Vec<(&'t str, Vec<u32>)>,
     /// The same for subroles (most elements have none).
     subroles: Vec<(&'t str, Vec<u32>)>,
     ids: FxMap<&'t str, Vec<u32>>,
-    /// Node ids per lowercased word of title / description / value / identifier.
-    pub(crate) tokens: FxMap<Box<str>, Vec<u32>>,
 }
 
 impl std::fmt::Debug for Index<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Index")
             .field("elements", &self.nodes.len())
-            .field("roles", &self.roles.len())
-            .field("subroles", &self.subroles.len())
-            .field("identifiers", &self.ids.len())
-            .field("tokens", &self.tokens.len())
+            .field("tables_built", &self.tables.get().is_some())
+            .field("tokens_built", &self.tokens.get().is_some())
             .finish()
     }
 }
@@ -93,24 +118,73 @@ pub(crate) enum Candidates<'a> {
     Merged(Vec<u32>),
 }
 
+impl Candidates<'_> {
+    fn len(&self, all: usize) -> usize {
+        match self {
+            Candidates::All => all,
+            Candidates::Some(l) => l.len(),
+            Candidates::Merged(l) => l.len(),
+        }
+    }
+
+    fn as_slice(&self) -> Option<&[u32]> {
+        match self {
+            Candidates::All => None,
+            Candidates::Some(l) => Some(l),
+            Candidates::Merged(l) => Some(l),
+        }
+    }
+}
+
+/// Reuse a vector's allocation for elements of a different lifetime.
+fn recycle<'b>(v: Vec<&Element>) -> Vec<&'b Element> {
+    // An in-place collect of an empty iterator keeps the allocation (same layout).
+    let mut v = v;
+    v.clear();
+    v.into_iter().map(|_| unreachable!("the vector is empty")).collect()
+}
+
 impl<'t> Index<'t> {
     /// Index `tree` (an [`Element`] or a [`cu_core::Tree`]).
     pub fn new(tree: &'t (impl AsRoot + ?Sized)) -> Self {
-        let root = tree.as_root();
         let mut index = Index {
             nodes: Vec::new(),
             parent: Vec::new(),
             end: Vec::new(),
             prev: Vec::new(),
             child_idx: Vec::new(),
-            roles: Vec::new(),
-            subroles: Vec::new(),
-            ids: FxMap::default(),
-            tokens: FxMap::default(),
+            tables: OnceLock::new(),
+            tokens: OnceLock::new(),
         };
-        let mut role_slots: FxMap<&'t str, usize> = FxMap::default();
-        let mut scratch = String::new();
+        index.build(tree.as_root());
+        index
+    }
 
+    /// Index a new snapshot, reusing this index's allocations.
+    ///
+    /// Equivalent to [`Index::new`] but cheaper when snapshots arrive in a stream (polling an
+    /// application's tree): the structural arrays are refilled in place rather than
+    /// reallocated, and lookup tables are rebuilt lazily as usual.
+    pub fn update<'n>(self, tree: &'n (impl AsRoot + ?Sized)) -> Index<'n> {
+        let Index { nodes, mut parent, mut end, mut prev, mut child_idx, .. } = self;
+        parent.clear();
+        end.clear();
+        prev.clear();
+        child_idx.clear();
+        let mut index = Index {
+            nodes: recycle(nodes),
+            parent,
+            end,
+            prev,
+            child_idx,
+            tables: OnceLock::new(),
+            tokens: OnceLock::new(),
+        };
+        index.build(tree.as_root());
+        index
+    }
+
+    fn build(&mut self, root: &'t Element) {
         struct Open<'t> {
             node: u32,
             children: std::slice::Iter<'t, Element>,
@@ -118,78 +192,88 @@ impl<'t> Index<'t> {
             count: u32,
         }
         let mut stack: Vec<Open<'t>> = Vec::with_capacity(32);
-        index.add(root, NONE, NONE, 0, &mut role_slots, &mut scratch);
+        self.add(root, NONE, NONE, 0);
         stack.push(Open { node: 0, children: root.children.iter(), last_child: NONE, count: 0 });
         while let Some(open) = stack.last_mut() {
             let Some(child) = open.children.next() else {
-                index.end[open.node as usize] = index.nodes.len() as u32;
+                self.end[open.node as usize] = self.nodes.len() as u32;
                 stack.pop();
                 continue;
             };
-            let id = index.nodes.len() as u32;
+            let id = self.nodes.len() as u32;
             let (parent, prev, idx) = (open.node, open.last_child, open.count);
             open.last_child = id;
             open.count += 1;
-            index.add(child, parent, prev, idx, &mut role_slots, &mut scratch);
-            if child.children.is_empty() {
-                index.end[id as usize] = id + 1;
-            } else {
+            self.add(child, parent, prev, idx);
+            if !child.children.is_empty() {
                 stack.push(Open { node: id, children: child.children.iter(), last_child: NONE, count: 0 });
             }
         }
-        index
     }
 
-    fn add(
-        &mut self,
-        el: &'t Element,
-        parent: u32,
-        prev: u32,
-        child_idx: u32,
-        role_slots: &mut FxMap<&'t str, usize>,
-        scratch: &mut String,
-    ) {
+    #[inline]
+    fn add(&mut self, el: &'t Element, parent: u32, prev: u32, child_idx: u32) {
         let id = self.nodes.len() as u32;
         self.nodes.push(el);
         self.parent.push(parent);
         self.prev.push(prev);
         self.child_idx.push(child_idx);
         self.end.push(id + 1);
+    }
 
-        let roles = &mut self.roles;
-        let slot = *role_slots.entry(el.role.as_str()).or_insert_with(|| {
-            roles.push((el.role.as_str(), Vec::new()));
-            roles.len() - 1
-        });
-        roles[slot].1.push(id);
-
-        if let Some(subrole) = el.subrole.as_deref() {
-            // Few distinct subroles exist, so a linear search beats hashing.
-            match self.subroles.iter_mut().find(|(s, _)| *s == subrole) {
-                Some((_, list)) => list.push(id),
-                None => self.subroles.push((subrole, vec![id])),
-            }
-        }
-        if let Some(identifier) = el.identifier.as_deref() {
-            self.ids.entry(identifier).or_default().push(id);
-        }
-        let tokens = &mut self.tokens;
-        for text in [&el.title, &el.description, &el.value, &el.identifier].into_iter().flatten() {
-            if text.len() > MAX_INDEXED_LEN {
-                continue;
-            }
-            for_each_token(text, scratch, |token| match tokens.get_mut(token) {
-                // Ids arrive in ascending order, so a repeat for this element is always last.
-                Some(list) => {
-                    if list.last() != Some(&id) {
-                        list.push(id);
+    fn tables(&self) -> &Tables<'t> {
+        self.tables.get_or_init(|| {
+            let mut t = Tables::default();
+            let mut role_slots: FxMap<&'t str, usize> = FxMap::default();
+            for (id, el) in self.nodes.iter().enumerate() {
+                let id = id as u32;
+                let roles = &mut t.roles;
+                let slot = *role_slots.entry(el.role.as_str()).or_insert_with(|| {
+                    roles.push((el.role.as_str(), Vec::new()));
+                    roles.len() - 1
+                });
+                roles[slot].1.push(id);
+                if let Some(subrole) = el.subrole.as_deref() {
+                    // Few distinct subroles exist, so a linear search beats hashing.
+                    match t.subroles.iter_mut().find(|(s, _)| *s == subrole) {
+                        Some((_, list)) => list.push(id),
+                        None => t.subroles.push((subrole, vec![id])),
                     }
                 }
-                None => {
-                    tokens.insert(token.into(), vec![id]);
+                if let Some(identifier) = el.identifier.as_deref() {
+                    t.ids.entry(identifier).or_default().push(id);
                 }
-            });
-        }
+            }
+            t
+        })
+    }
+
+    /// Node ids per lowercased word of each element's title, description, value and identifier.
+    pub(crate) fn tokens(&self) -> &FxMap<Box<str>, Vec<u32>> {
+        self.tokens.get_or_init(|| {
+            let mut tokens: FxMap<Box<str>, Vec<u32>> = FxMap::default();
+            let mut scratch = String::new();
+            for (id, el) in self.nodes.iter().enumerate() {
+                let id = id as u32;
+                for text in [&el.title, &el.description, &el.value, &el.identifier].into_iter().flatten() {
+                    if text.len() > MAX_INDEXED_LEN {
+                        continue;
+                    }
+                    for_each_token(text, &mut scratch, |token| match tokens.get_mut(token) {
+                        // Ids arrive in ascending order, so a repeat for this element is last.
+                        Some(list) => {
+                            if list.last() != Some(&id) {
+                                list.push(id);
+                            }
+                        }
+                        None => {
+                            tokens.insert(token.into(), vec![id]);
+                        }
+                    });
+                }
+            }
+            tokens
+        })
     }
 
     /// Number of elements in the tree.
@@ -226,16 +310,14 @@ impl<'t> Index<'t> {
     pub(crate) fn node_at(&self, path: &[usize]) -> Option<u32> {
         let mut node = 0u32;
         for &i in path {
-            let end = self.end[node as usize];
+            // Children are short slices of a real element: index them directly.
+            let el = self.nodes[node as usize];
+            if i >= el.children.len() {
+                return None;
+            }
             let mut child = node + 1;
             for _ in 0..i {
-                if child >= end {
-                    return None;
-                }
                 child = self.end[child as usize];
-            }
-            if child >= end {
-                return None;
             }
             node = child;
         }
@@ -258,7 +340,8 @@ impl<'t> Index<'t> {
 
     /// Node ids of the elements whose role matches a canonical role name.
     pub(crate) fn with_role(&self, canonical: &str) -> Candidates<'_> {
-        let mut lists = self.roles.iter().filter(|(role, _)| roles::matches(role, canonical)).map(|(_, l)| l);
+        let mut lists =
+            self.tables().roles.iter().filter(|(role, _)| roles::matches(role, canonical)).map(|(_, l)| l);
         match (lists.next(), lists.next()) {
             (None, _) => Candidates::Some(&[]),
             (Some(only), None) => Candidates::Some(only),
@@ -272,7 +355,8 @@ impl<'t> Index<'t> {
 
     /// Node ids of the elements whose subrole matches a canonical name (`closebutton`).
     pub(crate) fn with_subrole<'a>(&'a self, canonical: &'a str) -> impl Iterator<Item = u32> + 'a {
-        self.subroles
+        self.tables()
+            .subroles
             .iter()
             .filter(move |(s, _)| roles::matches(s, canonical))
             .flat_map(|(_, l)| l.iter().copied())
@@ -283,9 +367,10 @@ impl<'t> Index<'t> {
         if value.len() > MAX_INDEXED_LEN {
             return None;
         }
+        let tokens = self.tokens();
         let mut best: Option<&[u32]> = None;
         let mut missing = false;
-        for_each_token(value, scratch, |token| match self.tokens.get(token) {
+        for_each_token(value, scratch, |token| match tokens.get(token) {
             Some(list) if best.map_or(true, |b| list.len() < b.len()) => best = Some(list),
             Some(_) => {}
             None => missing = true,
@@ -309,58 +394,256 @@ impl<'t> Index<'t> {
         }
         for test in &compound.tests {
             match test {
-                Test::Id(id) => consider(self.ids.get(&**id).map_or(&[][..], Vec::as_slice), &mut best),
+                Test::Id(id) => {
+                    consider(self.tables().ids.get(&**id).map_or(&[][..], Vec::as_slice), &mut best)
+                }
                 Test::Label(label) => {
                     if let Some(list) = self.with_text(label, &mut scratch) {
                         consider(list, &mut best);
                     }
                 }
-                Test::Attr(attr, Some(m)) if m.op == AttrOp::Eq => {
-                    let exact = m.needle.is_none();
-                    let foldable = m.needle.as_ref().is_some_and(|n| n.is_ascii());
-                    match attr {
-                        Attr::Subrole if exact => {
-                            let list = self
-                                .subroles
-                                .iter()
-                                .find(|(s, _)| *s == &*m.value)
-                                .map(|(_, l)| l.as_slice());
-                            consider(list.unwrap_or(&[]), &mut best)
+                Test::Attr(attr, Some(m)) => {
+                    if let Some(value) = exact_text(m).filter(|_| m.is_exact()) {
+                        match attr {
+                            Attr::Subrole => {
+                                let list = self
+                                    .tables()
+                                    .subroles
+                                    .iter()
+                                    .find(|(s, _)| *s == value)
+                                    .map(|(_, l)| l.as_slice());
+                                consider(list.unwrap_or(&[]), &mut best)
+                            }
+                            Attr::Identifier => consider(
+                                self.tables().ids.get(value).map_or(&[][..], Vec::as_slice),
+                                &mut best,
+                            ),
+                            Attr::Title | Attr::Value | Attr::Description | Attr::Label => {
+                                if let Some(list) = self.with_text(value, &mut scratch) {
+                                    consider(list, &mut best);
+                                }
+                            }
+                            Attr::Role => {}
                         }
-                        Attr::Identifier if exact => {
-                            consider(self.ids.get(&*m.value).map_or(&[][..], Vec::as_slice), &mut best)
-                        }
-                        Attr::Title | Attr::Value | Attr::Description | Attr::Label | Attr::Identifier
-                            if exact || foldable =>
-                        {
-                            if let Some(list) = self.with_text(&m.value, &mut scratch) {
+                    } else if let Some(value) = foldable_text(m) {
+                        if matches!(
+                            attr,
+                            Attr::Title | Attr::Value | Attr::Description | Attr::Label | Attr::Identifier
+                        ) {
+                            if let Some(list) = self.with_text(value, &mut scratch) {
                                 consider(list, &mut best);
                             }
                         }
-                        _ => {}
                     }
                 }
                 _ => {}
             }
         }
         match (&compound.role, best) {
-            (Some(role), Some(list)) => match self.with_role(role) {
+            (Some(role), Some(list)) => match self.with_role(&role.canonical) {
                 Candidates::Some(by_role) if by_role.len() < list.len() => Candidates::Some(by_role),
                 _ => Candidates::Some(list),
             },
-            (Some(role), None) => self.with_role(role),
+            (Some(role), None) => self.with_role(&role.canonical),
             (None, Some(list)) => Candidates::Some(list),
             (None, None) => Candidates::All,
         }
     }
 
-    fn scan_chain(&self, chain: &Chain, ctx: Ctx<'_, 't>, f: &mut dyn FnMut(u32) -> bool) -> bool {
-        let check = |n: u32| chain_matches(self, chain, n, ctx) && f(n);
-        match self.candidates(&chain.subject) {
-            Candidates::All => (0..self.nodes.len() as u32).any(check),
-            Candidates::Some(list) => list.iter().copied().any(check),
-            Candidates::Merged(list) => list.into_iter().any(check),
+    /// Ranges of node ids (half-open, ascending, disjoint) that must contain every match of
+    /// `chain`, derived from a compound further left whose candidates are few: the subject of
+    /// `#toolbar button` lies inside some `#toolbar`.
+    fn narrowing(&self, chain: &Chain, ctx: Ctx<'_, 't>, subject_len: usize) -> Option<Vec<(u32, u32)>> {
+        let mut best: Option<(Candidates<'_>, &Compound)> = None;
+        for link in &chain.left {
+            // Every link that descends puts everything to its right inside its element (sibling
+            // links keep elements under the same parent, so they do not break this).
+            if !matches!(link.comb, Combinator::Descendant | Combinator::Child) {
+                continue;
+            }
+            let c = self.candidates(&link.compound);
+            if matches!(c, Candidates::All) {
+                continue;
+            }
+            if best.as_ref().map_or(true, |(b, _)| c.len(0) < b.len(0)) {
+                best = Some((c, &link.compound));
+            }
         }
+        let (list, compound) = best?;
+        let list = list.as_slice()?;
+        // Worth it only when far fewer anchors than subject candidates.
+        if list.len().saturating_mul(8) > subject_len {
+            return None;
+        }
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(list.len());
+        for &a in list {
+            if ranges.last().is_some_and(|&(_, end)| a < end) {
+                continue; // inside the previous range already
+            }
+            if compound_matches(self, compound, a, ctx) && self.end[a as usize] > a + 1 {
+                ranges.push((a + 1, self.end[a as usize]));
+            }
+        }
+        Some(ranges)
+    }
+
+    fn scan_chain(&self, chain: &Chain, ctx: Ctx<'_, 't>, from: u32, f: &mut dyn FnMut(u32) -> bool) -> bool {
+        let mut check = |n: u32| n >= from && chain_matches(self, chain, n, ctx) && f(n);
+        let subject = self.candidates(&chain.subject);
+        let subject_len = subject.len(self.nodes.len());
+        if !chain.left.is_empty() && subject_len > 64 {
+            if let Some(ranges) = self.narrowing(chain, ctx, subject_len) {
+                return match subject.as_slice() {
+                    Some(list) => ranges.iter().any(|&(lo, hi)| {
+                        let start = list.partition_point(|&n| n < lo.max(from));
+                        list[start..].iter().take_while(|&&n| n < hi).any(|&n| check(n))
+                    }),
+                    None => ranges.iter().any(|&(lo, hi)| (lo.max(from)..hi).any(&mut check)),
+                };
+            }
+        }
+        match subject {
+            Candidates::All => (from..self.nodes.len() as u32).any(check),
+            Candidates::Some(list) => list[list.partition_point(|&n| n < from)..].iter().any(|&n| check(n)),
+            Candidates::Merged(list) => list[list.partition_point(|&n| n < from)..].iter().any(|&n| check(n)),
+        }
+    }
+
+    /// Scan for matches with node ids of at least `from`.
+    pub(crate) fn scan_from(&self, chains: &[Chain], ctx: Ctx<'_, 't>, from: u32, f: &mut Visit<'_, 't>) {
+        if let [chain] = chains {
+            self.scan_chain(chain, ctx, from, &mut |n| f(&IndexHit { index: self, node: n }));
+            return;
+        }
+        // Several alternatives: gather, then restore document order and drop duplicates.
+        let mut hits = Vec::new();
+        for chain in chains {
+            self.scan_chain(chain, ctx, from, &mut |n| {
+                hits.push(n);
+                false
+            });
+        }
+        hits.sort_unstable();
+        hits.dedup();
+        for n in hits {
+            if f(&IndexHit { index: self, node: n }) {
+                return;
+            }
+        }
+    }
+
+    /// Does `step.compound` match node `n`? Memoized per run.
+    #[inline]
+    fn step_matches(&self, step: &HasStep, n: u32, ctx: Ctx<'_, 't>) -> bool {
+        let cell = &ctx.memo.table(step.memo_match)[n as usize];
+        match cell.get() {
+            1 => false,
+            2 => true,
+            _ => {
+                let m = compound_matches(self, &step.compound, n, ctx);
+                cell.set(1 + u8::from(m));
+                m
+            }
+        }
+    }
+
+    /// `:has` with memo tables. Every element's answer is computed at most once per step and
+    /// run, and the descendant scan labels everything it passes, so a whole query costs
+    /// O(elements) per step however the candidates are ordered.
+    fn has_memo(&self, step: &HasStep, c: u32, ctx: Ctx<'_, 't>) -> bool {
+        let rel = ctx.memo.table(step.memo_rel);
+        let known = |n: u32| match rel[n as usize].get() {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        let set = |n: u32, v: bool| rel[n as usize].set(1 + u8::from(v));
+        if let Some(v) = known(c) {
+            return v;
+        }
+        let result = match step.comb {
+            Combinator::Child => {
+                let end = self.end[c as usize];
+                let mut child = c + 1;
+                let mut found = false;
+                while child < end {
+                    if self.step_matches(step, child, ctx) {
+                        found = true;
+                        break;
+                    }
+                    child = self.end[child as usize];
+                }
+                found
+            }
+            Combinator::NextSibling => self.next(c).is_some_and(|n| self.step_matches(step, n, ctx)),
+            Combinator::SubsequentSibling => {
+                // has_later(x) = matches(next(x)) || has_later(next(x)).
+                let mut x = c;
+                let mut passed = 0u32;
+                let found = loop {
+                    let Some(n) = self.next(x) else { break false };
+                    if self.step_matches(step, n, ctx) {
+                        break true;
+                    }
+                    if let Some(v) = known(n) {
+                        break v;
+                    }
+                    x = n;
+                    passed += 1;
+                };
+                // Every sibling passed on the way has the same answer.
+                let mut x = c;
+                for _ in 0..passed {
+                    x = self.next(x).expect("walked before");
+                    set(x, found);
+                }
+                found
+            }
+            Combinator::Descendant => {
+                let end = self.end[c as usize];
+                let mut p = c + 1;
+                let mut witness = None;
+                while p < end {
+                    match known(p) {
+                        // A match somewhere strictly inside `p`.
+                        Some(true) => {
+                            witness = Some(p);
+                            break;
+                        }
+                        Some(false) => {
+                            if self.step_matches(step, p, ctx) {
+                                witness = Some(p);
+                                break;
+                            }
+                            p = self.end[p as usize];
+                        }
+                        None => {
+                            if self.step_matches(step, p, ctx) {
+                                witness = Some(p);
+                                break;
+                            }
+                            p += 1;
+                        }
+                    }
+                }
+                // Label what was scanned: an element scanned before the witness contains a
+                // match exactly when it is an ancestor of the witness.
+                let stop = witness.unwrap_or(end);
+                let mut q = c + 1;
+                while q < stop {
+                    match known(q) {
+                        Some(_) => q = self.end[q as usize].max(q + 1),
+                        None => {
+                            set(q, witness.is_some_and(|w| self.end[q as usize] > w));
+                            q += 1;
+                        }
+                    }
+                }
+                witness.is_some()
+            }
+        };
+        set(c, result);
+        result
     }
 }
 
@@ -389,20 +672,13 @@ impl<'t> Nav<'t> for Index<'t> {
         (after < self.end[parent as usize]).then_some(after)
     }
 
-    fn any_descendant(&self, c: u32, f: &mut dyn FnMut(&Self, u32) -> bool) -> bool {
-        (c + 1..self.end[c as usize]).any(|d| f(self, d))
+    #[inline]
+    fn id(&self, c: u32) -> Option<u32> {
+        Some(c)
     }
 
-    fn any_child(&self, c: u32, f: &mut dyn FnMut(&Self, u32) -> bool) -> bool {
-        let end = self.end[c as usize];
-        let mut child = c + 1;
-        while child < end {
-            if f(self, child) {
-                return true;
-            }
-            child = self.end[child as usize];
-        }
-        false
+    fn has(&self, step: &HasStep, c: u32, ctx: Ctx<'_, 't>) -> bool {
+        self.has_memo(step, c, ctx)
     }
 
     fn path(&self, c: u32) -> ElementPath {
@@ -410,33 +686,31 @@ impl<'t> Nav<'t> for Index<'t> {
     }
 }
 
-impl<'t> Source<'t> for Index<'t> {
-    type N = Index<'t>;
+struct IndexHit<'a, 't> {
+    index: &'a Index<'t>,
+    node: u32,
+}
 
-    fn scan(&self, chains: &[Chain], bound: &[Slot<'t>], f: &mut Visit<'_, 't, Index<'t>>) {
-        let ctx = Ctx::new(bound);
-        if let [chain] = chains {
-            self.scan_chain(chain, ctx, &mut |n| f(self, n));
-            return;
-        }
-        // Several alternatives: gather, then restore document order and drop duplicates.
-        let mut hits = Vec::new();
-        for chain in chains {
-            self.scan_chain(chain, ctx, &mut |n| {
-                hits.push(n);
-                false
-            });
-        }
-        hits.sort_unstable();
-        hits.dedup();
-        for n in hits {
-            if f(self, n) {
-                return;
-            }
-        }
+impl<'t> Hit<'t> for IndexHit<'_, 't> {
+    fn element(&self) -> &'t Element {
+        self.index.nodes[self.node as usize]
     }
 
-    fn at(&self, path: &[usize], f: &mut Visit<'_, 't, Index<'t>>) -> Option<bool> {
-        self.node_at(path).map(|n| f(self, n))
+    fn path(&self) -> ElementPath {
+        self.index.path_of(self.node)
+    }
+}
+
+impl<'t> Source<'t> for Index<'t> {
+    fn memo(&self, memos: u32) -> Memo {
+        Memo::new(memos, self.nodes.len())
+    }
+
+    fn scan(&self, chains: &[Chain], ctx: Ctx<'_, 't>, f: &mut Visit<'_, 't>) {
+        self.scan_from(chains, ctx, 0, f);
+    }
+
+    fn test_at(&self, path: &[usize], chains: &[Chain], ctx: Ctx<'_, 't>) -> Option<bool> {
+        self.node_at(path).map(|n| chains.iter().any(|chain| chain_matches(self, chain, n, ctx)))
     }
 }
