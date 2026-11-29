@@ -18,8 +18,8 @@ mod macos {
 
     use cu_core::{Frame, Rect};
     use cu_ocr::{
-        column_order, content_hash, downscale, sort_reading_order, FindOptions, OcrOptions, PixelRect,
-        RecognitionLevel, RegionTracker, TextIndex, TextTracker, TrackerOptions, VisionOcr,
+        column_order, content_hash, downscale, downscale_box, sort_reading_order, FindOptions, OcrOptions,
+        PixelRect, RecognitionLevel, RegionTracker, TextIndex, TextTracker, TrackerOptions, VisionOcr,
     };
 
     use crate::common::corpus;
@@ -114,6 +114,9 @@ mod macos {
         });
         g.bench_function("downscale/2560x1600_to_1920x1200", |b| {
             b.iter(|| black_box(downscale(&frame, all, frame.width * 3 / 4, frame.height * 3 / 4)))
+        });
+        g.bench_function("downscale_box/2560x1600_to_1920x1200", |b| {
+            b.iter(|| black_box(downscale_box(&frame, all, frame.width * 3 / 4, frame.height * 3 / 4)))
         });
         for (lname, base) in [
             ("fast", OcrOptions::fast()),

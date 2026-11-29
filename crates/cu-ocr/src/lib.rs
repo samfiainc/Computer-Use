@@ -64,7 +64,7 @@ pub use identity::{ChangedRegion, MovedRegion, RegionId, RegionTracker, RemovedR
 pub use index::{Direction, Neighbor, RelativeMatch, TextIndex};
 pub use layout::{column_order, group_blocks, sort_reading_order, sort_reading_order_columns};
 pub use recognizer::VisionOcr;
-pub use scale::{downscale, scaled_size};
+pub use scale::{downscale, downscale_box, scaled_size};
 pub use search::{find_best, find_in_lines, span_bounds, FindOptions, MatchFit, MatchMode, TextMatch};
 pub use tracker::{TextTracker, TextUpdate, TrackerOptions, TrackerStats};
 pub use types::{

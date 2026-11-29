@@ -1,9 +1,10 @@
 //! Downscaling frames before recognition. Platform-free.
 //!
 //! Vision's cost grows with the pixels it is given, and a Retina capture has four times the
-//! pixels of the same screen at 1x. Area averaging (every source pixel contributes to the
-//! output in proportion to its overlap) is the right filter for shrinking rendered text: it
-//! keeps thin strokes as grey instead of dropping them.
+//! pixels of the same screen at 1x. [`downscale`] shrinks a frame (or a crop of one) with
+//! Accelerate's vImage on macOS — SIMD, a few milliseconds for a full screen — and with a
+//! portable area average ([`downscale_box`]) elsewhere. Both keep thin strokes as grey
+//! instead of dropping them, which is what matters for rendered text.
 
 use cu_core::{Frame, Rect};
 
@@ -62,22 +63,53 @@ fn taps(src: u32, dst: u32) -> Taps {
     Taps { spans, weights }
 }
 
-/// Area-average `area` of `frame` down to `out_w` x `out_h` pixels.
-///
-/// The result is a tightly packed frame in the same pixel format whose `bounds` are the part
-/// of the global point space `area` covered, so anything recognised in it maps straight back
-/// to global points. Sizes are clamped to `1..=area` (this never enlarges).
-pub fn downscale(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> Frame {
+/// The frame that results from scaling `area` of `frame` to `out_w` x `out_h`: tightly packed,
+/// same pixel format, with `bounds` equal to the part of the global point space `area` covers.
+fn scaled_frame(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32, data: Vec<u8>) -> Frame {
+    let p0 = frame.pixel_to_point(area.x as f64, area.y as f64);
+    let p1 = frame.pixel_to_point((area.x + area.width) as f64, (area.y + area.height) as f64);
+    let bounds = Rect::new(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+    let mut scaled = Frame::new(out_w, out_h, out_w as usize * 4, frame.format, bounds, data);
+    scaled.sequence = frame.sequence;
+    scaled.captured_at = frame.captured_at;
+    scaled
+}
+
+fn check_area(frame: &Frame, area: PixelRect) {
     assert!(
         !area.is_empty() && area.x + area.width <= frame.width && area.y + area.height <= frame.height,
         "area {area:?} outside {}x{} frame",
         frame.width,
         frame.height
     );
+}
+
+/// Shrink `area` of `frame` to `out_w` x `out_h` pixels with the fastest good filter available:
+/// vImage's Lanczos resampler on macOS (an exact 2:1 reduction uses the box average, which is
+/// both exact and faster), [`downscale_box`] elsewhere.
+///
+/// The result is a tightly packed frame in the same pixel format whose `bounds` are the part
+/// of the global point space `area` covered, so anything recognised in it maps straight back
+/// to global points. Sizes are clamped to `1..=area` (this never enlarges). Panics if `area`
+/// is empty or outside the frame.
+pub fn downscale(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> Frame {
+    check_area(frame, area);
     let (out_w, out_h) = (out_w.clamp(1, area.width), out_h.clamp(1, area.height));
-    let p0 = frame.pixel_to_point(area.x as f64, area.y as f64);
-    let p1 = frame.pixel_to_point((area.x + area.width) as f64, (area.y + area.height) as f64);
-    let bounds = Rect::new(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+    #[cfg(target_os = "macos")]
+    if !(area.width == out_w * 2 && area.height == out_h * 2) {
+        if let Some(data) = crate::vision::vimage_scale(frame, area, out_w, out_h) {
+            return scaled_frame(frame, area, out_w, out_h, data);
+        }
+    }
+    downscale_box(frame, area, out_w, out_h)
+}
+
+/// Area-average `area` of `frame` down to `out_w` x `out_h` pixels: every source pixel
+/// contributes to the output in proportion to its overlap. Portable and exact for flat
+/// areas; see [`downscale`] for the result's geometry.
+pub fn downscale_box(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> Frame {
+    check_area(frame, area);
+    let (out_w, out_h) = (out_w.clamp(1, area.width), out_h.clamp(1, area.height));
     let mut out = vec![0u8; out_w as usize * out_h as usize * 4];
     let x0 = area.x as usize * 4;
     let src_row = |y: u32| &frame.row(area.y + y)[x0..x0 + area.width as usize * 4];
@@ -128,10 +160,7 @@ pub fn downscale(frame: &Frame, area: PixelRect, out_w: u32, out_h: u32) -> Fram
             }
         }
     }
-    let mut scaled = Frame::new(out_w, out_h, out_w as usize * 4, frame.format, bounds, out);
-    scaled.sequence = frame.sequence;
-    scaled.captured_at = frame.captured_at;
-    scaled
+    scaled_frame(frame, area, out_w, out_h, out)
 }
 
 #[cfg(test)]
@@ -180,11 +209,11 @@ mod tests {
     #[test]
     fn general_ratio_preserves_flat_areas_and_mean() {
         let flat = frame(30, 20, 2.0, |_, _| 200);
-        let s = downscale(&flat, PixelRect::new(0, 0, 30, 20), 22, 15);
+        let s = downscale_box(&flat, PixelRect::new(0, 0, 30, 20), 22, 15);
         assert!(s.data.chunks_exact(4).all(|p| p == [200, 200, 200, 255]));
         // A gradient keeps its mean brightness (area averaging conserves energy).
         let grad = frame(300, 20, 2.0, |x, _| (x * 255 / 299) as u8);
-        let s = downscale(&grad, PixelRect::new(0, 0, 300, 20), 225, 15);
+        let s = downscale_box(&grad, PixelRect::new(0, 0, 300, 20), 225, 15);
         let mean = |f: &Frame| {
             f.data.chunks_exact(4).map(|p| p[0] as f64).sum::<f64>() / (f.width * f.height) as f64
         };
@@ -204,9 +233,39 @@ mod tests {
             padded.extend_from_slice(&[7u8; 12]);
         }
         let p = Frame::new(40, 40, 40 * 4 + 12, PixelFormat::Bgra8, f.bounds, padded);
-        let s = downscale(&p, PixelRect::new(20, 20, 20, 20), 15, 15);
+        let s = downscale_box(&p, PixelRect::new(20, 20, 20, 20), 15, 15);
         assert_eq!(s.bounds, Rect::new(110.0, 60.0, 10.0, 10.0));
         assert!(s.data.chunks_exact(4).all(|px| px == [255, 255, 255, 255]));
+    }
+
+    #[test]
+    fn best_available_filter_agrees_with_the_box_average() {
+        // A soft-edged blob, cropped out of a padded frame, scaled by a non-integer ratio:
+        // whatever filter `downscale` picks must land within a few levels of the area average
+        // and keep the same geometry.
+        let f = frame(400, 300, 2.0, |x, y| {
+            let d = ((x as f64 - 200.0).powi(2) + (y as f64 - 150.0).powi(2)).sqrt();
+            (255.0 * (1.0 - (d / 140.0).min(1.0))) as u8
+        });
+        let mut padded = Vec::new();
+        for y in 0..300 {
+            padded.extend_from_slice(f.row(y));
+            padded.extend_from_slice(&[9u8; 20]);
+        }
+        let p = Frame::new(400, 300, 400 * 4 + 20, PixelFormat::Bgra8, f.bounds, padded);
+        let area = PixelRect::new(40, 30, 320, 240);
+        let (a, b) = (downscale(&p, area, 240, 180), downscale_box(&p, area, 240, 180));
+        assert_eq!((a.width, a.height, a.stride, a.bounds), (b.width, b.height, b.stride, b.bounds));
+        let worst = a.data.iter().zip(b.data.iter()).map(|(x, y)| x.abs_diff(*y)).max().unwrap();
+        assert!(worst <= 6, "filters disagree by {worst} levels");
+        // Flat input stays flat under either filter.
+        let flat = frame(300, 200, 2.0, |_, _| 77);
+        let s = downscale(&flat, PixelRect::new(0, 0, 300, 200), 225, 150);
+        assert!(
+            s.data.chunks_exact(4).all(|px| px[0].abs_diff(77) <= 1 && px[3] >= 254),
+            "{:?}",
+            &s.data[..8]
+        );
     }
 
     #[test]

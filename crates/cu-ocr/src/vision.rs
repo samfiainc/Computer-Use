@@ -96,6 +96,67 @@ pub(crate) fn cg_image(frame: &Frame, crop: PixelRect) -> Result<CFRetained<CGIm
     .ok_or_else(|| Error::other("CGImageCreate failed"))
 }
 
+/// `vImage_Buffer` from Accelerate's vImage.
+#[repr(C)]
+struct VImageBuffer {
+    data: *mut c_void,
+    height: usize,
+    width: usize,
+    row_bytes: usize,
+}
+
+#[link(name = "Accelerate", kind = "framework")]
+extern "C" {
+    /// `vImage_Error vImageScale_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dest,
+    /// void *tempBuffer, vImage_Flags flags)`; works on any 4-channel 8-bit interleaved layout.
+    fn vImageScale_ARGB8888(
+        src: *const VImageBuffer,
+        dest: *const VImageBuffer,
+        temp_buffer: *mut c_void,
+        flags: u32,
+    ) -> isize;
+}
+
+/// Resample `crop` of `frame` to `out_w` x `out_h` tightly packed pixels with vImage (Lanczos,
+/// vectorised and multi-threaded). `None` if the geometry is invalid or vImage reports an error.
+pub(crate) fn vimage_scale(frame: &Frame, crop: PixelRect, out_w: u32, out_h: u32) -> Option<Vec<u8>> {
+    let bpp = frame.format.bytes_per_pixel();
+    if crop.is_empty()
+        || out_w == 0
+        || out_h == 0
+        || crop.right() > frame.width
+        || crop.bottom() > frame.height
+    {
+        return None;
+    }
+    let offset = crop.y as usize * frame.stride + crop.x as usize * bpp;
+    let len = (crop.height as usize - 1) * frame.stride + crop.width as usize * bpp;
+    if offset + len > frame.data.len() {
+        return None;
+    }
+    let mut out = vec![0u8; out_w as usize * out_h as usize * bpp];
+    // SAFETY: `offset + len <= data.len()` was checked, so every source row vImage reads
+    // (`height` rows of `width * 4` bytes, `row_bytes` apart) is inside the buffer; vImage
+    // never writes through `src`.
+    let src = VImageBuffer {
+        data: unsafe { frame.data.as_ptr().add(offset) } as *mut c_void,
+        height: crop.height as usize,
+        width: crop.width as usize,
+        row_bytes: frame.stride,
+    };
+    let dest = VImageBuffer {
+        data: out.as_mut_ptr().cast(),
+        height: out_h as usize,
+        width: out_w as usize,
+        row_bytes: out_w as usize * bpp,
+    };
+    // SAFETY: both buffers describe live allocations of the stated geometry (`out` holds
+    // exactly `out_h` rows of `out_w * 4` bytes); a null temp buffer lets vImage allocate its
+    // own; flags 0 selects the default resampler and threading.
+    let err = unsafe { vImageScale_ARGB8888(&src, &dest, std::ptr::null_mut(), 0) };
+    (err == 0).then_some(out)
+}
+
 /// Run `requests` against `image`.
 fn perform(image: &CGImage, requests: &[&VNRequest]) -> Result<()> {
     let options = NSDictionary::new();
