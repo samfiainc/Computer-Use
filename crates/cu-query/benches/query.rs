@@ -87,6 +87,12 @@ const QUERIES: &[(&str, &str)] = &[
     ("nth", "window:last button:nth(3)"),
     ("spatial", "textfield:right-of(\"Label {mid}\")"),
     ("miss", "slider[title=\"nope\"]"),
+    ("nth_child", "group > row:nth-child(3) > button"),
+    ("nth_child_of", "row > :nth-last-child(1 of :enabled)"),
+    ("closest", "\"Label {mid}\":closest(group)"),
+    ("numeric", "button[x>=200][width<100]"),
+    ("in_window", "button:in-window(\"window 0\")"),
+    ("normalized", "[title=\"save  {mid}\" in]"),
 ];
 
 /// An `i` that `leaf` actually used: the element count just before some row in the middle.
@@ -154,12 +160,106 @@ fn queries(c: &mut Criterion) {
         });
         group.finish();
 
+        let mut group = c.benchmark_group("index_update");
+        if n >= 100_000 {
+            group.sample_size(20);
+        }
+        // Same shape, about 1% of values changed: tables carry over, the word index is patched.
+        let mut edited = root.clone();
+        let mut k = 0;
+        edit_values(&mut edited, &mut k);
+        group.bench_with_input(BenchmarkId::new("same_shape_1pct_values", n), &n, |b, _| {
+            b.iter_batched(
+                || {
+                    let index = Index::new(&root);
+                    let _ = index.find_best("save");
+                    let _ = index.select_all(&Selector::parse("#id-10").unwrap());
+                    index
+                },
+                |index| index.update(black_box(&edited)).len(),
+                criterion::BatchSize::LargeInput,
+            )
+        });
+        group.bench_with_input(BenchmarkId::new("rebuild_with_tables", n), &n, |b, _| {
+            b.iter(|| {
+                let index = Index::new(black_box(&edited));
+                let _ = index.find_best("save");
+                index.len()
+            })
+        });
+        group.finish();
+
+        let mut group = c.benchmark_group("explain");
+        let typo = Selector::parse(&format!("window button[title=\"Sav {mid}\"]")).unwrap();
+        group.bench_with_input(BenchmarkId::new("index", n), &n, |b, _| {
+            b.iter(|| index.explain(black_box(&typo)).alternatives.len())
+        });
+        group.finish();
+
+        let mut group = c.benchmark_group("locator");
+        let target = selector_target(&root, &mid);
+        let locator = index.locator(&target).expect("locator");
+        group.bench_with_input(BenchmarkId::new("resolve", n), &n, |b, _| {
+            b.iter(|| index.resolve(black_box(&locator)).map(|r| r.confidence))
+        });
+        group.finish();
+
         let mut group = c.benchmark_group("selector_for");
         let target = selector_target(&root, &mid);
         group.bench_with_input(BenchmarkId::new("index", n), &n, |b, _| {
             b.iter(|| index.selector_for(black_box(&target)).map(|s| s.ast().selectors.len()))
         });
         group.finish();
+    }
+}
+
+/// Change the value of every hundredth text field (same shape, about 1% of elements).
+fn edit_values(e: &mut Element, k: &mut usize) {
+    if e.role == "AXTextField" {
+        *k += 1;
+        if *k % 33 == 0 {
+            e.value = Some(format!("edited {k}"));
+        }
+    }
+    e.children.iter_mut().for_each(|c| edit_values(c, k));
+}
+
+/// Hostile shapes: a deep chain and a wide list, where matchers without memoization go
+/// quadratic.
+fn hostile(c: &mut Criterion) {
+    let depth = 20_000;
+    let mut deep = Element::new("AXButton");
+    for _ in 0..depth {
+        let mut parent = Element::new("AXButton");
+        parent.children.push(deep);
+        deep = parent;
+    }
+    let mut wide = Element::new("AXList");
+    wide.children = (0..20_000)
+        .map(|i| {
+            let mut row = Element::new("AXRow");
+            row.frame = Some(Rect::new(0.0, i as f64 * 20.0, 100.0, 18.0));
+            row
+        })
+        .collect();
+    let mut group = c.benchmark_group("hostile");
+    group.sample_size(20);
+    for (name, tree, selector) in [
+        ("deep_slider_button", &deep, "slider button"),
+        ("deep_has", &deep, "button:has(button:has(slider))"),
+        ("deep_in_window", &deep, "button:in-window(\"x\")"),
+        ("wide_subsequent", &wide, "slider ~ row"),
+        ("wide_below", &wide, "row:below(row)"),
+        ("wide_nth_child_of", &wide, "row:nth-child(2n of row)"),
+    ] {
+        let selector = Selector::parse(selector).unwrap();
+        group.bench_function(name, |b| b.iter(|| selector.count(black_box(tree))));
+    }
+    group.finish();
+    // Element's Drop recurses; dismantle the chain by hand.
+    let mut stack = vec![deep];
+    while let Some(mut e) = stack.pop() {
+        stack.append(&mut e.children);
     }
 }
 
@@ -192,5 +292,5 @@ fn parsing(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, parsing, queries);
+criterion_group!(benches, parsing, queries, hostile);
 criterion_main!(benches);

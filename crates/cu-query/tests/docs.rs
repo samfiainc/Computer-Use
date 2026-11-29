@@ -40,7 +40,7 @@ fn every_selector_in_the_reference_tables_parses() {
         for selector in cell.split('`').step_by(2).filter(|s| !s.trim().is_empty()) {
             // Tables of attribute names, operators and aliases are not selectors.
             let bare_word = selector.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-            let operator = selector.chars().all(|c| "=!*^$~".contains(c));
+            let operator = selector.chars().all(|c| "=!*^$~<>".contains(c));
             if operator || (bare_word && !REFERENCE.contains(&format!("| `{selector}`, `AXButton`"))) {
                 continue;
             }

@@ -26,12 +26,27 @@
 //!
 //! // And any element can be turned back into a selector that finds exactly it.
 //! assert_eq!(selector_for(&tree, &ok.path).unwrap().to_string(), r#"button[title="OK"]"#);
+//!
+//! // A selector that matches nothing explains itself, naming the closest elements.
+//! let typo: Selector = r#"button[title="Ok"]"#.parse().unwrap();
+//! let why = index.explain(&typo);
+//! assert_eq!(why.alternatives[0].near_misses[0].actual, [r#"title is "OK""#]);
+//!
+//! // A locator re-finds an element in later snapshots, with a confidence.
+//! let locator = index.locator(&ok.path).unwrap();
+//! assert!(locator.resolve(&tree).unwrap().confidence > 0.95);
 //! ```
 //!
 //! The language is documented in `SELECTORS.md` next to this crate's manifest. In brief:
 //! role names (`button`, `AXButton`, aliases like `input`), `*`, `#identifier`, `"Label"`,
-//! attribute tests (`[title^="Sa"]`), pseudo-classes (`:enabled`, `:has(...)`, `:nth(2)`,
-//! `:below(...)`), the combinators ` `, `>`, `+`, `~`, and `,` for alternatives.
+//! attribute tests (`[title^="Sa"]`, `[title="don't save" in]`), properties (`[width>100]`,
+//! `[enabled=false]`), pseudo-classes (`:enabled`, `:has(...)`, `:nth(2)`, `:nth-child(2n+1)`,
+//! `:closest(row)`, `:in-window("Settings")`, `:below(...)`, `:visible-in(x, y, w, h)`), the
+//! combinators ` `, `>`, `+`, `~`, and `,` for alternatives.
+//!
+//! Matching never recurses over the tree and memoizes per element, so hostile trees (a million
+//! levels deep) and hostile selectors (nested `:has`, long sibling chains, spatial tests over
+//! every element) stay linear and cannot overflow the stack.
 //!
 //! Everything here is pure computation over snapshots: no platform calls, no I/O.
 

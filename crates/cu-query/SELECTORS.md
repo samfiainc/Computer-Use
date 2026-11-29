@@ -16,17 +16,25 @@ A selector describes an element by its **role**, its **attributes**, its **state
 - [Roles](#roles)
 - [Identifier and label shorthands](#identifier-and-label-shorthands)
 - [Attribute tests](#attribute-tests)
+- [Numeric and boolean properties](#numeric-and-boolean-properties)
+- [Text normalisation](#text-normalisation)
 - [Combinators](#combinators)
 - [State pseudo-classes](#state-pseudo-classes)
 - [Structural pseudo-classes](#structural-pseudo-classes)
+- [Child positions](#child-positions)
+- [Ancestor queries: `:closest`](#ancestor-queries-closest)
 - [Positional pseudo-classes](#positional-pseudo-classes)
 - [Spatial pseudo-classes](#spatial-pseudo-classes)
+- [Window scoping](#window-scoping)
 - [Selector lists](#selector-lists)
 - [Strings, numbers, whitespace](#strings-numbers-whitespace)
 - [Errors](#errors)
+- [Explaining a selector](#explaining-a-selector)
 - [Using selectors from Rust](#using-selectors-from-rust)
+- [Locators](#locators)
 - [Fuzzy finding](#fuzzy-finding)
 - [Generating selectors](#generating-selectors)
+- [Hostile inputs](#hostile-inputs)
 - [Performance](#performance)
 - [Grammar](#grammar)
 
@@ -66,6 +74,15 @@ A selector describes an element by its **role**, its **attributes**, its **state
 | `:below(sel)` `:above(sel)` | under / over such an element, horizontally aligned with it |
 | `:left-of(sel)` `:right-of(sel)` | beside such an element, vertically aligned with it |
 | `:within(x, y, w, h)` | frame lies entirely inside the rectangle |
+| `:visible-in(x, y, w, h)` | frame overlaps the rectangle (a viewport) by a positive area |
+| `[width>100]` `[x<=40]` `[children=0]` | numeric properties of the frame and the tree |
+| `[enabled=false]` `[focused]` `[selected=true]` | boolean properties |
+| `[title="Don't save" n]` | compare after normalising whitespace, quotes, dashes and accents |
+| `:first-child` `:last-child` `:only-child` | position among its siblings |
+| `:nth-child(2n+1)` `:nth-last-child(1)` | 1-based position among its siblings (CSS `An+B`) |
+| `:nth-child(2 of button)` | the second button among its siblings |
+| `text"Name":closest(row)` | the nearest ancestor-or-self `row` of each match |
+| `:in-window("Settings")` | inside a window whose title contains the text, ignoring case |
 
 ## Roles
 
@@ -161,6 +178,9 @@ Values are quoted strings; a single word or number may be left unquoted (`[value
 Case-insensitive comparisons of ASCII text use ASCII case folding and do not allocate; when the
 search text contains non-ASCII characters both sides are lowercased with full Unicode rules.
 
+A trailing `n` normalises both sides before comparing (see [Text normalisation](#text-normalisation));
+flags combine, as separate words or run together: `[title="don't save" i n]`, `[title="don't save" in]`.
+
 ### Regular expressions
 
 `=~` uses the [`regex-lite`](https://docs.rs/regex-lite) syntax (the familiar Perl-style subset:
@@ -169,6 +189,62 @@ The match is unanchored: `[title=~"Save"]` matches `Unsaved`. Anchor with `^` an
 
 Backslashes that are not string escapes are kept, so patterns need no doubling:
 `[value=~"^\d{3}-\d{4}$"]`. Invalid patterns are rejected when the selector is parsed.
+
+## Numeric and boolean properties
+
+Frames, child counts and state flags are compared as numbers:
+
+| Property | Reads |
+| --- | --- |
+| `x` (or `left`), `y` (or `top`) | the frame's top-left corner, in global points |
+| `width` (or `w`), `height` (or `h`) | the frame's size |
+| `right`, `bottom` | `x + width`, `y + height` |
+| `center-x` (or `cx`), `center-y` (or `cy`) | the frame's centre |
+| `children` | the number of children |
+| `enabled`, `focused`, `selected` | `true` / `false` |
+
+| Operator | Meaning |
+| --- | --- |
+| `=` `!=` | equal / different (`!=` is also true when the element has no frame) |
+| `<` `<=` `>` `>=` | ordered comparisons |
+
+```text
+button[width>=80]                  buttons at least 80 points wide
+[x<0], [y<0]                       elements starting left of or above the main display
+group[children=0]                  empty groups
+button[enabled=false]              same as button:disabled
+checkbox[selected]                 [selected] alone means [selected=true]
+```
+
+Frame properties are false for elements without a frame (except `!=`); `[width]` alone tests
+that the element has a frame. Values are plain numbers (`[width>99.5]`, `[x>=-20]`; a quoted
+number is accepted too). Booleans compare only with `=` and `!=`, against `true`, `false`, `1`
+or `0`. `[enabled]`, `:enabled` and `[enabled=true]` mean the same.
+
+## Text normalisation
+
+UI text is full of typographic detail a script writer does not type: curly apostrophes
+(`Don’t Save`), non-breaking spaces (`Save As`), em dashes (`Settings — General`), ellipses
+(`Save As…`), accents. The `n` flag compares text after normalising both sides:
+
+- runs of whitespace of any kind (spaces, tabs, newlines, non-breaking and other Unicode spaces)
+  become one space, and leading / trailing whitespace is dropped;
+- zero-width characters (U+200B–U+200D, U+2060, U+FEFF), soft hyphens and combining marks are
+  dropped;
+- Latin letters lose their diacritics (`é` → `e`, `Ø` → `O`, `ß` → `ss`, `æ` → `ae`), covering
+  Latin-1 and Latin Extended-A;
+- curly quotes, primes and guillemets become `'` or `"`; hyphens, dashes and the minus sign
+  become `-`; `…` becomes `...`.
+
+```text
+[title="Don't Save" n]             matches Don’t Save
+[title="save as..." in]            matches Save As… in any case
+:text("settings - general" n)      :text with normalisation (it already ignores case)
+[value=~"^\d+ items$" n]           regular expressions run on the normalised text
+```
+
+Normalised comparisons of text that is already plain ASCII (single spaces, nothing to fold) do
+not allocate; anything else is rewritten into a reused per-thread buffer.
 
 ## Combinators
 
@@ -239,10 +315,55 @@ window:not(:has(textarea))       windows without a text area
 
 `:has` and `:not` nest up to 32 levels deep.
 
+## Child positions
+
+`:first-child`, `:last-child`, `:only-child`, `:nth-child(An+B)` and `:nth-last-child(An+B)`
+select by position among the element's siblings, exactly as in CSS: positions are **1-based**,
+`An+B` matches positions `A·n + B` for n = 0, 1, 2, …, and `odd` / `even` are `2n+1` / `2n`.
+The root counts as the only child of nothing.
+
+```text
+#content > :nth-child(2)           the second child of #content
+row:nth-child(odd)                 rows in odd positions: 1, 3, 5, …
+row:nth-child(-n+3)                the first three rows
+toolbar > :last-child              the toolbar's last item
+:nth-child(2 of button)            the second button among its siblings
+row:nth-last-child(1 of :enabled)  the last enabled row in each list
+```
+
+With `of S` only siblings matching `S` are counted, and the element must match `S` itself:
+`:nth-child(2 of button)` is "the second button among its siblings", unlike `button:nth-child(2)`,
+"a button in second position". `S` is a selector list; positional pseudo-classes are not allowed
+in it.
+
+These are unrelated to `:nth(n)` (below), which numbers the matches of a whole query.
+
+## Ancestor queries: `:closest`
+
+`:closest(sel)` replaces each element matched so far by its nearest ancestor-or-self matching
+`sel` — the DOM's `element.closest()` as a selector step. Combinators after it continue from
+the ancestor:
+
+```text
+text"Name":closest(row)            the row containing the Name label
+#save:closest(window)              the window the Save button is in
+button:closest(group, toolbar)     the nearest group or toolbar of each button
+text"Name":closest(row) checkbox   the checkbox in the Name label's row
+#search:closest(*)                 #search itself: the element counts as its own ancestor
+```
+
+Unlike `row:has(text"Name")`, which also selects every row *around* the one that contains the
+label, `:closest` selects only the innermost. The rest of the compound describes the elements
+the search starts from, so conditions on the ancestor go inside the parentheses:
+`text:closest(row:selected)` (the selected row containing a text), not
+`text:closest(row):selected` (which asks for a selected text). A compound has at most one
+`:closest`; chain more with a combinator. Like positional pseudo-classes it resolves against the
+whole result set, so it is not allowed inside `:has(...)` or `:not(...)`.
+
 ## Positional pseudo-classes
 
 `:nth(n)`, `:first` and `:last` pick one element out of a result set — like Playwright's `nth`,
-not like CSS's `:nth-child`. The set is **every match, in document order, of the selector up to
+not like CSS's `:nth-child` (which exists too; see [Child positions](#child-positions)). The set is **every match, in document order, of the selector up to
 and including the compound the pseudo-class is attached to**:
 
 ```text
@@ -280,6 +401,7 @@ These compare frames, in global points with the origin at the top-left of the ma
 | `:left-of(sel)` | the element ends at or before the left edge of such an element, and overlaps it vertically |
 | `:right-of(sel)` | the element starts at or after the right edge of such an element, and overlaps it vertically |
 | `:within(x, y, w, h)` | the element's frame lies entirely inside the rectangle |
+| `:visible-in(x, y, w, h)` | the element's frame overlaps the rectangle by a positive area (touching edges do not count) |
 
 The alignment requirement is deliberate and differs from Playwright, where `below` means
 "anywhere lower on the page". In a form, `textfield:right-of("Name")` should be the field on the
@@ -304,7 +426,23 @@ textfield:right-of("Name")                 the field on the Name row
 button:below(text"Danger zone")            buttons under that heading
 checkbox:near("Send analytics", 10)        the box next to that label
 button:within(0, 0, 1280, 60)              buttons in the top 60 points of the screen
+row:visible-in(0, 120, 800, 600)           rows at least partly inside a scrolled viewport
 ```
+
+## Window scoping
+
+`:in-window("text")` holds for elements inside (or being) a window whose title contains the
+text, ignoring case — the usual first step of a query against an application with several
+windows:
+
+```text
+button:in-window("Settings")       buttons of the Settings window
+textfield:in-window("untitled")    fields in any window titled …Untitled…
+```
+
+It means the same as the descendant selector `window[title~="Settings"] button`, except that
+the window itself also counts, and it costs one memoized walk up per element. Windows are elements whose role is
+`AXWindow` (any spelling the role matching accepts).
 
 ## Selector lists
 
@@ -356,13 +494,15 @@ positional pseudo-classes cannot be used inside `:not(...)` (column 12)
   help: apply the position outside it, e.g. `button:not(:disabled):first`
 ```
 
-Habits from CSS and Playwright are recognized: `:first-child`, `:nth-child()`, `:contains()`,
-`:has-text()`, `:hidden`, `:checked`, `:focus`, `.class` and `::pseudo-element` each get an
-explanation of the equivalent here.
+Habits from CSS and Playwright are recognized: `:first-of-type`, `:nth-of-type()`,
+`:contains()`, `:has-text()`, `:hidden`, `:checked`, `:focus`, `:parent`, `:viewport`, `.class`
+and `::pseudo-element` each get an explanation of the equivalent here. (`:first-child`,
+`:nth-child()` and friends are supported, with CSS semantics.)
 
 `select_one` fails in two further ways.
 
-**Nothing matched.** The error explains where the selector stopped matching:
+**Nothing matched.** The error explains where the selector stopped matching and names the
+element that came closest, with a selector for it (see [Explaining a selector](#explaining-a-selector)):
 
 ```text
 no element matches `buton` (no element has role `buton`; did you mean `button`?)
@@ -385,6 +525,38 @@ exactly that one:
 Both `ParseError` and `QueryError` convert into `cu_core::Error` (`InvalidArgument` /
 `NotFound`), so frontends can use `?`.
 
+## Explaining a selector
+
+`Selector::explain(&tree)` (or `Index::explain`) reports, for each comma-separated alternative,
+how many elements each prefix matches, which compound and which test inside it empty the
+result, and up to five **near misses**: the elements that came closest, what they have instead,
+and a selector that picks each of them. It is the answer to "why doesn't this match?" in one
+round trip:
+
+```text
+`window button[title="Sav"]` matches nothing
+  `window` matches 2 elements
+  `window button` matches 5 elements, but none of them match `[title="Sav"]`
+  nearest misses:
+    - AXButton "Save" #save @(780,650 90x30) at /1/2/10: title is "Save" — use `#save`
+```
+
+Near misses are ranked by the share of the failing compound's tests they pass (a wrong role
+counts double: the right kind of control in the wrong state is a better guess than another kind
+of control) and then by how similar their text is to the text asked for. Elements that pass
+every test but sit in the wrong place are reported as failing `(position)`:
+
+```text
+`#sidebar #save` matches nothing
+  `#sidebar` matches 1 element
+  `#sidebar *` matches 7 elements, but none of them match `#save`
+  nearest misses:
+    - AXButton "Save" #save @(780,650 90x30) at /1/2/10: not where `#sidebar` puts it — use `#save`
+```
+
+Every part is also available as data (`Explanation`, `AlternativeReport`, `Failure`,
+`NearMiss`), and `select_one`'s not-found error ends with the top near miss.
+
 ## Using selectors from Rust
 
 ```rust
@@ -405,10 +577,20 @@ let is_button = buttons.matches(&tree, &save.path);
 let index = Index::new(&tree);
 let all = index.select_all(&buttons);
 let one = index.select_one(&"#save".parse()?)?;
+
+// The next snapshot: reuse the index (tables carry over when the shape is unchanged).
+let index = index.update(&next_tree);
+
+// Why does a selector match nothing?
+println!("{}", index.explain(&"button[title=\"Sav\"]".parse()?));
+
+// A durable handle for scripts and replays.
+let locator = index.locator(&save.path).unwrap();
+let again = locator.resolve(&later_tree);   // Option<Resolution> with a confidence
 ```
 
-Every entry point accepts a `cu_core::Tree` or any `&Element` (to search a subtree; paths are
-then relative to that element).
+Every entry point accepts a `cu_core::Tree`, any `&Element` (to search a subtree; paths are
+then relative to that element), or any type implementing `AsRef<Element>`.
 
 A `Match` holds the `&Element` and its `ElementPath`: the child indices from the root, shown as
 `/1/2/10` (`/` is the root) and serialized as `[1,2,10]`. Paths outlive the borrow — keep one,
@@ -421,7 +603,38 @@ JSON tool calls, configuration and recorded scripts. A malformed selector fails 
 with the full caret diagnostic. `Selector::ast()` exposes the typed syntax tree (`cu_query::ast`),
 each node with its source span; `Selector::from_ast` compiles one built by hand.
 
-`Selector` and `Index` are `Send + Sync`.
+`Selector`, `Index` and `Locator` are `Send + Sync`.
+
+## Locators
+
+Element ids go stale whenever the UI changes, and paths whenever something is inserted before
+the element. A `Locator` is the durable handle: `Locator::capture(&tree, &path)` (or
+`Index::locator`) records several independent descriptions of the element —
+
+- a generated selector that matched exactly it (see [Generating selectors](#generating-selectors)),
+- its identifier, raw role and label,
+- its path, its frame and the roles of its ancestors —
+
+and `locator.resolve(&fresh_tree)` (or `Index::resolve`) re-finds it by scoring every plausible
+candidate against all of them: the selector's matches, elements with the same identifier, with
+the same role and label, at the old path and among its siblings, and of the same role
+overlapping the old frame. A `Resolution` carries the element and its path, a `confidence` in
+`0.0..=1.0`, the strongest `strategy` that still held (`Selector`, `Identifier`,
+`RoleAndLabel`, `Path`, `Frame`, `Similarity`) and the runner-up's confidence, so ambiguity is
+visible. `Index::resolve_all` returns the ranked candidates.
+
+| Change between capture and replay | Typical result |
+| --- | --- |
+| none | confidence 1.0, strategy `Selector` |
+| elements inserted before it, window moved | about 0.85–0.9 (the selector still matches; path and frame no longer do) |
+| label changed (renamed, localized), same place | about 0.4, strategy `Path` or `Frame`: confirm before acting |
+| removed | no candidate, or a low-confidence neighbour |
+| duplicated | two candidates with nearly equal confidence |
+
+Rule of thumb: at least 0.9, act; 0.6 to 0.9, act if the action is harmless; below that, ask.
+`Locator::from_selector` wraps a hand-written selector (its confidence is 1 divided by the
+number of matches). Locators serialize to JSON with the selector as text; every field but
+`selector` is optional when deserializing.
 
 ## Fuzzy finding
 
@@ -490,27 +703,58 @@ anything, a label survives layout changes but not localization, a position survi
 insertions nor reordering. Record the generated selector for replay and treat a positional one
 as a hint that the application gives automation little to hold on to.
 
+## Hostile inputs
+
+A daemon runs selectors from agents against trees from arbitrary applications; neither may
+crash it or stall it. The guarantees:
+
+- **No recursion over the tree.** Traversal, `:has`, chain matching, indexing and all
+  generation keep explicit stacks, so a million-deep tree is fine on a 256 KiB thread stack.
+  (`cu_core::Element`'s own derived `Drop` and `Clone` do recurse; dropping a tree that deep
+  is the caller's problem.) Recursion depth is bounded by the selector's nesting, which the
+  parser limits to 32 levels and 256 compounds per chain.
+- **No quadratic matching.** Every test is a pure function of the element it is applied to, so
+  a run memoizes: `:has` steps label whole subtrees per scan (nested `:has` is linear per
+  step), searches along descendant and subsequent-sibling links remember their outcome per
+  start element once a run has walked more than a few times the tree size, `:nth-child(… of S)`
+  counts run along sibling lists once, `:closest` and `:in-window` searches stop at elements an
+  earlier search passed. Memo tables need dense node ids, so a plain walk that exceeds its step
+  budget switches to an index mid-scan and resumes where it was. Spatial anchors are bucketed
+  on a grid, so `row:below(row)` over 50,000 rows does not compare every pair.
+- **No panics on any input.** Malformed selectors are errors with spans; numbers that overflow
+  are rejected; NaN and infinite frames compare false and never index out of range.
+
+`tests/hostile.rs` checks each of these (deep chains, wide lists, nested `:has`, many
+anchors) under time limits; `tests/differential.rs` checks every evaluation path — walk,
+index, forced memoization, walk-to-index fallback at arbitrary points, `matches`,
+`Index::update` — against an independent reference evaluator on thousands of random trees and
+selectors.
+
 ## Performance
 
-Parsing and compiling a typical selector takes 1–2 µs; do it once and reuse the `Selector`.
+Parsing and compiling a typical selector takes about 1 µs; do it once and reuse the `Selector`.
 
 Matching goes right to left: the subject compound is tested against each candidate, and
-ancestors or siblings are consulted only for elements that pass. Tests within a compound run
-cheapest first (state flags, then string comparisons, then regular expressions, spatial tests,
-`:not`, `:has`). Matching does not allocate per element; results allocate one path each.
+ancestors or siblings are consulted only for elements that pass. Compilation turns each
+compound into a flat test list: role names become precompiled atoms compared byte-wise against
+the usual `AXRole` spelling first, text comparisons are pre-lowercased (and pre-normalised),
+substring searches use SIMD (`memchr`), and tests run in order of cost over selectivity
+(identifiers and rare state flags first, `:has` last). Regular expressions are prefiltered by
+the literal substrings every match must contain, so `[title=~"^Save \d*77$"]` only runs the
+regex engine on titles containing `Save ` and `77`. Child and next-sibling links are followed
+directly; only descendant and subsequent-sibling links need a search, which reports how much
+of the remaining search is futile (the scheme browsers use for CSS) and is memoized on large
+inputs (see [Hostile inputs](#hostile-inputs)). Matching does not allocate per element;
+results allocate one path each.
 
-Chains of combinators do not backtrack exponentially: a failed search reports how much of the
-remaining search is futile (the scheme browsers use for CSS), so `a b c d e f` costs at most
-one walk up the ancestors per compound.
+Without an index every query visits every element, about 5–15 ns per element for ordinary
+tests: tens of microseconds for 10,000 elements. That is close to the cost of touching the
+elements at all, which is why the index exists.
 
-Without an index every query visits every element, which costs roughly 10–60 ns per element for
-ordinary tests — tens of microseconds for a 1,000-element tree, a few hundred microseconds for
-10,000 — and more when every element runs a regular expression or a `:has`.
-
-An `Index` is a flattened copy of the tree's structure (parent, sibling and subtree links) plus
-lookup tables by role, subrole, identifier and by each lowercased word of title, description,
-value and identifier. Building it is a single pass at roughly 150–250 ns per element (about
-2 ms for 10,000 elements). With it:
+An `Index` is a flattened copy of the tree's structure (parent, sibling and subtree links),
+built in one pass of a few nanoseconds per element. Lookup tables — by role, by subrole and
+identifier, and by each lowercased word of title, description, value and identifier — are each
+built the first time a query can use one. With them:
 
 | Subject of the selector | Elements examined |
 | --- | --- |
@@ -521,43 +765,71 @@ value and identifier. Building it is a single pass at roughly 150–250 ns per e
 | anything else (`*`, `:focused`, `[title*=...]`) | all |
 
 The narrowest applicable list wins, so `button[title="Save"]` examines the elements containing
-the word `save`, not every button. Only the subject compound narrows the search; ancestors are
-then checked through parent links. Identifier and exact-label lookups therefore take a few
-hundred nanoseconds regardless of tree size.
+the word `save`, not every button. Compounds further left narrow the search too: in
+`#sidebar button` or `window[title="Settings"] > group row`, when the left compound has far
+fewer candidates than the subject, only the subject's candidates inside those subtrees are
+examined. Identifier and exact-label lookups take a few hundred nanoseconds regardless of tree
+size.
+
+`Index::update(next_snapshot)` rebuilds the structure and, when the shape is unchanged,
+carries the built lookup tables over, patching the word index for just the elements whose text
+changed: about 2.5 times cheaper than a fresh index with its tables.
 
 Rules of thumb:
 
 - One or two queries per snapshot: just call `select_*` on the tree.
-- More, or any generated selectors or fuzzy lookups: build an `Index` once per snapshot.
-- Put the most selective test on the subject: `window #save` is faster than relying on
-  `window:has(#save)`.
-- `:has(> x)` examines children only; `:has(x)` may examine a whole subtree per candidate.
-- Positional and spatial pseudo-classes run their inner selector once per query, not once per
-  element.
+- More, or any generated selectors, explanations, locators or fuzzy lookups: build an `Index`
+  once per snapshot, and `update` it for the next one.
+- Put the most selective test on the subject, or on a compound to its left: `#sidebar button`
+  is faster than `button:in-window(...)`.
+- `:has(> x)` examines children only; `:has(x)` may examine a whole subtree per candidate (but
+  each element at most once per query).
+- Positional, spatial and `:closest` pseudo-classes run their inner selector once per query,
+  not once per element.
 
-`cargo bench -p cu-query` measures a dozen selector shapes over synthetic 1k / 10k / 100k-element
-trees with and without the index. Indicative medians for the 10,000-element tree (about 2,440
-each of rows, labels, fields and buttons) on an Apple M5 Pro — taken while the machine was busy with
-other builds, so treat them as upper bounds:
+`cargo bench -p cu-query` measures a selection of selector shapes over synthetic 1k / 10k /
+100k-element trees with and without the index, plus index updates, explanations, locators and
+hostile shapes. Medians for the 10,000-element tree (about 2,440 each of rows, labels, fields
+and buttons) on an Apple M5 Pro, with the workspace's release profile (fat LTO), measured while
+other agents were compiling (load average 8–9 on 18 cores), so treat them as upper bounds:
 
 | Query (10,000 elements) | Matches | Walk | Index |
 | --- | ---: | ---: | ---: |
-| `#id-4960` | 3 | 110 µs | 0.2 µs |
-| `button[title="Save 4960"]` | 1 | 210 µs | 0.3 µs |
-| `"Label 4960"` | 1 | 180 µs | 0.2 µs |
-| `slider[title="nope"]` | 0 | 115 µs | 0.05 µs |
-| `button:enabled`, first match only | 1 | 0.2 µs | 0.1 µs |
-| `button:disabled` | 348 | 165 µs | 41 µs |
-| `window group > row > button:enabled` | 2,090 | 560 µs | 140 µs |
-| `text + textfield + button:has-action(AXPress)` | 2,438 | 390 µs | 250 µs |
-| `row:has(> button:disabled)` | 348 | 750 µs | 200 µs |
-| `window:last button:nth(3)` | 1 | 450 µs | 105 µs |
-| `textfield:right-of("Label 4960")` | 3 | 615 µs | 44 µs |
-| `button[title=~"^Save \d*77$"]` | 24 | 810 µs | 870 µs |
+| `#id-4960` | 3 | 65 µs | 0.17 µs |
+| `button[title="Save 4960"]` | 1 | 71 µs | 0.17 µs |
+| `"Label 4960"` | 1 | 72 µs | 0.16 µs |
+| `slider[title="nope"]` | 0 | 55 µs | 0.06 µs |
+| `button:enabled`, first match only | 1 | 0.11 µs | 0.08 µs |
+| `button:disabled` | 348 | 79 µs | 37 µs |
+| `window group > row > button:enabled` | 2,090 | 161 µs | 151 µs |
+| `text + textfield + button:has-action(AXPress)` | 2,438 | 229 µs | 208 µs |
+| `textfield[description~="FIELD 4960"]` | 1 | 105 µs | 59 µs |
+| `button[title=~"^Save \d*77$"]` | 24 | 134 µs | 82 µs |
+| `row:has(> button:disabled)` | 348 | 207 µs | 94 µs |
+| `window:last button:nth(3)` | 1 | 213 µs | 3.8 µs |
+| `textfield:right-of("Label 4960")` | 3 | 177 µs | 52 µs |
+| `group > row:nth-child(3) > button` | 244 | 89 µs | 55 µs |
+| `row > :nth-last-child(1 of :enabled)` | 2,438 | 370 µs | 292 µs |
+| `"Label 4960":closest(group)` | 1 | 207 µs | 52 µs |
+| `button[x>=200][width<100]` | 2,438 | 135 µs | 107 µs |
+| `button:in-window("window 0")` | 1,000 | 129 µs | 77 µs |
+| `[title="save  4960" in]` | 1 | 115 µs | 100 µs |
 
-On the same tree: building the index 2.3 ms, `find_best("save 4960 button")` through the index
-0.9 ms (every button shares the word "save"), `selector_for` through the index about 1 µs, and
-parsing `window[title~="Settings"] button[title="Save"]:enabled` 1.5 µs.
+On the same tree: building the index structure 65 µs (the lookup tables add about 1 ms the
+first time they are needed, mostly the word index); updating an index whose tables are built
+to a snapshot with 1% of values changed 0.4 ms, against 1.1 ms for a fresh index with tables;
+`find_best("save 4960 button")` 0.6 ms (every button shares the word "save"); `selector_for`
+1 µs; resolving a locator 8.5 µs; explaining a selector that matches nothing 2.1 ms (it runs a
+query per test of the failing compound and generates a selector per near miss).
+
+Compared with the first version of this crate on the same tree, walks are 1.5–3× faster
+(identifier 110 → 65 µs, regex 810 → 134 µs), indexed regex matching 10× faster
+(870 → 82 µs) and building an index 35× cheaper (2.3 ms → 65 µs, tables deferred).
+
+Hostile shapes (20,000 elements) all stay linear: `slider button` on a 20,000-deep chain of
+buttons 2.9 ms (it was quadratic, and a 100,000-deep chain overflowed the stack),
+`button:has(button:has(slider))` on it 2.1 ms, `button:in-window("x")` 1.7 ms; on a list of
+20,000 rows `slider ~ row` 1.2 ms, `row:below(row)` 0.8 ms, `row:nth-child(2n of row)` 1.0 ms.
 
 ## Grammar
 
@@ -567,22 +839,35 @@ complex         = compound { combinator compound }
 combinator      = whitespace | ">" | "+" | "~"
 compound        = ( role | "*" ) { part } | part { part }
 part            = "#" hash-name | string | attribute | pseudo
-attribute       = "[" attr-name [ operator value [ "i" | "s" ] ] "]"
+attribute       = "[" attr-name [ operator value { flags } ] "]"
+                | "[" prop-name [ cmp-operator prop-value ] "]"
 attr-name       = "title" | "value" | "description" | "desc" | "identifier" | "id"
                 | "role" | "subrole" | "label"
 operator        = "=" | "!=" | "*=" | "^=" | "$=" | "~=" | "=~"
 value           = string | identifier | number
+flags           = identifier made of "i", "n" and "s"
+prop-name       = "x" | "left" | "y" | "top" | "width" | "w" | "height" | "h" | "right"
+                | "bottom" | "center-x" | "cx" | "center-y" | "cy" | "children"
+                | "enabled" | "focused" | "selected"
+cmp-operator    = "=" | "!=" | "<" | "<=" | ">" | ">="
+prop-value      = number | string holding a number | "true" | "false"
 pseudo          = ":" ( "enabled" | "disabled" | "focused" | "selected" | "visible"
-                      | "actionable" | "first" | "last" )
+                      | "actionable" | "first" | "last"
+                      | "first-child" | "last-child" | "only-child" )
                 | ":has-action(" ( identifier | string ) ")"
                 | ":nth(" integer ")"
-                | ":text(" ( string | identifier | number ) ")"
+                | ":text(" ( string | identifier | number ) [ flags ] ")"
                 | ":has(" relative { "," relative } ")"
                 | ":not(" selector-list ")"
                 | ":near(" complex [ "," number ] ")"
                 | ( ":below(" | ":above(" | ":left-of(" | ":right-of(" ) selector-list ")"
-                | ":within(" number "," number "," number "," number ")"
+                | ( ":within(" | ":visible-in(" ) number "," number "," number "," number ")"
+                | ( ":nth-child(" | ":nth-last-child(" ) an-plus-b [ "of" selector-list ] ")"
+                | ":closest(" selector-list ")"
+                | ":in-window(" ( string | identifier | number ) ")"
 relative        = [ ">" | "+" | "~" ] complex
+an-plus-b       = "odd" | "even" | [ "+" | "-" ] integer
+                | [ [ "+" | "-" ] [ integer ] ] "n" [ ( "+" | "-" ) integer ]   (spaces allowed)
 
 role            = identifier
 identifier      = ( letter | "_" ) { letter | digit | "_" | "-" }
