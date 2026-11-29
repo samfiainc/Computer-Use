@@ -200,8 +200,10 @@ impl Fixture {
         if layout.scrolled_labels > 0 {
             let height = (layout.scrolled_labels as f64 * 16.0).max(400.0) + 220.0;
             let document = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, 0.0, 280.0, height));
+            // The document is not flipped, so the scroll view opens on its bottom 200 points:
+            // the first half-dozen labels sit there, above the nested scroll view (4..104).
             for i in 0..layout.scrolled_labels {
-                let frame = rect(4.0, 220.0 + i as f64 * 16.0, 200.0, 15.0);
+                let frame = rect(4.0, 110.0 + i as f64 * 16.0, 200.0, 15.0);
                 document.addSubview(&label(mtm, &format!("scrolled {i}"), frame));
             }
             // A scroll view inside the scroll view, itself showing only part of its content.

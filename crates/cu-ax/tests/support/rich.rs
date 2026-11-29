@@ -362,8 +362,9 @@ pub fn self_cycle_check(mtm: MainThreadMarker) {
     assert!(!tree.truncated);
 }
 
+/// The window checks. [`menu_checks`] runs separately, against a fixture without the table:
+/// with it the full snapshot is truncated by `max_children`, and truncated ones are not patched.
 pub fn checks(fixture: &mut Fixture) {
-    menu_checks(fixture, true);
     let backend = AxBackend::new();
 
     // --- A table with 100 000 rows. ---

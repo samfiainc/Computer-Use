@@ -63,6 +63,15 @@ mod fixture {
         if let Err(panic) = result {
             std::panic::resume_unwind(panic);
         }
+        // The menu and notification checks need a full snapshot that is not truncated (a
+        // truncated one is never patched), so not the window with the 100 000-row table.
+        let menus = Fixture::build_with(mtm, Layout { menu: true, ..Layout::default() });
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::rich::menu_checks(&menus, true)));
+        drop(menus);
+        if let Err(panic) = result {
+            std::panic::resume_unwind(panic);
+        }
         let mut rich = Fixture::build_with(
             mtm,
             Layout { labels: 60, table_rows: super::rich::TABLE_ROWS, scrolled_labels: 400, menu: true },
