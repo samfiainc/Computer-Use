@@ -159,7 +159,7 @@ fn record_replay_report() {
     let traj = dir.join("traj");
     let t = traj.to_str().unwrap();
     let script = write(&dir, "s.cu", "click 340 415\ntype hello\nkey return\n");
-    let v = mock_json(&["record", t, "run", script.to_str().unwrap()]);
+    let v = mock_json(&["record", "--keep-text", t, "run", script.to_str().unwrap()]);
     assert_eq!(v["result"]["command"], "run");
     assert_eq!(v["result"]["result"]["ran"], 3);
     assert!(v["result"]["recording"]["calls"].as_u64().unwrap() >= 3, "{v}");
@@ -176,6 +176,13 @@ fn record_replay_report() {
     let html = dir.join("r.html");
     assert_eq!(code(&raw(&["report", t, "--html", "-o", html.to_str().unwrap()])), 0);
     assert!(std::fs::read_to_string(&html).unwrap().contains("<html"));
+
+    // By default typed text is stored as a hash: replay skips retyping it.
+    let private = dir.join("private");
+    mock_json(&["record", private.to_str().unwrap(), "run", script.to_str().unwrap()]);
+    let v = mock_json(&["replay", private.to_str().unwrap(), "--speed", "0"]);
+    assert_eq!(v["result"]["steps"][1]["status"], "skipped", "{v}");
+    assert!(!events(&v).contains("TypeText"));
 
     // Packed single-file recordings work too.
     let packed = dir.join("one.cutraj");

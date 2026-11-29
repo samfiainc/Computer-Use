@@ -243,6 +243,7 @@ CU_MCP_COORDINATES, CU_MCP_LOG)."),
     cmd!("record", "PATH COMMAND...", 2, None, "Record a trajectory of another command", [
         sw("packed", "Write a single packed file instead of a directory"),
         sw("no-frames", "Do not store screenshot pixels"),
+        sw("keep-text", "Store typed text and set values verbatim (default: salted hashes) so replays retype them"),
     ], raw_after = 1, details = "Example: cu record traj/ run script.jsonl"),
     cmd!("replay", "PATH", 1, Some(1), "Re-execute a recorded trajectory", [
         val("speed", "X", "Playback speed (1 = real time, 0 = back to back; default 1)"),

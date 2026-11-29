@@ -48,6 +48,9 @@ pub fn record(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         options.frames_before_actions = false;
         options.frames_after_actions = false;
     }
+    if p.has("keep-text") {
+        options.redaction = cu_record::Redaction::keep_text();
+    }
     ctx.record_into(sink, options)?;
     let result = crate::cmd::dispatch(ctx, &inner);
     let summary = ctx.finish_recording()?;
