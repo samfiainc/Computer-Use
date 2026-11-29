@@ -21,6 +21,8 @@ was checked by reading the code only. Those items are listed under
 | `cec3c9e` | `ChangeSignal::wait` (and with it `wait_quiet`), `FrameSlot::wait_until` and `main_thread::wait` computed `Instant::now() + timeout`, which panics for a timeout such as `Duration::MAX`. They now use `checked_add` and treat an overflow as "no deadline". Tests: `an_unrepresentable_timeout_means_no_deadline`, `wait_until_accepts_an_unrepresentable_timeout`. | crash (panic in the public API) |
 | `04df9ee` | The SAFETY note on `CGDisplayRegisterReconfigurationCallback` said the callback "only touches an atomic", but it also runs the listeners. The note on `sck::supported()` said classes "would not resolve", but the framework is strongly linked, so the binary does not load at all below 12.3. | doc |
 | `bc40bc4` | Clippy lints gated on the MSRV after the bump to 1.88 (`as_chunks`, `repeat_n`). Behaviour is unchanged. | lint |
+| `5430713` | Found in the first permitted run. A static screen makes ScreenCaptureKit send nothing at all, so a fresh capture waited out `fresh_wait` (100 ms) for an idle sample that never came, then took a one-shot: 149 ms p50. Fresh captures now also accept the stream's silence for one refresh plus delivery slack after the call (see README, "Fresh captures"). The first-frame wait drops from 1 s to `max(6 frame intervals, 100 ms)`. Tests: `a_quiet_stream_answers_a_fresh_capture_within_a_frame_without_a_one_shot` and three siblings. | slow (wrong design assumption) |
+| `0e12bd0` | A capture blocked on `startCaptureWithCompletionHandler` for up to the 3 s timeout. The completion is no longer awaited: a later error fails the stream, and a stream silent for four timeouts after starting is retired with back-off. Test: `a_stream_that_never_delivers_anything_is_retired_and_restarted_after_a_back_off`. | slow cold path |
 
 ## What was checked
 
@@ -202,7 +204,24 @@ and `change.rs` are safe Rust; their panics on bad sizes are documented.
 
 ## Live-only assumptions
 
-These need a run with Screen Recording granted, the screen unlocked and the displays awake:
+Status after the first permitted runs (2026-11-29: Screen Recording granted, screen unlocked,
+displays awake, macOS 26.6):
+
+* **Confirmed:** streams start and deliver; the start completion arrives 100–150 ms after the
+  call and the first frame 5–8 ms after that, even when the display is quiet. Buffers are
+  32BGRA and pass the runtime layout checks (no `frames_rejected` in any run). Dirty rectangles
+  arrive and lie inside the display. Completion handlers work with the caller on the main
+  thread: `fresh_probe` runs everything from `main()`, and one-shots took ~50 ms with no
+  run-loop pumping delay. On-demand frames are read once per new frame. No crash, leak or
+  rejected frame was seen over several thousand frames.
+* **Refuted:** "an unchanged screen produces idle samples at the frame interval". Idle samples
+  arrive only while something else on the display changes; a static screen sends nothing.
+  Fixed in `5430713`.
+* **Still assumed** (items below, except as noted): 1 (exactly-once completion), 2 (delegate
+  and output lifetimes), 3 (surface reuse while parked), 6 (reconfiguration callback), 7 (the
+  periodic macOS 15+ confirmation; it was not shown during these runs), 8.
+
+The original list:
 
 1. ScreenCaptureKit invokes every completion handler exactly once or releases it without
    calling it, on a private queue rather than the main queue. If it ever used the main queue

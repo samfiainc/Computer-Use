@@ -21,7 +21,7 @@ and has not been run against a real screen, and how to validate the rest.
 | Request | Served by | Cost |
 | --- | --- | --- |
 | Display, `max_age_ms > 0` | running stream | pointer load + refcount (tens of ns) |
-| Display, `max_age_ms == 0` | running stream, after it confirms the screen as of the call | up to ~2 frame intervals |
+| Display, `max_age_ms == 0` | running stream: the next sample shown after the call, or its silence for one refresh (see "Fresh captures") | 11–18 ms |
 | Region on one display | crop of the display stream's frame, cached per frame | one small copy per new frame |
 | Region across displays | crops of each display's frame, assembled at the highest density | crop + resample per new frame |
 | Window | one-shot (`SCScreenshotManager`), or a per-window stream with `window_streams` | tens of ms, or as for displays |
@@ -42,7 +42,9 @@ Options on `CaptureConfig` (all additive, defaults unchanged from the first vers
 Two behaviours changed with the second version, without any API change: a region spanning
 displays is now composited from all of them (it used to be clipped to the display it mostly
 covered), and a stream that starts without delivering a first frame is kept and used once it
-does (it used to be stopped and retried).
+does (it used to be stopped and retried). The third version (after the first permitted runs)
+made fresh captures trust a quiet stream and stopped blocking captures on stream start; see
+"Fresh captures".
 
 ## Change notification
 
@@ -84,13 +86,15 @@ Newer APIs are behind `available!` checks; nothing newer than macOS 14 is called
 
 ## Verification status
 
-This crate was written and reviewed on a machine whose terminal does **not** have the Screen
-Recording permission, so no ScreenCaptureKit stream or screenshot has ever run.
+The first two versions were written without the Screen Recording permission. Since
+2026-11-29 the permission is granted on the development machine (Apple M5 Pro, macOS 26.6, a
+120 Hz built-in display and a 240 Hz external one), and every read-only live path has run.
 
 Verified by tests that run without the permission (`cargo test -p cu-capture`):
 
-* All routing, caching, freshness, idle-stop, back-off, reconfiguration, window-stream,
-  composite-region, on-demand and change-notification logic, against a fake platform.
+* All routing, caching, freshness (including the quiet rule below), idle-stop, back-off,
+  reconfiguration, window-stream, composite-region, on-demand and change-notification logic,
+  against a fake platform.
 * The stream callback, fed synthetic `CMSampleBuffer`s with ScreenCaptureKit's attachments:
   status handling, display-time mapping, dirty-rectangle decoding (both encodings), eager and
   on-demand publishing.
@@ -102,21 +106,66 @@ Verified by tests that run without the permission (`cargo test -p cu-capture`):
 * Selectors and protocol conformance of the delegate class, configuration values, error mapping.
 * The denied path end to end: every capture returns `PermissionDenied` without prompting.
 
-Not verified (needs the permission — see below):
+Verified live (`cargo test -p cu-capture --release --test capture`, the `fresh_probe` example
+and `cargo bench -p cu-capture --bench capture`):
 
-* That streams start, deliver frames and stop; frame timing and latency.
-* That an unchanged screen produces "idle" samples at the frame interval. If it does not, fresh
-  captures still return correct frames, via one-shots, after a shortened wait.
-* That a stream delivers a first frame on a still screen. If it does not, the stream is kept and
-  one-shots serve captures until it speaks.
-* That completion handlers arrive off the main queue. If they do not, waits on the main thread
-  service the run loop instead of deadlocking.
-* The units of dirty rectangles on scaled streams. Rectangles that do not fit the frame are
-  reported as "unknown" rather than converted on a guess.
-* On-demand mode against real capture surfaces; window streams (especially of covered or
-  minimised windows); composited regions on real multi-display setups; the CoreGraphics
-  fallback and its cursor; the reconfiguration callback (needs a main run loop and a display
-  change).
+* Streams start (content query 35–75 ms, start completion 100–150 ms after the call, first
+  frame 5–8 ms after that), deliver frames and idle samples, and stop. Delivery latency (shown
+  on screen → readable here) is 1–5 ms typically, up to ~20 ms under load; a 3024×1964 eager
+  copy takes 1.3–2 ms.
+* While the screen changes, samples (changed or idle) arrive one frame interval apart (17.4 ms
+  p50, p90 19 ms, max 28 ms at the 60 fps cap). **On a static screen ScreenCaptureKit sends
+  nothing at all**, not even idle samples. Fresh captures therefore no longer wait for an idle
+  sample: see "Fresh captures" below.
+* One-shots: about 50 ms for a display or a window from a warm process, 100–230 ms for the
+  first one; window streams; on-demand frames and borrowed views (one copy per new frame, 0.7 µs
+  per view); dirty rectangles in frame pixels; completion handlers from the main thread.
+
+Still not verified: composited regions on a real side-by-side layout (the second display here
+sits above the main one), the CoreGraphics fallback and its cursor, the reconfiguration callback,
+and covered or minimised windows.
+
+### Fresh captures (`max_age_ms == 0`)
+
+A fresh capture returns a frame that was current at the moment of the call. The stream answers
+it with whichever comes first:
+
+* a sample shown at or after the call (a changed frame, or an idle confirmation);
+* **quiet**: the stream has delivered nothing newer by
+  `max(call + display refresh, last sample + frame interval) + latency slack`. A change shown at
+  or before the call would have been captured at the next refresh, no sooner than one frame
+  interval after the previous sample, and would have arrived after the delivery latency. So
+  the held frame is still current. The slack is twice the smoothed delivery latency, clamped
+  to 3–25 ms. Window streams use the refresh of the display they are on. Samples reporting blank,
+  suspended or stopped capture switch the rule off until the next good sample.
+
+Only when neither happens within `fresh_wait` (100 ms) is a one-shot taken. `CaptureStats`
+counts quiet answers in `quiet_confirmations`.
+
+| Fresh capture, warm process, 100 ms between calls | before | after |
+| --- | --- | --- |
+| Display, static screen (benchmark C2) | 149 ms p50 (100 ms wait + one-shot) | 11–14 ms when quiet (one 120/240 Hz refresh + slack) |
+| Display, changing screen | 16.5 ms p50 | 16–17.5 ms p50 (the next sample; the 60 fps cap sets this) |
+| Region 400×300 (benchmark C4) | 149 ms p50 static | 11.7 ms p50 on a mostly static display, 17 ms on a changing one |
+| Window, `window_streams: true` | 45 ms p50 (window streams never send idle samples) | 13.8 ms p50 |
+| Window, one-shot (default) | 41–50 ms p50 | unchanged |
+| Cold first fresh capture, main thread | 3.2 s in the benchmark run (85.7 % success) | 180–230 ms from `fresh_probe`, 290–450 ms through `cu-bench __once` under load (8 of 8) |
+
+The cold path changed in two ways. A capture no longer blocks on the stream's start completion
+(it waited up to the 3 s timeout); it waits at most `max(6 frame intervals, 100 ms)` for the
+first frame, then takes a one-shot. A stream that has delivered nothing for four timeouts after
+starting counts as a failed start and is retried after the usual back-off. The 3.2 s cold
+captures and their one failure (`timed out after 3s: taking screenshot`) could not be
+reproduced on this machine afterwards (15 cold runs before and after the change, 150–450 ms,
+all successful, on a changing screen). A
+ScreenCaptureKit call that hangs is now bounded at the capture by the first-frame wait for
+streams, but still by `timeout` for one-shots.
+
+To measure on your own screen:
+
+```sh
+cargo run --release -p cu-capture --example fresh_probe -- [iterations] [pause_ms] [display_id] [window_id]
+```
 
 ## Validating the live paths
 
@@ -179,7 +228,9 @@ upper bounds rather than best cases):
 With the permission, `capture/cached` and `capture/cached_while_watched` should match
 `slot/latest` plus a few tens of nanoseconds of routing, `capture/on_demand_view` should be a
 few microseconds, `capture/fresh` about one frame interval and `capture/one_shot` tens of
-milliseconds.
+milliseconds. Measured with the permission (load average 6–9): `capture/cached` 36 ns,
+`capture/on_demand_view` 0.67 µs, `capture/fresh` 18.5 ms on a changing screen,
+`capture/one_shot` 58 ms, `capture/displays` 79 µs.
 
 ## Known gaps
 
