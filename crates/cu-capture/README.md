@@ -121,6 +121,10 @@ and `cargo bench -p cu-capture --bench capture`):
   first one; window streams; on-demand frames and borrowed views (one copy per new frame, 0.7 µs
   per view); dirty rectangles in frame pixels; completion handlers from the main thread.
 
+* While the screen is locked or the main display sleeps, ScreenCaptureKit lists **no displays
+  at all**: streams cannot start and SCK one-shots fail with "offers no displays right now"
+  (the CoreGraphics fallback may still answer). The live tests skip in that state.
+
 Still not verified: composited regions on a real side-by-side layout (the second display here
 sits above the main one), the CoreGraphics fallback and its cursor, the reconfiguration callback,
 and covered or minimised windows.
