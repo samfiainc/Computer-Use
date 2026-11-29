@@ -1,0 +1,258 @@
+//! Provider-neutral plumbing for the model clients: an HTTP request/response pair that pure
+//! builder functions produce and parse, the [`Transport`] seam that actually sends it, token
+//! usage, errors, and a server-sent-events parser.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// A fully built HTTP request. Builders in the provider modules return this without doing any
+/// I/O, so request shapes can be golden-tested and sent with any HTTP stack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpRequest {
+    pub method: &'static str,
+    pub url: String,
+    /// Header name/value pairs, lower-case names.
+    pub headers: Vec<(String, String)>,
+    pub body: Value,
+}
+
+impl HttpRequest {
+    /// The value of a header, by lower-case name.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// A complete HTTP response. For streaming requests `body` is the whole event stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+/// Sends a request and returns the complete response body. Implementations must not treat a
+/// non-2xx status as a transport error; return it and let the client turn it into
+/// [`AgentError::Api`].
+pub trait Transport {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError>;
+}
+
+impl<T: Transport + ?Sized> Transport for &T {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
+        (**self).send(request)
+    }
+}
+
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, AgentError> {
+        (**self).send(request)
+    }
+}
+
+/// Errors from talking to a model or running the agent loop.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AgentError {
+    /// The request never produced an HTTP response (DNS, TLS, timeout, ...).
+    #[error("transport error: {0}")]
+    Transport(String),
+    /// The API answered with an error status or an in-band error event.
+    #[error("API error (HTTP {status}): {message}")]
+    Api { status: u16, message: String },
+    /// The response body was not the JSON shape the provider documents.
+    #[error("could not parse {what}: {source}")]
+    Parse {
+        what: &'static str,
+        #[source]
+        source: serde_json::Error,
+    },
+    /// The response parsed but violates the protocol (truncated stream, missing id, ...).
+    #[error("protocol error: {0}")]
+    Protocol(String),
+    #[error(transparent)]
+    Core(#[from] cu_core::Error),
+}
+
+impl AgentError {
+    pub(crate) fn parse(what: &'static str) -> impl FnOnce(serde_json::Error) -> AgentError {
+        move |source| AgentError::Parse { what, source }
+    }
+
+    /// True for failures worth retrying after a pause (429, 5xx, transport).
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            AgentError::Transport(_) => true,
+            AgentError::Api { status, .. } => matches!(status, 408 | 409 | 429 | 500..=599),
+            _ => false,
+        }
+    }
+}
+
+/// Turn a non-2xx response into [`AgentError::Api`], extracting the provider's error message
+/// when the body is the usual `{"error": {"message": ...}}` envelope.
+pub(crate) fn check_status(response: &HttpResponse) -> Result<(), AgentError> {
+    if (200..300).contains(&response.status) {
+        return Ok(());
+    }
+    let message = serde_json::from_str::<Value>(&response.body)
+        .ok()
+        .and_then(|v| error_message(&v))
+        .unwrap_or_else(|| response.body.chars().take(500).collect());
+    Err(AgentError::Api { status: response.status, message })
+}
+
+/// The human-readable message inside a provider error envelope.
+pub(crate) fn error_message(value: &Value) -> Option<String> {
+    let error = value.get("error").unwrap_or(value);
+    let message = error.get("message").and_then(Value::as_str)?;
+    Some(match error.get("type").or_else(|| error.get("code")).and_then(Value::as_str) {
+        Some(kind) => format!("{kind}: {message}"),
+        None => message.to_string(),
+    })
+}
+
+/// Token accounting for one request, normalized across providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Usage {
+    /// Input tokens billed at the normal rate (excludes cache reads and writes where the
+    /// provider reports those separately).
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// Input tokens served from the provider's prompt cache.
+    pub cached_input_tokens: u64,
+    /// Input tokens written to the prompt cache (Anthropic).
+    pub cache_write_tokens: u64,
+}
+
+impl Usage {
+    /// Everything the model read or wrote.
+    pub fn total(&self) -> u64 {
+        self.input_tokens + self.output_tokens + self.cached_input_tokens + self.cache_write_tokens
+    }
+
+    pub fn add(&mut self, other: &Usage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cached_input_tokens += other.cached_input_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+    }
+}
+
+/// One server-sent event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SseEvent {
+    /// The `event:` field, empty when the stream does not name events.
+    pub event: String,
+    /// The `data:` lines joined with newlines.
+    pub data: String,
+}
+
+/// Incremental parser for `text/event-stream`. Feed it chunks as they arrive; it returns the
+/// events completed so far and buffers the rest.
+#[derive(Debug, Default)]
+pub struct SseParser {
+    buffer: String,
+    event: String,
+    data: Vec<String>,
+}
+
+impl SseParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn line(&mut self, line: &str, out: &mut Vec<SseEvent>) {
+        if line.is_empty() {
+            if !self.data.is_empty() || !self.event.is_empty() {
+                out.push(SseEvent { event: std::mem::take(&mut self.event), data: self.data.join("\n") });
+                self.data.clear();
+            }
+            return;
+        }
+        if line.starts_with(':') {
+            return;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "event" => self.event = value.to_string(),
+            "data" => self.data.push(value.to_string()),
+            _ => {}
+        }
+    }
+
+    /// Feed more of the stream.
+    pub fn push(&mut self, chunk: &str) -> Vec<SseEvent> {
+        self.buffer.push_str(chunk);
+        let mut out = Vec::new();
+        while let Some(end) = self.buffer.find('\n') {
+            let line: String = self.buffer.drain(..=end).collect();
+            self.line(line.trim_end_matches(['\n', '\r']), &mut out);
+        }
+        out
+    }
+
+    /// Signal end of stream, flushing an event that was not followed by a blank line.
+    pub fn finish(&mut self) -> Vec<SseEvent> {
+        let mut out = Vec::new();
+        let rest = std::mem::take(&mut self.buffer);
+        if !rest.is_empty() {
+            self.line(rest.trim_end_matches('\r'), &mut out);
+        }
+        self.line("", &mut out);
+        out
+    }
+
+    /// Parse a complete stream body.
+    pub fn parse_all(body: &str) -> Vec<SseEvent> {
+        let mut parser = Self::new();
+        let mut events = parser.push(body);
+        events.extend(parser.finish());
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sse_handles_chunking_comments_and_crlf() {
+        let stream = "event: a\ndata: {\"x\":1}\n\n: keep-alive\n\ndata: one\r\ndata: two\r\n\r\nevent: tail\ndata: end";
+        let whole = SseParser::parse_all(stream);
+        assert_eq!(
+            whole,
+            [
+                SseEvent { event: "a".into(), data: "{\"x\":1}".into() },
+                SseEvent { event: String::new(), data: "one\ntwo".into() },
+                SseEvent { event: "tail".into(), data: "end".into() },
+            ]
+        );
+        // Byte-at-a-time delivery yields the same events.
+        let mut parser = SseParser::new();
+        let mut events = Vec::new();
+        for i in 0..stream.len() {
+            events.extend(parser.push(&stream[i..i + 1]));
+        }
+        events.extend(parser.finish());
+        assert_eq!(events, whole);
+    }
+
+    #[test]
+    fn status_and_usage() {
+        assert!(check_status(&HttpResponse { status: 200, body: String::new() }).is_ok());
+        let err = check_status(&HttpResponse {
+            status: 429,
+            body: r#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#.into(),
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "API error (HTTP 429): rate_limit_error: slow down");
+        assert!(err.is_retryable());
+        let err = check_status(&HttpResponse { status: 400, body: "<html>".into() }).unwrap_err();
+        assert!(!err.is_retryable() && err.to_string().contains("<html>"));
+        let mut total =
+            Usage { input_tokens: 1, output_tokens: 2, cached_input_tokens: 3, cache_write_tokens: 4 };
+        total.add(&Usage { input_tokens: 10, ..Default::default() });
+        assert_eq!(total.total(), 20);
+    }
+}
