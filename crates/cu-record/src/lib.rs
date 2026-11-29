@@ -103,4 +103,5 @@ pub use script::{Script, ScriptOp, ScriptOptions, ScriptStep, SCRIPT_VERSION};
 pub use stats::{LatencyStats, PhaseStats, Stats};
 pub use store::{Recovery, Sink};
 pub use trajectory::{FrameItem, Summary, Trajectory, TrimRange};
+pub use viewer::ViewerOptions;
 pub use writer::{TrajectoryWriter, WriteStats, WriterOptions};
