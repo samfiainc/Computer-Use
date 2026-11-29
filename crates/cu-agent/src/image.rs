@@ -56,7 +56,7 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
         return RgbImage { width: dw as u32, height: dh as u32, data: out };
     }
     // Channel offsets of R, G, B inside a source pixel.
-    let (r, g, b) = match frame.format {
+    let (r, g, b_off) = match frame.format {
         PixelFormat::Rgba8 => (0, 1, 2),
         PixelFormat::Bgra8 => (2, 1, 0),
     };
@@ -70,7 +70,26 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
         for y in 0..dh {
             let row = &frame.row((y0 as usize + y) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
             for (dst, px) in out[y * dw * 3..(y + 1) * dw * 3].chunks_exact_mut(3).zip(row.chunks_exact(4)) {
-                dst.copy_from_slice(&[px[r], px[g], px[b]]);
+                dst.copy_from_slice(&[px[r], px[g], px[b_off]]);
+            }
+        }
+        return RgbImage { width: dw as u32, height: dh as u32, data: out };
+    }
+    if sw == dw * 2 && sh == dh * 2 {
+        // Exactly 2:1 — a Retina capture sent at point size, the common case. Same rounding as
+        // the general path below, without its per-pixel span bookkeeping.
+        for y in 0..dh {
+            let top = &frame.row((y0 as usize + y * 2) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
+            let bottom =
+                &frame.row((y0 as usize + y * 2 + 1) as u32)[x0 as usize * 4..(x0 as usize + sw) * 4];
+            let line = &mut out[y * dw * 3..(y + 1) * dw * 3];
+            for ((dst, a), b) in line.chunks_exact_mut(3).zip(top.chunks_exact(8)).zip(bottom.chunks_exact(8))
+            {
+                let avg = |c: usize| {
+                    ((u32::from(a[c]) + u32::from(a[c + 4]) + u32::from(b[c]) + u32::from(b[c + 4]) + 2) / 4)
+                        as u8
+                };
+                dst.copy_from_slice(&[avg(r), avg(g), avg(b_off)]);
             }
         }
         return RgbImage { width: dw as u32, height: dh as u32, data: out };
@@ -86,7 +105,7 @@ pub fn resample(frame: &Frame, src: PixelRect, target: ImageSize) -> RgbImage {
                 for px in row[xa * 4..xb * 4].chunks_exact(4) {
                     acc[0] += u32::from(px[r]);
                     acc[1] += u32::from(px[g]);
-                    acc[2] += u32::from(px[b]);
+                    acc[2] += u32::from(px[b_off]);
                 }
             }
         }
@@ -446,6 +465,41 @@ mod tests {
         let two = downscale(&strip, ImageSize::new(2, 1));
         assert_eq!((two.pixel(0, 0), two.pixel(1, 0)), ([45, 45, 45], [60, 60, 60]));
         assert_eq!(downscale_rgb(&half, ImageSize::new(1, 1)).pixel(0, 0), [75, 0, 100]);
+    }
+
+    #[test]
+    fn two_to_one_fast_path_matches_the_general_filter() {
+        // A noisy 2x frame with row padding, in both pixel formats.
+        let (w, h, stride) = (38u32, 22u32, 38 * 4 + 12);
+        let mut state = 0x2545_F491u32;
+        let data: Vec<u8> = (0..stride * h as usize)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state >> 8) as u8
+            })
+            .collect();
+        for format in [PixelFormat::Bgra8, PixelFormat::Rgba8] {
+            let frame = Frame::new(w, h, stride, format, Rect::new(0.0, 0.0, 19.0, 11.0), data.clone());
+            let fast = downscale(&frame, ImageSize::new(19, 11));
+            for (x, y) in [(0u32, 0u32), (18, 10), (7, 3), (12, 9)] {
+                let mut sum = [0u32; 3];
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let px = frame.rgba(x * 2 + dx, y * 2 + dy);
+                    (0..3).for_each(|c| sum[c] += u32::from(px[c]));
+                }
+                assert_eq!(fast.pixel(x, y), sum.map(|s| ((s + 2) / 4) as u8), "{format:?} ({x}, {y})");
+            }
+            // A sub-rectangle at an odd offset takes the same path.
+            let part =
+                resample(&frame, PixelRect { x: 3, y: 5, width: 20, height: 12 }, ImageSize::new(10, 6));
+            let px: Vec<[u8; 4]> =
+                [(3, 5), (4, 5), (3, 6), (4, 6)].into_iter().map(|(x, y)| frame.rgba(x, y)).collect();
+            let expected: [u8; 3] =
+                std::array::from_fn(|c| ((px.iter().map(|p| u32::from(p[c])).sum::<u32>() + 2) / 4) as u8);
+            assert_eq!(part.pixel(0, 0), expected);
+        }
     }
 
     #[test]
