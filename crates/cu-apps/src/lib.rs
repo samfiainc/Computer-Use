@@ -26,6 +26,7 @@ use std::time::Duration;
 use cu_core::{AppControl, AppInfo, Error, Pid, Point, Rect, Result, Size, WindowId, WindowInfo};
 use serde::{Deserialize, Serialize};
 
+pub mod changes;
 pub mod permissions;
 pub mod resolve;
 pub mod system;
@@ -34,6 +35,7 @@ pub mod window;
 #[cfg(target_os = "macos")]
 mod mac;
 
+pub use changes::{Change, ChangeEvent, ChangeMask, ChangeSource, InterestGuard, Subscription};
 pub use permissions::{PermissionState, PermissionStatus};
 pub use system::{OsVersion, SystemInfo};
 pub use window::WindowQuery;
