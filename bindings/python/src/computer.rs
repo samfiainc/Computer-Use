@@ -13,12 +13,12 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString};
 
 use crate::convert::{
-    button_from, chord_from, from_py, key_from, modifiers_from, plan_hotkey, point_from, points_from,
-    rect_from, to_py, type_name, Hotkey,
+    button_from, chord_from, duration_from, finite_point, from_py, key_from, modifiers_from, plan_hotkey,
+    point_from, points_from, rect_from, to_py, type_name, Hotkey,
 };
 use crate::element::{Element, Tree};
 use crate::errors::{invalid, to_py_err, OrRaise};
-use crate::gil::detach;
+use crate::gil::{detach, interruptible_sleep};
 use crate::mock::Mock;
 use crate::observe::Observation;
 use crate::screenshot::Screenshot;
@@ -36,6 +36,20 @@ pub struct Computer {
     kind: &'static str,
     mock: Option<MockComputer>,
     last_observation: Mutex<Option<Arc<cu_observe::Observation>>>,
+}
+
+/// Reject actions carrying NaN or infinite coordinates (see `convert::finite_point`).
+fn check_action(action: &Action) -> PyResult<()> {
+    let at = |p: &Option<Point>| p.map_or(Ok(()), |p| finite_point(p).map(drop));
+    match action {
+        Action::MouseMove { to } => finite_point(*to).map(drop),
+        Action::Click { at: p, .. } | Action::MouseDown { at: p, .. } | Action::MouseUp { at: p, .. } => {
+            at(p)
+        }
+        Action::Drag { path, .. } => path.iter().try_for_each(|p| finite_point(*p).map(drop)),
+        Action::Scroll { at: p, dx, dy } => at(p).and_then(|()| finite_point(Point::new(*dx, *dy)).map(drop)),
+        _ => Ok(()),
+    }
 }
 
 fn raise(e: Error) -> PyErr {
@@ -90,7 +104,7 @@ impl Computer {
             return Ok(None);
         };
         if let Some(y) = y {
-            return Ok(Some(Point::new(x.extract()?, y)));
+            return finite_point(Point::new(x.extract()?, y)).map(Some);
         }
         if let Ok(el) = x.cast::<Element>() {
             let el = el.get();
@@ -331,7 +345,7 @@ impl Computer {
             _ => return Err(invalid("pass at most one of region, window, display")),
         };
         let frame = self.capture(py, CaptureOptions { target, max_dimension, show_cursor, max_age_ms: 0 })?;
-        Ok(Screenshot::new(frame))
+        Screenshot::new(frame).or_raise()
     }
 
     /// Current cursor position in points, `(x, y)`.
@@ -474,6 +488,7 @@ impl Computer {
     #[pyo3(signature = (dy=0.0, dx=0.0, *, at=None))]
     fn scroll(&self, py: Python<'_>, dy: f64, dx: f64, at: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
         let at = self.at(at, None)?;
+        finite_point(Point::new(dx, dy))?;
         let input = &self.backend.input;
         detach(py, || input.scroll(at, dx, dy)).or_raise()
     }
@@ -541,11 +556,23 @@ impl Computer {
 
     /// Execute one action dict (or a list of them) in the toolkit's action vocabulary, e.g.
     /// `{"type": "click", "at": {"x": 10, "y": 20}}` or `{"type": "key", "chord": "cmd+c"}`.
+    /// `KeyboardInterrupt` is honoured between actions and during `{"type": "wait"}`; the
+    /// remaining actions are then skipped (use `with computer:` to release held keys).
     fn perform(&self, py: Python<'_>, action: &Bound<'_, PyAny>) -> PyResult<()> {
         let actions: Vec<Action> =
             if action.cast::<PyList>().is_ok() { from_py(action)? } else { vec![from_py(action)?] };
+        actions.iter().try_for_each(check_action)?;
         let backend = &self.backend;
-        detach(py, || actions.iter().try_for_each(|a| backend.perform(a))).or_raise()
+        for action in &actions {
+            // Between actions (and inside waits) pending signals are delivered, so Ctrl-C
+            // interrupts a long script instead of waiting for all of it.
+            py.check_signals()?;
+            match action {
+                Action::Wait { ms } => interruptible_sleep(py, Duration::from_millis(u64::from(*ms)))?,
+                other => detach(py, || backend.perform(other)).or_raise()?,
+            }
+        }
+        Ok(())
     }
 
     // ----- accessibility --------------------------------------------------------------------
@@ -887,12 +914,9 @@ impl Computer {
 
 impl Computer {
     fn drag_impl(&self, py: Python<'_>, path: Vec<Point>, button: &str, duration: f64) -> PyResult<()> {
-        if !duration.is_finite() || duration < 0.0 {
-            return Err(invalid("duration must be a non-negative number of seconds"));
-        }
+        let duration = duration_from(duration, "duration")?;
         let button = button_from(button)?;
         let input = &self.backend.input;
-        let duration = Duration::from_secs_f64(duration);
         detach(py, || input.drag(&path, button, duration)).or_raise()
     }
 }

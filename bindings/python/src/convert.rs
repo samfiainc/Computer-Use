@@ -2,18 +2,47 @@
 
 use cu_core::{Key, KeyChord, Modifiers, MouseButton, Point, Rect};
 use pyo3::prelude::*;
-use pyo3::types::{PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use serde::Serialize;
 
-use crate::errors::invalid;
+use crate::errors::{invalid, OrRaise};
 
 /// Convert any serde value into plain Python objects (dicts, lists, str, float, ...).
 pub fn to_py<'py, T: Serialize + ?Sized>(py: Python<'py>, value: &T) -> PyResult<Bound<'py, PyAny>> {
     pythonize::pythonize(py, value).map_err(|e| invalid(e.to_string()))
 }
 
+/// How deeply dicts / lists / tuples passed to the toolkit may nest. Conversion (and later
+/// the tree walkers) recurse once per level, and overflowing the native stack kills the
+/// process; 512 levels is far beyond any real UI tree or tool call and needs well under 1 MiB.
+pub const MAX_NESTING: usize = 512;
+
+/// Reject containers nested deeper than [`MAX_NESTING`], which also catches containers that
+/// contain themselves. Iterative, so it cannot itself overflow the stack.
+fn check_nesting(obj: &Bound<'_, PyAny>) -> PyResult<()> {
+    let mut stack = vec![(obj.clone(), 0_usize)];
+    // Depth-first (LIFO), so a cycle is detected after one dive rather than a full fan-out.
+    while let Some((item, depth)) = stack.pop() {
+        let before = stack.len();
+        if let Ok(d) = item.cast::<PyDict>() {
+            stack.extend(d.iter().map(|(_, v)| (v, depth + 1)));
+        } else if let Ok(l) = item.cast::<PyList>() {
+            stack.extend(l.iter().map(|v| (v, depth + 1)));
+        } else if let Ok(t) = item.cast::<PyTuple>() {
+            stack.extend(t.iter().map(|v| (v, depth + 1)));
+        }
+        if stack.len() > before && depth >= MAX_NESTING {
+            return Err(invalid(format!(
+                "value is nested more than {MAX_NESTING} levels deep (or contains itself)"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Convert a Python object (dicts, lists, ...) into a serde value.
 pub fn from_py<T: serde::de::DeserializeOwned>(obj: &Bound<'_, PyAny>) -> PyResult<T> {
+    check_nesting(obj)?;
     pythonize::depythonize(obj).map_err(|e| invalid(e.to_string()))
 }
 
@@ -25,17 +54,47 @@ pub fn rect_tuple(r: Rect) -> RectTuple {
     (r.x, r.y, r.width, r.height)
 }
 
+/// Reject NaN and infinite coordinates. No screen position, size or scroll distance is
+/// non-finite, and what the OS does with one in a synthetic event is undefined.
+pub fn finite_point(p: Point) -> PyResult<Point> {
+    if p.x.is_finite() && p.y.is_finite() {
+        Ok(p)
+    } else {
+        Err(invalid(format!("coordinates must be finite numbers, got ({}, {})", p.x, p.y)))
+    }
+}
+
+/// Reject rectangles with a NaN or infinite component (see [`finite_point`]).
+pub fn finite_rect(r: Rect) -> PyResult<Rect> {
+    if [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+        Ok(r)
+    } else {
+        Err(invalid(format!(
+            "rectangle components must be finite numbers, got ({}, {}, {}, {})",
+            r.x, r.y, r.width, r.height
+        )))
+    }
+}
+
+/// A non-negative, finite number of seconds as a `Duration` (`Duration::from_secs_f64` panics
+/// on NaN, negative and out-of-range values).
+pub fn duration_from(seconds: f64, what: &str) -> PyResult<std::time::Duration> {
+    std::time::Duration::try_from_secs_f64(seconds)
+        .map_err(|_| invalid(format!("{what} must be a non-negative number of seconds, got {seconds}")))
+}
+
 /// Parse `(x, y)`, `[x, y]`, a dict with `x` / `y` keys, or anything with `x` / `y` attributes.
+/// The coordinates must be finite.
 pub fn point_from(obj: &Bound<'_, PyAny>) -> PyResult<Point> {
     if let Ok((x, y)) = obj.extract::<(f64, f64)>() {
-        return Ok(Point::new(x, y));
+        return finite_point(Point::new(x, y));
     }
-    if let Ok(d) = obj.cast::<pyo3::types::PyDict>() {
+    if let Ok(d) = obj.cast::<PyDict>() {
         if let (Some(x), Some(y)) = (d.get_item("x")?, d.get_item("y")?) {
-            return Ok(Point::new(x.extract()?, y.extract()?));
+            return finite_point(Point::new(x.extract()?, y.extract()?));
         }
     } else if let (Ok(x), Ok(y)) = (obj.getattr("x"), obj.getattr("y")) {
-        return Ok(Point::new(x.extract()?, y.extract()?));
+        return finite_point(Point::new(x.extract()?, y.extract()?));
     }
     Err(invalid(format!("expected a point (x, y), got {}", type_name(obj))))
 }
@@ -43,10 +102,11 @@ pub fn point_from(obj: &Bound<'_, PyAny>) -> PyResult<Point> {
 /// Parse a rectangle given as `(x, y, width, height)` or a dict with those keys.
 pub fn rect_from(obj: &Bound<'_, PyAny>) -> PyResult<Rect> {
     if let Ok((x, y, w, h)) = obj.extract::<RectTuple>() {
-        return Ok(Rect::new(x, y, w, h));
+        return finite_rect(Rect::new(x, y, w, h));
     }
     from_py::<Rect>(obj)
         .map_err(|_| invalid(format!("expected a rectangle (x, y, width, height), got {}", type_name(obj))))
+        .and_then(finite_rect)
 }
 
 pub fn type_name(obj: &Bound<'_, PyAny>) -> String {
@@ -105,11 +165,11 @@ pub fn modifier_of(key: Key) -> Option<Modifiers> {
 }
 
 pub fn key_from(name: &str) -> PyResult<Key> {
-    name.parse().map_err(|e: cu_core::Error| invalid(e.to_string()))
+    name.parse::<Key>().or_raise()
 }
 
 pub fn chord_from(text: &str) -> PyResult<KeyChord> {
-    text.parse().map_err(|e: cu_core::Error| invalid(e.to_string()))
+    text.parse::<KeyChord>().or_raise()
 }
 
 /// How to press a `hotkey(*keys)` combination.

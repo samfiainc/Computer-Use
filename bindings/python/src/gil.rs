@@ -21,6 +21,21 @@ pub fn detach<T: Send>(py: Python<'_>, f: impl FnOnce() -> T + Send) -> PyResult
     py.detach(|| catch_unwind(AssertUnwindSafe(f))).map_err(|payload| internal_error(py, &*payload))
 }
 
+/// Sleep with the GIL released, in slices, checking for pending signals in between so that
+/// `KeyboardInterrupt` (raised here as the returned error) cuts the sleep short.
+pub fn interruptible_sleep(py: Python<'_>, duration: std::time::Duration) -> PyResult<()> {
+    const SLICE: std::time::Duration = std::time::Duration::from_millis(50);
+    let deadline = std::time::Instant::now() + duration;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        py.detach(|| std::thread::sleep(left.min(SLICE)));
+        py.check_signals()?;
+    }
+}
+
 /// The text of a panic payload (`panic!("...")` gives a `&str` or a `String`).
 pub fn panic_message(payload: &(dyn Any + Send)) -> String {
     if let Some(s) = payload.downcast_ref::<&'static str>() {

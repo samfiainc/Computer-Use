@@ -1,7 +1,6 @@
 //! `ToolExecutor`: run LLM provider computer-use tool calls (as dicts) through cu-agent.
 
 use std::sync::Mutex;
-use std::time::Duration;
 
 use cu_agent::{anthropic, gemini, Executor, ExecutorConfig, ScalePolicy, Settle, ToolCall};
 use cu_core::Backend;
@@ -39,10 +38,7 @@ fn settle_from(obj: Option<&Bound<'_, PyAny>>) -> PyResult<Settle> {
         return Ok(if b { Settle::default() } else { Settle::None });
     }
     let secs: f64 = obj.extract()?;
-    if !secs.is_finite() || secs < 0.0 {
-        return Err(invalid("settle must be a bool or a non-negative number of seconds"));
-    }
-    Ok(Settle::Fixed(Duration::from_secs_f64(secs)))
+    Ok(Settle::Fixed(crate::convert::duration_from(secs, "settle")?))
 }
 
 impl ToolExecutor {

@@ -11,7 +11,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-use crate::convert::{rect_tuple, RectTuple};
+use crate::convert::{finite_rect, rect_tuple, RectTuple};
 use crate::errors::{invalid, OrRaise};
 use crate::gil::detach;
 
@@ -33,19 +33,75 @@ pub struct Screenshot {
     strides: [ffi::Py_ssize_t; 3],
 }
 
+/// The most pixels a derived image (`resize`) or a mock screen may have: 2^28, i.e. 1 GiB of
+/// BGRA. Far beyond any display, and small enough that a typo cannot exhaust memory (Rust
+/// aborts the process, interpreter included, when an allocation fails).
+pub const MAX_PIXELS: u64 = 1 << 28;
+
+/// `Err` unless a `width` x `height` image is within [`MAX_PIXELS`].
+pub fn check_pixel_count(width: u32, height: u32) -> cu_core::Result<()> {
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        return Err(cu_core::Error::InvalidArgument(format!(
+            "{width}x{height} is more than the {MAX_PIXELS} pixels an image may have"
+        )));
+    }
+    Ok(())
+}
+
+/// The number of bytes a frame's pixel buffer must have, or `None` if the geometry is
+/// impossible (stride shorter than a row, or sizes that overflow).
+pub fn required_len(width: u32, height: u32, stride: usize) -> Option<usize> {
+    let row = (width as usize).checked_mul(4)?;
+    if stride < row || isize::try_from(stride).is_err() {
+        return None;
+    }
+    if height == 0 {
+        return Some(0);
+    }
+    let len = stride.checked_mul(height as usize - 1)?.checked_add(row)?;
+    isize::try_from(len).ok().map(|_| len)
+}
+
 impl Screenshot {
-    pub fn new(frame: Frame) -> Self {
+    /// Wrap a frame, checking the invariant every pixel accessor and the buffer protocol rely
+    /// on: `data` holds `height` rows of `stride` bytes (the last one may stop after its
+    /// pixels). Frames come from backends, including a daemon on the other end of a socket, so
+    /// this is verified once here instead of trusted at every exported pointer.
+    pub fn new(frame: Frame) -> cu_core::Result<Self> {
+        match required_len(frame.width, frame.height, frame.stride) {
+            Some(needed) if needed <= frame.data.len() => {}
+            _ => {
+                return Err(cu_core::Error::other(format!(
+                    "malformed frame from the backend: {} bytes cannot hold {}x{} pixels with stride {}",
+                    frame.data.len(),
+                    frame.width,
+                    frame.height,
+                    frame.stride
+                )))
+            }
+        }
         let shape = [frame.height as isize, frame.width as isize, 4];
         let strides = [frame.stride as isize, 4, 1];
-        Self { frame, shape, strides }
+        Ok(Self { frame, shape, strides })
     }
 
     pub fn frame(&self) -> &Frame {
         &self.frame
     }
 
+    fn is_empty(&self) -> bool {
+        self.frame.width == 0 || self.frame.height == 0
+    }
+
+    /// True when the `(height, width, 4)` array is C-contiguous: no row padding (or no pixels).
     fn contiguous(&self) -> bool {
-        self.frame.stride == self.frame.width as usize * 4
+        self.frame.stride == self.frame.width as usize * 4 || self.is_empty()
+    }
+
+    /// True when the array is also Fortran-contiguous, which a 3-D pixel array only is when it
+    /// has at most one pixel.
+    fn f_contiguous(&self) -> bool {
+        self.is_empty() || (self.frame.width == 1 && self.frame.height == 1)
     }
 
     /// Length of the meaningful part of the buffer.
@@ -248,10 +304,11 @@ impl Screenshot {
 
     /// Resample to exactly `width` x `height` pixels (same screen bounds).
     fn resize(&self, py: Python<'_>, width: u32, height: u32) -> PyResult<Screenshot> {
+        check_pixel_count(width, height).or_raise()?;
         let frame = &self.frame;
         detach(py, || cu_image::scale::resize(frame, width, height, Filter::Auto))
             .or_raise()
-            .map(Screenshot::new)
+            .and_then(|f| Screenshot::new(f).or_raise())
     }
 
     /// Shrink (never enlarge) to satisfy every given limit, keeping the aspect ratio.
@@ -273,13 +330,14 @@ impl Screenshot {
         let frame = &self.frame;
         detach(py, || cu_image::scale::fit(frame, &limits, Filter::Auto))
             .or_raise()
-            .map(|s| Screenshot::new(s.frame))
+            .and_then(|s| Screenshot::new(s.frame).or_raise())
     }
 
     /// Crop to a region given in global points `(x, y, width, height)`.
     fn crop(&self, py: Python<'_>, x: f64, y: f64, width: f64, height: f64) -> PyResult<Screenshot> {
         let frame = &self.frame;
-        detach(py, || cu_image::crop(frame, Rect::new(x, y, width, height))).or_raise().map(Screenshot::new)
+        let region = finite_rect(Rect::new(x, y, width, height))?;
+        detach(py, || cu_image::crop(frame, region)).or_raise().and_then(|f| Screenshot::new(f).or_raise())
     }
 
     /// The pixel at pixel coordinates `(x, y)` as `(r, g, b, a)`.
@@ -365,6 +423,10 @@ impl Screenshot {
         if view.is_null() {
             return Err(PyBufferError::new_err("view is null"));
         }
+        // The protocol requires `view.obj == NULL` whenever the request fails (PyO3 does not
+        // do it for us); a consumer that releases the view anyway must not decref garbage.
+        // SAFETY: `view` is non-null and valid for writes for the duration of this call.
+        unsafe { (*view).obj = std::ptr::null_mut() };
         if flags & ffi::PyBUF_WRITABLE == ffi::PyBUF_WRITABLE {
             return Err(PyBufferError::new_err("screenshot pixels are read-only"));
         }
@@ -376,6 +438,14 @@ impl Screenshot {
         }
         if flags & ffi::PyBUF_C_CONTIGUOUS == ffi::PyBUF_C_CONTIGUOUS && !me.contiguous() {
             return Err(PyBufferError::new_err("rows are padded; the buffer is not C-contiguous"));
+        }
+        if flags & ffi::PyBUF_F_CONTIGUOUS == ffi::PyBUF_F_CONTIGUOUS && !me.f_contiguous() {
+            return Err(PyBufferError::new_err("pixel rows are not Fortran-contiguous"));
+        }
+        if flags & ffi::PyBUF_ANY_CONTIGUOUS == ffi::PyBUF_ANY_CONTIGUOUS
+            && !(me.contiguous() || me.f_contiguous())
+        {
+            return Err(PyBufferError::new_err("rows are padded; the buffer is not contiguous"));
         }
         let len = me.data_len();
         // SAFETY: `view` is non-null and owned by the caller for the duration of this call;

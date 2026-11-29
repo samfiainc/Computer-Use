@@ -11,6 +11,7 @@ use pyo3::types::PyDict;
 use crate::convert::from_py;
 use crate::errors::{invalid, OrRaise};
 use crate::gil::detach;
+use crate::screenshot::{check_pixel_count, required_len};
 
 /// Controls for the in-memory mock behind `Computer.mock()`: inspect the input it would have
 /// sent to the OS and change what it reports. Nothing here touches the real machine.
@@ -172,8 +173,12 @@ impl Mock {
 
     /// Replace the screen contents with a deterministic gradient of `width` x `height` pixels
     /// covering the mock display.
-    fn set_screen_size(&self, width: u32, height: u32) {
-        self.mock.set_frame(MockComputer::test_pattern(width, height, MockComputer::DISPLAY));
+    /// At most 2^28 pixels (1 GiB).
+    fn set_screen_size(&self, py: Python<'_>, width: u32, height: u32) -> PyResult<()> {
+        check_pixel_count(width, height).or_raise()?;
+        let frame = detach(py, || MockComputer::test_pattern(width, height, MockComputer::DISPLAY))?;
+        self.mock.set_frame(frame);
+        Ok(())
     }
 
     /// Replace the screen contents with raw pixels: `height` rows of `stride` bytes (default
@@ -187,14 +192,14 @@ impl Mock {
         stride: Option<usize>,
         format: &str,
     ) -> PyResult<()> {
-        let stride = stride.unwrap_or(width as usize * 4);
+        let stride = stride.unwrap_or((width as usize).saturating_mul(4));
         let format = match format {
             "bgra" => cu_core::PixelFormat::Bgra8,
             "rgba" => cu_core::PixelFormat::Rgba8,
             other => return Err(invalid(format!("unknown pixel format {other:?} (bgra, rgba)"))),
         };
-        let needed = if height == 0 { 0 } else { stride * (height as usize - 1) + width as usize * 4 };
-        if stride < width as usize * 4 || data.len() < needed {
+        // Checked arithmetic: a huge stride must not wrap around and pass as "fits".
+        if !required_len(width, height, stride).is_some_and(|needed| needed <= data.len()) {
             return Err(invalid(format!(
                 "{} bytes with stride {stride} cannot hold {width}x{height} pixels",
                 data.len()

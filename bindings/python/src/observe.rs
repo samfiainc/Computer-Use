@@ -48,7 +48,9 @@ fn coords_from(name: &str) -> PyResult<Coords> {
 
 fn render_options(format: &str, budget: Option<usize>, coords: &str) -> PyResult<RenderOptions> {
     let mut options = RenderOptions::new(format_from(format)?).with_coords(coords_from(coords)?);
-    options.token_budget = budget;
+    // Token budgets beyond u32 are "unlimited" in practice; clamping keeps the renderer's
+    // internal fixed-point arithmetic (budget * 100) far from overflow.
+    options.token_budget = budget.map(|b| b.min(u32::MAX as usize));
     Ok(options)
 }
 
@@ -163,8 +165,8 @@ impl Observation {
 
     /// The screenshot taken with the observation (`observe(screenshot=True)`), or `None`.
     #[getter]
-    fn screenshot(&self) -> Option<Screenshot> {
-        self.frame.clone().map(Screenshot::new)
+    fn screenshot(&self) -> PyResult<Option<Screenshot>> {
+        self.frame.clone().map(|f| Screenshot::new(f).or_raise()).transpose()
     }
 
     /// Mark boxes for a set-of-marks overlay: `{index, rect, label, source}` in points.
