@@ -42,7 +42,22 @@ fn sample(sink: Sink) {
     mock.set_frame(MockComputer::test_pattern(32, 20, cu_core::Rect::new(0.0, 0.0, 640.0, 400.0)));
     b.input.mouse_down(Point::new(1.0, 2.0), cu_core::MouseButton::Left, 2, cu_core::Modifiers::CMD).unwrap();
     b.input.release_all().unwrap();
-    rec.finish().unwrap();
+    // A keyframe and two delta frames (a 3x2 grid of tiles, one pixel changing).
+    for i in 1..=3u8 {
+        let mut data = vec![0x80u8; 160 * 96 * 4];
+        let at = (40 * 160 + 100 + usize::from(i)) * 4;
+        data[at..at + 4].copy_from_slice(&[i, 1, 2, 255]);
+        mock.set_frame(cu_core::Frame::new(
+            160,
+            96,
+            640,
+            cu_core::PixelFormat::Bgra8,
+            MockComputer::DISPLAY,
+            data,
+        ));
+        b.screenshot().unwrap();
+    }
+    assert_eq!(rec.finish().unwrap().stats.delta_frames, 2);
 }
 
 const NASTY_NUMBERS: &[&str] = &[
@@ -122,7 +137,7 @@ fn exercise(t: Trajectory, out: &Path) {
     let opts = ReportOptions { include_observations: true, thumbnail_max: 16, ..ReportOptions::default() };
     let _ = t.to_markdown(&opts);
     let _ = t.to_html(&opts);
-    // ENABLE:let _ = t.to_viewer_html(&cu_record::ViewerOptions::default());
+    let _ = t.to_viewer_html(&cu_record::ViewerOptions::default());
     let script = t.to_script(&ScriptOptions { include_failed: true, ..ScriptOptions::default() });
     let _ = script.to_rust("f");
     let _ = cu_record::Script::from_json(&script.to_json());
