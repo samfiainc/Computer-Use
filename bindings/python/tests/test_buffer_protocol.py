@@ -12,7 +12,37 @@ import pytest
 import computer_use as cu
 
 np = pytest.importorskip("numpy")
-F = inspect.BufferFlags
+
+if sys.version_info >= (3, 12):
+    F = inspect.BufferFlags
+else:  # inspect.BufferFlags is 3.12+; these are CPython's PyBUF_* values (stable ABI).
+    import enum
+
+    class F(enum.IntFlag):
+        SIMPLE = 0x0
+        WRITABLE = 0x1
+        FORMAT = 0x4
+        ND = 0x8
+        STRIDES = 0x10 | ND
+        C_CONTIGUOUS = 0x20 | STRIDES
+        F_CONTIGUOUS = 0x40 | STRIDES
+        ANY_CONTIGUOUS = 0x80 | STRIDES
+        INDIRECT = 0x100 | STRIDES
+        CONTIG = ND | WRITABLE
+        CONTIG_RO = ND
+        STRIDED = STRIDES | WRITABLE
+        STRIDED_RO = STRIDES
+        RECORDS = STRIDES | WRITABLE | FORMAT
+        RECORDS_RO = STRIDES | FORMAT
+        FULL = INDIRECT | WRITABLE | FORMAT
+        FULL_RO = INDIRECT | FORMAT
+
+
+# Python exposes `obj.__buffer__(flags)` from 3.12 on (PEP 688); the abi3 wheel also runs on
+# 3.11, where only the C-level checks (via ctypes) and memoryview/numpy can reach the buffer.
+needs_dunder_buffer = pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="obj.__buffer__ is Python 3.12+"
+)
 
 
 def padded(computer, w=3, h=2, stride=16, short_last_row=False):
@@ -74,6 +104,7 @@ def test_numpy_array_outlives_its_screenshot(computer, kind, order):
     assert np.array_equal(tail, expected_tail)
 
 
+@needs_dunder_buffer
 def test_view_of_padded_frame_outlives_it(computer):
     shot = padded(computer)
     expected = shot.tobytes()
@@ -85,6 +116,7 @@ def test_view_of_padded_frame_outlives_it(computer):
     assert bytes(flat)[12:16] == b"\xee" * 4 and bytes(flat)[16:20] == bytes((0, 1, 9, 255))
 
 
+@needs_dunder_buffer
 def test_each_view_holds_exactly_one_reference(computer):
     shot = computer.screenshot()
     base = sys.getrefcount(shot)
@@ -103,6 +135,7 @@ def test_each_view_holds_exactly_one_reference(computer):
     assert sys.getrefcount(shot) == base
 
 
+@needs_dunder_buffer
 def test_failed_requests_do_not_leak_references(computer):
     shot = padded(computer)
     base = sys.getrefcount(shot)
@@ -118,6 +151,7 @@ READ_ONLY = ["SIMPLE", "FORMAT", "ND", "STRIDES", "C_CONTIGUOUS", "ANY_CONTIGUOU
              "CONTIG_RO", "STRIDED_RO", "RECORDS_RO", "FULL_RO"]
 
 
+@needs_dunder_buffer
 def test_flags_on_a_contiguous_frame(computer):
     shot = computer.screenshot()
     for name in WRITABLE:
@@ -136,6 +170,7 @@ def test_flags_on_a_contiguous_frame(computer):
         shot.__buffer__(F.F_CONTIGUOUS)
 
 
+@needs_dunder_buffer
 def test_flags_on_a_padded_frame(computer):
     shot = padded(computer)
     for name in ["ND", "CONTIG_RO", "C_CONTIGUOUS", "F_CONTIGUOUS", "ANY_CONTIGUOUS"]:
@@ -151,6 +186,7 @@ def test_flags_on_a_padded_frame(computer):
     assert np.asfortranarray(shot).tobytes() == shot.tobytes()
 
 
+@needs_dunder_buffer
 def test_padded_frame_whose_last_row_stops_after_its_pixels(computer):
     shot = padded(computer, short_last_row=True)  # 16 + 12 bytes
     assert shot.stride == 16
@@ -162,6 +198,7 @@ def test_padded_frame_whose_last_row_stops_after_its_pixels(computer):
     assert shot.to_pil().getpixel((2, 1)) == (9, 1, 2, 255)
 
 
+@needs_dunder_buffer
 def test_single_pixel_is_contiguous_both_ways(computer):
     computer.mock_controls.set_screen_pixels(bytes([1, 2, 3, 4]), 1, 1)
     shot = computer.screenshot()
@@ -170,6 +207,7 @@ def test_single_pixel_is_contiguous_both_ways(computer):
 
 
 @pytest.mark.parametrize("size", [(0, 0), (0, 5), (5, 0)])
+@needs_dunder_buffer
 def test_zero_size_frames(computer, size):
     computer.mock_controls.set_screen_size(*size)
     shot = computer.screenshot()
