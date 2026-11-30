@@ -321,6 +321,14 @@ impl Stream {
         crate::sys::peer_gone(self.fd())
     }
 
+    /// True when the peer has certainly closed or reset the connection (Windows). Writes to
+    /// a closed peer succeed there and only the next read fails, so an idle connection is
+    /// checked before a request is written to it; on Unix the write itself fails.
+    #[cfg(windows)]
+    pub(crate) fn closed_by_peer(&self) -> bool {
+        crate::sys::peer_closed(self.fd())
+    }
+
     /// The user of the process at the other end of a local socket.
     pub(crate) fn peer_user(&self) -> io::Result<PeerUser> {
         let Stream::Unix(_) = self else {
@@ -634,9 +642,18 @@ mod tests {
         let ours = Stream::Unix(a);
         ours.tune().unwrap();
         b.shutdown(Shutdown::Write).unwrap();
-        assert!(!ours.peer_gone(), "half-closed peers still read");
+        #[cfg(windows)]
+        let half = crate::sys::probe(ours.fd());
+        #[cfg(not(windows))]
+        let half = String::new();
+        let half_gone = ours.peer_gone();
         drop(b);
-        assert!(ours.peer_gone());
+        #[cfg(windows)]
+        let closed = crate::sys::probe(ours.fd());
+        #[cfg(not(windows))]
+        let closed = String::new();
+        assert!(!half_gone, "half-closed peers still read (half-closed: {half}; closed: {closed})");
+        assert!(ours.peer_gone(), "half-closed: {half}; closed: {closed}");
         fs::remove_dir_all(&dir).unwrap();
     }
 

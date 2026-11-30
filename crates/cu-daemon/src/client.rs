@@ -408,6 +408,13 @@ impl Client {
     }
 
     fn ensure_connected<'a>(&self, state: &'a mut State) -> Result<(&'a mut Connection, bool)> {
+        // Windows accepts a write to a connection whose daemon has gone and fails only the
+        // read after it, too late to know whether a non-idempotent request was delivered. A
+        // connection the daemon has visibly closed is replaced before anything is written.
+        #[cfg(windows)]
+        if state.conn.as_ref().is_some_and(|c| c.stream.closed_by_peer()) {
+            state.conn = None;
+        }
         let fresh = state.conn.is_none();
         if fresh {
             let conn = Connection::open(&self.options)?;

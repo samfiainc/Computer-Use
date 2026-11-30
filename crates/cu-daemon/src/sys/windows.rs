@@ -163,7 +163,18 @@ pub(crate) fn recv_nonblocking(raw: Raw, buf: &mut [u8]) -> isize {
     let len = buf.len().min(i32::MAX as usize);
     // SAFETY: `buf[..len]` is a valid writable region; the socket is readable, so recv returns
     // without blocking.
-    unsafe { ws::recv(sock(raw), &mut buf[..len], ws::SEND_RECV_FLAGS(0)) as isize }
+    let n = unsafe { ws::recv(sock(raw), &mut buf[..len], ws::SEND_RECV_FLAGS(0)) as isize };
+    // A peer that went away without a clean shutdown surfaces as a reset rather than as end of
+    // stream; either way it will send nothing more.
+    if n < 0
+        && matches!(
+            last_wsa_error().kind(),
+            io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted
+        )
+    {
+        return 0;
+    }
+    n
 }
 
 /// Socket buffer size requested for each direction.
@@ -191,6 +202,45 @@ pub(crate) fn peer_gone(raw: Raw) -> bool {
                 | io::ErrorKind::ConnectionAborted
                 | io::ErrorKind::NotConnected
         )
+}
+
+/// True when the connection on `raw` has certainly ended: the peer closed or reset it. Unlike
+/// Unix, Windows lets a write to a closed `AF_UNIX` peer succeed and reports the loss only on
+/// the next read, so a client checks this before reusing an idle connection. Unread data
+/// waiting on the socket counts as alive.
+pub(crate) fn peer_closed(raw: Raw) -> bool {
+    let mut fd = [PollFd::new(Some(raw), POLLIN)];
+    match poll(&mut fd, 0) {
+        Ok(0) => return false,
+        Ok(_) => {}
+        Err(_) => return true,
+    }
+    if fd[0].revents & (POLLHUP | POLLERR) != 0 && fd[0].revents & POLLIN == 0 {
+        return true;
+    }
+    let mut byte = [0u8; 1];
+    // SAFETY: `byte` is a valid 1-byte buffer; the socket is readable, so this returns at once.
+    let rc = unsafe { ws::recv(sock(raw), &mut byte, ws::MSG_PEEK) };
+    rc == 0 || (rc < 0 && last_wsa_error().kind() != io::ErrorKind::WouldBlock)
+}
+
+/// What the socket looks like right now, for diagnosing transport behaviour in tests.
+#[cfg(test)]
+pub(crate) fn probe(raw: Raw) -> String {
+    // SAFETY: as in `peer_gone`.
+    let zero = unsafe { ws::send(sock(raw), &[], ws::SEND_RECV_FLAGS(0)) };
+    let zero_err = if zero < 0 { last_wsa_error().to_string() } else { String::new() };
+    let mut fd = [PollFd::new(Some(raw), POLLIN | POLLOUT)];
+    let polled = poll(&mut fd, 0).map(|n| (n, fd[0].revents));
+    let mut byte = [0u8; 1];
+    let peek = if fd[0].revents & POLLIN != 0 {
+        // SAFETY: valid 1-byte buffer; the socket is readable.
+        let rc = unsafe { ws::recv(sock(raw), &mut byte, ws::MSG_PEEK) };
+        format!("{rc} {}", if rc < 0 { last_wsa_error().to_string() } else { String::new() })
+    } else {
+        "not readable".into()
+    };
+    format!("zero-send {zero} {zero_err}; poll {polled:?}; peek {peek}")
 }
 
 /// Make a read blocked on `raw` in another thread return (with an error). Blocking Winsock
