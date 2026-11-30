@@ -118,17 +118,16 @@ pub fn window_pid(hwnd: HWND) -> u32 {
     pid
 }
 
-/// Whether input to windows of `pid` is blocked by UIPI: its integrity is above ours, or we
-/// cannot even read it while not elevated ourselves.
+/// Whether input to windows of `pid` is blocked by UIPI: its integrity level is known to be
+/// above ours. A process whose level cannot be read counts as *not* blocked — a wrong refusal
+/// would stop all input, while a missed one only loses input the way UIPI already does (and a
+/// short `SendInput` count is diagnosed again afterwards).
 pub fn blocked_by_uipi(pid: u32) -> bool {
     let own = own_integrity();
     if own >= HIGH_RID || pid == 0 || pid == std::process::id() {
         return false;
     }
-    match process_integrity(pid) {
-        Some(level) => level > own,
-        None => true,
-    }
+    process_integrity(pid).is_some_and(|level| level > own)
 }
 
 /// `Err(Blocked)` on a locked / secure desktop; `Err(PermissionDenied)` if `hwnd` belongs to a

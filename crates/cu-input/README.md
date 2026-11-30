@@ -99,6 +99,27 @@ are documented but not implemented.
 rules, field stamping and symbol resolution are unit-tested by reading constructed events
 back. Actual delivery to real apps has to be validated with the live tests below.
 
+## Windows
+
+The same `Driver` plans the same events; on Windows the sink (still called `CgSink`, so
+`SystemInput` is one type on both systems) translates them in `win::translate`, which is
+platform-free and unit-tested on every OS. `windows/` only copies the records into `INPUT`
+structs and calls the system.
+
+| | Windows behaviour |
+|---|---|
+| Coordinates | Global logical points → per-monitor DPI physical pixels → `MOUSEEVENTF_ABSOLUTE \| MOUSEEVENTF_VIRTUALDESK` (0..65535 over the virtual screen, aimed at the pixel centre). The process is made Per-Monitor-DPI-Aware V2 on first use. |
+| Mouse | One `SendInput` record per event, position included on presses and releases. Buttons left/right/middle/X1/X2, honouring swapped buttons. Windows decides double clicks itself; a separate single click that would merge into a double click waits out the double-click time (`TranslateOptions::separate_single_clicks`). |
+| Modifiers | `cmd` → **Ctrl** (so `cmd+s` saves everywhere), `ctrl` → Ctrl (shared, reference-counted), `alt`/`option` → Alt, `shift` → Shift, `fn` → nothing. The Windows key is `win::keys::windows_key()` (`keycode::parse_key("win_key")`). Modifiers a click or flags-only keystroke needs are pressed around that event. |
+| Keys | Virtual key + scan code + extended flag; main-block keys are positional and resolved on the foreground window's layout (`MapVirtualKeyEx`); `Key::Char` uses `VkKeyScanEx` (AltGr included). `win::keys::win_vk_key(vk)` sends any native virtual key. |
+| Text | `KEYEVENTF_UNICODE` down/up pairs (surrogate pairs as two units), one `SendInput` per chunk of up to 20 units; CR/LF → Enter, Tab → Tab. Paste uses `CF_UNICODETEXT` with the clipboard saved and restored and the history/cloud-sync opt-out formats set, then Ctrl+V. |
+| Scroll | `MOUSEEVENTF_WHEEL` / `HWHEEL`; 100 points = one notch (120 units), fractions carried; optional whole-notch mode for old apps. |
+| Background | `SystemInput::for_window` (window id = `HWND`) posts `WM_KEY*` / `WM_CHAR` / `WM_*BUTTON*` / `WM_MOUSEWHEEL` to the target (focus window or the child under the point) without moving the cursor or focus. Posted modifiers do not change the target's key state, so shortcuts generally need the foreground route; see `win::post`. |
+| Blocked input | Locked workstation / secure desktop → `Error::Blocked`; elevated foreground app while this process is not (UIPI) → `Error::PermissionDenied`. Every `INPUT` carries `dwExtraInfo = SYNTHETIC_USER_DATA`. `user_input_state()` reads the real cursor, modifiers and buttons. |
+
+Live tests (`tests/live_windows.rs`) create their own window with an `EDIT` control and check
+what it received; they run only with `CU_LIVE_TESTS=1` on the CI runner.
+
 ## Tests
 
 ```sh
