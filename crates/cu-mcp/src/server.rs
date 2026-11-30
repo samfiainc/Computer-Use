@@ -170,6 +170,17 @@ impl Server {
         self
     }
 
+    /// The waiter a server uses unless [`with_waiter`](Self::with_waiter) replaces it: polling,
+    /// on the real clock, and treating two frames with the same
+    /// [`sequence`](cu_core::Frame::sequence) as unchanged without comparing their pixels
+    /// (which makes polls of an idle screen free on backends that only advance the sequence
+    /// when pixels change). Start from it to add a clock, a hub or event sources and keep
+    /// that shortcut.
+    #[cfg(feature = "wait")]
+    pub fn default_waiter(backend: Backend) -> cu_wait::Waiter {
+        Engine::default_waiter(backend)
+    }
+
     /// Like [`with_waiter`](Self::with_waiter) with a waiter over this server's backend that
     /// watches `hub`.
     #[cfg(feature = "wait")]
@@ -208,9 +219,16 @@ impl Server {
         );
         if self.engine.config.profile != ToolProfile::Computer {
             s.push_str(
-                " Prefer get_ui_tree and act on element indices when the app exposes accessibility; use screenshot \
-                 for visual content. Pass observe (\"diff\", \"tree\" or \"screenshot\") to an acting tool to get \
-                 the settled UI back in the same call, and chain known steps with `batch`: each round trip is slow.",
+                " Each round trip to you costs seconds and each action milliseconds, so plan several steps and send \
+                 them as one `batch` script. Every action returns once the screen has reacted and gone quiet (its \
+                 result says so; `no visible change` means nothing happened within a fraction of a second, so the \
+                 action missed or the UI is slow): never add fixed waits. For something slow, use \
+                 wait_for (text or element appears or disappears, window, stable screen), alone or attached to a \
+                 batch step. To act on UI that is not on screen yet (a dialog the previous step opens), name the \
+                 `target` by text and role instead of coordinates: it is looked up when the step runs. A failed step \
+                 stops the script and tells you where. Pass observe (\"diff\", \"tree\" or \"screenshot\") to get \
+                 the settled UI back in the same call; diff is the cheapest. Prefer get_ui_tree and element indices \
+                 when the app exposes accessibility; use screenshot for visual content.",
             );
         }
         s.push_str(

@@ -308,8 +308,12 @@ fn minimal_profile_and_tool_list_size() {
     // `observe` argument on any tool; these budgets keep the list from creeping back up. The
     // granular budget was raised from 12,000 for `wait_for` (~680 characters, ~170 tokens): one
     // condition wait replaces the guessed `wait` delays and the retries they cause.
-    assert!(f < 12_600, "granular tool list grew to {f} characters");
-    assert!(m < 4_800, "minimal tool list grew to {m} characters");
+    // Raised again (granular from 12,600, minimal from 4,800) for scripting: `target` on seven
+    // tools, `settle` and the script example on `batch`, `role` on `wait_for` — about 270 tokens
+    // per tool list, against the model turns a script saves. The older condition arguments of
+    // `wait` left the advertised schema (still accepted) to pay for part of it.
+    assert!(f < 13_500, "granular tool list grew to {f} characters");
+    assert!(m < 5_400, "minimal tool list grew to {m} characters");
     // Hidden arguments still work on a minimal server.
     let mut hidden = Client::with_config(Config { profile: ToolProfile::Minimal, ..quiet() });
     assert!(minimal.as_array().unwrap()[0]["inputSchema"]["properties"].get("format").is_none());

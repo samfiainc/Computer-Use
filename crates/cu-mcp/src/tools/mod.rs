@@ -188,6 +188,27 @@ fn observe_schema(explain: bool) -> Value {
     s
 }
 
+/// The `target` argument: an element named by text and/or role, found when the call runs. Only
+/// the first tool that carries it explains it.
+fn target_schema(explain: bool) -> Value {
+    let mut s = json!({ "type": ["object", "string"] });
+    if explain {
+        s["description"] = "Instead of x/y: {text, role} of an element, looked up when the step runs (waits for it \
+                            to appear), e.g. {\"text\":\"Save\",\"role\":\"button\"}. Works for UI an earlier \
+                            step opens."
+            .into();
+    }
+    s
+}
+
+/// The `settle` argument, advertised on `batch` and accepted by every acting tool.
+fn settle_schema() -> Value {
+    json!({
+        "type": ["boolean", "object"],
+        "description": "false: steps do not wait for the screen to settle. {react_ms, quiet_ms, max_ms}: other timings."
+    })
+}
+
 /// Coordinate parameters shared by pointer tools.
 fn point_props(space: &str) -> Map<String, Value> {
     let mut m = Map::new();
@@ -287,7 +308,7 @@ pub const MINIMAL_HIDDEN: &[(&str, &[&str])] = &[
     ("click", &["screenshot_id"]),
     ("scroll", &["screenshot_id"]),
     ("get_ui_tree", &["pid", "max_depth", "max_nodes", "include_offscreen", "detail"]),
-    ("batch", &["stop_on_error", "pause_ms", "max_dimension", "format"]),
+    ("batch", &["stop_on_error", "pause_ms", "max_dimension", "format", "settle"]),
 ];
 
 /// Every tool this crate can expose, before filtering.
@@ -333,11 +354,13 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "click",
             title: "Click",
-            description: "Click at x/y or on an element (default: where the pointer is). count 2 = double-click."
+            description: "Click at x/y, an element or a `target` (default: where the pointer is). count 2 = \
+                          double-click. Returns once the screen has settled and says if nothing changed."
                 .into(),
             input_schema: object(
                 {
                     let mut p = point_props(space);
+                    p.insert("target".into(), target_schema(true));
                     p.insert("button".into(), button());
                     p.insert("count".into(), json!({ "type": "integer", "minimum": 1, "maximum": 3 }));
                     p.insert("modifiers".into(), json!({ "type": "array", "items": { "type": "string", "enum": MODIFIERS } }));
@@ -356,6 +379,7 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             input_schema: object(
                 {
                     let mut p = point_props(space);
+                    p.insert("target".into(), target_schema(false));
                     p.insert("observe".into(), observe_schema(false));
                     p
                 },
@@ -393,6 +417,7 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             input_schema: object(
                 {
                     let mut p = point_props(space);
+                    p.insert("target".into(), target_schema(false));
                     p.insert("direction".into(), json!({ "type": "string", "enum": ["up", "down", "left", "right"] }));
                     p.insert("amount".into(), json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 100 }));
                     p.insert("observe".into(), observe_schema(false));
@@ -406,12 +431,13 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "type_text",
             title: "Type text",
-            description: "Type text into the focused field. submit presses Return afterwards. To fill a known \
-                          field without clicking, prefer set_value."
+            description: "Type text into the focused field, or into `target` (clicked first). submit presses Return \
+                          afterwards. To fill a known field without clicking, prefer set_value."
                 .into(),
             input_schema: object(
                 props(json!({
                     "text": { "type": "string", "maxLength": exec::MAX_TYPE_CHARS },
+                    "target": target_schema(false),
                     "submit": { "type": "boolean" },
                     "observe": observe_schema(false)
                 })),
@@ -507,12 +533,12 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "press_element",
             title: "Press element",
-            description: "Activate an element through accessibility without moving the mouse. action defaults to \
-                          press; others: show_menu, increment, decrement, confirm, cancel."
+            description: "Activate an element (or `target`) through accessibility without moving the mouse. action \
+                          defaults to press; others: show_menu, increment, decrement, confirm, cancel."
                 .into(),
             input_schema: object(
-                props(json!({ "element": element_schema(), "action": { "type": "string", "maxLength": 64 }, "observe": observe_schema(false) })),
-                &["element"],
+                props(json!({ "element": element_schema(), "target": target_schema(false), "action": { "type": "string", "maxLength": 64 }, "observe": observe_schema(false) })),
+                &[],
             ),
             output_schema: None,
             annotations: ACT,
@@ -522,8 +548,8 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             title: "Set element value",
             description: "Replace the value of a text field, slider or similar element through accessibility.".into(),
             input_schema: object(
-                props(json!({ "element": element_schema(), "value": { "type": "string", "maxLength": exec::MAX_VALUE_CHARS }, "observe": observe_schema(false) })),
-                &["element", "value"],
+                props(json!({ "element": element_schema(), "target": target_schema(false), "value": { "type": "string", "maxLength": exec::MAX_VALUE_CHARS }, "observe": observe_schema(false) })),
+                &["value"],
             ),
             output_schema: None,
             annotations: Annotations { idempotent: true, ..ACT },
@@ -532,7 +558,10 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "focus_element",
             title: "Focus element",
             description: "Give an element keyboard focus (type_text / press_key then go to it).".into(),
-            input_schema: object(props(json!({ "element": element_schema(), "observe": observe_schema(false) })), &["element"]),
+            input_schema: object(
+                props(json!({ "element": element_schema(), "target": target_schema(false), "observe": observe_schema(false) })),
+                &[],
+            ),
             output_schema: None,
             annotations: SAFE_ACT,
         },
@@ -630,17 +659,14 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "wait",
             title: "Wait",
-            description: "Pause for `ms`. For a condition use wait_for (here: text, element_text/element_role, \
-                          gone, timeout_ms default 10000)."
+            description: "Fixed pause of `ms`. Rarely right: actions already wait for the screen to settle, and \
+                          wait_for returns the moment a condition holds."
                 .into(),
             input_schema: object(
                 props(json!({
+                    // The older condition form (text, element_text, element_role, gone,
+                    // timeout_ms) is still accepted; wait_for is what the model is shown.
                     "ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
-                    "text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
-                    "element_text": { "type": "string", "maxLength": exec::MAX_QUERY_CHARS },
-                    "element_role": { "type": "string", "maxLength": 64 },
-                    "gone": { "type": "boolean" },
-                    "timeout_ms": { "type": "integer", "minimum": 0, "maximum": config.max_wait_ms },
                     "observe": observe_schema(false)
                 })),
                 &[],
@@ -652,15 +678,16 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
             name: "wait_for",
             title: "Wait for condition",
             description: format!(
-                "Wait for a condition instead of guessing a delay: `element` ({}) appears or has `state`/`value`; \
-                 `text` on screen (OCR); `app`/`window` title frontmost; `stable` screen. gone: the opposite. \
-                 timeout_ms default {}.",
+                "Wait for a condition instead of guessing a delay; returns the moment it holds. `element` ({}) \
+                 and/or `role` appears or has `state`/`value`; `text` on screen; `app`/`window` title frontmost; \
+                 `stable` screen. gone: the opposite (disappears). timeout_ms default {}.",
                 if cfg!(feature = "query") { "label, index or selector" } else { "label or index" },
                 wait::DEFAULT_TIMEOUT_MS
             ),
             input_schema: object(
                 props(json!({
                     "element": { "type": ["integer", "string"] },
+                    "role": { "type": "string" },
                     "state": { "type": "string", "enum": ["exists", "enabled", "disabled", "focused"] },
                     "value": { "type": "string" },
                     "text": { "type": "string" },
@@ -682,10 +709,14 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         name: "batch",
         title: "Run several actions",
         description: format!(
-            "Run up to {} actions in one call, with one observation at the end. Each step is a tool name plus \
-             its arguments: [{{\"tool\":\"click\",\"x\":100,\"y\":200}}, {{\"tool\":\"type_text\",\"text\":\"hi\",\"submit\":true}}]. \
-             Coordinates refer to the screenshot you see now. Use it whenever you know the next few steps. Stops \
-             at the first failure unless stop_on_error is false.",
+            "Run up to {} steps as one script; one observation at the end. A step is a tool name plus its \
+             arguments. Each acting step waits for the screen to settle before the next, so never add waits. To \
+             script past UI you cannot see yet, give a step a `target` (found when the step runs) instead of x/y, \
+             and/or a `wait_for` condition (as the wait_for tool) that must hold before continuing: \
+             [{{\"tool\":\"press_key\",\"key\":\"cmd+s\"}}, \
+             {{\"tool\":\"type_text\",\"target\":{{\"role\":\"textfield\"}},\"text\":\"a.pdf\"}}, \
+             {{\"tool\":\"click\",\"target\":{{\"text\":\"Save\",\"role\":\"button\"}},\"wait_for\":{{\"text\":\"Saved\"}}}}]. \
+             x/y refer to the screenshot you see now. Stops at the first failed step and says which.",
             exec::MAX_BATCH
         ),
         input_schema: object(
@@ -699,7 +730,8 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
                         "additionalProperties": true
                     }
                 },
-                "observe": { "type": "string", "enum": ["screenshot", "tree", "diff", "none", "ui_tree"], "description": "Default screenshot." },
+                "observe": { "type": "string", "enum": ["screenshot", "tree", "diff", "none", "ui_tree"], "description": format!("Default {}.", exec::default_batch_observe_name(config)) },
+                "settle": settle_schema(),
                 "stop_on_error": { "type": "boolean" },
                 "pause_ms": { "type": "integer", "minimum": 0, "maximum": 5000 },
                 "max_dimension": { "type": "integer", "minimum": 64, "maximum": 4096 },

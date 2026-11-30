@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "wait")]
+pub mod app;
 pub mod http;
 
 use std::io::{self, BufRead, Read, Write};

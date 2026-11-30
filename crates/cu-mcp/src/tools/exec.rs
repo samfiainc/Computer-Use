@@ -1283,6 +1283,15 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     Ok(ToolOutput { content, structured: None, is_error: !failures.is_empty() })
 }
 
+/// The name of the default batch observation, for the tool description.
+pub(super) fn default_batch_observe_name(config: &crate::config::Config) -> &'static str {
+    match config.observe {
+        ObserveMode::None | ObserveMode::Screenshot => "screenshot",
+        ObserveMode::Tree => "tree",
+        ObserveMode::Diff => "diff",
+    }
+}
+
 /// What a batch returns when it does not say: the server's configured `observe` mode, or a
 /// screenshot when none is configured.
 fn default_batch_observe(engine: &Engine) -> Observe {
