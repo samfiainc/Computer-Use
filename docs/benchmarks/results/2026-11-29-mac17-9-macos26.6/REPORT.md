@@ -305,13 +305,13 @@ All times are wall-clock per operation (median and tail of successful samples, w
 
 ## Pending measurements and how to take them
 
-- **Capture (C2–C4, C6 with capture), AX (A2–A4, F1 observe-live), screencapture / peekaboo baselines** — Screen Recording and Accessibility not granted to the process that ran this suite. Grant it to the terminal in System Settings ▸ Privacy & Security, restart the terminal, then run (read-only, no input):
+- **Capture (C2–C4, C6 with capture), AX (A2–A4, F1 observe-live), screencapture / peekaboo baselines** — Screen Recording and Accessibility not granted to the process that ran this suite. Grant it to the terminal in System Settings ▸ Privacy & Security, restart the terminal, then run (read-only, no input; docs/benchmarks/RUNBOOK.md §2–3):
 
   ```sh
   CARGO_TARGET_DIR=target/cu-bench cargo run -p cu-bench --release -- run --out docs/benchmarks/results/2026-11-29-mac17-9-macos26.6-permissions --ax-app Finder
   ```
 
-- **Live scenarios: input→app-received (I3, I8, A6), input→pixels (C7), act→settled observation with stale rate (S2), 10-step script (S8), baseline click tools** — These send real input and need Accessibility + Screen Recording. Run on a dedicated machine or VM (AGENTS.md); start the fixture, then click its window within the start delay. The interlock refuses (and aborts) unless the fixture is frontmost and the target is inside its window.
+- **Live scenarios: input→app-received (I3, I8, A6), input→pixels (C7), act→settled observation with stale rate (S2), 10-step script (S8), baseline click tools** — These send real input and need Accessibility + Screen Recording. Run on a dedicated machine or VM (AGENTS.md); start the fixture, then click its window within the start delay. The interlock refuses (and aborts) unless the fixture is frontmost and the target is inside its window. Step by step: docs/benchmarks/RUNBOOK.md §4.
 
   ```sh
   testapp/build.sh && open -n testapp/build/CUTestApp.app --args --activate && CU_LIVE_TESTS=1 CARGO_TARGET_DIR=target/cu-bench cargo run -p cu-bench --release -- live --live --start-delay 5 --out docs/benchmarks/results/2026-11-29-mac17-9-macos26.6-live
