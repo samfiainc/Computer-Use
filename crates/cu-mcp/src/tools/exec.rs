@@ -1130,8 +1130,7 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     let mut summary = String::new();
     let mut times: Vec<u128> = Vec::with_capacity(n);
     let mut failures: Vec<(usize, String)> = Vec::new();
-    // What the steps' settles saw: whether any changed the screen, and the last step's.
-    let mut changed = false;
+    // The settle of the last step that ran, if it settled.
     let mut last_settled: Option<observe::Settled> = None;
     for (i, step) in a.actions.iter().enumerate() {
         ctx.check_cancelled()?;
@@ -1190,7 +1189,6 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
         };
         times.push(step_started.elapsed().as_millis());
         last_settled = ctx.step_settled.take();
-        changed |= last_settled.as_ref().is_some_and(|s| s.effect != observe::Effect::NoChange);
         ctx.log(LogLevel::Info, json!({ "step": i + 1, "tool": name, "ok": ok }));
         summary.push_str(&format!("{}. {name}: {}\n", i + 1, line.trim_end()));
         if !ok {
@@ -1230,13 +1228,9 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     if observe != Observe::None {
         // The last step's settle already calmed the screen; otherwise settle now, against the
         // screen as it was before the batch.
+        let stepwise = last_settled.is_some();
         let settled = match (last_settled, baseline) {
-            (Some(mut last), _) => {
-                if changed && last.effect == observe::Effect::NoChange {
-                    last.effect = observe::Effect::Settled;
-                }
-                Ok(Some(last))
-            }
+            (Some(last), _) => Ok(Some(last)),
             (None, Some(baseline)) => observe::settle_screen(
                 engine,
                 ctx,
@@ -1247,7 +1241,8 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
             (None, None) => Ok(None),
         };
         let observed = settled.and_then(|settled| {
-            if let Some(s) = &settled {
+            // Steps that settled said so on their own lines.
+            if let (Some(s), false) = (&settled, stepwise) {
                 summary.push_str(&format!("effect: {}\n", s.effect.text()));
             }
             match observe {

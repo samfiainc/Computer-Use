@@ -109,15 +109,34 @@ impl TargetArg {
     }
 }
 
+/// How `field` matches the normalised `needle`: `Some(true)` equal, `Some(false)` contains.
+/// ASCII text (nearly every label) is compared in place, without allocating.
+fn field_tier(field: &str, needle: &str) -> Option<bool> {
+    if !(field.is_ascii() && needle.is_ascii()) {
+        let have = normal(field);
+        return (have == needle).then_some(true).or_else(|| have.contains(needle).then_some(false));
+    }
+    let have = field.trim().trim_end_matches(':').trim_end_matches("...").trim_end();
+    if have.len() < needle.len() {
+        return None;
+    }
+    if have.eq_ignore_ascii_case(needle) {
+        return Some(true);
+    }
+    let needle = needle.as_bytes();
+    (needle.is_empty() || have.as_bytes().windows(needle.len()).any(|w| w.eq_ignore_ascii_case(needle)))
+        .then_some(false)
+}
+
 /// How well an element's text matches: `Some(true)` equal, `Some(false)` contains.
 fn text_tier(e: &Element, needle: &str) -> Option<bool> {
     let mut contains = false;
     for field in [&e.title, &e.description, &e.value, &e.identifier].into_iter().flatten() {
-        let have = normal(field);
-        if have == needle {
-            return Some(true);
+        match field_tier(field, needle) {
+            Some(true) => return Some(true),
+            Some(false) => contains = true,
+            None => {}
         }
-        contains |= have.contains(needle);
     }
     contains.then_some(false)
 }
@@ -259,13 +278,7 @@ fn look_ocr(engine: &Engine, backend: &Backend, needle: &str) -> cu_core::Result
     let regions = backend.recognize_text(&frame)?;
     let tiers: Vec<(bool, Rect, &str)> = regions
         .iter()
-        .filter_map(|r| {
-            let have = normal(&r.text);
-            (have == needle)
-                .then_some(true)
-                .or(have.contains(needle).then_some(false))
-                .map(|exact| (exact, r.bounds, r.text.as_str()))
-        })
+        .filter_map(|r| field_tier(&r.text, needle).map(|exact| (exact, r.bounds, r.text.as_str())))
         .collect();
     let exact = tiers.iter().any(|t| t.0);
     let found: Vec<&(bool, Rect, &str)> = tiers.iter().filter(|t| t.0 || !exact).collect();
@@ -423,6 +436,20 @@ mod tests {
             TreeLook::Disabled => panic!("disabled"),
             TreeLook::None { .. } => panic!("none"),
         }
+    }
+
+    #[test]
+    fn labels_compare_without_case_or_decoration() {
+        assert_eq!(field_tier("Save", "save"), Some(true));
+        assert_eq!(field_tier(" Save As... ", "save as"), Some(true));
+        assert_eq!(field_tier("Save As…", "save as"), Some(true));
+        assert_eq!(field_tier("Name:", "name"), Some(true));
+        assert_eq!(field_tier("Save As…", "save"), Some(false));
+        assert_eq!(field_tier("Unsaved", "save"), Some(false));
+        assert_eq!(field_tier("Sav", "save"), None);
+        assert_eq!(field_tier("ÜBER uns", &normal("Über")), Some(false));
+        assert_eq!(field_tier("Größe", &normal("GRÖSSE")), None);
+        assert_eq!(normal("  Datei öffnen…"), "datei öffnen");
     }
 
     #[test]

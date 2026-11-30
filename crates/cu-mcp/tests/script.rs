@@ -8,37 +8,20 @@
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use common::app::{blank, App, Input, SCREEN};
+use common::app::{
+    browser, element, save_as_pdf, tree, App, Input, FILE_SAVE, NAME_FIELD, PRINT_SAVE, SCREEN,
+};
 use common::{quiet, settling, text, Client};
 use cu_core::mock::{InputEvent, MockComputer};
-use cu_core::{Backend, Element, ElementId, Key, Point, Rect, TextRegion, Tree};
+use cu_core::{Backend, Point, Rect, TextRegion};
 use cu_mcp::cu_wait::Clock as _;
 use cu_mcp::{Config, Server};
 use serde_json::{json, Value};
 
 const MS: Duration = Duration::from_millis(1);
-
-fn element(role: &str, title: &str, frame: Rect) -> Element {
-    let mut e = Element::new(role);
-    e.id = Some(ElementId::new(format!("{role}/{title}")));
-    e.title = Some(title.to_string());
-    e.frame = Some(frame);
-    e
-}
-
-/// An app with one window holding `children`.
-fn tree(children: Vec<Element>) -> Tree {
-    let mut window = element("AXWindow", "Example Domain", SCREEN);
-    window.children = children;
-    let mut root = Element::new("AXApplication");
-    root.id = Some(ElementId::new("app"));
-    root.title = Some("Browser".into());
-    root.children = vec![window];
-    Tree { pid: MockComputer::PID, app_name: "Browser".into(), root, truncated: false }
-}
 
 /// A server over `app` on its virtual clock, with points equal to screenshot pixels.
 fn serve_with(app: &Arc<App>, config: Config, backend: Backend) -> Client {
@@ -286,90 +269,6 @@ fn text_the_tree_does_not_know_is_read_from_the_screen() {
         .starts_with("timed out"));
 }
 
-const PRINT_SAVE: Rect = Rect::new(240.0, 170.0, 60.0, 20.0);
-const NAME_FIELD: Rect = Rect::new(40.0, 40.0, 200.0, 20.0);
-const FILE_SAVE: Rect = Rect::new(250.0, 160.0, 50.0, 20.0);
-
-fn page() -> Vec<Element> {
-    vec![element("AXStaticText", "Example Domain", Rect::new(20.0, 20.0, 200.0, 20.0))]
-}
-
-/// A browser that prints to PDF the way the measured task did: ctrl+p opens a print dialog
-/// whose preview takes a while to render, its Save button opens a file dialog, and saving
-/// there takes a moment before the page reports the file.
-fn browser() -> (Arc<App>, Arc<Mutex<String>>) {
-    let app = App::new();
-    app.mock.set_tree(tree(page()));
-    let phase = AtomicUsize::new(0);
-    let name = Arc::new(Mutex::new(String::new()));
-    let typed = name.clone();
-    app.on_input(move |app, input| match (phase.load(Ordering::SeqCst), input) {
-        (0, Input::Key(Key::Char('p'), m)) if m.ctrl => {
-            phase.store(1, Ordering::SeqCst);
-            app.later(300 * MS, |a| {
-                let mut dialog = element("AXSheet", "Print", Rect::new(20.0, 20.0, 290.0, 175.0));
-                dialog.children = vec![
-                    element("AXButton", "Save", PRINT_SAVE),
-                    element("AXButton", "Cancel", Rect::new(170.0, 170.0, 60.0, 20.0)),
-                ];
-                let mut children = page();
-                children.push(dialog);
-                a.mock.set_tree(tree(children));
-                a.repaint(Rect::new(20.0, 20.0, 290.0, 175.0), 90);
-            });
-            // The preview renders in two more passes.
-            app.later(450 * MS, |a| a.repaint(Rect::new(30.0, 30.0, 150.0, 130.0), 140));
-            app.later(600 * MS, |a| a.repaint(Rect::new(30.0, 30.0, 150.0, 130.0), 220));
-        }
-        (1, Input::MouseDown(p)) if PRINT_SAVE.contains(*p) => {
-            phase.store(2, Ordering::SeqCst);
-            app.later(200 * MS, |a| {
-                let mut dialog = element("AXWindow", "Save File", Rect::new(10.0, 10.0, 300.0, 180.0));
-                dialog.children = vec![
-                    element("AXTextField", "Name", NAME_FIELD),
-                    element("AXButton", "Cancel", Rect::new(190.0, 160.0, 50.0, 20.0)),
-                    element("AXButton", "Save", FILE_SAVE),
-                ];
-                let mut children = page();
-                children.push(dialog);
-                a.mock.set_tree(tree(children));
-                a.show(blank());
-                a.repaint(Rect::new(10.0, 10.0, 300.0, 180.0), 60);
-            });
-        }
-        (2, Input::Text(t)) => {
-            *typed.lock().unwrap() = t.clone();
-            app.later(20 * MS, |a| a.repaint(NAME_FIELD, 250));
-        }
-        (2, Input::MouseDown(p)) if FILE_SAVE.contains(*p) => {
-            phase.store(3, Ordering::SeqCst);
-            let file = typed.lock().unwrap().clone();
-            app.later(400 * MS, move |a| {
-                let mut children = page();
-                children.push(element(
-                    "AXStaticText",
-                    &format!("{file} saved"),
-                    Rect::new(20.0, 180.0, 200.0, 16.0),
-                ));
-                a.mock.set_tree(tree(children));
-                a.show(blank());
-                a.repaint(Rect::new(20.0, 180.0, 200.0, 16.0), 30);
-            });
-        }
-        _ => {}
-    });
-    (app, name)
-}
-
-fn save_as_pdf() -> Value {
-    json!([
-        { "tool": "press_key", "key": "ctrl+p" },
-        { "tool": "click", "target": { "text": "Save", "role": "button" } },
-        { "tool": "type_text", "target": { "text": "Name", "role": "textfield" }, "text": "page.pdf" },
-        { "tool": "click", "target": { "text": "Save", "role": "button" }, "wait_for": { "text": "page.pdf saved" } }
-    ])
-}
-
 #[test]
 fn a_whole_task_is_one_script_with_no_fixed_waits() {
     let (app, name) = browser();
@@ -393,11 +292,12 @@ fn a_whole_task_is_one_script_with_no_fixed_waits() {
     );
     assert!(lines[3].starts_with("4. click: clicked button \"Save\" = (275, 170) pt; ok: text \"page.pdf saved\" to appear on screen after "), "{summary}");
     assert!(lines[4].starts_with("step ms: ") && lines[4].contains("; total "), "{summary}");
-    assert_eq!(lines[5], "effect: screen changed");
+    assert_eq!(lines.len(), 5, "{summary}");
     assert_eq!(*name.lock().unwrap(), "page.pdf");
     assert_eq!(mouse_downs(&app), [PRINT_SAVE.center(), NAME_FIELD.center(), FILE_SAVE.center()]);
     // The observation is what changed, in one block.
     let observation = r["content"][1]["text"].as_str().unwrap();
+    println!("{summary}{observation}");
     assert!(observation.contains("page.pdf saved"), "{observation}");
     assert_eq!(r["content"].as_array().unwrap().len(), 2);
     // What the app needed: 600 ms until the print preview was done (the file dialog opened
