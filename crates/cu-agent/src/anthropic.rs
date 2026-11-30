@@ -1965,6 +1965,9 @@ impl<T: Transport> AnthropicClient<T> {
         let reference;
         let body: String = if self.assemble(mode) {
             std::mem::take(&mut self.wire.body)
+        } else if *mode != ThreadMode::Plain {
+            // A conversation that needs the reference builder cannot be sent as a thread.
+            return Ok(Exchanged::ThreadError("thread_unsupported_request".into()));
         } else {
             reference = build_request(&self.config, &self.messages);
             reference.body.to_string()

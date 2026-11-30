@@ -138,6 +138,33 @@ members each `input` arrives as one complete `input_json_delta`.
   the limit of four; the request builder places at most one per turn and counts any markers the
   caller already put on tools or messages.
 
+### Latency-related request features (checked 2026-11-29)
+
+Read from `platform.claude.com/docs/en/build-with-claude/{prompt-caching,fast-mode,message-threads}.md`
+and `.../agents-and-tools/tool-use/fine-grained-tool-streaming.md`. Nothing here was
+exercised against the live API.
+
+- **Prompt caching**: at most four breakpoints; each reads the longest earlier entry within
+  20 positions (a run of consecutive `tool_result` blocks is one position); `tool_result` and
+  image blocks may carry `cache_control`; a top-level `cache_control` places one breakpoint
+  on the last cacheable block automatically (a 400 on Bedrock's `bedrock-runtime`). The
+  client's explicit placement (system prompt, plus the last tool result of the three most
+  recent tool turns) stays within all of these; a thread uses the top-level form.
+- **Fast mode**: top-level `speed: "fast"`, no beta header on Claude Opus 5.5 and Claude
+  Fable 5.2 (`fast-mode-2026-02-01` on Opus 5 / 4.8); output speed only, own rate limit, own
+  cache. `AnthropicConfig::speed`.
+- **Message threads** (beta `message-threads-2026-08-12` on every request): `thread:
+  {"type": "create"}` with the full conversation, then `{"type": "continue",
+  "previous_message_id"}` with only the new messages and without `system` / `tools`;
+  `error.details.error_code` of `thread_not_found` (404), `thread_already_continued`,
+  `thread_continue_in_flight` means replay in a new create request; `thread_not_found` again
+  right after a replay, or `thread_unsupported_request`, means go on without a thread; do
+  not continue after a refusal or a server-side fallback; continue only after
+  `message_stop`. `AnthropicConfig::threads` implements exactly this.
+- **Fine-grained tool streaming** (`eager_input_streaming`) is not used: calls run only once
+  their input is complete, and the field cannot be combined with the computer toolset via
+  the legacy header.
+
 ### Stop reasons
 
 `tool_use`, `end_turn`, `stop_sequence`, `max_tokens`, `model_context_window_exceeded`,

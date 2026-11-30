@@ -310,6 +310,7 @@ type ApproveHook = Box<dyn FnMut(&ToolCall) -> Decision>;
 type SafetyHook = Box<dyn FnMut(&ToolCall, &[SafetyPrompt]) -> bool>;
 type CustomHook = Box<dyn FnMut(&CustomCall) -> CustomResult>;
 type StopHook = Box<dyn FnMut(&ModelTurn) -> bool>;
+type ContextHook = Box<dyn FnMut() -> Option<String>>;
 
 /// Drives a [`ModelClient`] and an [`Executor`] until the task is done or a limit is hit.
 ///
@@ -331,6 +332,7 @@ pub struct Agent<C: ModelClient> {
     interrupt: Arc<AtomicBool>,
     on_step: Option<StepHook>,
     stop_when: Option<StopHook>,
+    task_context: Option<ContextHook>,
     sleeper: Arc<dyn Fn(Duration) + Send + Sync>,
     recorder: Option<Box<dyn TranscriptRecorder>>,
     stuck: Option<StuckPolicy>,
@@ -419,6 +421,7 @@ impl<C: ModelClient> Agent<C> {
             interrupt,
             on_step: None,
             stop_when: None,
+            task_context: None,
             sleeper: Arc::new(std::thread::sleep),
             recorder: None,
             stuck: None,
@@ -488,6 +491,14 @@ impl<C: ModelClient> Agent<C> {
     /// End the run when the predicate returns true for a turn (checked after its calls ran).
     pub fn stop_when(mut self, predicate: impl FnMut(&ModelTurn) -> bool + 'static) -> Self {
         self.stop_when = Some(Box::new(predicate));
+        self
+    }
+
+    /// Called once at the start of each run; the text it returns is appended to the task in
+    /// the first message. Use it to hand the model what it would otherwise spend its first
+    /// turn asking for (the fast tools' observation of the current UI, for instance).
+    pub fn with_task_context(mut self, hook: impl FnMut() -> Option<String> + 'static) -> Self {
+        self.task_context = Some(Box::new(hook));
         self
     }
 
@@ -644,7 +655,12 @@ impl<C: ModelClient> Agent<C> {
         self.client.prewarm();
         let screenshot = if self.initial_screenshot { Some(self.calls.executor.observe()?) } else { None };
         self.client.prepare(self.calls.executor.coord_map()?.space);
-        let mut input = TurnInput::User { text: task.to_string(), screenshot };
+        let mut text = task.to_string();
+        if let Some(context) = self.task_context.as_mut().and_then(|hook| hook()) {
+            text.push_str("\n\n");
+            text.push_str(&context);
+        }
+        let mut input = TurnInput::User { text, screenshot };
         let mut outcome = RunOutcome {
             stop: StopReason::Completed,
             final_text: String::new(),
@@ -690,6 +706,8 @@ impl<C: ModelClient> Agent<C> {
             };
             let (mut outputs, observing, mut halt) = if refused.is_some() {
                 // Calls that streamed in before the refusal have run; report them as they are.
+                self.calls.executor.batching = false;
+                self.calls.executor.pending_screenshots.clear();
                 (std::mem::take(&mut self.calls.outputs), Duration::ZERO, None)
             } else {
                 self.run_calls(&turn.calls)

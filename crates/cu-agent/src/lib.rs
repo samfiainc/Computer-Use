@@ -24,6 +24,14 @@
 //! changed-region crops ([`ExecutorConfig::send_changed_region`]), and pluggable encoders
 //! ([`ImageEncoder`]; `CuImageEncoder` with the `image` feature).
 //!
+//! The fast path ([`fast::anthropic_agent`], [`anthropic::AnthropicConfig::fast`]; measured in
+//! `docs/latency.md`): `act` scripts with late-bound targets and `wait_for` steps so one model
+//! turn carries a whole flow, a system prompt that asks for it ([`prompt`]), tool calls run
+//! as each block of a streamed reply closes, waits that end when the screen has settled,
+//! observations encoded inside the settle's quiet period, request bodies assembled from the
+//! serialized history, and optional server-side message threads. [`scripted`] and [`profile`]
+//! measure and test all of it offline.
+//!
 //! Robustness: retries honour `Retry-After`; failed requests leave client history untouched;
 //! context and image budgets end a run cleanly instead of sending an invalid request; stuck
 //! detection ([`StuckPolicy`]); interrupts cut waits short; every key or button a model left

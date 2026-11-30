@@ -182,7 +182,8 @@ pub fn gemini_tools() -> Vec<Value> {
 /// `config` already declares: their definitions are added to `config.extra_tools`, a system
 /// prompt that teaches scripted turns is set unless `config` brings its own
 /// ([`crate::prompt`]), and calls to them are routed to a [`FastTools`] sharing the agent's
-/// backend, settle strategy and interrupt. Start from [`AnthropicConfig::fast`] for a
+/// backend, settle strategy and interrupt. The task message carries an `observe` of the
+/// current UI, so the model can act on marks in its first turn. Start from [`AnthropicConfig::fast`] for a
 /// streamed, few-turn setup; set `include_computer_tool = false` to run on the fast tools
 /// alone.
 ///
@@ -218,12 +219,20 @@ pub fn anthropic_agent<T: crate::Transport>(
     }
     let agent = crate::Agent::new(crate::anthropic::AnthropicClient::new(config, transport), executor);
     // Cloned after the agent took the executor, so the tools stop on the agent's interrupt.
-    let mut tools = FastTools::new(agent.executor().clone());
-    agent.handle_custom_tools_with(move |call| {
-        tools.handle_call(call).unwrap_or_else(|| {
-            CustomResult::error(format!("Error: no handler is available for tool `{}`.", call.name))
+    let tools = std::rc::Rc::new(std::cell::RefCell::new(FastTools::new(agent.executor().clone())));
+    let first_look = tools.clone();
+    agent
+        .handle_custom_tools_with(move |call| {
+            tools.borrow_mut().handle_call(call).unwrap_or_else(|| {
+                CustomResult::error(format!("Error: no handler is available for tool `{}`.", call.name))
+            })
         })
-    })
+        // The task arrives with the UI already observed, so the first turn can act on marks
+        // instead of being spent on an `observe` call.
+        .with_task_context(move || {
+            let seen = first_look.borrow_mut().handle(OBSERVE, &json!({}))?;
+            (!seen.is_error).then(|| format!("The UI right now ({OBSERVE} output):\n{}", seen.text))
+        })
 }
 
 /// An actionable element as the fast tools see it.

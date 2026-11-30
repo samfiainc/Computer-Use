@@ -17,7 +17,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::args().nth(1).unwrap_or_else(|| "Click the OK button, then tell me what you did.".into());
 
     let computer = MockComputer::new();
-    let mut agent = http::anthropic_agent(computer.backend(), key, anthropic::DEFAULT_MODEL)
+    // The fast loop: streamed replies whose calls run as they arrive, scripted `act` turns,
+    // a prompt that asks for few large turns. `http::anthropic_agent` is the plain one.
+    let mut agent = http::fast_anthropic_agent(computer.backend(), key, anthropic::DEFAULT_MODEL)
         .with_limits(Limits { max_steps: 10, ..Limits::default() })
         .on_step(|step| {
             let calls: Vec<String> =

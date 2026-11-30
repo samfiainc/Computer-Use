@@ -15,6 +15,43 @@ against. This file covers settling, the safety gate and cross-crate consistency.
 | `observe` | `cu-observe` | Fast tools observe through cu-observe |
 | `image` | `cu-image` | `CuImageEncoder` |
 
+## The fast path
+
+A task's wall-clock time is turns times model latency, plus what the loop adds around each
+turn. `docs/latency.md` measures both and lists what each of these buys:
+
+```rust,ignore
+// Streamed reply, scripted-turn system prompt, fast tools next to the computer tool, the UI
+// observed before the first turn. `http::fast_anthropic_agent` is the one-liner over ureq.
+let mut agent = cu_agent::fast::anthropic_agent(
+    AnthropicConfig::fast(api_key, "claude-opus-5-5"),
+    transport,
+    Executor::new(backend, ExecutorConfig::default()),
+);
+agent.run("Export the open document as report.pdf")?;
+```
+
+* **Fewer turns.** `act` is a script: steps name their target by text and role, looked up
+  (and waited for) when the step runs, any step can carry a `wait_for` condition, and the
+  script stops at the first failure with the UI at that point. One turn carries a whole
+  dialog flow. `prompt::system_prompt` tells the model to plan and batch, never to wait for
+  a fixed time, and not to re-check through the GUI what results already say.
+* **No dead time.** Tool calls of a streamed reply run as each block closes
+  (`Agent::execute_while_streaming`); model-requested waits end once the screen has changed
+  and settled (`ExecutorConfig::adaptive_waits`); the observation is captured and encoded
+  inside the settle's quiet period (`overlap_observation`); an unchanged screen is answered
+  in words (`skip_unchanged`); the connection is opened while the first screenshot is taken.
+* **Small requests.** The client keeps the conversation serialized and assembles each body
+  from it, so a turn costs its own new messages, not a walk over the history. With
+  `AnthropicConfig::threads` (beta, opt-in) a turn also uploads only its new messages.
+  `AnthropicConfig::speed = Some("fast".into())` turns on fast mode where the model has it
+  (about twice the price).
+
+Everything is testable offline: `scripted::ScriptedTransport` answers from a queue (whole
+bodies or event streams delivered chunk by chunk, on the model's clock), `scripted::
+SyntheticDesktop` repaints on input, and `profile::Profiler` splits any run, scripted or
+real, into request, tool and observation time per turn.
+
 ## Settling and the effect of an action
 
 `ExecutorConfig::settle` defaults to `Settle::ADAPTIVE` (quiet for 100 ms, 250 ms to start

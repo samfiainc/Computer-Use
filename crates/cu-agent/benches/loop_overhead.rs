@@ -18,6 +18,10 @@ use cu_agent::{Agent, Executor, ExecutorConfig, Settle};
 use serde_json::json;
 
 fn run(desktop: &SyntheticDesktop, turns: u32, calls_per_turn: u32) {
+    run_with(desktop, turns, calls_per_turn, false);
+}
+
+fn run_with(desktop: &SyntheticDesktop, turns: u32, calls_per_turn: u32, stream: bool) {
     let transport = ScriptedTransport::new();
     for i in 0..turns {
         let calls: Vec<_> = (0..calls_per_turn)
@@ -29,10 +33,22 @@ fn run(desktop: &SyntheticDesktop, turns: u32, calls_per_turn: u32) {
                 )
             })
             .collect();
-        transport.push_json(&scripted::message(&format!("m{i}"), json!(calls), "tool_use"));
+        let message = scripted::message(&format!("m{i}"), json!(calls), "tool_use");
+        if stream {
+            transport.push_stream(scripted::sse_events(&message));
+        } else {
+            transport.push_json(&message);
+        }
     }
-    transport.push_json(&scripted::message("end", json!([{"type": "text", "text": "Done."}]), "end_turn"));
-    let client = AnthropicClient::new(AnthropicConfig::new("no-key", "claude-opus-5-5"), transport);
+    let end = scripted::message("end", json!([{"type": "text", "text": "Done."}]), "end_turn");
+    if stream {
+        transport.push_stream(scripted::sse_events(&end));
+    } else {
+        transport.push_json(&end);
+    }
+    let mut client_config = AnthropicConfig::new("no-key", "claude-opus-5-5");
+    client_config.stream = stream;
+    let client = AnthropicClient::new(client_config, transport);
     let config = ExecutorConfig { settle: Settle::None, ..ExecutorConfig::default() };
     let mut agent = Agent::new(client, Executor::new(desktop.backend(), config));
     agent.run("Click through the wizard").unwrap();
@@ -46,6 +62,7 @@ fn loop_overhead(c: &mut Criterion) {
         group.bench_function(format!("{turns} turns x 1 click"), |b| b.iter(|| run(&desktop, turns, 1)));
     }
     group.bench_function("10 turns x 3 clicks", |b| b.iter(|| run(&desktop, 10, 3)));
+    group.bench_function("10 turns x 3 clicks, streamed", |b| b.iter(|| run_with(&desktop, 10, 3, true)));
     group.finish();
 }
 

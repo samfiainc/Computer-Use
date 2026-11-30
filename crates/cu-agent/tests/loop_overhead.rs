@@ -81,6 +81,15 @@ fn per_turn_overhead() {
     assert_eq!(log.len() as u32, turns + 1);
     // Every acting turn sent exactly one new screenshot: requests grow, and by similar steps.
     assert!(log.windows(2).all(|w| w[1].bytes > w[0].bytes));
+
+    // In a message thread each request after the first carries only its own turn.
+    let mut threaded = AnthropicConfig::new("no-key", "claude-opus-5-5");
+    threaded.threads = true;
+    let config = ExecutorConfig { settle: Settle::None, ..ExecutorConfig::default() };
+    let (timings, log) = run(turns, config, threaded);
+    table("message threads on, settle off", &timings, &log);
+    let largest = log[1..log.len() - 1].iter().map(|r| r.bytes).max().unwrap();
+    assert!(largest < log[0].bytes * 2, "{largest} vs {}", log[0].bytes);
 }
 
 /// The settle is real waiting, by design: how long it holds a turn on a screen that reacts at

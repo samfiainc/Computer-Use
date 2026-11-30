@@ -339,6 +339,10 @@ fn fast_agent_runs_a_scripted_flow_in_one_turn() {
         first["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(names, fast::NAMES);
     assert_eq!(first["tools"][0]["type"], "computer_toolset_20260801");
+    // The task message already carries the UI as marks (and the screenshot).
+    let task = first["messages"][0]["content"][0]["text"].as_str().unwrap();
+    assert!(task.starts_with("Enter Ada as the name and confirm\n\nThe UI right now"), "{task}");
+    assert!(task.contains("button \"OK\"") && task.contains("textfield \"Name\""), "{task}");
     let system = first["system"][0]["text"].as_str().unwrap();
     assert!(system.contains("`act`") && system.contains("computer tool"));
     // The script's result went back as text: what was done and what changed.
@@ -356,4 +360,29 @@ fn fast_agent_runs_a_scripted_flow_in_one_turn() {
     let agent = fast::anthropic_agent(own, ScriptedTransport::new(), executor);
     assert_eq!(agent.client().config.system.as_deref(), Some("House rules."));
     assert_eq!(agent.client().config.extra_tools.len(), 4);
+}
+
+/// A reply the provider's classifiers cut off: the run ends as refused. Calls that had already
+/// streamed in whole have run (that is the documented trade of running calls early), and with
+/// early execution off none has.
+#[test]
+fn a_refusal_ends_the_run_whatever_already_streamed() {
+    let refused = scripted::message("m1", json!([click_call("a", 100, 120)]), "refusal");
+    for (early, clicks) in [(true, 3), (false, 0)] {
+        let transport = ScriptedTransport::new();
+        transport.push_stream(scripted::sse_events(&refused));
+        let mut client_config = AnthropicConfig::new("k", anthropic::DEFAULT_MODEL);
+        client_config.stream = true;
+        let (mock, executor, _) = rig(config());
+        let seen: Arc<Mutex<Vec<usize>>> = Arc::default();
+        let log = seen.clone();
+        let mut agent = Agent::new(AnthropicClient::new(client_config, transport.clone()), executor)
+            .with_execute_while_streaming(early)
+            .on_step(move |step| log.lock().unwrap().push(step.outputs.len()));
+        let outcome = agent.run("go").unwrap();
+        assert_eq!(outcome.stop, StopReason::Refused(None));
+        assert_eq!(mock.events().len(), clicks);
+        assert_eq!(*seen.lock().unwrap(), [clicks / 3]);
+        assert_eq!(transport.log().len(), 1);
+    }
 }
