@@ -138,3 +138,95 @@ fn encoders_time_and_bytes() {
         assert!(bytes > 0);
     }
 }
+
+/// A model that asks for a fixed wait after acting: how long the turn takes when the screen
+/// finishes repainting 300 ms in, with waits that end on the change and with plain sleeps.
+#[test]
+fn requested_waits() {
+    let wait_seconds = if cfg!(debug_assertions) { 0.6 } else { 2.0 };
+    for (label, adaptive) in [("click + wait, adaptive waits", true), ("click + wait, waits sleep", false)] {
+        let desktop = SyntheticDesktop::retina(4).react_after(Duration::from_millis(300));
+        let transport = ScriptedTransport::new();
+        let calls = json!([
+            scripted::computer_call("c", "left_click", json!({"coordinate": [640, 400]})),
+            scripted::computer_call("w", "wait", json!({"duration": wait_seconds}))
+        ]);
+        transport.push_json(&scripted::message("m", calls, "tool_use"));
+        transport.push_json(&scripted::message(
+            "end",
+            json!([{"type": "text", "text": "Done."}]),
+            "end_turn",
+        ));
+        let profiler = Profiler::new();
+        let config = ExecutorConfig { adaptive_waits: adaptive, ..ExecutorConfig::default() };
+        let client = AnthropicClient::new(AnthropicConfig::new("no-key", "claude-opus-5-5"), transport);
+        let mut agent =
+            Agent::new(client, Executor::new(desktop.backend(), config)).with_recorder(profiler.clone());
+        agent.run("Open the page").unwrap();
+        let turn = profiler.turns()[0];
+        println!("\n{label}: {:.0} ms for a {wait_seconds} s wait", ms(turn.total));
+        // (Unoptimized builds spend longer than the wait just scaling the screenshot.)
+        if cfg!(debug_assertions) {
+        } else if adaptive {
+            assert!(turn.total < Duration::from_secs_f64(wait_seconds), "{:?}", turn.total);
+        } else {
+            assert!(turn.total >= Duration::from_secs_f64(wait_seconds), "{:?}", turn.total);
+        }
+    }
+}
+
+/// Three calls in one streamed turn, the model taking 150 ms to write each, the first a drag
+/// (200 ms of real gesture time). Run as they arrive, the drag overlaps the writing of the
+/// calls after it; held to the end, it follows the reply. Calls that are only input events
+/// take microseconds, so for them the order makes no measurable difference: what streaming
+/// execution buys is the run time of every call but the last.
+#[test]
+fn streamed_turn_overlap() {
+    let pace = Duration::from_millis(if cfg!(debug_assertions) { 20 } else { 150 });
+    let mut totals = Vec::new();
+    for early in [true, false] {
+        let desktop = SyntheticDesktop::retina(4);
+        let transport = ScriptedTransport::new();
+        let calls = json!([
+            scripted::computer_call(
+                "a",
+                "left_click_drag",
+                json!({"start_coordinate": [100, 100], "coordinate": [400, 300]})
+            ),
+            scripted::computer_call("b", "type", json!({"text": "hello"})),
+            scripted::computer_call("c", "key", json!({"text": "Return"}))
+        ]);
+        // One chunk per call (its four events at once), so the pace is per call.
+        let events = scripted::sse_events(&scripted::message("m", calls, "tool_use"));
+        let mut chunks = vec![events[0].clone()];
+        chunks.extend(events[1..13].chunks(4).map(|c| c.concat()));
+        chunks.push(events[13..].concat());
+        transport.push_stream(chunks);
+        transport.push_stream(scripted::sse_events(&scripted::message(
+            "end",
+            json!([{"type": "text", "text": "Done."}]),
+            "end_turn",
+        )));
+        transport.set_chunk_delay(pace);
+        let mut client_config = AnthropicConfig::new("no-key", "claude-opus-5-5");
+        client_config.stream = true;
+        let profiler = Profiler::new();
+        let mut agent = Agent::new(
+            AnthropicClient::new(client_config, transport),
+            Executor::new(desktop.backend(), ExecutorConfig::default()),
+        )
+        .with_recorder(profiler.clone())
+        .with_execute_while_streaming(early);
+        agent.run("Fill the field").unwrap();
+        let turn = profiler.turns()[0];
+        println!(
+            "\ncalls run {}: turn {:.0} ms (reply {:.0} ms, after the reply {:.0} ms)",
+            if early { "as they stream" } else { "after the reply" },
+            ms(turn.total),
+            ms(turn.request),
+            ms(turn.total.saturating_sub(turn.request))
+        );
+        totals.push(turn.total);
+    }
+    assert!(cfg!(debug_assertions) || totals[0] < totals[1], "{totals:?}");
+}

@@ -154,6 +154,22 @@ pub fn anthropic_agent(
     )
 }
 
+/// [`anthropic_agent`] set up for the shortest wall-clock time: a streamed reply whose tool
+/// calls run as they arrive, the accessibility-first [`crate::fast`] tools next to the
+/// computer tool so one turn can carry a whole scripted flow, and a system prompt that asks
+/// for few, large turns ([`AnthropicConfig::fast`], [`crate::fast::anthropic_agent`]).
+/// Message threads and fast mode cost or commit more and stay opt-in: set
+/// `agent.client_mut().config.threads` / `.speed` before running.
+pub fn fast_anthropic_agent(
+    backend: Backend,
+    api_key: impl Into<String>,
+    model: &str,
+) -> Agent<AnthropicClient<UreqTransport>> {
+    let executor =
+        Executor::new(backend, ExecutorConfig::with_policy(anthropic::scale_policy_for_model(model)));
+    crate::fast::anthropic_agent(AnthropicConfig::fast(api_key, model), UreqTransport::default(), executor)
+}
+
 /// An agent on OpenAI's Responses API using the GA `computer` tool.
 pub fn openai_agent(
     backend: Backend,

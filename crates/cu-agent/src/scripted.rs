@@ -136,7 +136,9 @@ impl ScriptedTransport {
         self.lock().keep_bodies = keep;
     }
 
-    /// Sleep this long before delivering each chunk of a stream, to model generation time.
+    /// Model generation time: each chunk of a stream becomes available this long after the
+    /// one before it, measured from the start of the stream. Time the receiver spends handling
+    /// a chunk does not delay the ones after it, as it would not delay a real model.
     pub fn set_chunk_delay(&self, delay: Duration) {
         self.lock().chunk_delay = delay;
     }
@@ -188,12 +190,16 @@ impl ScriptedTransport {
                     let inner = self.lock();
                     (inner.chunk_delay, inner.on_chunk.clone())
                 };
+                // The model writes on its own clock: chunk i exists `(i + 1) * delay` after the
+                // stream began, however long the receiver spent on the chunks before it.
+                let began = Instant::now();
                 for (i, chunk) in chunks.iter().enumerate() {
                     if fail_after == Some(i) {
                         return Err(AgentError::Transport("scripted stream failure".into()));
                     }
-                    if !delay.is_zero() {
-                        std::thread::sleep(delay);
+                    let due = delay.saturating_mul(i as u32 + 1);
+                    if let Some(wait) = due.checked_sub(began.elapsed()).filter(|w| !w.is_zero()) {
+                        std::thread::sleep(wait);
                     }
                     if let Some(hook) = &hook {
                         hook(index, i);

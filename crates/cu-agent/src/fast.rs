@@ -178,6 +178,54 @@ pub fn gemini_tools() -> Vec<Value> {
         .collect()
 }
 
+/// An agent on Anthropic's Messages API with the fast tools wired in next to whatever
+/// `config` already declares: their definitions are added to `config.extra_tools`, a system
+/// prompt that teaches scripted turns is set unless `config` brings its own
+/// ([`crate::prompt`]), and calls to them are routed to a [`FastTools`] sharing the agent's
+/// backend, settle strategy and interrupt. Start from [`AnthropicConfig::fast`] for a
+/// streamed, few-turn setup; set `include_computer_tool = false` to run on the fast tools
+/// alone.
+///
+/// The agent's custom-tool handler is taken: to add tools of your own, install a handler
+/// with [`crate::Agent::handle_custom_tools_with`] that tries a [`FastTools`] of yours first.
+///
+/// [`AnthropicConfig::fast`]: crate::anthropic::AnthropicConfig::fast
+pub fn anthropic_agent<T: crate::Transport>(
+    mut config: crate::anthropic::AnthropicConfig,
+    transport: T,
+    executor: Executor,
+) -> crate::Agent<crate::anthropic::AnthropicClient<T>> {
+    use crate::prompt::{system_prompt, PromptOptions};
+    let declared = |name: &str| {
+        config.extra_tools.iter().any(|tool| {
+            serde_json::to_value(tool).is_ok_and(|v| v.get("name").and_then(Value::as_str) == Some(name))
+        })
+    };
+    let missing: Vec<_> = definitions().into_iter().filter(|d| !declared(d.name)).collect();
+    config.extra_tools.extend(
+        missing
+            .into_iter()
+            .map(|d| crate::anthropic::ToolDefinition::custom(d.name, d.description, d.parameters)),
+    );
+    // Our own computer-only prompt (from `AnthropicConfig::fast`) is upgraded; any other
+    // prompt is the caller's and stays.
+    let computer_only = system_prompt(&PromptOptions::default());
+    if config.system.as_ref().is_none_or(|s| *s == computer_only) {
+        config.system = Some(system_prompt(&PromptOptions {
+            computer_tool: config.include_computer_tool,
+            ..PromptOptions::with_fast_tools()
+        }));
+    }
+    let agent = crate::Agent::new(crate::anthropic::AnthropicClient::new(config, transport), executor);
+    // Cloned after the agent took the executor, so the tools stop on the agent's interrupt.
+    let mut tools = FastTools::new(agent.executor().clone());
+    agent.handle_custom_tools_with(move |call| {
+        tools.handle_call(call).unwrap_or_else(|| {
+            CustomResult::error(format!("Error: no handler is available for tool `{}`.", call.name))
+        })
+    })
+}
+
 /// An actionable element as the fast tools see it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FastMark {

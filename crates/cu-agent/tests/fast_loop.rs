@@ -298,3 +298,62 @@ fn fast_preset_and_speed() {
     assert_eq!(body["system"][0]["cache_control"], json!({"type": "ephemeral"}));
     assert!(body.get("tool_choice").is_none(), "parallel tool use stays on");
 }
+
+/// The fast agent: one streamed model turn carries a whole scripted flow addressed by text,
+/// with no observation turn before it and no verification turn after it.
+#[test]
+fn fast_agent_runs_a_scripted_flow_in_one_turn() {
+    use cu_agent::fast;
+    use cu_core::mock::InputEvent;
+    use cu_core::ElementId;
+
+    let transport = ScriptedTransport::new();
+    transport.keep_bodies(true);
+    let script = scripted::custom_call(
+        "s1",
+        fast::ACT,
+        json!({"actions": [
+            {"set": {"text": "Name", "role": "textfield"}, "value": "Ada"},
+            {"click": "OK", "wait_for": {"label": "Name", "value": "ada"}}]}),
+    );
+    transport.push_stream(scripted::sse_events(&scripted::message("m1", json!([script]), "tool_use")));
+    transport.push_stream(scripted::sse_events(&done("m2")));
+    let (mock, executor, _) = rig(config());
+    let mut agent = fast::anthropic_agent(
+        AnthropicConfig::fast("k", anthropic::DEFAULT_MODEL),
+        transport.clone(),
+        executor,
+    );
+    let outcome = agent.run("Enter Ada as the name and confirm").unwrap();
+    assert_eq!((outcome.stop, outcome.steps), (StopReason::Completed, 2));
+    assert_eq!(
+        mock.events(),
+        [
+            InputEvent::SetValue { id: ElementId::new("mock:field"), value: "Ada".into() },
+            InputEvent::ElementAction { id: ElementId::new("mock:ok"), action: "AXPress".into() }
+        ]
+    );
+    let log = transport.log();
+    let first = log[0].body.as_ref().unwrap();
+    let names: Vec<&str> =
+        first["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, fast::NAMES);
+    assert_eq!(first["tools"][0]["type"], "computer_toolset_20260801");
+    let system = first["system"][0]["text"].as_str().unwrap();
+    assert!(system.contains("`act`") && system.contains("computer tool"));
+    // The script's result went back as text: what was done and what changed.
+    let result = &log[1].body.as_ref().unwrap()["messages"][2]["content"][0];
+    assert_eq!(result["tool_use_id"], "s1");
+    assert!(result.get("is_error").is_none());
+    assert!(result["content"][0]["text"].as_str().unwrap().starts_with("ok: 2 action(s) done"));
+
+    // A caller's own system prompt is kept, and the fast tools are not declared twice.
+    let mut own = AnthropicConfig::fast("k", anthropic::DEFAULT_MODEL);
+    own.system = Some("House rules.".into());
+    own.extra_tools = fast::anthropic_tools();
+    own.include_computer_tool = false;
+    let (_mock, executor, _) = rig(config());
+    let agent = fast::anthropic_agent(own, ScriptedTransport::new(), executor);
+    assert_eq!(agent.client().config.system.as_deref(), Some("House rules."));
+    assert_eq!(agent.client().config.extra_tools.len(), 4);
+}
