@@ -1,0 +1,8 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796001973.748209,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Papers; for f in *.pdf; do echo \\\"=== $f\\\"; pdftotext -l 1 \\\"$f\\\" - |\"…","counted":true,"n":2,"ok":true,"t":1796001977.553872,"tool":"type_text"}
+{"action":"type \"clear; cat /tmp/out.txt | grep -v '^\\\\s*$' | cut -c1-150\\n\"","counted":true,"n":3,"ok":true,"t":1796001982.294511,"tool":"type_text"}
+{"action":"AXPress 3531:/0/0/0/2","counted":true,"n":4,"ok":true,"t":1796001987.519708,"tool":"press_element"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"=== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | grep -v '^\\\\s*$'\"…","counted":true,"n":5,"ok":true,"t":1796001989.240261,"tool":"type_text"}
+{"action":"type \"clear; for f in deng*.pdf niu*.pdf; do echo \\\"=== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | gr\"…","counted":true,"n":6,"ok":true,"t":1796001996.205579,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -l 1 niu_screenagent.pdf - | grep -B3 -A1 'konghe19'\\n\"","counted":true,"n":7,"ok":true,"t":1796002002.155143,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl\\nrows=[('Xiang Deng','deng.595@osu.edu','The \"…","counted":true,"n":8,"ok":true,"t":1796002016.841774,"tool":"type_text"}

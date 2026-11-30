@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796001212.917125,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls; cat bubbleSort.py\\n\"","counted":true,"n":2,"ok":true,"t":1796001214.667893,"tool":"type_text"}
+{"action":"type \"python3 - <<'EOF'\\ns=open('bubbleSort.py').read()\\nnew=\\\"\\\"\\\"    n = len(arr)\\n    for\"…","counted":true,"n":3,"ok":true,"t":1796001226.629562,"tool":"type_text"}

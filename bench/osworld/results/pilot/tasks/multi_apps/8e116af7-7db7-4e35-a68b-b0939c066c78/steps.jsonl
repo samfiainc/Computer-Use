@@ -1,0 +1,23 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796001673.575887,"tool":"launch_app"}
+{"action":"type \"find ~ -maxdepth 3 -not -path '*/.*' -newer /etc/hostname | head -50; ls -R ~/De\"…","counted":true,"n":2,"ok":true,"t":1796001676.456156,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -layout ~/Desktop/receipt_3.pdf - | head -40; eog ~/Desktop/rec\"…","counted":true,"n":3,"ok":true,"t":1796001682.930807,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796001693.485987,"tool":"scroll"}
+{"action":"press right","counted":true,"n":5,"ok":true,"t":1796001697.884268,"tool":"press_key"}
+{"action":"press f","counted":true,"n":6,"ok":true,"t":1796001698.014965,"tool":"press_key"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796001702.96324,"tool":"press_key"}
+{"action":"press right","counted":true,"n":8,"ok":true,"t":1796001708.666426,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":9,"ok":true,"t":1796001715.85296,"tool":"press_key"}
+{"action":"click at (367, 367)","counted":true,"n":10,"ok":true,"t":1796001716.078299,"tool":"click"}
+{"action":"type \"mkdir -p /tmp/r && pdftoppm -png -r 80 ~/Desktop/receipt_3.pdf /tmp/r/p && eog /\"…","counted":true,"n":11,"ok":true,"t":1796001717.549241,"tool":"type_text"}
+{"action":"press ctrl+w","counted":true,"n":12,"ok":true,"t":1796001726.770392,"tool":"press_key"}
+{"action":"activate pid 3495","counted":true,"n":13,"ok":true,"t":1796001726.846389,"tool":"activate_app"}
+{"action":"click at (184, 185)","counted":true,"n":14,"ok":true,"t":1796001727.107589,"tool":"click"}
+{"action":"type \"A9\\n\"","counted":true,"n":15,"ok":true,"t":1796001727.281497,"tool":"type_text"}
+{"action":"type \"Grocery Shopping\\tGroceries\\tExpense\\t-186.93\\t=E8+D9\\nCash Out to Bank of America\\tTr\"…","counted":true,"n":16,"ok":true,"t":1796001730.669473,"tool":"type_text"}
+{"action":"click at (184, 523)","counted":true,"n":17,"ok":true,"t":1796001736.996789,"tool":"click"}
+{"action":"type \"McDonalds Meal\\n\"","counted":true,"n":18,"ok":true,"t":1796001737.315649,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796001737.480444,"tool":"press_key"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796001739.114514,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":21,"ok":true,"t":1796001745.872343,"tool":"press_key"}
+{"action":"click at (34, 814)","counted":true,"n":22,"ok":true,"t":1796001756.543118,"tool":"click"}
+{"action":"type \"clear; ls -l --time-style=+%T ~/Desktop/my_bookkeeping.xlsx\\n\"","counted":true,"n":23,"ok":true,"t":1796001758.382104,"tool":"type_text"}

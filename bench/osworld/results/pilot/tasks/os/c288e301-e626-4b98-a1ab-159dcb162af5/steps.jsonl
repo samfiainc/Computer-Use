@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796002308.814095,"tool":"launch_app"}
+{"action":"type \"ls /usr/bin/python* /usr/local/bin/python* 2>&1; which python4; apt-cache policy\"…","counted":true,"n":2,"ok":true,"t":1796002316.522387,"tool":"type_text"}

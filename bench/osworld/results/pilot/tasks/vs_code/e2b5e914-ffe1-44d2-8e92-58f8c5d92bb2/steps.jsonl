@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796002712.814576,"tool":"launch_app"}
+{"action":"type \"mkdir -p ~/.config/Code/User; cat ~/.config/Code/User/settings.json; echo; echo \"…","counted":true,"n":2,"ok":true,"t":1796002714.348702,"tool":"type_text"}
+{"action":"type \"python3 -c \\\"import json,os;p=os.path.expanduser('~/.config/Code/User/settings.js\"…","counted":true,"n":3,"ok":true,"t":1796002721.644286,"tool":"type_text"}

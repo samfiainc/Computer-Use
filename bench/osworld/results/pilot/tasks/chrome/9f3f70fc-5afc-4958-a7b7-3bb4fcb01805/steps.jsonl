@@ -1,0 +1,4 @@
+{"action":"click at (600, 126)","counted":true,"n":1,"ok":true,"t":1795998976.627931,"tool":"click"}
+{"action":"type \"store.nba.com\\n\"","counted":true,"n":2,"ok":true,"t":1795998976.943077,"tool":"type_text"}
+{"action":"click at (600, 126)","counted":true,"n":3,"ok":true,"t":1795998986.456834,"tool":"click"}
+{"action":"type \"https://store.nba.com/womens/nike/jerseys/d-3401768913+ga-56+z-8193-3519236862\\n\"","counted":true,"n":4,"ok":true,"t":1795998987.631982,"tool":"type_text"}

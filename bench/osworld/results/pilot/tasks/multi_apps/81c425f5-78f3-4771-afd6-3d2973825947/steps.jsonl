@@ -1,0 +1,15 @@
+{"action":"click at (142, 184)","counted":true,"n":1,"ok":true,"t":1796001551.250437,"tool":"click"}
+{"action":"type \"A1:E15\\n\"","counted":true,"n":2,"ok":true,"t":1796001551.473879,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796001551.639712,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":4,"ok":true,"t":1796001551.931409,"tool":"launch_app"}
+{"action":"press ctrl+shift+v","counted":true,"n":5,"ok":true,"t":1796001555.153164,"tool":"press_key"}
+{"action":"click at (1011, 614)","counted":true,"n":6,"ok":true,"t":1796001560.704975,"tool":"click"}
+{"action":"click at (1119, 696)","counted":true,"n":7,"ok":true,"t":1796001561.093598,"tool":"click"}
+{"action":"press ctrl+shift+s","counted":true,"n":8,"ok":true,"t":1796001565.943806,"tool":"press_key"}
+{"action":"click at (1428, 1005)","counted":true,"n":9,"ok":true,"t":1796001572.329443,"tool":"click"}
+{"action":"AXPress 3452:/3/0/5","counted":true,"n":10,"ok":true,"t":1796001580.111417,"tool":"press_element"}
+{"action":"click at (1020, 68)","counted":true,"n":11,"ok":true,"t":1796001587.660539,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":12,"ok":true,"t":1796001587.822589,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/price.docx\\n\"","counted":true,"n":13,"ok":true,"t":1796001588.406465,"tool":"type_text"}
+{"action":"press return","counted":true,"n":14,"ok":true,"t":1796001590.030081,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":15,"ok":true,"t":1796001598.444459,"tool":"press_key"}

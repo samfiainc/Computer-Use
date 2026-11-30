@@ -1,0 +1,39 @@
+{"action":"click at (144, 185)","counted":true,"n":1,"ok":true,"t":1795999525.579039,"tool":"click"}
+{"action":"type \"A3:A14\\n\"","counted":true,"n":2,"ok":true,"t":1795999525.807126,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":3,"ok":true,"t":1795999530.35786,"tool":"click"}
+{"action":"click at (202, 126)","counted":true,"n":4,"ok":true,"t":1795999539.537626,"tool":"click"}
+{"action":"click at (578, 404)","counted":true,"n":5,"ok":true,"t":1795999549.022536,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1795999554.139137,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$3:$A$14;$Sheet1.$I$3:$I$14\"","counted":true,"n":7,"ok":true,"t":1795999554.838624,"tool":"type_text"}
+{"action":"click at (1096, 508)","counted":true,"n":8,"ok":true,"t":1795999555.161657,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1795999559.722365,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$3:$A$14,$Sheet1.$I$3:$I$14\"","counted":true,"n":10,"ok":true,"t":1795999560.389626,"tool":"type_text"}
+{"action":"click at (1096, 508)","counted":true,"n":11,"ok":true,"t":1795999564.373874,"tool":"click"}
+{"action":"click at (1413, 761)","counted":true,"n":12,"ok":true,"t":1795999568.210064,"tool":"click"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1795999572.991815,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":14,"ok":true,"t":1795999573.106655,"tool":"press_key"}
+{"action":"click at (1543, 931)","counted":true,"n":15,"ok":true,"t":1795999573.37085,"tool":"click"}
+{"action":"click at (228, 76)","counted":true,"n":16,"ok":true,"t":1795999573.605823,"tool":"click"}
+{"action":"click at (255, 126)","counted":true,"n":17,"ok":true,"t":1795999578.6604,"tool":"click"}
+{"action":"open file:///home/user/Create_column_charts_using_statistics.xlsx","counted":true,"n":18,"ok":true,"t":1795999614.058926,"tool":"open_url"}
+{"action":"click at (1230, 731)","counted":true,"n":19,"ok":true,"t":1795999624.908846,"tool":"click"}
+{"action":"click at (1151, 602)","counted":true,"n":20,"ok":true,"t":1795999634.063295,"tool":"click"}
+{"action":"click at (144, 185)","counted":true,"n":21,"ok":true,"t":1795999646.876281,"tool":"click"}
+{"action":"type \"A3:A14\\n\"","counted":true,"n":22,"ok":true,"t":1795999647.143001,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":23,"ok":true,"t":1795999647.367383,"tool":"click"}
+{"action":"click at (255, 126)","counted":true,"n":24,"ok":true,"t":1795999648.088266,"tool":"click"}
+{"action":"click at (578, 404)","counted":true,"n":25,"ok":true,"t":1795999653.602408,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":26,"ok":true,"t":1795999659.156044,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$3:$A$14,$Sheet1.$I$3:$I$14\"","counted":true,"n":27,"ok":true,"t":1795999659.837643,"tool":"type_text"}
+{"action":"click at (1096, 508)","counted":true,"n":28,"ok":true,"t":1795999660.660117,"tool":"click"}
+{"action":"click at (1413, 761)","counted":true,"n":29,"ok":true,"t":1795999667.796598,"tool":"click"}
+{"action":"press escape","counted":true,"n":30,"ok":true,"t":1795999694.869038,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":31,"ok":true,"t":1795999695.877857,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":32,"ok":true,"t":1795999704.82156,"tool":"launch_app"}
+{"action":"type \"pkill -f soffice; mkdir -p ~/scripts && cat > ~/scripts/mk.py <<'EOF'\\nimport ope\"…","counted":true,"n":33,"ok":false,"t":1795999722.078189,"tool":"type_text"}
+{"action":"type \"n3 -I ~/scripts/mk.py\\n\"","counted":true,"n":34,"ok":true,"t":1795999729.161564,"tool":"type_text"}
+{"action":"type \"cd ~/scripts && python3 mk.py || pip install openpyxl && python3 mk.py\\n\"","counted":true,"n":35,"ok":true,"t":1795999737.05644,"tool":"type_text"}
+{"action":"type \"sed -i 's/^wb=openpyxl.load_workbook(p); ws=wb.active$/&; ws._charts=[]/' mk.py \"…","counted":true,"n":36,"ok":true,"t":1795999755.529854,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"import openpyxl;ws=openpyxl.load_workbook('/home/user/Create_\"…","counted":true,"n":37,"ok":true,"t":1795999769.926098,"tool":"type_text"}
+{"action":"click at (1230, 731)","counted":true,"n":38,"ok":true,"t":1795999782.356246,"tool":"click"}
+{"action":"click at (1151, 602)","counted":true,"n":39,"ok":true,"t":1795999787.246834,"tool":"click"}

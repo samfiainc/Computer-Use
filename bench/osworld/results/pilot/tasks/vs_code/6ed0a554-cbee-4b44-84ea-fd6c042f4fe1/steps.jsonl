@@ -1,0 +1,20 @@
+{"action":"click at (86, 77)","counted":true,"n":1,"ok":true,"t":1796002571.930271,"tool":"click"}
+{"action":"click at (170, 301)","counted":true,"n":2,"ok":true,"t":1796002575.427713,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796002586.472652,"tool":"press_key"}
+{"action":"type \"/home/user/\\n\"","counted":true,"n":4,"ok":true,"t":1796002587.012514,"tool":"type_text"}
+{"action":"click at (164, 179)","counted":true,"n":5,"ok":true,"t":1796002592.993198,"tool":"click"}
+{"action":"click at (280, 356)","counted":true,"n":6,"ok":true,"t":1796002598.416943,"tool":"click"}
+{"action":"click at (87, 76)","counted":true,"n":7,"ok":true,"t":1796002603.197941,"tool":"click"}
+{"action":"click at (170, 301)","counted":true,"n":8,"ok":true,"t":1796002603.475611,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":9,"ok":true,"t":1796002605.650872,"tool":"press_key"}
+{"action":"type \"/home/user/data1\\n\"","counted":true,"n":10,"ok":true,"t":1796002606.105249,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":11,"ok":true,"t":1796002611.580344,"tool":"press_key"}
+{"action":"type \"/home/user/data1\\n\"","counted":true,"n":12,"ok":true,"t":1796002612.008449,"tool":"type_text"}
+{"action":"click at (994, 413)","counted":true,"n":13,"ok":true,"t":1796002617.385216,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":14,"ok":true,"t":1796002617.557615,"tool":"press_key"}
+{"action":"type \"/home/user/data1\\n\"","counted":true,"n":15,"ok":true,"t":1796002621.806522,"tool":"type_text"}
+{"action":"click at (87, 76)","counted":true,"n":16,"ok":true,"t":1796002628.262416,"tool":"click"}
+{"action":"click at (170, 301)","counted":true,"n":17,"ok":true,"t":1796002628.529604,"tool":"click"}
+{"action":"click at (994, 413)","counted":true,"n":18,"ok":true,"t":1796002631.290195,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":19,"ok":true,"t":1796002631.472345,"tool":"press_key"}
+{"action":"type \"/home/user/data2\\n\"","counted":true,"n":20,"ok":true,"t":1796002637.025829,"tool":"type_text"}

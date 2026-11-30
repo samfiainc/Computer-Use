@@ -1,0 +1,12 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796001840.180149,"tool":"launch_app"}
+{"action":"type \"cd ~/exam; ls -la; pip list 2>/dev/null | grep -i -E \\\"docx|openpyxl\\\"\\n\"","counted":true,"n":2,"ok":true,"t":1796001842.185075,"tool":"type_text"}
+{"action":"type \"clear; for f in ReferenceAnswers.docx answer_sheet*.docx; do echo \\\"$f: $(unzip -\"…","counted":true,"n":3,"ok":true,"t":1796001849.90181,"tool":"type_text"}
+{"action":"type \"clear; for f in answer_sheet*.docx; do unzip -p $f word/document.xml | sed 's/<\\\\\"…","counted":true,"n":4,"ok":true,"t":1796001859.176162,"tool":"type_text"}
+{"action":"type \"clear; for f in ReferenceAnswers.docx answer_sheet0.docx; do unzip -p $f word/do\"…","counted":true,"n":5,"ok":true,"t":1796001866.150143,"tool":"type_text"}
+{"action":"type \"clear; get(){ unzip -p $1 word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g; s/<[^>]*>//g'\"…","counted":true,"n":6,"ok":true,"t":1796001878.963132,"tool":"type_text"}
+{"action":"focus window 56623274","counted":true,"n":7,"ok":true,"t":1796001884.687288,"tool":"focus_window"}
+{"action":"click at (144, 185)","counted":true,"n":8,"ok":true,"t":1796001895.148288,"tool":"click"}
+{"action":"type \"C3\\n\"","counted":true,"n":9,"ok":true,"t":1796001895.300574,"tool":"type_text"}
+{"action":"type \"1\\t1\\t0\\t1\\t1\\t0\\t1\\t0\\t1\\t1\\t70\\n1\\t1\\t1\\t1\\t0\\t0\\t1\\t0\\t1\\t1\\t70\\n0\\t1\\t1\\t1\\t1\\t1\\t1\\t0\\t1\\t1\\t80\\n1\\t1\\t1\\t1\\t0\\t1\"…","counted":true,"n":10,"ok":true,"t":1796001898.272056,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796001898.458173,"tool":"press_key"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796001900.145278,"tool":"press_key"}

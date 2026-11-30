@@ -1,0 +1,11 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796002096.497897,"tool":"launch_app"}
+{"action":"type \"find / -name 'annual-enterprise-survey-2021*' 2>/dev/null\\\\n\"","counted":true,"n":2,"ok":true,"t":1796002098.70021,"tool":"type_text"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796002102.297418,"tool":"press_key"}
+{"action":"type \"find / -name 'annual-enterprise-survey-2021*' 2>/dev/null\"","counted":true,"n":4,"ok":true,"t":1796002110.024392,"tool":"type_text"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796002110.263059,"tool":"type_text"}
+{"action":"type \"cd ~/Desktop && soffice -env:UserInstallation=file:///tmp/lo2 --headless --conve\"…","counted":true,"n":6,"ok":true,"t":1796002129.52122,"tool":"type_text"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796002129.663378,"tool":"type_text"}
+{"action":"focus window 52428804","counted":true,"n":8,"ok":true,"t":1796002154.564929,"tool":"focus_window"}
+{"action":"press ctrl+t","counted":true,"n":9,"ok":true,"t":1796002156.266879,"tool":"press_key"}
+{"action":"type \"file:///home/user/Desktop/annual-enterprise-survey-2021-financial-year-provision\"…","counted":true,"n":10,"ok":true,"t":1796002159.012189,"tool":"type_text"}
+{"action":"press return","counted":true,"n":11,"ok":true,"t":1796002159.150478,"tool":"type_text"}
