@@ -1,4 +1,4 @@
-//! Low-latency macOS screen capture.
+//! Low-latency screen capture for macOS and Windows.
 //!
 //! [`ScreenCapturer`] implements [`cu_core::ScreenCapture`]. Instead of asking the window server
 //! for a screenshot on every call, it keeps a ScreenCaptureKit stream running per display and
@@ -79,11 +79,38 @@
 //! every capture returns [`Error::PermissionDenied`](cu_core::Error) and [`request_permission`]
 //! is the only call that can show the system dialog. [`ScreenCapture::displays`] needs none.
 //!
+//! # Windows
+//!
+//! The same API, backed by:
+//!
+//! * **DXGI Desktop Duplication** for displays: one background thread per display blocks in
+//!   `AcquireNextFrame`, copies only the moved and dirty rectangles the system reports into a
+//!   CPU-readable staging texture, and serves every stream of that display (each size, with or
+//!   without the pointer) from it. Those rectangles are the [`FrameChange`] dirty rectangles; a
+//!   wait that times out confirms the held frame for `max_age_ms == 0`. Rotated displays are
+//!   turned upright and `max_dimension` is a box-filter downscale on the CPU (buffers reused).
+//!   The pointer, when asked for, is drawn from the shape the duplication reports. Lost access
+//!   (UAC or lock screen, mode change) recreates the duplication; a display that changed shape
+//!   ends its streams, which the next capture restarts.
+//! * **Windows.Graphics.Capture** for windows (the window alone, covered parts included, no
+//!   shadow), one-shot or, with [`CaptureConfig::window_streams`], a persistent session; window
+//!   bounds are DWM's extended frame bounds. `PrintWindow` is the fallback.
+//! * **GDI `BitBlt`** for one-shot display captures (`streaming == false`, remote sessions where
+//!   duplication is unavailable, and fresh-capture fallbacks).
+//!
+//! Coordinates: the process is made Per-Monitor-DPI-Aware-V2; a monitor with physical rectangle
+//! (x, y, w, h) and scale s = dpi / 96 covers (x / s, y / s, w / s, h / s) in global points, and
+//! [`Frame`] pixels are physical. Display ids are the `n` of `\\.\DISPLAYn`; window ids are
+//! window handles. There is no permission to grant: [`has_permission`] and
+//! [`request_permission`] return true, and a secure desktop (UAC prompt, lock screen) is
+//! reported as [`Error::PermissionDenied`](cu_core::Error). [`CaptureConfig::exclude_own_windows`]
+//! and [`CaptureConfig::color_space`] have no effect there.
+//!
 //! On other platforms everything compiles and returns [`Error::Unsupported`](cu_core::Error).
 
 // The producer side of the engine (publishing, idle stop, failure reporting) is only driven by
-// the macOS backend.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// the macOS and Windows backends.
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 mod change;
 mod config;
@@ -103,9 +130,14 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos::{self as imp, MacPlatform as NativePlatform};
 
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use crate::windows::{self as imp, WinPlatform as NativePlatform};
+
+#[cfg(any(test, not(any(target_os = "macos", windows))))]
 mod unsupported;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use unsupported::{self as imp, UnsupportedPlatform as NativePlatform};
 
 use cu_core::{CaptureOptions, DisplayInfo, Frame, Result, ScreenCapture};
@@ -118,7 +150,8 @@ pub use stats::CaptureStats;
 /// Whether this process currently has the Screen Recording permission. Never prompts.
 ///
 /// A grant is cached for the life of the process; a denial is re-checked at most twice a
-/// second. macOS usually only reports a new grant after the process restarts.
+/// second. macOS usually only reports a new grant after the process restarts. Always true on
+/// Windows, which has no such permission.
 pub fn has_permission() -> bool {
     imp::has_permission()
 }
@@ -126,7 +159,7 @@ pub fn has_permission() -> bool {
 /// Ask the user for the Screen Recording permission and report whether it is granted.
 ///
 /// This is the only function in the crate that can show the system prompt, and it does so at
-/// most once per process; later calls just report the current state.
+/// most once per process; later calls just report the current state. Always true on Windows.
 pub fn request_permission() -> bool {
     imp::request_permission()
 }
@@ -268,10 +301,11 @@ impl ScreenCapture for ScreenCapturer {
         self.inner.capture(options)
     }
 
-    /// `Some(`[`has_permission()`]`)` on macOS: a preflight check that never prompts, with the
-    /// same caching. `None` on other platforms, where capture is unsupported rather than denied.
+    /// `Some(`[`has_permission()`]`)` on macOS (a preflight check that never prompts, with the
+    /// same caching) and on Windows (always `true`: there is no capture permission). `None` on
+    /// other platforms, where capture is unsupported rather than denied.
     fn has_permission(&self) -> Option<bool> {
-        cfg!(target_os = "macos").then(has_permission)
+        cfg!(any(target_os = "macos", windows)).then(has_permission)
     }
 }
 

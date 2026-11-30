@@ -233,7 +233,7 @@ impl StreamShared {
     }
 
     /// The change hub, for tests that subscribe without an engine.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub fn hub_for_tests(&self) -> &Arc<ChangeHub> {
         &self.hub
     }

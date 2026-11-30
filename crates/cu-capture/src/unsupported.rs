@@ -8,12 +8,12 @@ use crate::config::CaptureConfig;
 use crate::engine::{Platform, StreamShared};
 
 fn unsupported<T>() -> Result<T> {
-    Err(Error::Unsupported("screen capture is only implemented for macOS".into()))
+    Err(Error::Unsupported("screen capture is only implemented for macOS and Windows".into()))
 }
 
 pub(crate) struct UnsupportedPlatform;
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 pub(crate) fn platform() -> UnsupportedPlatform {
     UnsupportedPlatform
 }
@@ -71,12 +71,12 @@ impl Platform for UnsupportedPlatform {
     }
 }
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 pub(crate) fn has_permission() -> bool {
     false
 }
 
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
 pub(crate) fn request_permission() -> bool {
     false
 }

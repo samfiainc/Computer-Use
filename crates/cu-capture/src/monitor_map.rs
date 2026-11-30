@@ -4,8 +4,8 @@
 //! * a monitor with physical rectangle (x, y, w, h) in virtual-screen pixels and scale
 //!   s = dpi / 96 covers the logical rectangle (x / s, y / s, w / s, h / s);
 //! * a physical point maps through the monitor containing it (else the nearest), divided by its
-//!   scale; a logical point maps back through the monitor whose logical rectangle contains it
-//!   (else the nearest), multiplied by its scale.
+//!   scale (and a logical point back through the monitor whose logical rectangle contains it,
+//!   multiplied by its scale; capture never needs that direction).
 //!
 //! Platform-free so it is unit-tested everywhere.
 
@@ -58,23 +58,6 @@ pub(crate) fn monitor_at_physical(monitors: &[MonitorGeom], x: f64, y: f64) -> O
     pick(monitors, Point::new(x, y), MonitorGeom::physical)
 }
 
-/// The monitor a logical point belongs to.
-pub(crate) fn monitor_at_logical(monitors: &[MonitorGeom], p: Point) -> Option<&MonitorGeom> {
-    pick(monitors, p, MonitorGeom::logical)
-}
-
-/// A physical point in global logical points (unchanged when there are no monitors).
-pub(crate) fn physical_to_logical(monitors: &[MonitorGeom], x: f64, y: f64) -> Point {
-    let s = monitor_at_physical(monitors, x, y).map_or(1.0, |m| m.scale);
-    Point::new(x / s, y / s)
-}
-
-/// A logical point in physical virtual-screen pixels (unchanged when there are no monitors).
-pub(crate) fn logical_to_physical(monitors: &[MonitorGeom], p: Point) -> (f64, f64) {
-    let s = monitor_at_logical(monitors, p).map_or(1.0, |m| m.scale);
-    (p.x * s, p.y * s)
-}
-
 /// A physical rectangle (left, top, right, bottom) in global logical points: its top-left corner
 /// maps like a point, and its size is divided by the same monitor's scale.
 pub(crate) fn physical_rect_to_logical(
@@ -88,6 +71,21 @@ pub(crate) fn physical_rect_to_logical(
     let s = monitor_at_physical(monitors, l, t).map_or(1.0, |m| m.scale);
     let (w, h) = ((f64::from(right) - l).max(0.0), (f64::from(bottom) - t).max(0.0));
     Rect::new(l / s, t / s, w / s, h / s)
+}
+
+/// The display id for a GDI device name: the number in `\\.\DISPLAYn`, which stays put while
+/// other monitors come and go; otherwise a hash of the name with the top bit set.
+pub(crate) fn display_id(device: &str) -> u32 {
+    let digits = device.len() - device.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    match device[device.len() - digits..].parse::<u32>() {
+        Ok(n) if n < 0x8000_0000 => n,
+        _ => {
+            // FNV-1a.
+            let hash =
+                device.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+            hash | 0x8000_0000
+        }
+    }
 }
 
 #[cfg(test)]
@@ -110,20 +108,24 @@ mod tests {
     }
 
     #[test]
-    fn points_map_through_their_monitor() {
+    fn points_pick_their_monitor_or_the_nearest() {
         let d = desk();
-        assert_eq!(physical_to_logical(&d, 1500.0, 300.0), Point::new(1000.0, 200.0));
-        assert_eq!(physical_to_logical(&d, 4000.0, 10.0), Point::new(4000.0, 10.0));
-        // Off every monitor: the nearest one's scale.
-        assert_eq!(physical_to_logical(&d, -30.0, 60.0), Point::new(-20.0, 40.0));
-        assert_eq!(logical_to_physical(&d, Point::new(1000.0, 200.0)), (1500.0, 300.0));
-        assert_eq!(logical_to_physical(&d, Point::new(4000.0, 10.0)), (4000.0, 10.0));
-        // Round trip inside a monitor.
-        let p = physical_to_logical(&d, 3000.0, 2000.0);
-        assert_eq!(logical_to_physical(&d, p), (3000.0, 2000.0));
-        // No monitors: identity.
-        assert_eq!(physical_to_logical(&[], 5.0, 6.0), Point::new(5.0, 6.0));
-        assert_eq!(monitor_at_logical(&d, Point::new(3500.0, 500.0)).unwrap().scale, 1.0);
+        assert_eq!(monitor_at_physical(&d, 1500.0, 300.0).unwrap().scale, 1.5);
+        assert_eq!(monitor_at_physical(&d, 4000.0, 10.0).unwrap().scale, 1.0);
+        assert_eq!(monitor_at_physical(&d, -30.0, 60.0).unwrap().scale, 1.5, "off every monitor: nearest");
+        assert_eq!(monitor_at_physical(&d, 6000.0, 60.0).unwrap().scale, 1.0);
+        assert!(monitor_at_physical(&[], 5.0, 6.0).is_none());
+    }
+
+    #[test]
+    fn display_ids_come_from_device_names() {
+        assert_eq!(display_id(r"\\.\DISPLAY1"), 1);
+        assert_eq!(display_id(r"\\.\DISPLAY12"), 12);
+        let odd = display_id("WinDisc");
+        assert!(odd >= 0x8000_0000);
+        assert_eq!(odd, display_id("WinDisc"));
+        assert_ne!(odd, display_id("Other"));
+        assert!(display_id(r"\\.\DISPLAY99999999999") >= 0x8000_0000);
     }
 
     #[test]

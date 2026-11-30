@@ -1,6 +1,6 @@
 [package]
 name = "cu-capture"
-description = "Low-latency macOS screen capture (ScreenCaptureKit / CoreGraphics)"
+description = "Low-latency screen capture: ScreenCaptureKit on macOS, DXGI Desktop Duplication and Windows.Graphics.Capture on Windows"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -61,6 +61,34 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
     "objc2-core-graphics",
     "objc2-core-media",
 ] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Graphics",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_Performance",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# Live tests create (and draw into) a window of their own to capture.
+windows = { version = "0.62", features = ["Win32_System_LibraryLoader"] }
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false }

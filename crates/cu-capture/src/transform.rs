@@ -6,9 +6,10 @@
 
 use std::time::{Duration, Instant};
 
-use cu_core::PixelFormat;
+use cu_core::{Frame, PixelFormat, Rect};
 
 use crate::layout::PixelRect;
+use crate::pixels::{self, Resampler};
 
 const BPP: usize = 4;
 
@@ -116,15 +117,6 @@ pub(crate) fn scale_rect(rect: PixelRect, from: (u32, u32), to: (u32, u32)) -> O
     let x1 = hi(rect.x.saturating_add(rect.width), from.0, to.0).min(to.0);
     let y1 = hi(rect.y.saturating_add(rect.height), from.1, to.1).min(to.1);
     (x1 > x0 && y1 > y0).then_some(PixelRect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 })
-}
-
-/// The smallest rectangle containing both.
-pub(crate) fn union_rect(a: PixelRect, b: PixelRect) -> PixelRect {
-    let x = a.x.min(b.x);
-    let y = a.y.min(b.y);
-    let right = (a.x + a.width).max(b.x + b.width);
-    let bottom = (a.y + a.height).max(b.y + b.height);
-    PixelRect { x, y, width: right - x, height: bottom - y }
 }
 
 /// How a pointer shape's pixels are to be combined with the screen
@@ -324,6 +316,57 @@ pub(crate) fn window_content_rect(image: (u32, u32), window: Edges, frame: Edges
     whole
 }
 
+/// Build a frame from part of a 32-bit BGRX image whose fourth byte is undefined (GDI
+/// bitmaps): cut out `content`, make every pixel opaque, resample to `size` and convert to
+/// `format`. The frame covers `bounds`.
+///
+/// # Panics
+/// If `content` does not lie inside `src` as `stride` describes it.
+pub(crate) fn opaque_frame(
+    src: &[u8],
+    stride: usize,
+    content: PixelRect,
+    size: (u32, u32),
+    format: PixelFormat,
+    bounds: Rect,
+    sequence: u64,
+) -> Frame {
+    let row = content.width as usize * BPP;
+    let mut opaque = vec![0u8; row * content.height as usize];
+    for (y, out) in opaque.chunks_exact_mut(row.max(1)).enumerate().take(content.height as usize) {
+        let start = (content.y as usize + y) * stride + content.x as usize * BPP;
+        out.copy_from_slice(&src[start..start + row]);
+        for px in out.as_chunks_mut::<BPP>().0 {
+            px[3] = 255;
+        }
+    }
+    let (width, height) = (size.0.max(1), size.1.max(1));
+    let out_stride = width as usize * BPP;
+    let mut data = pixels::zeroed(out_stride * height as usize);
+    let out = std::sync::Arc::get_mut(&mut data).expect("fresh buffer is unique");
+    Resampler::default().resample(
+        &opaque,
+        row,
+        (content.width, content.height),
+        out,
+        out_stride,
+        (width, height),
+    );
+    if format == PixelFormat::Rgba8 {
+        pixels::swap_red_blue_in_place(out, out_stride, width, height);
+    }
+    Frame {
+        width,
+        height,
+        stride: out_stride,
+        format,
+        bounds,
+        data,
+        captured_at: std::time::SystemTime::now(),
+        sequence,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,11 +457,6 @@ mod tests {
         );
         assert_eq!(scale_rect(PixelRect { x: 0, y: 0, width: 0, height: 1 }, (10, 10), (5, 5)), None);
         assert_eq!(scale_rect(PixelRect { x: 20, y: 0, width: 5, height: 1 }, (10, 10), (5, 5)), None);
-        let u = union_rect(
-            PixelRect { x: 1, y: 1, width: 1, height: 1 },
-            PixelRect { x: 4, y: 0, width: 2, height: 1 },
-        );
-        assert_eq!(u, PixelRect { x: 1, y: 0, width: 5, height: 2 });
     }
 
     fn color_cursor(alpha: u8) -> CursorShape {
@@ -520,6 +558,22 @@ mod tests {
         assert_eq!(instant_from_ticks(now, 100, 0, 10), now);
         assert_eq!(instant_from_ticks(now, 100, 200, 10), now);
         assert_eq!(instant_from_ticks(now, 100, 50, 0), now);
+    }
+
+    #[test]
+    fn gdi_images_become_opaque_cropped_frames() {
+        // 4x2 BGRX with alpha 0; take the right 2x2 half.
+        let mut src = image(4, 2);
+        for px in src.as_chunks_mut::<4>().0 {
+            px[3] = 0;
+        }
+        let content = PixelRect { x: 2, y: 0, width: 2, height: 2 };
+        let bounds = Rect::new(1.0, 2.0, 2.0, 2.0);
+        let frame = opaque_frame(&src, 16, content, (2, 2), PixelFormat::Bgra8, bounds, 9);
+        assert_eq!((frame.width, frame.height, frame.sequence, frame.bounds), (2, 2, 9, bounds));
+        assert_eq!(frame.rgba(0, 1), [7, 1, 2, 255]);
+        let small = opaque_frame(&src, 16, content, (1, 1), PixelFormat::Rgba8, bounds, 9);
+        assert_eq!(&small.data[..], &[7, 1, 3, 255], "mean of x = 2..3, y = 0..1 (rounded), as RGBA");
     }
 
     #[test]
