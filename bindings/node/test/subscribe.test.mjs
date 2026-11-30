@@ -411,6 +411,9 @@ test('process lifetime: an idle subscription does not hold the process; a pendin
   const waiting = await child(
     `${PRELUDE}
     const other = Computer.mock().serve(path.join(os.tmpdir(), 'cu-node-sub-child2-' + process.pid + '.sock'));
+    // Held, or the collector may finalize the server (stopping it, which ends the wait) once
+    // this module body has run: nothing else refers to it.
+    globalThis.keepOther = other;
     const subscription = Computer.connect(other.socketPath).subscribe(['kill_switch']);
     subscription.next().then((r) => console.log('event ' + JSON.stringify(r)));
     daemon.stop().then(() => console.log('waiting'));
