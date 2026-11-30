@@ -41,6 +41,10 @@ const WM_MOUSEHWHEEL: u32 = 0x020E;
 /// Messages the parent window received: `(msg, wParam, lParam)`.
 static RECORDED: Mutex<Vec<(u32, usize, isize)>> = Mutex::new(Vec::new());
 
+/// Keyboard messages (`WM_KEYFIRST..=WM_KEYLAST`) the fixture thread's message loop took off
+/// its queue, for any of its windows: `(is_edit, msg, wParam)`. Diagnostics for `wait_text`.
+static QUEUED: Mutex<Vec<(bool, u32, usize)>> = Mutex::new(Vec::new());
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if (0x0200..=0x020E).contains(&msg) || (0x0100..=0x0109).contains(&msg) {
         RECORDED.lock().unwrap().push((msg, wparam.0, lparam.0));
@@ -112,6 +116,9 @@ fn fixture() -> &'static Fixture {
                 tx.send((parent.0 as usize, edit.0 as usize)).unwrap();
                 let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if (0x0100..=0x0109).contains(&msg.message) {
+                        QUEUED.lock().unwrap().push((msg.hwnd == edit, msg.message, msg.wParam.0));
+                    }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
@@ -186,8 +193,10 @@ fn wait_text(expected: &str) {
         std::thread::sleep(Duration::from_millis(20));
     }
     let keys: Vec<_> = RECORDED.lock().unwrap().iter().filter(|m| m.0 < 0x0200).copied().collect();
+    let queued = QUEUED.lock().unwrap().clone();
     panic!(
-        "timed out waiting for edit text {expected:?}; it is {:?}; keyboard messages the parent got: {keys:x?}",
+        "timed out waiting for edit text {expected:?}; it is {:?}; keyboard messages the parent got: {keys:x?}; \
+         the fixture's queue delivered (to edit?, msg, wParam): {queued:x?}",
         edit_text()
     );
 }
@@ -215,6 +224,7 @@ fn focus_edit(d: &SystemInput) {
     d.key_chord("cmd+shift+end".parse().unwrap()).unwrap();
     d.key_chord(KeyChord::from(Key::Delete)).unwrap();
     wait_text("");
+    QUEUED.lock().unwrap().clear();
 }
 
 #[test]
