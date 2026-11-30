@@ -306,7 +306,9 @@ fn wait_stable_returns_after_the_last_change() {
     assert!(idle.waited >= Duration::from_millis(60) && idle.waited < Duration::from_secs(2), "{idle:?}");
     assert!(server.world.lock().unwrap().kicks > 0, "a QEMU server gets refresh kicks while waiting");
 
-    // Three changes 40 ms apart, then nothing.
+    // Three changes 40 ms apart, then nothing. The quiet period is far longer than the gaps:
+    // hosted CI runners have been seen to stall a thread for over 100 ms, and a stalled painter
+    // would otherwise look like a screen that has settled.
     let painter = server.clone();
     let thread = std::thread::spawn(move || {
         for i in 0..3u8 {
@@ -314,7 +316,7 @@ fn wait_stable_returns_after_the_last_change() {
             painter.paint(u16::from(i) * 4, 0, 4, 4, [i + 100, 0, 0]);
         }
     });
-    let settled = vnc.wait_stable(Duration::from_millis(120), Duration::from_secs(5));
+    let settled = vnc.wait_stable(Duration::from_millis(400), Duration::from_secs(5));
     thread.join().unwrap();
     assert!(settled.stable, "{settled:?}");
     assert_eq!(settled.changes, 3);
@@ -334,11 +336,12 @@ fn wait_stable_returns_after_the_last_change() {
             std::thread::sleep(Duration::from_millis(15));
         }
     });
-    let busy = vnc.wait_stable(Duration::from_millis(100), Duration::from_millis(300));
+    // (A quiet period well above the 15 ms paint interval, for the same reason as above.)
+    let busy = vnc.wait_stable(Duration::from_millis(250), Duration::from_millis(600));
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     thread.join().unwrap();
     assert!(!busy.stable && busy.changes > 0, "{busy:?}");
-    assert!(busy.waited >= Duration::from_millis(300) && busy.waited < Duration::from_secs(2));
+    assert!(busy.waited >= Duration::from_millis(600) && busy.waited < Duration::from_secs(3));
 }
 
 #[test]
