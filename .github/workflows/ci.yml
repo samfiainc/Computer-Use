@@ -18,7 +18,10 @@ permissions:
 
 # CU_LIVE_TESTS must never be set here: hosted runners have no Screen Recording or
 # Accessibility grant, and live tests inject real input. Every job that runs tests asserts it
-# is unset.
+# is unset. The one exception is the advisory `windows-live` job: a Windows runner is a
+# throwaway VM with an interactive desktop session and no permission model in the way, so the
+# `#[ignore]`d live tests (capture, SendInput, UI Automation) run there, on purpose, in a job
+# of their own that sets the variable for its test step only.
 #
 # docs/ci-status.md describes every job, what is skipped on hosted runners and why, and the
 # crate-level failures that are known and not fixable from the workflow.
@@ -179,6 +182,100 @@ jobs:
           cargo test -p computer-use --locked --test live -- observe_never_fails event_sources_come_up_on_the_first_settle repeated_text_searches_reuse_the_tracker || status=1
           cargo test -p cu-cli --locked --test cli -- doctor_guides_and_bench_passes_through || status=1
           exit "$status"
+
+  windows:
+    # Unit tests and clippy on Windows. The platform crates' `windows/` modules are compiled
+    # and tested only here (and type-checked by `windows-cross` below). Git Bash is the shell
+    # so the env lists above expand the same way as on macOS.
+    name: windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_PINNED" --profile minimal --component clippy --no-self-update
+          rustup default "$RUST_PINNED"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings $MSRV_LINTS
+      - name: Live tests must stay off
+        if: always()
+        run: |
+          if [ -n "${CU_LIVE_TESTS:-}" ]; then
+            echo "::error::CU_LIVE_TESTS is set; live tests run only in the windows-live job"
+            exit 1
+          fi
+      # HOSTED_SKIP names timing-sensitive tests; the runner VM is as slow and noisy here.
+      - name: Test
+        if: always()
+        run: cargo test --workspace --locked --no-fail-fast -- $HOSTED_SKIP
+
+  windows-live:
+    # Advisory. The `#[ignore]`d live tests against the runner's real desktop: they capture
+    # the screen, inject input and drive UI Automation. That is only acceptable because the
+    # runner is a disposable VM; nothing here ever runs on a developer's machine.
+    name: windows-latest live tests (advisory)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_PINNED" --profile minimal --no-self-update
+          rustup default "$RUST_PINNED"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: "Advisory: what this runner is permitted to do"
+        continue-on-error: true
+        run: cargo run --quiet --locked -p cu-cli -- permissions
+      # --test-threads=1: the tests share one desktop, one cursor and one keyboard focus.
+      - name: "Advisory: live tests against the runner's desktop"
+        if: always()
+        env:
+          CU_LIVE_TESTS: "1"
+        run: |
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            echo "::error::live tests run only on the throwaway Windows runner"
+            exit 1
+          fi
+          cargo test --workspace --locked --no-fail-fast -- --ignored --test-threads=1
+
+  windows-cross:
+    # A fast type-check of everything for Windows from Linux, with the target the agents use
+    # locally (x86_64-pc-windows-gnu). Clippy only checks, so nothing is linked; mingw is
+    # there for build scripts that compile C for the target (criterion's `alloca`).
+    name: windows (cross clippy from linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_PINNED" --profile minimal --component clippy --target x86_64-pc-windows-gnu --no-self-update
+          rustup default "$RUST_PINNED"
+      - name: Install mingw-w64
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --workspace --all-targets --locked --keep-going --target x86_64-pc-windows-gnu -- -D warnings $MSRV_LINTS
 
   docs:
     name: rustdoc
