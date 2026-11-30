@@ -20,3 +20,10 @@ roxmltree = "0.20"
 [[bin]]
 name = "cu-osworld-mcp"
 path = "src/bin/cu-osworld-mcp.rs"
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "vnc"
+harness = false
