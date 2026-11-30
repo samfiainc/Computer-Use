@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059550.166887,"tool":"launch_app"}
+{"action":"type \"mkdir -p /tmp/nb && cd /tmp/nb && wget -q -O gpt.ipynb 'https://drive.google.com\"…","counted":true,"n":2,"ok":true,"t":1796059558.301949,"tool":"type_text"}
+{"action":"type \"set +H; clear; mkdir -p /tmp/nb /tmp/scr && cd /tmp/nb && wget -q -O gpt.ipynb '\"…","counted":true,"n":3,"ok":true,"t":1796059570.254012,"tool":"type_text"}
+{"action":"type \"set +H\\nclear; mkdir -p /tmp/nb /tmp/scr && cd /tmp/nb && wget -q -O gpt.ipynb 'h\"…","counted":true,"n":4,"ok":true,"t":1796059581.806265,"tool":"type_text"}
+{"action":"type \"clear; python3 -I -c \\\"import json;d=json.load(open('/tmp/nb/gpt.ipynb'));c=[''.j\"…","counted":true,"n":5,"ok":true,"t":1796059599.127008,"tool":"type_text"}

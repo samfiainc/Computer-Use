@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "3299584d-8f11-4457-bf4c-ce98f7600250",
+ "instruction": "On my surface pro whenever I launch Chrome it always opens \"funbrain.com.\" I don't want this. I cleared my cache but it still happens. What should I do?",
+ "infeasible_by_design": false,
+ "needs_proxy": false,
+ "started_at": "2026-11-30T12:04:36",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 10.2,
+ "marker": "DONE",
+ "steps": 11,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 16,
+ "turns": 27,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 91.3,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 1,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 28,
+  "cache_creation_input_tokens": 13978,
+  "cache_read_input_tokens": 206011,
+  "output_tokens": 3015,
+  "output_tokens_details": {
+   "thinking_tokens": 960
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 772,
+   "ephemeral_5m_input_tokens": 13206
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 324,
+    "cache_read_input_tokens": 21560,
+    "cache_creation_input_tokens": 917,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 917,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.3065718,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "Chromium on this machine is now set to open the New Tab page at launch, and funbrain.com no longer appears anywhere in its profile. I have not relaunched the browser to watch it start clean.\n\nClearing the cache didn't help because the startup page is a setting, not cached data. It lives in Settings \u2192 On startup (`chrome://settings/onStartup`).\n\nWhen I opened that page, \"Open the New Tab page\" was already selected and the list of specific startup pages was empty, even though the saved preferences file still mentioned funbrain. I switched to \"Open a specific page or set of pages\" to confirm the list was empty, then selected \"Open the New Tab page\" again. After that the preferences file no longer contained funbrain, and there are no managed policies forcing a startup page.\n\nIf it ever comes back, look in that same settings page: choose \"Open a specific page or set of pages\", remove funbrain.com from the list with the three-dot menu beside it, then pick \"Open the New Tab page\".\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 0.6,
+ "wall_seconds": 152.3
+}

@@ -1,0 +1,8 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796058236.981857,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796058238.185555,"tool":"press_key"}
+{"action":"type \"chrome://settings/languages\\n\"","counted":true,"n":3,"ok":true,"t":1796058238.947143,"tool":"type_text"}
+{"action":"click at (1245, 320)","counted":true,"n":4,"ok":true,"t":1796058242.642498,"tool":"click"}
+{"action":"type \"Xeno\"","counted":true,"n":5,"ok":true,"t":1796058243.140729,"tool":"type_text"}
+{"action":"click at (1149, 405)","counted":true,"n":6,"ok":true,"t":1796058245.637584,"tool":"click"}
+{"action":"type \"Xeno\"","counted":true,"n":7,"ok":true,"t":1796058246.100505,"tool":"type_text"}
+{"action":"click at (1122, 822)","counted":true,"n":8,"ok":true,"t":1796058251.690057,"tool":"click"}

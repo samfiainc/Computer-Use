@@ -1,0 +1,34 @@
+{"action":"focus window 52428950","counted":true,"n":1,"ok":true,"t":1796058839.923961,"tool":"focus_window"}
+{"action":"open https://www.google.com/maps/search/Ming+Pavilion+Hong+Kong","counted":true,"n":2,"ok":true,"t":1796058840.684514,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Cristal+Room+by+Anne-Sophie+Pic+Hong+Kong","counted":true,"n":3,"ok":true,"t":1796058852.823689,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Leela+restaurant+Hong+Kong","counted":true,"n":4,"ok":true,"t":1796058859.213961,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Nobu+Hong+Kong","counted":true,"n":5,"ok":true,"t":1796058865.641195,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Niras+Hong+Kong","counted":true,"n":6,"ok":true,"t":1796058872.624675,"tool":"open_url"}
+{"action":"press ctrl+page_up","counted":true,"n":7,"ok":true,"t":1796058883.705034,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":8,"ok":true,"t":1796058884.390177,"tool":"scroll"}
+{"action":"focus window 52428950","counted":true,"n":9,"ok":true,"t":1796058893.408339,"tool":"focus_window"}
+{"action":"click at (1850, 229)","counted":true,"n":10,"ok":true,"t":1796058895.090865,"tool":"click"}
+{"action":"type \"A2\\n\"","counted":true,"n":11,"ok":true,"t":1796058895.461268,"tool":"type_text"}
+{"action":"type \"Ming Pavilion\\tLevel 8, Pacific Place, Supreme Court Road, Central, Admiralty, Ho\"…","counted":true,"n":12,"ok":true,"t":1796058906.257231,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796058906.744104,"tool":"press_key"}
+{"action":"click at (163, 315)","counted":true,"n":14,"ok":true,"t":1796058913.409411,"tool":"click"}
+{"action":"type \"Restaurant Name\\n\"","counted":true,"n":15,"ok":true,"t":1796058914.095818,"tool":"type_text"}
+{"action":"click at (163, 336)","counted":true,"n":16,"ok":true,"t":1796058921.656676,"tool":"click"}
+{"action":"type \"Ming Pavilion\\tLevel 8, Pacific Place, Supreme Court Road, Central, Admiralty, Ho\"…","counted":true,"n":17,"ok":true,"t":1796058932.017016,"tool":"type_text"}
+{"action":"click at (409, 336)","counted":true,"n":18,"ok":true,"t":1796058945.358399,"tool":"click"}
+{"action":"type \"Xshangri-la.com\"","counted":true,"n":19,"ok":true,"t":1796058945.88122,"tool":"type_text"}
+{"action":"press home","counted":true,"n":20,"ok":true,"t":1796058946.171532,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":21,"ok":true,"t":1796058946.467279,"tool":"press_key"}
+{"action":"press return","counted":true,"n":22,"ok":true,"t":1796058946.772107,"tool":"press_key"}
+{"action":"click at (245, 355)","counted":true,"n":23,"ok":true,"t":1796058947.168635,"tool":"click"}
+{"action":"type \"43-45/F, FORTY-FIVE, Gloucester Tower, Landmark, 15 Queen'\"","counted":true,"n":24,"ok":true,"t":1796058948.264979,"tool":"type_text"}
+{"action":"press ctrl+z","counted":true,"n":25,"ok":true,"t":1796058948.696431,"tool":"press_key"}
+{"action":"type \"s Road Central, Central, Hong Kong Island, Hong Kong\\n\"","counted":true,"n":26,"ok":true,"t":1796058950.121938,"tool":"type_text"}
+{"action":"click at (163, 336)","counted":true,"n":27,"ok":true,"t":1796058956.241772,"tool":"click"}
+{"action":"type \"Ming Pavilion\\n\"","counted":true,"n":28,"ok":true,"t":1796058956.782635,"tool":"type_text"}
+{"action":"click at (409, 336)","counted":true,"n":29,"ok":true,"t":1796058957.215453,"tool":"click"}
+{"action":"press f2","counted":true,"n":30,"ok":true,"t":1796058957.5289,"tool":"press_key"}
+{"action":"press home","counted":true,"n":31,"ok":true,"t":1796058957.858258,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":32,"ok":true,"t":1796058958.266021,"tool":"press_key"}
+{"action":"press return","counted":true,"n":33,"ok":true,"t":1796058958.644849,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":34,"ok":true,"t":1796058959.18599,"tool":"press_key"}

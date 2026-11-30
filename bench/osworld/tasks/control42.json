@@ -1,0 +1,64 @@
+{
+ "vs_code": [
+  "847a96b6-df94-4927-97e6-8cc9ea66ced7",
+  "7c4cc09e-7a92-40dd-8338-b2286535c4ed",
+  "dcbe20e8-647f-4f1d-8696-f1c5bbb570e3",
+  "971cbb5b-3cbf-4ff7-9e24-b5c84fcebfa6",
+  "0512bb38-d531-4acf-9e7e-0add90816068"
+ ],
+ "chrome": [
+  "ae78f875-5b98-4907-bbb5-9c737fc68c03",
+  "3720f614-37fd-4d04-8a6b-76f54f8c222d",
+  "3299584d-8f11-4457-bf4c-ce98f7600250",
+  "6c4c23a1-42a4-43cc-9db1-2f86ff3738cc",
+  "bb5e4c0d-f964-439c-97b6-bdb9747de3f4"
+ ],
+ "os": [
+  "b3d4a89c-53f2-4d6b-8b6a-541fb5d205fa",
+  "b6781586-6346-41cd-935a-a6b1487918fc",
+  "13584542-872b-42d8-b299-866967b5c3ef"
+ ],
+ "gimp": [
+  "38f48d40-764e-4e77-a7cf-51dfce880291",
+  "58d3eeeb-e9d0-499f-962e-fd0db2a744d8",
+  "e19bd559-633b-4b02-940f-d946248f088e",
+  "5ca86c6f-f317-49d8-b6a7-b527541caae8",
+  "f723c744-e62c-4ae6-98d1-750d3cd7d79d",
+  "554785e9-4523-4e7a-b8e1-8016f565f56a"
+ ],
+ "multi_apps": [
+  "6d72aad6-187a-4392-a4c4-ed87269c51cf",
+  "2c9fc0de-3ee7-45e1-a5df-c86206ad78b5",
+  "dd60633f-2c72-42ba-8547-6f2c8cb0fdb0",
+  "937087b6-f668-4ba6-9110-60682ee33441",
+  "3c8f201a-009d-4bbe-8b65-a6f8b35bb57f",
+  "1f18aa87-af6f-41ef-9853-cdb8f32ebdea",
+  "881deb30-9549-4583-a841-8270c65f2a17"
+ ],
+ "vlc": [
+  "cb130f0d-d36f-4302-9838-b3baf46139b6",
+  "386dbd0e-0241-4a0a-b6a2-6704fba26b1c"
+ ],
+ "libreoffice_writer": [
+  "bb8ccc78-479f-4a2f-a71e-d565e439436b",
+  "0b17a146-2934-46c7-8727-73ff6b6483e8",
+  "e246f6d8-78d7-44ac-b668-fcf47946cb50",
+  "b21acd93-60fd-4127-8a43-2f5178f4a830"
+ ],
+ "libreoffice_calc": [
+  "51b11269-2ca8-4b2a-9163-f21758420e78",
+  "51719eea-10bc-4246-a428-ac7c433dd4b3",
+  "6e99a1ad-07d2-4b66-a1ce-ece6d99c20a5",
+  "26a8440e-c166-4c50-aef4-bfb77314b46b"
+ ],
+ "libreoffice_impress": [
+  "0f84bef9-9790-432e-92b7-eece357603fb",
+  "21760ecb-8f62-40d2-8d85-0cee5725cb72",
+  "bf4e9888-f10f-47af-8dba-76413038b73c",
+  "ac1b39ff-ee4d-4483-abce-c117e98942f0",
+  "8979838c-54a5-4454-a2b8-3d135a1a5c8f"
+ ],
+ "thunderbird": [
+  "dd84e895-72fd-4023-a336-97689ded257c"
+ ]
+}

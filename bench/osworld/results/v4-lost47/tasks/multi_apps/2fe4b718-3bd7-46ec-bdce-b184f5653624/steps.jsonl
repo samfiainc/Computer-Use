@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796062725.761547,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; which vlc cvlc gimp ffmpeg ffprobe; ffprobe -hide_banner s\"…","counted":true,"n":2,"ok":true,"t":1796062732.436629,"tool":"type_text"}
+{"action":"type \"mkdir -p /tmp/frames; cvlc src.mp4 --start-time=3 --stop-time=8 --video-filter=s\"…","counted":true,"n":3,"ok":true,"t":1796062755.266981,"tool":"type_text"}
+{"action":"type \"clear; rm /tmp/frames/f00151.png; (printf '(define files (list'; for f in /tmp/f\"…","counted":true,"n":4,"ok":true,"t":1796062792.356156,"tool":"type_text"}

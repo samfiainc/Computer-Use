@@ -1,0 +1,17 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796065927.59731,"tool":"launch_app"}
+{"action":"type \"ps aux | grep -E 'vlc|soffice' | grep -v grep | cut -c1-300; find / -name 'plane\"…","counted":true,"n":2,"ok":true,"t":1796065931.903737,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop && (ffmpeg -v error -i planet.mp4 -vn -acodec pcm_s16le plan\"…","counted":true,"n":3,"ok":true,"t":1796065940.893889,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":4,"ok":true,"t":1796065958.848023,"tool":"focus_window"}
+{"action":"click at (1892, 272)","counted":true,"n":5,"ok":true,"t":1796065960.912244,"tool":"click"}
+{"action":"click at (1892, 442)","counted":true,"n":6,"ok":true,"t":1796065964.023711,"tool":"click"}
+{"action":"click at (1772, 819)","counted":true,"n":7,"ok":true,"t":1796065966.677981,"tool":"click"}
+{"action":"click at (1736, 284)","counted":true,"n":8,"ok":true,"t":1796065969.099202,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":9,"ok":true,"t":1796065977.55198,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/planet.wav\\n\"","counted":true,"n":10,"ok":true,"t":1796065978.498091,"tool":"type_text"}
+{"action":"click at (1466, 69)","counted":true,"n":11,"ok":true,"t":1796065984.013103,"tool":"click"}
+{"action":"click at (1697, 853)","counted":true,"n":12,"ok":true,"t":1796065992.332914,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796065993.029033,"tool":"press_key"}
+{"action":"click at (89, 76)","counted":true,"n":14,"ok":true,"t":1796065999.053445,"tool":"click"}
+{"action":"click at (220, 330)","counted":true,"n":15,"ok":true,"t":1796066000.321762,"tool":"click"}
+{"action":"click at (34, 816)","counted":true,"n":16,"ok":true,"t":1796066009.566663,"tool":"click"}
+{"action":"type \"clear; date; ls -la; unzip -l Minimalist_Business_Slides.pptx | grep -iE 'wav|me\"…","counted":true,"n":17,"ok":true,"t":1796066013.418262,"tool":"type_text"}

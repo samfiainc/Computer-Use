@@ -1,0 +1,18 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059477.537525,"tool":"launch_app"}
+{"action":"type \"clear; find / -type d -name 'doc_proc*' 2>/dev/null; D=$(find / -type d -name do\"…","counted":true,"n":2,"ok":true,"t":1796059483.876751,"tool":"type_text"}
+{"action":"type \"clear; pwd; find . -type f | xargs wc; cat doc_process.py | head -20; tail -qc 3\"…","counted":true,"n":3,"ok":true,"t":1796059495.71391,"tool":"type_text"}
+{"action":"type \"clear; find . -type f | xargs wc; ls ~/Desktop\\n\"","counted":true,"n":4,"ok":true,"t":1796059505.072305,"tool":"type_text"}
+{"action":"type \"clear; cat 1.txt 2.txt 3.txt 4.txt 5.txt > /tmp/concat.txt; wc /tmp/concat.txt; \"…","counted":true,"n":5,"ok":true,"t":1796059514.35556,"tool":"type_text"}
+{"action":"click at (965, 551)","counted":true,"n":6,"ok":true,"t":1796059524.005908,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796059524.373057,"tool":"press_key"}
+{"action":"multi-click at (610, 147)","counted":true,"n":8,"ok":true,"t":1796059524.971218,"tool":"click"}
+{"action":"type \"10\\n\"","counted":true,"n":9,"ok":true,"t":1796059525.511375,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":10,"ok":true,"t":1796059526.391976,"tool":"press_key"}
+{"action":"press ctrl+shift+s","counted":true,"n":11,"ok":true,"t":1796059529.191384,"tool":"press_key"}
+{"action":"click at (1428, 1005)","counted":true,"n":12,"ok":true,"t":1796059533.784594,"tool":"click"}
+{"action":"click at (1348, 775)","counted":true,"n":13,"ok":true,"t":1796059536.765287,"tool":"click"}
+{"action":"multi-click at (1020, 69)","counted":true,"n":14,"ok":true,"t":1796059537.439668,"tool":"click"}
+{"action":"type \"/home/user/Desktop/concat.docx\\n\"","counted":true,"n":15,"ok":true,"t":1796059538.189019,"tool":"type_text"}
+{"action":"press return","counted":true,"n":16,"ok":true,"t":1796059538.733929,"tool":"press_key"}
+{"action":"click at (34, 814)","counted":true,"n":17,"ok":true,"t":1796059545.814617,"tool":"click"}
+{"action":"type \"clear; ls -l ~/Desktop; unzip -p ~/Desktop/concat.docx word/document.xml | grep \"…","counted":true,"n":18,"ok":true,"t":1796059548.349331,"tool":"type_text"}

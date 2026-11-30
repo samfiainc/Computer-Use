@@ -1,0 +1,11 @@
+{"action":"click at (1010, 127)","counted":true,"n":1,"ok":true,"t":1796058324.338469,"tool":"click"}
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":2,"ok":true,"t":1796058325.134819,"tool":"type_text"}
+{"action":"click at (683, 392)","counted":true,"n":3,"ok":true,"t":1796058332.578076,"tool":"click"}
+{"action":"click at (683, 296)","counted":true,"n":4,"ok":true,"t":1796058339.592191,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796058343.430219,"tool":"launch_app"}
+{"action":"type \"clear; grep -rIl -i funbrain ~/.config ~/.local/share/applications ~/Desktop /us\"…","counted":true,"n":6,"ok":true,"t":1796058353.220646,"tool":"type_text"}
+{"action":"type \"clear; grep -ra -il funbrain ~/snap/chromium/common/chromium ~/.config/chromium \"…","counted":true,"n":7,"ok":true,"t":1796058371.45256,"tool":"type_text"}
+{"action":"type \"clear; grep -aoi '.\\\\{150\\\\}funbrain.\\\\{80\\\\}' ~/snap/chromium/common/chromium/Defau\"…","counted":true,"n":8,"ok":true,"t":1796058379.840917,"tool":"type_text"}
+{"action":"type \"clear; grep -aoi '.\\\\{0,150\\\\}funbrain.\\\\{0,80\\\\}' ~/snap/chromium/common/chromium/D\"…","counted":true,"n":9,"ok":true,"t":1796058386.201475,"tool":"type_text"}
+{"action":"type \"clear; grep -rail funbrain ~/snap/chromium/common/chromium | head; grep -ao '\\\"se\"…","counted":true,"n":10,"ok":true,"t":1796058393.842949,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":11,"ok":true,"t":1796058401.80035,"tool":"type_text"}

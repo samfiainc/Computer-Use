@@ -1,0 +1,101 @@
+{"action":"open https://huggingface.co/papers?date=2024-03-01","counted":true,"n":1,"ok":true,"t":1796061625.325919,"tool":"open_url"}
+{"action":"focus window 52428804","counted":true,"n":2,"ok":true,"t":1796061628.107582,"tool":"focus_window"}
+{"action":"open https://huggingface.co/api/daily_papers?date=2024-03-01","counted":true,"n":3,"ok":true,"t":1796061653.229086,"tool":"open_url"}
+{"action":"focus window 69206166","counted":true,"n":4,"ok":true,"t":1796061678.659868,"tool":"focus_window"}
+{"action":"press ctrl+end","counted":true,"n":5,"ok":true,"t":1796061685.620462,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796061700.742579,"tool":"scroll"}
+{"action":"open https://huggingface.co/papers/2402.19427","counted":true,"n":7,"ok":true,"t":1796061707.747756,"tool":"open_url"}
+{"action":"open https://huggingface.co/papers/2402.19479","counted":true,"n":8,"ok":true,"t":1796061718.23171,"tool":"open_url"}
+{"action":"open https://huggingface.co/papers/2402.19469","counted":true,"n":9,"ok":true,"t":1796061719.536913,"tool":"open_url"}
+{"action":"press ctrl+page_up","counted":true,"n":10,"ok":true,"t":1796061726.637885,"tool":"press_key"}
+{"action":"open https://huggingface.co/papers/2402.18796","counted":true,"n":11,"ok":true,"t":1796061730.184277,"tool":"open_url"}
+{"action":"press ctrl+l","counted":true,"n":12,"ok":true,"t":1796061738.91322,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.18796\\n\"","counted":true,"n":13,"ok":true,"t":1796061740.520345,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":14,"ok":true,"t":1796061751.265052,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.19481\\n\"","counted":true,"n":15,"ok":true,"t":1796061752.189564,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":16,"ok":true,"t":1796061765.163796,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.18668\\n\"","counted":true,"n":17,"ok":true,"t":1796061766.357914,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":18,"ok":true,"t":1796061777.095857,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.18734\\n\"","counted":true,"n":19,"ok":true,"t":1796061779.934333,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":20,"ok":true,"t":1796061788.051137,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.19159\\n\"","counted":true,"n":21,"ok":true,"t":1796061789.330297,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":22,"ok":true,"t":1796061800.001565,"tool":"press_key"}
+{"action":"type \"https://huggingface.co/papers/2402.18842\\n\"","counted":true,"n":23,"ok":true,"t":1796061801.747044,"tool":"type_text"}
+{"action":"focus window 69206166","counted":true,"n":24,"ok":true,"t":1796061859.693067,"tool":"focus_window"}
+{"action":"press ctrl+end","counted":true,"n":25,"ok":true,"t":1796061860.687034,"tool":"press_key"}
+{"action":"type \"\\n\\nTitle: Griffin: Mixing Gated Linear Recurrences with Local Attention for Effic\"…","counted":true,"n":26,"ok":true,"t":1796061880.371998,"tool":"type_text"}
+{"action":"click at (1347, 321)","counted":true,"n":27,"ok":true,"t":1796061908.170454,"tool":"click"}
+{"action":"press ctrl+shift+end","counted":true,"n":28,"ok":true,"t":1796061908.580729,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":29,"ok":true,"t":1796061908.949761,"tool":"press_key"}
+{"action":"press up","counted":true,"n":30,"ok":true,"t":1796061909.273147,"tool":"press_key"}
+{"action":"press end","counted":true,"n":31,"ok":true,"t":1796061909.627051,"tool":"press_key"}
+{"action":"press return","counted":true,"n":32,"ok":true,"t":1796061909.976986,"tool":"press_key"}
+{"action":"press down","counted":true,"n":33,"ok":true,"t":1796061910.347841,"tool":"press_key"}
+{"action":"press ctrl+alt+up","counted":true,"n":34,"ok":true,"t":1796061910.762079,"tool":"press_key"}
+{"action":"press ctrl+end","counted":true,"n":35,"ok":true,"t":1796061911.279357,"tool":"press_key"}
+{"action":"type \"\\nTitle: Griffin\"","counted":true,"n":36,"ok":true,"t":1796061911.80518,"tool":"type_text"}
+{"action":"press shift+home","counted":true,"n":37,"ok":true,"t":1796061918.666931,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":38,"ok":true,"t":1796061919.187067,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":39,"ok":true,"t":1796061919.504469,"tool":"press_key"}
+{"action":"press home","counted":true,"n":40,"ok":true,"t":1796061919.824443,"tool":"press_key"}
+{"action":"press shift+end","counted":true,"n":41,"ok":true,"t":1796061920.222028,"tool":"press_key"}
+{"action":"press ctrl+x","counted":true,"n":42,"ok":true,"t":1796061920.553033,"tool":"press_key"}
+{"action":"press up","counted":true,"n":43,"ok":true,"t":1796061920.8734,"tool":"press_key"}
+{"action":"press ctrl+v","counted":true,"n":44,"ok":true,"t":1796061921.247409,"tool":"press_key"}
+{"action":"press ctrl+end","counted":true,"n":45,"ok":true,"t":1796061921.678969,"tool":"press_key"}
+{"action":"type \"\\nTitle: Griffin\"","counted":true,"n":46,"ok":true,"t":1796061922.270905,"tool":"type_text"}
+{"action":"press shift+home","counted":true,"n":47,"ok":true,"t":1796061927.68001,"tool":"press_key"}
+{"action":"click at (576, 622)","counted":true,"n":48,"ok":true,"t":1796061928.183048,"tool":"click"}
+{"action":"click at (683, 765)","counted":true,"n":49,"ok":true,"t":1796061932.602696,"tool":"click"}
+{"action":"click at (995, 108)","counted":true,"n":50,"ok":true,"t":1796061936.630168,"tool":"click"}
+{"action":"click at (350, 76)","counted":true,"n":51,"ok":true,"t":1796061940.679088,"tool":"click"}
+{"action":"click at (411, 302)","counted":true,"n":52,"ok":true,"t":1796061943.667724,"tool":"click"}
+{"action":"click at (1185, 795)","counted":true,"n":53,"ok":true,"t":1796061944.071323,"tool":"click"}
+{"action":"press end","counted":true,"n":54,"ok":true,"t":1796061951.93041,"tool":"press_key"}
+{"action":"type \": Mixing Gated Linear Recurrences with Local Attention for Efficient Language Mo\"…","counted":true,"n":55,"ok":true,"t":1796061976.19199,"tool":"type_text"}
+{"action":"type \"Abstract: The quality of the data and annotation upper-bounds the quality of a d\"…","counted":true,"n":56,"ok":true,"t":1796062059.693035,"tool":"type_text"}
+{"action":"type \"Title: DistriFusion: Distributed Parallel Inference for High-Resolution Diffusio\"…","counted":true,"n":57,"ok":true,"t":1796062179.862803,"tool":"type_text"}
+{"action":"type \"Title: Trajectory Consistency Distillation\\nAuthors: Jianbin Zheng, Minghui Hu, Z\"…","counted":true,"n":58,"ok":true,"t":1796062285.915234,"tool":"type_text"}
+{"action":"press delete","counted":true,"n":59,"ok":true,"t":1796062290.311536,"tool":"press_key"}
+{"action":"press ctrl+h","counted":true,"n":60,"ok":true,"t":1796062293.269852,"tool":"press_key"}
+{"action":"type \"’\\t\\t\\t'\"","counted":true,"n":61,"ok":true,"t":1796062317.359992,"tool":"type_text"}
+{"action":"click at (1266, 551)","counted":true,"n":62,"ok":true,"t":1796062322.93675,"tool":"click"}
+{"action":"launch LibreOffice Writer","counted":true,"n":63,"ok":true,"t":1796062346.73402,"tool":"launch_app"}
+{"action":"click at (1130, 731)","counted":true,"n":64,"ok":true,"t":1796062359.224359,"tool":"click"}
+{"action":"click at (1130, 731)","counted":true,"n":65,"ok":true,"t":1796062372.439782,"tool":"click"}
+{"action":"click at (967, 404)","counted":true,"n":66,"ok":true,"t":1796062386.491873,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":67,"ok":true,"t":1796062387.187091,"tool":"press_key"}
+{"action":"press ctrl+h","counted":true,"n":68,"ok":true,"t":1796062395.964621,"tool":"press_key"}
+{"action":"click at (681, 675)","counted":true,"n":69,"ok":true,"t":1796062413.966911,"tool":"click"}
+{"action":"click at (1014, 405)","counted":true,"n":70,"ok":true,"t":1796062416.147626,"tool":"click"}
+{"action":"type \"\\\\x{2019}\"","counted":true,"n":71,"ok":true,"t":1796062417.308858,"tool":"type_text"}
+{"action":"click at (1014, 496)","counted":true,"n":72,"ok":true,"t":1796062418.029862,"tool":"click"}
+{"action":"type \"'\"","counted":true,"n":73,"ok":true,"t":1796062419.229982,"tool":"type_text"}
+{"action":"click at (1266, 551)","counted":true,"n":74,"ok":true,"t":1796062419.861623,"tool":"click"}
+{"action":"click at (1014, 405)","counted":true,"n":75,"ok":true,"t":1796062424.806368,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":76,"ok":true,"t":1796062425.414925,"tool":"press_key"}
+{"action":"type \"[\\\\x{201C}\\\\x{201D}]\"","counted":true,"n":77,"ok":true,"t":1796062426.159528,"tool":"type_text"}
+{"action":"click at (1014, 496)","counted":true,"n":78,"ok":true,"t":1796062426.98964,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":79,"ok":true,"t":1796062427.833304,"tool":"press_key"}
+{"action":"type \"\\\"\"","counted":true,"n":80,"ok":true,"t":1796062428.352988,"tool":"type_text"}
+{"action":"click at (1266, 551)","counted":true,"n":81,"ok":true,"t":1796062429.676433,"tool":"click"}
+{"action":"click at (681, 675)","counted":true,"n":82,"ok":true,"t":1796062435.940791,"tool":"click"}
+{"action":"click at (1296, 818)","counted":true,"n":83,"ok":true,"t":1796062438.58271,"tool":"click"}
+{"action":"click at (851, 838)","counted":true,"n":84,"ok":true,"t":1796062441.364922,"tool":"click"}
+{"action":"press escape","counted":true,"n":85,"ok":true,"t":1796062446.835916,"tool":"press_key"}
+{"action":"click at (953, 838)","counted":true,"n":86,"ok":true,"t":1796062447.883765,"tool":"click"}
+{"action":"click at (1041, 796)","counted":true,"n":87,"ok":true,"t":1796062452.196762,"tool":"click"}
+{"action":"scroll","counted":true,"n":88,"ok":true,"t":1796062453.147504,"tool":"scroll"}
+{"action":"click at (842, 1020)","counted":true,"n":89,"ok":true,"t":1796062461.363811,"tool":"click"}
+{"action":"press escape","counted":true,"n":90,"ok":true,"t":1796062467.39223,"tool":"press_key"}
+{"action":"click at (1003, 1020)","counted":true,"n":91,"ok":true,"t":1796062469.573624,"tool":"click"}
+{"action":"press escape","counted":true,"n":92,"ok":true,"t":1796062474.931944,"tool":"press_key"}
+{"action":"press shift+f7","counted":true,"n":93,"ok":true,"t":1796062477.783404,"tool":"press_key"}
+{"action":"click at (1003, 1020)","counted":true,"n":94,"ok":true,"t":1796062481.104653,"tool":"click"}
+{"action":"click at (1091, 978)","counted":true,"n":95,"ok":true,"t":1796062488.675962,"tool":"click"}
+{"action":"scroll","counted":true,"n":96,"ok":true,"t":1796062490.544741,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":97,"ok":true,"t":1796062495.843834,"tool":"scroll"}
+{"action":"click at (998, 787)","counted":true,"n":98,"ok":true,"t":1796062499.861552,"tool":"click"}
+{"action":"click at (1108, 744)","counted":true,"n":99,"ok":true,"t":1796062502.070583,"tool":"click"}
+{"action":"press shift+f7","counted":true,"n":100,"ok":true,"t":1796062502.755635,"tool":"press_key"}
+{"action":"press ctrl+s","counted":false,"n":100,"ok":false,"t":1796062502.94576,"tool":"press_key"}

@@ -1,0 +1,26 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796061634.851906,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Fundings/ecs; which pdftotext; pdftotext -layout ecs15.pdf - | he\"…","counted":true,"n":2,"ok":true,"t":1796061665.578458,"tool":"type_text"}
+{"action":"click at (828, 137)","counted":true,"n":3,"ok":true,"t":1796061681.645321,"tool":"click"}
+{"action":"press ctrl+-","counted":true,"n":4,"ok":true,"t":1796061685.951117,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796061686.795295,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":5,"ok":true,"t":1796061690.084512,"tool":"press_key"}
+{"action":"type \"clear; pdftotext -layout ecs15.pdf - | grep -v '^\\\\s*$' | cut -c1-330 | head -30;\"…","counted":true,"n":6,"ok":true,"t":1796061693.80111,"tool":"type_text"}
+{"action":"press ctrl+plus","counted":true,"n":7,"ok":true,"t":1796061700.322434,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":7,"ok":true,"t":1796061700.632762,"tool":"press_key"}
+{"action":"type \"clear; for f in ecs*.pdf; do echo \\\"== $f\\\"; pdftotext -layout $f - | grep -E 'Ear\"…","counted":true,"n":8,"ok":true,"t":1796061702.978355,"tool":"type_text"}
+{"action":"press ctrl+plus","counted":true,"n":9,"ok":true,"t":1796061707.972215,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":9,"ok":true,"t":1796061708.253073,"tool":"press_key"}
+{"action":"type \"clear; for f in ecs*.pdf; do echo \\\"== $f\\\"; pdftotext -layout $f - | grep -v '^\\\\s\"…","counted":true,"n":10,"ok":true,"t":1796061711.584359,"tool":"type_text"}
+{"action":"activate pid 3557","counted":true,"n":11,"ok":true,"t":1796061721.381646,"tool":"activate_app"}
+{"action":"click at (144, 186)","counted":true,"n":12,"ok":true,"t":1796061731.254442,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":13,"ok":true,"t":1796061731.845703,"tool":"type_text"}
+{"action":"type \"=35/77\\t=11/25\\t=5/7\\t=27/59\\t=17/55\\t=24/77\\t=7/16\\t=25/62\\n=29/59\\t=10/26\\t=6/10\\t=22/58\\t\"…","counted":true,"n":14,"ok":true,"t":1796061740.90985,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":15,"ok":true,"t":1796061741.604557,"tool":"click"}
+{"action":"type \"B2:I10\\n\"","counted":true,"n":16,"ok":true,"t":1796061742.600833,"tool":"type_text"}
+{"action":"click at (457, 76)","counted":true,"n":17,"ok":true,"t":1796061756.367807,"tool":"click"}
+{"action":"click at (578, 330)","counted":true,"n":18,"ok":true,"t":1796061761.196609,"tool":"click"}
+{"action":"click at (853, 382)","counted":true,"n":19,"ok":true,"t":1796061762.645836,"tool":"click"}
+{"action":"click at (144, 186)","counted":true,"n":20,"ok":true,"t":1796061763.066993,"tool":"click"}
+{"action":"type \"I10\\n\"","counted":true,"n":21,"ok":true,"t":1796061763.583864,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":22,"ok":true,"t":1796061765.958521,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":23,"ok":true,"t":1796061769.973911,"tool":"press_key"}

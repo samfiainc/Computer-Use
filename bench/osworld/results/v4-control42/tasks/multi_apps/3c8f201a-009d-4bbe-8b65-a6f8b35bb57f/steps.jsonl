@@ -1,0 +1,10 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059768.308693,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && wget -q \\\"https://huggingface.co/datasets/xlangai/ubuntu_osworld_\"…","counted":true,"n":2,"ok":true,"t":1796059778.015469,"tool":"type_text"}
+{"action":"press ctrl+shift+e","counted":true,"n":3,"ok":true,"t":1796059788.369585,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796059793.691125,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/compressed.jpeg\\n\"","counted":true,"n":5,"ok":true,"t":1796059795.00078,"tool":"type_text"}
+{"action":"multi-click at (1517, 479)","counted":true,"n":6,"ok":true,"t":1796059807.077927,"tool":"click"}
+{"action":"type \"65\\t\"","counted":true,"n":7,"ok":true,"t":1796059808.852169,"tool":"type_text"}
+{"action":"click at (1516, 932)","counted":true,"n":8,"ok":true,"t":1796059809.968982,"tool":"click"}
+{"action":"activate pid 3584","counted":true,"n":9,"ok":true,"t":1796059816.496035,"tool":"activate_app"}
+{"action":"type \"clear; ls -l ~/Desktop; file ~/Desktop/compressed.jpeg\\n\"","counted":true,"n":10,"ok":true,"t":1796059821.285076,"tool":"type_text"}

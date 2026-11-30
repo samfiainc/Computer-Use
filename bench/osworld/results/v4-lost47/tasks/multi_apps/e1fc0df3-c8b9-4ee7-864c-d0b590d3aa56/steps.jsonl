@@ -1,0 +1,12 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796063204.351014,"tool":"launch_app"}
+{"action":"type \"ls ~ ~/Downloads ~/Desktop; find / -iname '*languagetool*' -not -path '/proc/*' \"…","counted":true,"n":2,"ok":true,"t":1796063207.613073,"tool":"type_text"}
+{"action":"type \"clear; java -version; cd ~/Downloads && wget -q --show-progress https://language\"…","counted":true,"n":3,"ok":true,"t":1796063222.974601,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S apt-get install -y default-jre libreoffice-java-c\"…","counted":true,"n":4,"ok":true,"t":1796063260.116391,"tool":"type_text"}
+{"action":"click at (1592, 612)","counted":true,"n":5,"ok":true,"t":1796063275.091016,"tool":"click"}
+{"action":"press ctrl+alt+e","counted":true,"n":6,"ok":true,"t":1796063275.789581,"tool":"press_key"}
+{"action":"click at (1044, 718)","counted":true,"n":7,"ok":true,"t":1796063276.976079,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796063283.033457,"tool":"press_key"}
+{"action":"type \"/home/user/Downloads/LanguageTool-stable.oxt\\n\"","counted":true,"n":9,"ok":true,"t":1796063284.48527,"tool":"type_text"}
+{"action":"click at (1550, 69)","counted":true,"n":10,"ok":true,"t":1796063291.618084,"tool":"click"}
+{"action":"click at (1251, 838)","counted":true,"n":11,"ok":true,"t":1796063323.581123,"tool":"click"}
+{"action":"click at (1113, 626)","counted":true,"n":12,"ok":true,"t":1796063326.881675,"tool":"click"}

@@ -1,0 +1,11 @@
+{"action":"open https://www.kohls.com/","counted":true,"n":1,"ok":true,"t":1796066365.696868,"tool":"open_url"}
+{"action":"click at (600, 185)","counted":true,"n":2,"ok":true,"t":1796066375.873749,"tool":"click"}
+{"action":"type \"spider-man toys\\n\"","counted":true,"n":3,"ok":true,"t":1796066379.031218,"tool":"type_text"}
+{"action":"click at (1035, 748)","counted":true,"n":4,"ok":true,"t":1796066390.209057,"tool":"click"}
+{"action":"click at (486, 748)","counted":true,"n":5,"ok":true,"t":1796066391.127647,"tool":"click"}
+{"action":"click at (1035, 748)","counted":true,"n":6,"ok":true,"t":1796066393.830008,"tool":"click"}
+{"action":"click at (94, 251)","counted":true,"n":7,"ok":true,"t":1796066394.785232,"tool":"click"}
+{"action":"click at (261, 405)","counted":true,"n":8,"ok":true,"t":1796066403.146183,"tool":"click"}
+{"action":"click at (386, 244)","counted":true,"n":9,"ok":true,"t":1796066406.139645,"tool":"click"}
+{"action":"click at (98, 326)","counted":true,"n":10,"ok":true,"t":1796066408.916318,"tool":"click"}
+{"action":"click at (261, 585)","counted":true,"n":11,"ok":true,"t":1796066409.502395,"tool":"click"}

@@ -1,0 +1,23 @@
+{"action":"click at (1163, 540)","counted":true,"n":1,"ok":true,"t":1796068599.118351,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796068599.857036,"tool":"launch_app"}
+{"action":"type \"file ~/Desktop/*; ls -la ~/Desktop; which darktable rawtherapee ufraw-batch; apt\"…","counted":true,"n":3,"ok":true,"t":1796068601.973228,"tool":"type_text"}
+{"action":"focus window 54526321","counted":true,"n":4,"ok":true,"t":1796068612.412478,"tool":"focus_window"}
+{"action":"press ctrl+o","counted":true,"n":5,"ok":true,"t":1796068613.01705,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796068613.666715,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/yicun.raw\"","counted":true,"n":7,"ok":true,"t":1796068615.102537,"tool":"type_text"}
+{"action":"click at (1198, 333)","counted":true,"n":8,"ok":true,"t":1796068619.135132,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796068619.483564,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/yicun.raw\"","counted":true,"n":10,"ok":true,"t":1796068620.179247,"tool":"type_text"}
+{"action":"click at (677, 873)","counted":true,"n":11,"ok":true,"t":1796068620.583852,"tool":"click"}
+{"action":"scroll","counted":true,"n":12,"ok":true,"t":1796068623.428207,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":13,"ok":true,"t":1796068626.112423,"tool":"scroll"}
+{"action":"click at (714, 842)","counted":true,"n":14,"ok":true,"t":1796068628.717537,"tool":"click"}
+{"action":"click at (1605, 918)","counted":true,"n":15,"ok":true,"t":1796068629.115955,"tool":"click"}
+{"action":"click at (1298, 333)","counted":true,"n":16,"ok":true,"t":1796068641.488217,"tool":"click"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796068641.799233,"tool":"press_key"}
+{"action":"press ctrl+shift+e","counted":true,"n":18,"ok":true,"t":1796068648.738121,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":19,"ok":true,"t":1796068652.18663,"tool":"press_key"}
+{"action":"type \"yicun.jpg\\n\"","counted":true,"n":20,"ok":true,"t":1796068652.888013,"tool":"type_text"}
+{"action":"click at (1398, 618)","counted":true,"n":21,"ok":true,"t":1796068658.27622,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":22,"ok":true,"t":1796068668.336174,"tool":"launch_app"}
+{"action":"type \"clear; file ~/Desktop/*\\n\"","counted":true,"n":23,"ok":true,"t":1796068669.384269,"tool":"type_text"}

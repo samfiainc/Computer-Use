@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796065821.535212,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop/book; ls -la; which pdftk qpdf pdfseparate pdfinfo mutool; python3 \"…","counted":true,"n":2,"ok":true,"t":1796065826.051004,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -f 1 -l 2 -layout Spectral*.pdf - | grep -E '^ *[0-9] +[A-Z]'; \"…","counted":true,"n":3,"ok":true,"t":1796065831.41193,"tool":"type_text"}
+{"action":"type \"clear; mkdir /tmp/pg && pdfseparate Spectral*.pdf /tmp/pg/p%03d.pdf; s(){ pdfuni\"…","counted":true,"n":4,"ok":true,"t":1796065844.760918,"tool":"type_text"}

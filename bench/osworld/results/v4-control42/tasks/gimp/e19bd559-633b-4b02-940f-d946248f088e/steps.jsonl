@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059016.716769,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop ~ ~/Pictures; pgrep -a gimp\\n\"","counted":true,"n":2,"ok":true,"t":1796059019.602905,"tool":"type_text"}
+{"action":"type \"clear; find ~ /tmp -xdev \\\\( -iname '*.png' -o -iname '*.jp*g' -o -iname '*.xcf' \"…","counted":true,"n":3,"ok":true,"t":1796059029.706731,"tool":"type_text"}
+{"action":"type \"clear; find ~ /tmp -xdev -type f -not -path '*/snap/*' -not -path '*/.*' -not -p\"…","counted":true,"n":4,"ok":true,"t":1796059036.594322,"tool":"type_text"}
+{"action":"type \"clear; ls -A ~/.local/share/Trash/files ~/Desktop ~/Templates ~/Public; xdg-user\"…","counted":true,"n":5,"ok":true,"t":1796059042.830041,"tool":"type_text"}

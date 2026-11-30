@@ -1,0 +1,2 @@
+{"action":"focus window 58720266","counted":true,"n":1,"ok":true,"t":1796062611.29065,"tool":"focus_window"}
+{"action":"type \"cd ~/Desktop && ls && soffice --headless --convert-to csv --outdir ~/Desktop fil\"…","counted":true,"n":2,"ok":true,"t":1796062613.64882,"tool":"type_text"}

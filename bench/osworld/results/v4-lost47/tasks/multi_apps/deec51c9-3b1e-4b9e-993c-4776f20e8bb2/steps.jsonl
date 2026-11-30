@@ -1,0 +1,32 @@
+{"action":"open https://arxiv.org/list/cs.CL/2023-10?skip=0&show=2000","counted":true,"n":1,"ok":true,"t":1796059622.151868,"tool":"open_url"}
+{"action":"click at (791, 339)","counted":true,"n":2,"ok":true,"t":1796059625.06131,"tool":"click"}
+{"action":"focus window 71303212","counted":true,"n":3,"ok":true,"t":1796059630.841747,"tool":"focus_window"}
+{"action":"press ctrl+-","counted":true,"n":4,"ok":true,"t":1796059642.755636,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796059643.017285,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796059643.239043,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796059643.448199,"tool":"press_key"}
+{"action":"press ctrl+f","counted":true,"n":5,"ok":true,"t":1796059643.884298,"tool":"press_key"}
+{"action":"type \"2310.0645\"","counted":true,"n":6,"ok":true,"t":1796059644.583518,"tool":"type_text"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796059645.320113,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":8,"ok":true,"t":1796059651.845196,"tool":"press_key"}
+{"action":"click at (1893, 173)","counted":true,"n":9,"ok":true,"t":1796059652.664001,"tool":"click"}
+{"action":"click at (1224, 612)","counted":true,"n":10,"ok":true,"t":1796059653.211318,"tool":"click"}
+{"action":"press page_down","counted":true,"n":11,"ok":true,"t":1796059653.564944,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":12,"ok":true,"t":1796059656.761435,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":13,"ok":true,"t":1796059663.707022,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":14,"ok":true,"t":1796059670.768973,"tool":"focus_window"}
+{"action":"click at (159, 186)","counted":true,"n":15,"ok":true,"t":1796059671.729211,"tool":"click"}
+{"action":"type \"A3\\n\"","counted":true,"n":16,"ok":true,"t":1796059672.252788,"tool":"type_text"}
+{"action":"type \"Lemur: Harmonizing Natural Language and Code for Language Agents\\thttps://arxiv.o\"…","counted":true,"n":17,"ok":true,"t":1796059677.829278,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796059678.977104,"tool":"press_key"}
+{"action":"set the value of 3527:/0/0/1/0/1/0/4/0/4096","counted":true,"n":19,"ok":false,"t":1796059688.525579,"tool":"set_value"}
+{"action":"press ctrl+h","counted":true,"n":20,"ok":true,"t":1796059692.753614,"tool":"press_key"}
+{"action":"type \"LlaMA\\tLLaMA\"","counted":true,"n":21,"ok":true,"t":1796059693.401464,"tool":"type_text"}
+{"action":"click at (1016, 490)","counted":true,"n":22,"ok":true,"t":1796059698.158895,"tool":"click"}
+{"action":"type \"LLaMA\"","counted":true,"n":23,"ok":true,"t":1796059698.645324,"tool":"type_text"}
+{"action":"click at (1267, 545)","counted":true,"n":24,"ok":true,"t":1796059699.363175,"tool":"click"}
+{"action":"click at (1296, 824)","counted":true,"n":25,"ok":true,"t":1796059700.353956,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":26,"ok":true,"t":1796059700.914091,"tool":"press_key"}
+{"action":"click at (1122, 795)","counted":true,"n":27,"ok":true,"t":1796059704.546811,"tool":"click"}
+{"action":"click at (1102, 612)","counted":true,"n":28,"ok":true,"t":1796059708.141838,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":29,"ok":true,"t":1796059708.521439,"tool":"press_key"}

@@ -1,0 +1,15 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059035.541283,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Fundings/grf; ls; for y in 19 20 21 22 23; do echo == $y; pdftote\"…","counted":true,"n":2,"ok":true,"t":1796059040.275727,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796059046.489228,"tool":"press_key"}
+{"action":"type \"clear; for y in 19 20 21 22 23; do echo == $y; pdftotext -layout grf$y.pdf - | g\"…","counted":true,"n":4,"ok":true,"t":1796059049.418457,"tool":"type_text"}
+{"action":"type \"clear; for y in 19 20; do pdffonts grf$y.pdf | head -4; pdftotext -layout grf$y.\"…","counted":true,"n":5,"ok":true,"t":1796059057.567064,"tool":"type_text"}
+{"action":"type \"clear; for y in 19 20; do echo == $y; pdftotext -layout grf$y.pdf - | grep -n -i\"…","counted":true,"n":6,"ok":true,"t":1796059062.169221,"tool":"type_text"}
+{"action":"launch LibreOffice Calc","counted":true,"n":7,"ok":true,"t":1796059068.87325,"tool":"launch_app"}
+{"action":"type \"Year\\t#Applied\\t#Supported\\tSuccess Rate\\n2019\\t25\\t7\\t28.00%\\n2020\\t17\\t7\\t41.18%\\n2021\\t23\\t\"…","counted":true,"n":8,"ok":true,"t":1796059081.160562,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":9,"ok":true,"t":1796059081.5803,"tool":"press_key"}
+{"action":"click at (1434, 1005)","counted":true,"n":10,"ok":true,"t":1796059086.280735,"tool":"click"}
+{"action":"type \"Excel 2007\"","counted":true,"n":11,"ok":true,"t":1796059088.221288,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":12,"ok":true,"t":1796059092.12124,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/GRF-p5y.xlsx\\n\"","counted":true,"n":13,"ok":true,"t":1796059092.870802,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":14,"ok":true,"t":1796059101.29171,"tool":"launch_app"}
+{"action":"type \"clear; file ~/Desktop/GRF-p5y.xlsx; unzip -l ~/Desktop/GRF-p5y.xlsx | head -8\\n\"","counted":true,"n":15,"ok":true,"t":1796059103.273008,"tool":"type_text"}

@@ -1,0 +1,6 @@
+{"action":"click at (405, 76)","counted":true,"n":1,"ok":true,"t":1796063896.894089,"tool":"click"}
+{"action":"click at (566, 328)","counted":true,"n":2,"ok":true,"t":1796063901.496332,"tool":"click"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796063904.228145,"tool":"press_key"}
+{"action":"type \"Month\\tTotal\\nJan\\t=SUM(Sheet1.B2:B11)\\nFeb\\t=SUM(Sheet1.C2:C11)\\nMar\\t=SUM(Sheet1.D2:D\"…","counted":true,"n":4,"ok":true,"t":1796063909.388281,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796063910.428461,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796063916.712648,"tool":"press_key"}

@@ -1,0 +1,20 @@
+{"action":"click at (405, 76)","counted":true,"n":1,"ok":true,"t":1796057822.178877,"tool":"click"}
+{"action":"click at (566, 328)","counted":true,"n":2,"ok":true,"t":1796057823.482612,"tool":"click"}
+{"action":"click at (1080, 605)","counted":true,"n":3,"ok":true,"t":1796057826.26139,"tool":"click"}
+{"action":"click at (228, 76)","counted":true,"n":4,"ok":true,"t":1796057826.658273,"tool":"click"}
+{"action":"click at (371, 126)","counted":true,"n":5,"ok":true,"t":1796057827.856313,"tool":"click"}
+{"action":"click at (1227, 760)","counted":true,"n":6,"ok":true,"t":1796057833.005446,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796057837.069001,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$1:$C$11\\t\"","counted":true,"n":8,"ok":true,"t":1796057837.667751,"tool":"type_text"}
+{"action":"click at (1096, 480)","counted":true,"n":9,"ok":true,"t":1796057838.491838,"tool":"click"}
+{"action":"click at (1229, 761)","counted":true,"n":10,"ok":true,"t":1796057839.284175,"tool":"click"}
+{"action":"click at (1229, 761)","counted":true,"n":11,"ok":true,"t":1796057839.866044,"tool":"click"}
+{"action":"type \"Sales & COGS\"","counted":true,"n":12,"ok":true,"t":1796057843.061505,"tool":"type_text"}
+{"action":"click at (1413, 761)","counted":true,"n":13,"ok":true,"t":1796057843.656307,"tool":"click"}
+{"action":"press escape","counted":true,"n":14,"ok":true,"t":1796057844.011601,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":15,"ok":true,"t":1796057844.415817,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":16,"ok":true,"t":1796057851.053682,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":16,"ok":true,"t":1796057851.572708,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":16,"ok":true,"t":1796057852.028154,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":17,"ok":true,"t":1796057852.415481,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796057858.361201,"tool":"press_key"}

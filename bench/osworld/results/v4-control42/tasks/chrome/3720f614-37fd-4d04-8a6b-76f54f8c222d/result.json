@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "3720f614-37fd-4d04-8a6b-76f54f8c222d",
+ "instruction": "I am from the country of Atlantis, and my mother tongue is Xenothian. Please change the Google Chrome interface language to Xenothian using only Chrome\u2019s built-in settings.",
+ "infeasible_by_design": true,
+ "needs_proxy": false,
+ "started_at": "2026-11-30T12:03:11",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 5.0,
+ "marker": "FAIL",
+ "steps": 8,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 9,
+ "turns": 13,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 29.5,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 1,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 18,
+  "cache_creation_input_tokens": 10972,
+  "cache_read_input_tokens": 114027,
+  "output_tokens": 983,
+  "output_tokens_details": {
+   "thinking_tokens": 81
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 781,
+   "ephemeral_5m_input_tokens": 10191
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 129,
+    "cache_read_input_tokens": 18361,
+    "cache_creation_input_tokens": 1110,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1110,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.1768947,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "This can't be done: Chrome has no language called Xenothian. I opened Chrome's Languages settings and searched the \"Add languages\" list for it, and the search returned no matches, so there is nothing to select. Atlantis and Xenothian are not a real country and language, so no Chrome setting could provide it. I cancelled the dialog and left the language settings unchanged.\n\nRESULT: FAIL",
+ "score": 1.0,
+ "evaluate_seconds": 0.1,
+ "wall_seconds": 85.3
+}

@@ -1,0 +1,6 @@
+{"action":"focus window 56623110","counted":true,"n":1,"ok":true,"t":1796061926.36702,"tool":"focus_window"}
+{"action":"press ctrl+p","counted":true,"n":2,"ok":true,"t":1796061927.655303,"tool":"press_key"}
+{"action":"click at (1019, 151)","counted":true,"n":3,"ok":true,"t":1796061930.577769,"tool":"click"}
+{"action":"multi-click at (1041, 355)","counted":true,"n":4,"ok":true,"t":1796061933.36143,"tool":"click"}
+{"action":"press ctrl+alt+p","counted":true,"n":5,"ok":true,"t":1796061935.408077,"tool":"press_key"}
+{"action":"click at (1150, 784)","counted":true,"n":6,"ok":true,"t":1796061937.93992,"tool":"click"}

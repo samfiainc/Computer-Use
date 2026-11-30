@@ -1,0 +1,4 @@
+{"action":"click at (1010, 127)","counted":true,"n":1,"ok":true,"t":1796058588.572193,"tool":"click"}
+{"action":"type \"chrome://settings/search\\n\"","counted":true,"n":2,"ok":true,"t":1796058589.603404,"tool":"type_text"}
+{"action":"click at (1291, 729)","counted":true,"n":3,"ok":true,"t":1796058594.959412,"tool":"click"}
+{"action":"click at (1239, 760)","counted":true,"n":4,"ok":true,"t":1796058597.12997,"tool":"click"}

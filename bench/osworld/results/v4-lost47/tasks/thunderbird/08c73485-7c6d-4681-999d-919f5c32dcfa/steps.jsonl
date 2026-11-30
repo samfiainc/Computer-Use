@@ -1,0 +1,19 @@
+{"action":"click at (92, 1013)","counted":true,"n":1,"ok":true,"t":1796068317.221407,"tool":"click"}
+{"action":"type \"Config Editor\"","counted":true,"n":2,"ok":true,"t":1796068322.169328,"tool":"type_text"}
+{"action":"click at (1160, 290)","counted":true,"n":3,"ok":true,"t":1796068322.944175,"tool":"click"}
+{"action":"click at (895, 174)","counted":true,"n":4,"ok":true,"t":1796068323.715102,"tool":"type_text"}
+{"action":"type \"mail.server.default.applyIncomingFilters\"","counted":true,"n":5,"ok":true,"t":1796068324.392153,"tool":"type_text"}
+{"action":"click at (1848, 225)","counted":true,"n":6,"ok":true,"t":1796068328.610589,"tool":"click"}
+{"action":"click at (894, 174)","counted":true,"n":7,"ok":true,"t":1796068329.023481,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796068329.403689,"tool":"press_key"}
+{"action":"type \"mail.imap.use_status_for_biff\"","counted":true,"n":9,"ok":true,"t":1796068330.1173,"tool":"type_text"}
+{"action":"click at (1848, 225)","counted":true,"n":10,"ok":true,"t":1796068332.985039,"tool":"click"}
+{"action":"click at (1680, 174)","counted":true,"n":11,"ok":true,"t":1796068333.392945,"tool":"click"}
+{"action":"click at (894, 174)","counted":true,"n":12,"ok":true,"t":1796068333.79938,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796068334.189262,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":14,"ok":true,"t":1796068334.787609,"tool":"press_key"}
+{"action":"type \"applyIncomingFilters\"","counted":true,"n":15,"ok":true,"t":1796068339.006767,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796068339.726517,"tool":"press_key"}
+{"action":"type \"use_status_for_biff\"","counted":true,"n":17,"ok":true,"t":1796068340.300649,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":18,"ok":true,"t":1796068343.434562,"tool":"press_key"}
+{"action":"type \"mail.server.default.applyIncomingFilters\"","counted":true,"n":19,"ok":true,"t":1796068344.28502,"tool":"type_text"}

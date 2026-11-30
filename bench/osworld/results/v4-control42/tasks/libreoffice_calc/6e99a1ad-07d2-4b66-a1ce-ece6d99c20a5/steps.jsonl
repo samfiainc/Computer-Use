@@ -1,0 +1,14 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796063012.632557,"tool":"click"}
+{"action":"type \"C2\\n\"","counted":true,"n":2,"ok":true,"t":1796063043.149339,"tool":"type_text"}
+{"action":"press ctrl+shift+down","counted":true,"n":3,"ok":true,"t":1796063075.009714,"tool":"press_key"}
+{"action":"press ctrl+1","counted":true,"n":4,"ok":true,"t":1796063105.558301,"tool":"press_key"}
+{"action":"multi-click at (938, 761)","counted":true,"n":5,"ok":true,"t":1796063202.856177,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1796063203.33145,"tool":"press_key"}
+{"action":"type \"0.00\"","counted":true,"n":7,"ok":true,"t":1796063233.707088,"tool":"type_text"}
+{"action":"click at (1267, 837)","counted":true,"n":8,"ok":true,"t":1796063268.168473,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796063298.775286,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796063348.684985,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":11,"ok":true,"t":1796063459.568322,"tool":"launch_app"}
+{"action":"focus window 121634826","counted":true,"n":12,"ok":true,"t":1796063544.544228,"tool":"focus_window"}
+{"action":"type \"clear; date; ls -l --time-style=full-iso ~/Keep_Two_decimal_points.xlsx; unzip -\"…","counted":true,"n":13,"ok":true,"t":1796063594.950614,"tool":"type_text"}
+{"action":"type \"clear; unzip -p ~/Keep_Two_decimal_points.xlsx xl/styles.xml | grep -o 'formatCo\"…","counted":true,"n":14,"ok":true,"t":1796063607.784905,"tool":"type_text"}

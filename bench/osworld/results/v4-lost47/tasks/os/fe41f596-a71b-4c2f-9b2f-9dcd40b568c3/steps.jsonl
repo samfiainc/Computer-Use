@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796066820.461575,"tool":"launch_app"}
+{"action":"type \"upower -e; ls /sys/class/power_supply/; gsettings get org.gnome.desktop.interfac\"…","counted":true,"n":2,"ok":true,"t":1796066823.808944,"tool":"type_text"}

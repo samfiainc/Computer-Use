@@ -1,0 +1,60 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796058627.984103,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop; file ~/Desktop/*\\n\"","counted":true,"n":2,"ok":true,"t":1796058630.410227,"tool":"type_text"}
+{"action":"type \"clear; unzip -p ~/Desktop/notes.docx word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g; s/\"…","counted":true,"n":3,"ok":true,"t":1796058637.846542,"tool":"type_text"}
+{"action":"click at (778, 87)","counted":true,"n":4,"ok":true,"t":1796058643.070952,"tool":"click"}
+{"action":"type \"clear; unzip -p ~/Desktop/notes.docx word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g; s/\"…","counted":true,"n":5,"ok":true,"t":1796058645.066502,"tool":"type_text"}
+{"action":"type \"clear; for i in 1 2 3 4 5 6 7; do echo \\\"== $i\\\"; unzip -p ~/Desktop/lecture1-2021\"…","counted":true,"n":6,"ok":true,"t":1796058651.469674,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":7,"ok":true,"t":1796058659.272386,"tool":"focus_window"}
+{"action":"click at (176, 76)","counted":true,"n":8,"ok":true,"t":1796058660.32423,"tool":"click"}
+{"action":"click at (202, 152)","counted":true,"n":9,"ok":true,"t":1796058663.203173,"tool":"click"}
+{"action":"click at (901, 796)","counted":true,"n":10,"ok":true,"t":1796058667.887992,"tool":"click"}
+{"action":"type \"Lecture 1\"","counted":true,"n":11,"ok":true,"t":1796058668.453478,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":12,"ok":true,"t":1796058668.828905,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":12,"ok":true,"t":1796058669.139197,"tool":"press_key"}
+{"action":"click at (157, 350)","counted":true,"n":13,"ok":true,"t":1796058669.540247,"tool":"click"}
+{"action":"click at (901, 796)","counted":true,"n":14,"ok":true,"t":1796058670.025798,"tool":"click"}
+{"action":"type \"Lecture slides DO NOT contain everything that is said in class, but you are stil\"…","counted":true,"n":15,"ok":true,"t":1796058672.847141,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":16,"ok":true,"t":1796058673.823268,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":16,"ok":true,"t":1796058674.197093,"tool":"press_key"}
+{"action":"click at (157, 446)","counted":true,"n":17,"ok":true,"t":1796058678.868718,"tool":"click"}
+{"action":"click at (901, 796)","counted":true,"n":18,"ok":true,"t":1796058679.392697,"tool":"click"}
+{"action":"type \"Lecture slides DO NOT contain everything that is said in class, but you are stil\"…","counted":true,"n":19,"ok":true,"t":1796058682.178963,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":20,"ok":true,"t":1796058682.575545,"tool":"press_key"}
+{"action":"click at (157, 735)","counted":true,"n":21,"ok":true,"t":1796058682.98743,"tool":"click"}
+{"action":"click at (901, 796)","counted":true,"n":22,"ok":true,"t":1796058683.533844,"tool":"click"}
+{"action":"type \"oderate illness, conflicts with other courses, travel, extracurricular obligatio\"…","counted":true,"n":23,"ok":true,"t":1796058685.324521,"tool":"type_text"}
+{"action":"press ctrl+home","counted":true,"n":24,"ok":true,"t":1796058685.766378,"tool":"press_key"}
+{"action":"type \"m\"","counted":true,"n":25,"ok":true,"t":1796058686.148002,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":26,"ok":true,"t":1796058686.491779,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":27,"ok":true,"t":1796058687.024156,"tool":"press_key"}
+{"action":"multi-click at (901, 693)","counted":true,"n":28,"ok":true,"t":1796058696.05986,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":29,"ok":true,"t":1796058696.434349,"tool":"press_key"}
+{"action":"type \"x moderate illness, conflicts with other courses, travel, extracurricular obliga\"…","counted":true,"n":30,"ok":true,"t":1796058698.187895,"tool":"type_text"}
+{"action":"press ctrl+home","counted":true,"n":31,"ok":true,"t":1796058698.650348,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":32,"ok":true,"t":1796058698.959394,"tool":"press_key"}
+{"action":"press forward_delete","counted":false,"n":32,"ok":true,"t":1796058699.089108,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":33,"ok":true,"t":1796058702.520939,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":34,"ok":true,"t":1796058703.019146,"tool":"press_key"}
+{"action":"focus window 67108874","counted":true,"n":35,"ok":true,"t":1796058707.84878,"tool":"focus_window"}
+{"action":"type \"clear; ls -la ~/Desktop; for i in 1 2 3 4 5 6 7; do echo \\\"== $i\\\"; unzip -p ~/Des\"…","counted":true,"n":36,"ok":true,"t":1796058711.362637,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":37,"ok":true,"t":1796058717.052918,"tool":"focus_window"}
+{"action":"click at (157, 350)","counted":true,"n":38,"ok":true,"t":1796058717.819344,"tool":"click"}
+{"action":"multi-click at (901, 857)","counted":true,"n":39,"ok":true,"t":1796058718.496123,"tool":"click"}
+{"action":"press ctrl+home","counted":true,"n":40,"ok":true,"t":1796058718.904592,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":41,"ok":true,"t":1796058725.84922,"tool":"press_key"}
+{"action":"focus window 67108874","counted":true,"n":42,"ok":true,"t":1796058726.277396,"tool":"focus_window"}
+{"action":"type \"clear; for i in 2 6; do unzip -p ~/Desktop/lecture1-2021-with-ink.pptx ppt/notes\"…","counted":true,"n":43,"ok":true,"t":1796058730.280471,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":44,"ok":true,"t":1796058735.661671,"tool":"focus_window"}
+{"action":"click at (157, 350)","counted":true,"n":45,"ok":true,"t":1796058736.179801,"tool":"click"}
+{"action":"multi-click at (882, 693)","counted":true,"n":46,"ok":true,"t":1796058736.656426,"tool":"click"}
+{"action":"press ctrl+home","counted":true,"n":47,"ok":true,"t":1796058737.0178,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":48,"ok":true,"t":1796058742.276814,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":49,"ok":true,"t":1796058742.563704,"tool":"press_key"}
+{"action":"click at (157, 446)","counted":true,"n":50,"ok":true,"t":1796058743.112664,"tool":"click"}
+{"action":"multi-click at (882, 693)","counted":true,"n":51,"ok":true,"t":1796058743.704129,"tool":"click"}
+{"action":"press ctrl+home","counted":true,"n":52,"ok":true,"t":1796058744.190987,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":53,"ok":true,"t":1796058744.507584,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":54,"ok":true,"t":1796058744.819867,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":55,"ok":true,"t":1796058745.186781,"tool":"press_key"}
+{"action":"focus window 67108874","counted":true,"n":56,"ok":true,"t":1796058747.048027,"tool":"focus_window"}
+{"action":"type \"clear; ls -la ~/Desktop; for i in 1 2 3 4 5 6 7; do echo \\\"== $i\\\"; unzip -p ~/Des\"…","counted":true,"n":57,"ok":true,"t":1796058750.550841,"tool":"type_text"}

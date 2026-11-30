@@ -1,0 +1,69 @@
+{
+ "libreoffice_calc": [
+  "12382c62-0cd1-4bf2-bdc8-1d20bf9b2371",
+  "30e3e107-1cfb-46ee-a755-2cd080d7ba6a",
+  "2bd59342-0664-4ccb-ba87-79379096cc08"
+ ],
+ "vlc": [
+  "8f080098-ddb1-424c-b438-4e96e5e4786e"
+ ],
+ "multi_apps": [
+  "eb303e01-261e-4972-8c07-c9b4e7a4922a",
+  "d1acdb87-bb67-4f30-84aa-990e56a09c92",
+  "7e287123-70ca-47b9-8521-47db09b69b14",
+  "bb83cab4-e5c7-42c7-a67b-e46068032b86",
+  "47f7c0ce-a5fb-4100-a5e6-65cd0e7429e5",
+  "98e8e339-5f91-4ed2-b2b2-12647cb134f4",
+  "deec51c9-3b1e-4b9e-993c-4776f20e8bb2",
+  "236833a3-5704-47fc-888c-4f298f09f799",
+  "ee9a3c83-f437-4879-8918-be5efbb9fac7",
+  "2fe4b718-3bd7-46ec-bdce-b184f5653624",
+  "5990457f-2adb-467b-a4af-5c857c92d762",
+  "e1fc0df3-c8b9-4ee7-864c-d0b590d3aa56",
+  "3e3fc409-bff3-4905-bf16-c968eee3f807",
+  "f7dfbef3-7697-431c-883a-db8583a4e4f9",
+  "09a37c51-e625-49f4-a514-20a773797a8a",
+  "2c1ebcd7-9c6d-4c9a-afad-900e381ecd5e",
+  "5df7b33a-9f77-4101-823e-02f863e1c1ae",
+  "778efd0a-153f-4842-9214-f05fc176b877"
+ ],
+ "chrome": [
+  "7f52cab9-535c-4835-ac8c-391ee64dc930",
+  "93eabf48-6a27-4cb6-b963-7d5fe1e0d3a9",
+  "1704f00f-79e6-43a7-961b-cedd3724d5fd",
+  "cabb3bae-cccb-41bd-9f5d-0f3a9fecd825",
+  "9f935cce-0a9f-435f-8007-817732bfc0a5"
+ ],
+ "vs_code": [
+  "7aeae0e2-70ee-4705-821d-1bba5d5b2ddd"
+ ],
+ "os": [
+  "94d95f96-9699-4208-98ba-3c3119edf9c2",
+  "fe41f596-a71b-4c2f-9b2f-9dcd40b568c3",
+  "ec4e3f68-9ea4-4c18-a5c9-69f89d1178b3"
+ ],
+ "libreoffice_impress": [
+  "b8adbc24-cef2-4b15-99d5-ecbe7ff445eb",
+  "455d3c66-7dc6-4537-a39a-36d3e9119df7",
+  "05dd4c1d-c489-4c85-8389-a7836c4f0567",
+  "a669ef01-ded5-4099-9ea9-25e99b569840",
+  "73c99fb9-f828-43ce-b87a-01dc07faa224",
+  "af2d657a-e6b3-4c6a-9f67-9e3ed015974c",
+  "841b50aa-df53-47bd-a73a-22d3a9f73160",
+  "08aced46-45a2-48d7-993b-ed3fb5b32302",
+  "550ce7e7-747b-495f-b122-acdc4d0b8e54"
+ ],
+ "libreoffice_writer": [
+  "88fe4b2d-3040-4c70-9a70-546a47764b48",
+  "4bcb1253-a636-4df4-8cb0-a35c04dfef31"
+ ],
+ "thunderbird": [
+  "a1af9f1c-50d5-4bc3-a51e-4d9b425ff638",
+  "08c73485-7c6d-4681-999d-919f5c32dcfa"
+ ],
+ "gimp": [
+  "d52d6308-ec58-42b7-a2c9-de80e4837b2b",
+  "2e6f678f-472d-4c55-99cc-8e7c5c402a71",
+  "dbbf4b99-2253-4b10-9274-45f246af2466"
+ ]
+}

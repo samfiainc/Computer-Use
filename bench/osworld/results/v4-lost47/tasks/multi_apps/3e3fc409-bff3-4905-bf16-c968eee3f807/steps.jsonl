@@ -1,0 +1,78 @@
+{"action":"focus window 54525956","counted":true,"n":1,"ok":true,"t":1796063484.360714,"tool":"focus_window"}
+{"action":"click at (383, 179)","counted":true,"n":2,"ok":true,"t":1796063491.997352,"tool":"click"}
+{"action":"click at (148, 234)","counted":true,"n":3,"ok":true,"t":1796063503.914152,"tool":"click"}
+{"action":"click at (210, 308)","counted":true,"n":4,"ok":true,"t":1796063506.038476,"tool":"click"}
+{"action":"click at (1059, 771)","counted":true,"n":5,"ok":true,"t":1796063591.066098,"tool":"click"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796063592.706398,"tool":"scroll"}
+{"action":"click at (1881, 187)","counted":true,"n":7,"ok":true,"t":1796063605.452033,"tool":"click"}
+{"action":"press ctrl+-","counted":true,"n":8,"ok":true,"t":1796063607.529931,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":9,"ok":true,"t":1796063608.691055,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":9,"ok":true,"t":1796063609.601272,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":9,"ok":true,"t":1796063610.224473,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":9,"ok":true,"t":1796063610.789085,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":10,"ok":true,"t":1796063649.354275,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":11,"ok":true,"t":1796063657.295897,"tool":"press_key"}
+{"action":"press ctrl+home","counted":true,"n":12,"ok":true,"t":1796063676.612457,"tool":"press_key"}
+{"action":"focus window 69206166","counted":true,"n":13,"ok":true,"t":1796063707.706238,"tool":"focus_window"}
+{"action":"multi-click at (1547, 874)","counted":true,"n":14,"ok":true,"t":1796063739.515515,"tool":"click"}
+{"action":"press escape","counted":true,"n":15,"ok":true,"t":1796063786.883711,"tool":"press_key"}
+{"action":"multi-click at (1894, 1070)","counted":true,"n":16,"ok":true,"t":1796063797.095826,"tool":"click"}
+{"action":"AXPress 3878:/0/0/0/1/0/0/2/27/4","counted":true,"n":17,"ok":false,"t":1796063815.848873,"tool":"press_element"}
+{"action":"click at (176, 76)","counted":true,"n":18,"ok":true,"t":1796063827.030883,"tool":"click"}
+{"action":"multi-click at (929, 616)","counted":true,"n":19,"ok":true,"t":1796063835.941159,"tool":"click"}
+{"action":"type \"60%\\n\"","counted":true,"n":20,"ok":true,"t":1796063837.05179,"tool":"type_text"}
+{"action":"press ctrl+home","counted":true,"n":21,"ok":true,"t":1796063837.863944,"tool":"press_key"}
+{"action":"multi-click at (1894, 1070)","counted":true,"n":22,"ok":true,"t":1796063847.91071,"tool":"click"}
+{"action":"click at (776, 583)","counted":true,"n":23,"ok":true,"t":1796063851.78965,"tool":"click"}
+{"action":"click at (1193, 662)","counted":true,"n":24,"ok":true,"t":1796063853.094787,"tool":"click"}
+{"action":"press page_down","counted":true,"n":25,"ok":true,"t":1796063857.072941,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":26,"ok":true,"t":1796063859.484815,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":27,"ok":true,"t":1796063863.063924,"tool":"press_key"}
+{"action":"focus window 54525956","counted":true,"n":28,"ok":true,"t":1796063883.433264,"tool":"focus_window"}
+{"action":"press ctrl+plus","counted":true,"n":29,"ok":true,"t":1796063885.735595,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":29,"ok":true,"t":1796063886.241615,"tool":"press_key"}
+{"action":"press ctrl+home","counted":true,"n":30,"ok":true,"t":1796063887.862817,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":31,"ok":true,"t":1796063889.579467,"tool":"press_key"}
+{"action":"press ctrl+0","counted":true,"n":32,"ok":true,"t":1796063895.249374,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":33,"ok":true,"t":1796063896.659256,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":33,"ok":true,"t":1796063897.226289,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":33,"ok":true,"t":1796063897.916263,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":33,"ok":true,"t":1796063898.444162,"tool":"press_key"}
+{"action":"press ctrl+home","counted":true,"n":34,"ok":true,"t":1796063899.762624,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":35,"ok":true,"t":1796063901.640137,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":36,"ok":true,"t":1796063908.788368,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":37,"ok":true,"t":1796063914.422707,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":38,"ok":true,"t":1796063921.23249,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":39,"ok":true,"t":1796063925.798884,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":40,"ok":true,"t":1796063931.457292,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":41,"ok":true,"t":1796063936.472179,"tool":"scroll"}
+{"action":"press ctrl+0","counted":true,"n":42,"ok":true,"t":1796063950.590352,"tool":"press_key"}
+{"action":"focus window 69206166","counted":true,"n":43,"ok":true,"t":1796063951.275871,"tool":"focus_window"}
+{"action":"click at (331, 62)","counted":true,"n":44,"ok":true,"t":1796063952.918965,"tool":"click"}
+{"action":"click at (405, 76)","counted":true,"n":45,"ok":true,"t":1796064022.356011,"tool":"click"}
+{"action":"click at (478, 328)","counted":true,"n":46,"ok":true,"t":1796064048.163744,"tool":"click"}
+{"action":"type \"unseen_movies\\n\"","counted":true,"n":47,"ok":true,"t":1796064062.412441,"tool":"type_text"}
+{"action":"type \"title\\trelease year\\tratings\\tdescription\\nThe Dark Knight\\t2008\\t9.1\\tWhen a menace kn\"…","counted":true,"n":48,"ok":true,"t":1796064161.247666,"tool":"type_text"}
+{"action":"type \"One Flew Over the Cuckoo's Nest\\t1975\\t8.6\\tA rebellious convict is sent to a psych\"…","counted":true,"n":49,"ok":true,"t":1796064189.945925,"tool":"type_text"}
+{"action":"press ctrl+h","counted":true,"n":50,"ok":true,"t":1796064197.649313,"tool":"press_key"}
+{"action":"click at (130, 76)","counted":true,"n":51,"ok":true,"t":1796064234.472795,"tool":"click"}
+{"action":"click at (276, 354)","counted":true,"n":52,"ok":true,"t":1796064241.799535,"tool":"click"}
+{"action":"click at (130, 76)","counted":true,"n":53,"ok":true,"t":1796064248.463922,"tool":"click"}
+{"action":"click at (201, 355)","counted":true,"n":54,"ok":true,"t":1796064252.542462,"tool":"click"}
+{"action":"type \"’\"","counted":true,"n":55,"ok":true,"t":1796064257.856318,"tool":"type_text"}
+{"action":"click at (1015, 490)","counted":true,"n":56,"ok":true,"t":1796064259.400251,"tool":"click"}
+{"action":"type \"'\"","counted":true,"n":57,"ok":true,"t":1796064260.40276,"tool":"type_text"}
+{"action":"click at (1265, 545)","counted":true,"n":58,"ok":true,"t":1796064261.495487,"tool":"click"}
+{"action":"launch LibreOffice Calc","counted":true,"n":59,"ok":true,"t":1796064288.383916,"tool":"launch_app"}
+{"action":"click at (1130, 731)","counted":true,"n":60,"ok":true,"t":1796064366.583747,"tool":"click"}
+{"action":"click at (1130, 731)","counted":true,"n":61,"ok":true,"t":1796064382.594788,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":62,"ok":true,"t":1796064396.887402,"tool":"press_key"}
+{"action":"click at (130, 76)","counted":true,"n":63,"ok":true,"t":1796064406.402903,"tool":"click"}
+{"action":"click at (201, 355)","counted":true,"n":64,"ok":true,"t":1796064409.163122,"tool":"click"}
+{"action":"type \"’\"","counted":true,"n":65,"ok":true,"t":1796064417.485101,"tool":"type_text"}
+{"action":"click at (1015, 490)","counted":true,"n":66,"ok":true,"t":1796064418.415937,"tool":"click"}
+{"action":"type \"'\"","counted":true,"n":67,"ok":true,"t":1796064419.210676,"tool":"type_text"}
+{"action":"click at (1265, 545)","counted":true,"n":68,"ok":true,"t":1796064423.053188,"tool":"click"}
+{"action":"click at (1122, 795)","counted":true,"n":69,"ok":true,"t":1796064447.194236,"tool":"click"}
+{"action":"click at (1294, 824)","counted":true,"n":70,"ok":true,"t":1796064449.506584,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":71,"ok":true,"t":1796064451.351676,"tool":"press_key"}

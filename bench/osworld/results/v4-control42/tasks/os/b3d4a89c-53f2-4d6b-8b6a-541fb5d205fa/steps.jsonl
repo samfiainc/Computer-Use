@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796058664.666143,"tool":"launch_app"}
+{"action":"type \"rfkill list; ls /sys/class/bluetooth; hciconfig -a; systemctl is-active bluetoot\"…","counted":true,"n":2,"ok":true,"t":1796058668.486969,"tool":"type_text"}

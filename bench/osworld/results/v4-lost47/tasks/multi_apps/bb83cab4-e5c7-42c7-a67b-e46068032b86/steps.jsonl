@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059185.472461,"tool":"launch_app"}
+{"action":"type \"cd ~; find / -name 'Unlocking-the-Power*' 2>/dev/null; ls Desktop; python3 -c 'i\"…","counted":true,"n":2,"ok":true,"t":1796059190.307601,"tool":"type_text"}
+{"action":"type \"clear; python3 -c '\\nimport pptx\\np=pptx.Presentation(\\\"Desktop/Unlocking-the-Power\"…","counted":true,"n":3,"ok":true,"t":1796059210.649622,"tool":"type_text"}
+{"action":"type \"clear; python3 -c '\\nimport pptx\\np=pptx.Presentation(\\\"Desktop/Unlocking-the-Power\"…","counted":true,"n":4,"ok":true,"t":1796059231.898838,"tool":"type_text"}
+{"action":"type \"clear; unzip -p Desktop/script.docx word/document.xml | grep -o '<w:p>\\\\|<w:p ' |\"…","counted":true,"n":5,"ok":true,"t":1796059248.69903,"tool":"type_text"}
+{"action":"type \"clear; grep -c '<number>' /tmp/script.txt; sed -i '/^<number>$/d' /tmp/script.tx\"…","counted":true,"n":6,"ok":true,"t":1796059259.148808,"tool":"type_text"}

@@ -1,0 +1,15 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796059930.918383,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la . \\\"Grammar test\\\"; pip list 2>/dev/null | grep -i docx; for \"…","counted":true,"n":2,"ok":true,"t":1796059955.159921,"tool":"type_text"}
+{"action":"multi-click at (759, 78)","counted":true,"n":3,"ok":true,"t":1796059964.550305,"tool":"click"}
+{"action":"type \"clear; pip list 2>/dev/null | grep -i docx; t(){ unzip -p \\\"$1\\\" word/document.xml\"…","counted":true,"n":4,"ok":true,"t":1796059987.168099,"tool":"type_text"}
+{"action":"type \"clear; t Gram*3.docx | head -28 | cut -c1-200\\n\"","counted":true,"n":5,"ok":true,"t":1796059993.788361,"tool":"type_text"}
+{"action":"type \"soffice --writer ~/Desktop/Answer.docx &\\n\"","counted":true,"n":6,"ok":true,"t":1796059996.768065,"tool":"type_text"}
+{"action":"click at (857, 446)","counted":true,"n":7,"ok":true,"t":1796060011.807645,"tool":"click"}
+{"action":"press end","counted":true,"n":8,"ok":true,"t":1796060012.222519,"tool":"press_key"}
+{"action":"type \"\\nbaaad\"","counted":true,"n":9,"ok":true,"t":1796060012.875321,"tool":"type_text"}
+{"action":"press ctrl+end","counted":true,"n":10,"ok":true,"t":1796060013.317489,"tool":"press_key"}
+{"action":"type \"\\naaaaa\"","counted":true,"n":11,"ok":true,"t":1796060013.761178,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796060014.314352,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796060022.628468,"tool":"press_key"}
+{"action":"focus window 67108874","counted":true,"n":14,"ok":true,"t":1796060025.640011,"tool":"focus_window"}
+{"action":"type \"clear; ls -l Answer.docx; unzip -p Answer.docx word/document.xml | sed 's/<\\\\/w:p\"…","counted":true,"n":15,"ok":true,"t":1796060028.00386,"tool":"type_text"}

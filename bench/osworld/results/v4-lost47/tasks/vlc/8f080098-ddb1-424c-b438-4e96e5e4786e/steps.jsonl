@@ -1,0 +1,19 @@
+{"action":"click at (906, 441)","counted":true,"n":1,"ok":true,"t":1796058419.913958,"tool":"click"}
+{"action":"press ctrl+r","counted":true,"n":2,"ok":true,"t":1796058423.059742,"tool":"press_key"}
+{"action":"click at (1096, 369)","counted":true,"n":3,"ok":true,"t":1796058431.542589,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796058437.063384,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp4\\n\"","counted":true,"n":5,"ok":true,"t":1796058440.464274,"tool":"type_text"}
+{"action":"press alt+o","counted":true,"n":6,"ok":true,"t":1796058443.34355,"tool":"press_key"}
+{"action":"click at (1007, 640)","counted":true,"n":7,"ok":true,"t":1796058450.529491,"tool":"click"}
+{"action":"click at (913, 457)","counted":true,"n":8,"ok":true,"t":1796058458.447631,"tool":"click"}
+{"action":"click at (841, 688)","counted":true,"n":9,"ok":true,"t":1796058464.063079,"tool":"click"}
+{"action":"click at (904, 573)","counted":true,"n":10,"ok":true,"t":1796058467.147369,"tool":"click"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp3\"","counted":true,"n":11,"ok":true,"t":1796058470.825388,"tool":"type_text"}
+{"action":"click at (1100, 573)","counted":true,"n":12,"ok":true,"t":1796058476.261865,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796058481.106011,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp3\\n\"","counted":true,"n":14,"ok":true,"t":1796058484.845901,"tool":"type_text"}
+{"action":"click at (1025, 615)","counted":true,"n":15,"ok":true,"t":1796058490.166198,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":16,"ok":true,"t":1796058516.999304,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop; file ~/Desktop/*.mp3\\n\"","counted":true,"n":17,"ok":true,"t":1796058519.091868,"tool":"type_text"}
+{"action":"type \"clear; which ffmpeg lame; ffprobe -hide_banner ~/Desktop/*.mp4 2>&1 | tail -8; l\"…","counted":true,"n":18,"ok":true,"t":1796058526.114329,"tool":"type_text"}
+{"action":"type \"clear; ffmpeg -hide_banner -loglevel error -i ~/Desktop/\\\"Baby Justin Bieber.mp4\\\"\"…","counted":true,"n":19,"ok":true,"t":1796058534.702402,"tool":"type_text"}

@@ -1,0 +1,25 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796065253.250778,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; file *; which gimp rembg convert python3; python3 -c \\\"impo\"…","counted":true,"n":2,"ok":true,"t":1796065259.773804,"tool":"type_text"}
+{"action":"type \"gimp ~/Desktop/ChM*.jpg &\\n\"","counted":true,"n":3,"ok":true,"t":1796065263.579915,"tool":"type_text"}
+{"action":"click at (987, 392)","counted":true,"n":4,"ok":true,"t":1796065345.970741,"tool":"click"}
+{"action":"click at (219, 76)","counted":true,"n":5,"ok":true,"t":1796065356.486597,"tool":"click"}
+{"action":"click at (274, 179)","counted":true,"n":6,"ok":true,"t":1796065363.497755,"tool":"click"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796065367.637668,"tool":"press_key"}
+{"action":"click at (579, 416)","counted":true,"n":8,"ok":true,"t":1796065371.188786,"tool":"click"}
+{"action":"scroll","counted":true,"n":9,"ok":true,"t":1796065371.649904,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796065381.103604,"tool":"scroll"}
+{"action":"click at (474, 76)","counted":true,"n":11,"ok":true,"t":1796065408.512754,"tool":"click"}
+{"action":"click at (507, 555)","counted":true,"n":12,"ok":true,"t":1796065416.134783,"tool":"click"}
+{"action":"press right","counted":true,"n":13,"ok":true,"t":1796065416.487576,"tool":"press_key"}
+{"action":"click at (796, 555)","counted":true,"n":14,"ok":true,"t":1796065419.459387,"tool":"click"}
+{"action":"focus window 188743683","counted":true,"n":15,"ok":true,"t":1796065427.122644,"tool":"focus_window"}
+{"action":"click at (949, 748)","counted":true,"n":16,"ok":true,"t":1796065433.868296,"tool":"click"}
+{"action":"type \"(gimp-image-select-polygon (aref (cadr (gimp-image-list)) 0) 2 166 #(103 128 104\"…","counted":true,"n":17,"ok":true,"t":1796065445.54558,"tool":"type_text"}
+{"action":"click at (1199, 806)","counted":true,"n":18,"ok":true,"t":1796065446.651534,"tool":"click"}
+{"action":"press ctrl+i","counted":true,"n":19,"ok":true,"t":1796065458.203063,"tool":"press_key"}
+{"action":"press ctrl+.","counted":true,"n":20,"ok":true,"t":1796065458.597363,"tool":"press_key"}
+{"action":"press ctrl+shift+a","counted":true,"n":21,"ok":true,"t":1796065459.025211,"tool":"press_key"}
+{"action":"press ctrl+shift+e","counted":true,"n":22,"ok":true,"t":1796065459.425302,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":23,"ok":true,"t":1796065462.391617,"tool":"press_key"}
+{"action":"type \"pic.jpg\\n\"","counted":true,"n":24,"ok":true,"t":1796065462.843759,"tool":"type_text"}
+{"action":"click at (1299, 932)","counted":true,"n":25,"ok":true,"t":1796065468.834414,"tool":"click"}

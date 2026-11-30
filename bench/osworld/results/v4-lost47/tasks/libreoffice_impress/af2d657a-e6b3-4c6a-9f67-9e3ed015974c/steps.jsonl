@@ -1,0 +1,9 @@
+{"action":"click at (902, 355)","counted":true,"n":1,"ok":true,"t":1796067551.223787,"tool":"click"}
+{"action":"type \"Happy Family\"","counted":true,"n":2,"ok":true,"t":1796067552.512733,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796067553.405646,"tool":"press_key"}
+{"action":"type \"Happy Family\"","counted":true,"n":4,"ok":true,"t":1796067556.419631,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1796067556.789198,"tool":"press_key"}
+{"action":"multi-click at (1714, 238)","counted":true,"n":6,"ok":true,"t":1796067557.450419,"tool":"click"}
+{"action":"type \"Microsoft JhengHei\\n\"","counted":true,"n":7,"ok":true,"t":1796067558.950693,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":8,"ok":true,"t":1796067562.111743,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796067562.720093,"tool":"press_key"}

@@ -1,0 +1,6 @@
+{"action":"launch gnome-control-center default-apps","counted":true,"n":1,"ok":true,"t":1796059667.272589,"tool":"launch_app"}
+{"action":"click at (1139, 421)","counted":true,"n":2,"ok":true,"t":1796059671.194675,"tool":"click"}
+{"action":"click at (1139, 425)","counted":true,"n":3,"ok":true,"t":1796059676.082391,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":4,"ok":true,"t":1796059678.012506,"tool":"launch_app"}
+{"action":"type \"cat ~/.config/mimeapps.list | grep -c video; xdg-mime query default video/mp4; l\"…","counted":true,"n":5,"ok":true,"t":1796059682.049716,"tool":"type_text"}
+{"action":"type \"for m in $(grep -h '^MimeType=' /usr/share/applications/vlc.desktop /usr/share/a\"…","counted":true,"n":6,"ok":true,"t":1796059692.945987,"tool":"type_text"}

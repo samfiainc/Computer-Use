@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "7f52cab9-535c-4835-ac8c-391ee64dc930",
+ "instruction": "On Google Shopping, search for drip coffee makers and filter the results to show only items that are on sale, priced between $25-60, and have a black finish. Stay on the search results page.",
+ "infeasible_by_design": false,
+ "needs_proxy": true,
+ "started_at": "2026-11-30T14:14:18",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 10.5,
+ "marker": "FAIL",
+ "steps": 2,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 3,
+ "turns": 5,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 12.5,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 6721,
+  "cache_read_input_tokens": 42286,
+  "output_tokens": 549,
+  "output_tokens_details": {
+   "thinking_tokens": 143
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 778,
+   "ephemeral_5m_input_tokens": 5943
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 313,
+    "cache_read_input_tokens": 13282,
+    "cache_creation_input_tokens": 1938,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1938,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.1024922,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "I could not apply the filters: Google blocked the search for \"drip coffee makers\" with an \"I'm not a robot\" reCAPTCHA page (\"unusual traffic from your computer network\"). That check exists to keep automated agents out, so I did not tick it or try another route around it.\n\nThe browser is left on that reCAPTCHA page. No sale, price or colour filter has been set. Once a person clears the check, the search results should load and the three filters (on sale, $25\u201360, black) can be applied from there.\n\nRESULT: FAIL",
+ "score": 0.0,
+ "evaluate_seconds": 0.0,
+ "wall_seconds": 73.2
+}

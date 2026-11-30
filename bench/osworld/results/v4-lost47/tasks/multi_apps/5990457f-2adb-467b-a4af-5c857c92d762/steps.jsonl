@@ -1,0 +1,19 @@
+{"action":"open https://scholar.google.com/citations?user=WLN3QrAAAAAJ&hl=en","counted":true,"n":1,"ok":true,"t":1796062945.600605,"tool":"open_url"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796062948.370933,"tool":"launch_app"}
+{"action":"type \"find / -name 'researchers.xlsx' 2>/dev/null; python3 -c \\\"import openpyxl,glob;ws\"…","counted":true,"n":3,"ok":true,"t":1796062955.266849,"tool":"type_text"}
+{"action":"activate pid 3502","counted":true,"n":4,"ok":true,"t":1796062982.684277,"tool":"activate_app"}
+{"action":"open https://scholar.google.co.uk/citations?user=WLN3QrAAAAAJ&hl=en","counted":true,"n":5,"ok":true,"t":1796062986.902298,"tool":"open_url"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796062990.200441,"tool":"press_key"}
+{"action":"type \"https://scholar.google.co.uk/citations?user=WLN3QrAAAAAJ&hl=en\\n\"","counted":true,"n":7,"ok":true,"t":1796062991.583007,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796063001.979076,"tool":"press_key"}
+{"action":"type \"https://web.archive.org/web/2026/https://scholar.google.com/citations?user=WLN3Q\"…","counted":true,"n":9,"ok":true,"t":1796063003.757617,"tool":"type_text"}
+{"action":"click at (448, 758)","counted":true,"n":10,"ok":true,"t":1796063017.213288,"tool":"click"}
+{"action":"mouse move","counted":true,"n":11,"ok":true,"t":1796063030.510377,"tool":"move_mouse"}
+{"action":"type \"libreoffice --calc ~/Desktop/researchers.xlsx &\\n\"","counted":true,"n":12,"ok":true,"t":1796063035.150354,"tool":"type_text"}
+{"action":"click at (34, 814)","counted":true,"n":13,"ok":true,"t":1796063072.187304,"tool":"click"}
+{"action":"type \"libreoffice --calc ~/Desktop/researchers.xlsx &\\n\"","counted":true,"n":14,"ok":true,"t":1796063075.657315,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":15,"ok":true,"t":1796063092.437949,"tool":"click"}
+{"action":"type \"A6\\n\"","counted":true,"n":16,"ok":true,"t":1796063092.979641,"tool":"type_text"}
+{"action":"type \"Yann LeCun\\t515719\\t179\\t523\\tDeep learning\\thttps://hal.science/hal-04206682/documen\"…","counted":true,"n":17,"ok":true,"t":1796063094.745027,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796063095.191139,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796063100.557341,"tool":"press_key"}

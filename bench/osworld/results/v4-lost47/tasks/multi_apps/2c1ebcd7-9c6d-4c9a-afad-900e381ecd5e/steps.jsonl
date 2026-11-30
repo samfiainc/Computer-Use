@@ -1,0 +1,90 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796065564.744969,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop/students\\\\ work && ls -la && (soffice --writer \\\"case study.docx\\\" >/d\"…","counted":true,"n":2,"ok":true,"t":1796065570.734151,"tool":"type_text"}
+{"action":"press ctrl+end","counted":true,"n":3,"ok":true,"t":1796065582.478736,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796065596.36298,"tool":"scroll"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796065624.895347,"tool":"launch_app"}
+{"action":"type \"clear; unzip -p 'case study.docx' word/document.xml | sed 's/<\\\\/w:p>/\\\\n\\\\n/g; s/<\"…","counted":true,"n":6,"ok":true,"t":1796065628.614607,"tool":"type_text"}
+{"action":"multi-click at (474, 87)","counted":true,"n":7,"ok":true,"t":1796065632.643227,"tool":"click"}
+{"action":"type \"clear; unzip -p ~/Desktop/students\\\\ work/case\\\\ study.docx word/document.xml | se\"…","counted":true,"n":8,"ok":true,"t":1796065635.368692,"tool":"type_text"}
+{"action":"focus window 83886230","counted":true,"n":9,"ok":true,"t":1796065647.826612,"tool":"focus_window"}
+{"action":"click at (510, 76)","counted":true,"n":10,"ok":true,"t":1796065649.01621,"tool":"click"}
+{"action":"click at (637, 252)","counted":true,"n":11,"ok":true,"t":1796065649.970876,"tool":"click"}
+{"action":"click at (858, 253)","counted":true,"n":12,"ok":true,"t":1796065652.737369,"tool":"click"}
+{"action":"click at (1000, 836)","counted":true,"n":13,"ok":true,"t":1796065653.197788,"tool":"click"}
+{"action":"press home","counted":true,"n":14,"ok":true,"t":1796065653.517523,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":15,"ok":true,"t":1796065653.956745,"tool":"press_key"}
+{"action":"type \"Datta, P. (2020). Digital transformation of the Italian public administration: A\"…","counted":true,"n":16,"ok":true,"t":1796065661.455716,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":17,"ok":true,"t":1796065661.810463,"tool":"press_key"}
+{"action":"type \"Communications of the Association for Information Systems, 46\"","counted":true,"n":18,"ok":true,"t":1796065662.920285,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":19,"ok":true,"t":1796065663.281024,"tool":"press_key"}
+{"action":"type \", 252–272. https://doi.org/10.17705/1CAIS.04611\"","counted":true,"n":20,"ok":true,"t":1796065664.319209,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":21,"ok":true,"t":1796065664.662879,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":21,"ok":true,"t":1796065664.837279,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":22,"ok":true,"t":1796065665.210167,"tool":"press_key"}
+{"action":"type \"Dwivedi, Y. K., Shareef, M. A., Simintiras, A. C., Lal, B., & Weerakkody, V. (20\"…","counted":true,"n":23,"ok":true,"t":1796065668.025541,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":24,"ok":true,"t":1796065668.534197,"tool":"press_key"}
+{"action":"type \"Government Information Quarterly, 33\"","counted":true,"n":25,"ok":true,"t":1796065669.324055,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":26,"ok":true,"t":1796065669.685304,"tool":"press_key"}
+{"action":"type \"(1), 174–187. https://doi.org/10.1016/j.giq.2015.06.003\"","counted":true,"n":27,"ok":true,"t":1796065670.840779,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":28,"ok":true,"t":1796065685.364407,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":28,"ok":true,"t":1796065685.591496,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":29,"ok":true,"t":1796065686.040019,"tool":"press_key"}
+{"action":"type \"European Commission. (2018). \"","counted":true,"n":30,"ok":true,"t":1796065686.769848,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":31,"ok":true,"t":1796065687.146584,"tool":"press_key"}
+{"action":"type \"Standard Eurobarometer 90: Public opinion in the European Union\"","counted":true,"n":32,"ok":true,"t":1796065688.306478,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":33,"ok":true,"t":1796065688.656554,"tool":"press_key"}
+{"action":"type \". Retrieved October 1, 2022, from https://ec.europa.eu/commfrontoffice/publicopi\"…","counted":true,"n":34,"ok":true,"t":1796065691.017221,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":35,"ok":true,"t":1796065691.380105,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":35,"ok":true,"t":1796065691.561248,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":36,"ok":true,"t":1796065691.95571,"tool":"press_key"}
+{"action":"type \"European Commission. (2019). \"","counted":true,"n":37,"ok":true,"t":1796065692.644665,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":38,"ok":true,"t":1796065692.99255,"tool":"press_key"}
+{"action":"type \"Digital Economy and Society Index (DESI) 2019: Country report Italy\"","counted":true,"n":39,"ok":true,"t":1796065694.159198,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":40,"ok":true,"t":1796065694.476706,"tool":"press_key"}
+{"action":"type \". Retrieved October 1, 2022, from https://ec.europa.eu/digital-single-market/en/\"…","counted":true,"n":41,"ok":true,"t":1796065696.513148,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":42,"ok":true,"t":1796065696.876865,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":42,"ok":true,"t":1796065697.082467,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":43,"ok":true,"t":1796065697.474308,"tool":"press_key"}
+{"action":"type \"Gartner. (2021). \"","counted":true,"n":44,"ok":true,"t":1796065698.007031,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":45,"ok":true,"t":1796065698.36151,"tool":"press_key"}
+{"action":"type \"Digital transformation\"","counted":true,"n":46,"ok":true,"t":1796065698.934676,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":47,"ok":true,"t":1796065699.273901,"tool":"press_key"}
+{"action":"type \". Retrieved October 1, 2022, from https://www.gartner.com/en/information-technol\"…","counted":true,"n":48,"ok":true,"t":1796065701.128665,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":49,"ok":true,"t":1796065701.521062,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":49,"ok":true,"t":1796065701.708797,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":50,"ok":true,"t":1796065702.101468,"tool":"press_key"}
+{"action":"type \"Mergel, I., Edelmann, N., & Haug, N. (2019). Defining digital transformation: Re\"…","counted":true,"n":51,"ok":true,"t":1796065703.881804,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":52,"ok":true,"t":1796065704.239819,"tool":"press_key"}
+{"action":"type \"Government Information Quarterly, 36\"","counted":true,"n":53,"ok":true,"t":1796065705.023628,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":54,"ok":true,"t":1796065705.352227,"tool":"press_key"}
+{"action":"type \"(4), Article 101385. https://doi.org/10.1016/j.giq.2019.06.002\"","counted":true,"n":55,"ok":true,"t":1796065706.444917,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":56,"ok":true,"t":1796065706.804582,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":56,"ok":true,"t":1796065707.016322,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":57,"ok":true,"t":1796065707.455264,"tool":"press_key"}
+{"action":"type \"OECD. (2017). \"","counted":true,"n":58,"ok":true,"t":1796065707.987896,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":59,"ok":true,"t":1796065708.305492,"tool":"press_key"}
+{"action":"type \"Digital government review of Norway: Boosting the digital transformation of the \"…","counted":true,"n":60,"ok":true,"t":1796065709.807942,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":61,"ok":true,"t":1796065710.160242,"tool":"press_key"}
+{"action":"type \". OECD Publishing. https://doi.org/10.1787/9789264279742-en\"","counted":true,"n":62,"ok":true,"t":1796065711.253495,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":63,"ok":true,"t":1796065711.665214,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":63,"ok":true,"t":1796065711.901664,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":64,"ok":true,"t":1796065712.313931,"tool":"press_key"}
+{"action":"type \"United Nations. (2018). \"","counted":true,"n":65,"ok":true,"t":1796065713.37902,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":66,"ok":true,"t":1796065714.005303,"tool":"press_key"}
+{"action":"type \"United Nations e-government survey 2018: Gearing e-government to support transfo\"…","counted":true,"n":67,"ok":true,"t":1796065716.14443,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":68,"ok":true,"t":1796065716.547936,"tool":"press_key"}
+{"action":"type \". United Nations Department of Economic and Social Affairs. https://publicadmini\"…","counted":true,"n":69,"ok":true,"t":1796065719.469691,"tool":"type_text"}
+{"action":"press ctrl+down","counted":true,"n":70,"ok":true,"t":1796065719.90601,"tool":"press_key"}
+{"action":"press ctrl+down","counted":false,"n":70,"ok":true,"t":1796065720.154268,"tool":"press_key"}
+{"action":"press ctrl+shift+down","counted":true,"n":71,"ok":true,"t":1796065720.595578,"tool":"press_key"}
+{"action":"type \"World Bank. (2016). \"","counted":true,"n":72,"ok":true,"t":1796065721.218451,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":73,"ok":true,"t":1796065721.603886,"tool":"press_key"}
+{"action":"type \"World development report 2016: Digital dividends\"","counted":true,"n":74,"ok":true,"t":1796065722.529019,"tool":"type_text"}
+{"action":"press ctrl+i","counted":true,"n":75,"ok":true,"t":1796065722.897804,"tool":"press_key"}
+{"action":"type \". https://doi.org/10.1596/978-1-4648-0671-1\"","counted":true,"n":76,"ok":true,"t":1796065723.75854,"tool":"type_text"}
+{"action":"click at (510, 76)","counted":true,"n":77,"ok":true,"t":1796065729.30602,"tool":"click"}
+{"action":"click at (637, 252)","counted":true,"n":78,"ok":true,"t":1796065730.25829,"tool":"click"}
+{"action":"click at (858, 253)","counted":true,"n":79,"ok":true,"t":1796065730.967833,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":80,"ok":true,"t":1796065731.815661,"tool":"press_key"}
+{"action":"focus window 71304745","counted":true,"n":81,"ok":true,"t":1796065739.16265,"tool":"focus_window"}
+{"action":"type \"clear; date; ls -l ~/Desktop/students\\\\ work/; unzip -p ~/Desktop/students\\\\ work/\"…","counted":true,"n":82,"ok":true,"t":1796065742.475662,"tool":"type_text"}

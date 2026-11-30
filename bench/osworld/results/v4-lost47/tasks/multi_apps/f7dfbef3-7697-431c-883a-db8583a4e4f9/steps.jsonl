@@ -1,0 +1,5 @@
+{"action":"click at (980, 490)","counted":true,"n":1,"ok":true,"t":1796064551.778791,"tool":"click"}
+{"action":"type \"ls; soffice --headless --convert-to pdf *.doc; ls\\n\"","counted":true,"n":2,"ok":true,"t":1796064553.638505,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796064987.6682,"tool":"press_key"}
+{"action":"type \"clear; ls -la *.pdf; ls *.doc | wc -l; pgrep -a soffice\\n\"","counted":true,"n":4,"ok":true,"t":1796065005.493477,"tool":"type_text"}
+{"action":"type \"ls -la e99*; file e99*; timeout 240 soffice --headless --convert-to pdf e99fb41f\"…","counted":true,"n":5,"ok":true,"t":1796065020.345726,"tool":"type_text"}
