@@ -230,8 +230,10 @@ the privileges of the client that starts it: to drive elevated apps, start the c
   raw key; there is no finer rule for it yet.
 - **Secure desktop.** Nothing can capture or drive the lock screen, UAC prompts or
   Ctrl+Alt+Del, by design of Windows.
-- **Sensitive-app defaults are macOS-centric.** The safety policy's password-manager and
-  privacy-pane lists name macOS apps; add Windows apps (and Settings pages) to
-  `sensitive.apps` / `sensitive.titles` yourself.
+- **Sensitive-app defaults are partly guessed on Windows.** The safety policy's lists add
+  Windows password managers, the credential prompt (`CredentialUIBroker.exe`), Settings and
+  its account / sign-in pages by the names `cu-apps` is expected to report; how real apps are
+  named there has not been checked on a real machine. Extend `sensitive.apps` /
+  `sensitive.settings_panes` as needed.
 - **`cu_core::Error::PermissionDenied`'s message** still says "grant it in System Settings";
   use `computer_use::explain` for the Windows wording.

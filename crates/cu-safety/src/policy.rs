@@ -508,8 +508,25 @@ impl Default for SensitiveRules {
                 "com.bitwarden.desktop",
                 "com.lastpass.*",
                 "com.dashlane.*",
+                // Windows: credential prompts and password managers, by listed name or image path.
+                "Credential Manager",
+                "*\\CredentialUIBroker.exe",
+                "1Password*",
+                "Bitwarden*",
+                "KeePass*",
+                "LastPass*",
+                "Dashlane*",
             ]),
-            settings_apps: list(&["com.apple.systempreferences", "System Settings", "System Preferences"]),
+            settings_apps: list(&[
+                "com.apple.systempreferences",
+                "System Settings",
+                "System Preferences",
+                // Windows Settings and Control Panel.
+                "Settings",
+                "*\\SystemSettings.exe",
+                "Control Panel",
+                "Windows Security",
+            ]),
             settings_panes: list(&[
                 "Privacy",
                 "Security",
@@ -523,6 +540,11 @@ impl Default for SensitiveRules {
                 "Wallet",
                 "Internet Accounts",
                 "Profiles",
+                // Windows Settings pages.
+                "Accounts",
+                "Sign-in options",
+                "Windows Security",
+                "Family",
             ]),
             titles: list(&[
                 "bank",
