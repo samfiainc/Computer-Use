@@ -343,7 +343,7 @@ fn notepad_end_to_end_through_mcp() {
     );
     let r = mcp.ok("read the value back", "find_elements", json!({"role": role, "pid": pid}));
     let text = text_of(&r);
-    let line = parse_lines(&text).into_iter().find(|l| l.index == edit).unwrap_or_else(|| panic!("{text}"));
+    let line = parse_lines(&text).into_iter().find(|l| l.role == role).unwrap_or_else(|| panic!("{text}"));
     assert_eq!(squash(line.value.as_deref().unwrap_or_default()), squash(MULTILINE), "{text}");
 
     // batch: click the area by target, select everything with the chord, type over it, and
@@ -361,7 +361,7 @@ fn notepad_end_to_end_through_mcp() {
     eprintln!("{}", text_of(&r));
     let r = mcp.ok("read the replaced value", "find_elements", json!({"role": role, "pid": pid}));
     let text = text_of(&r);
-    let line = parse_lines(&text).into_iter().find(|l| l.index == edit).unwrap_or_else(|| panic!("{text}"));
+    let line = parse_lines(&text).into_iter().find(|l| l.role == role).unwrap_or_else(|| panic!("{text}"));
     assert_eq!(line.value.as_deref().map(str::trim), Some(PROBE), "ctrl+a selected everything: {text}");
 
     let r = mcp.ok("screenshot", "screenshot", json!({}));
@@ -456,7 +456,16 @@ fn speed_through_mcp() {
     let click = mcp.repeat("click", "click", &json!({"element": edit}), 30);
     let typed = mcp.repeat("type 1 char", "type_text", &json!({"text": "y"}), 30);
     let key = mcp.repeat("press_key", "press_key", &json!({"key": "end"}), 30);
-    let ocr = mcp.repeat("find_text (full-screen OCR)", "find_text", &json!({}), 10);
+    // The same actions without waiting for the screen to settle: what the input itself costs
+    // through MCP (one batch step each).
+    let raw = |step: Value| json!({"settle": false, "observe": "none", "actions": [step]});
+    let click_raw =
+        mcp.repeat("click, no settle", "batch", &raw(json!({"tool": "click", "element": edit})), 30);
+    let typed_raw =
+        mcp.repeat("type, no settle", "batch", &raw(json!({"tool": "type_text", "text": "z"})), 30);
+    // The first OCR call creates the engine; the rest reuse it.
+    let ocr_first = mcp.repeat("find_text (first)", "find_text", &json!({}), 1);
+    let ocr = mcp.repeat("find_text (full-screen OCR)", "find_text", &json!({}), 20);
 
     close_notepad(&mut mcp, pid);
 
@@ -468,6 +477,9 @@ fn speed_through_mcp() {
         ("click (element, round trip incl. settle)", Some("click"), click),
         ("type_text 1 char (round trip incl. settle)", Some("type_text"), typed),
         ("press_key (round trip incl. settle)", Some("press_key"), key),
+        ("click, settle off (batch step)", Some("batch"), click_raw),
+        ("type_text 1 char, settle off (batch step)", Some("batch"), typed_raw),
+        ("find_text, whole screen OCR, first call", Some("find_text"), ocr_first),
         ("find_text, whole screen OCR", Some("find_text"), ocr),
     ];
     let mut md = format!(
