@@ -218,6 +218,12 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        // CreateProcess hands the daemon every inheritable handle, not just the three set
+        // above, and this process's own stdio usually is inheritable (it came from a parent
+        // that captured it). A daemon holding the write end of our caller's stdout pipe would
+        // keep anyone reading it to the end — `cu daemon start | ...`, `Command::output()` —
+        // waiting until the daemon exits.
+        stdio_not_inherited();
     }
     let mut child = cmd.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -238,6 +244,33 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             ));
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Stop this process's standard handles from being inherited by children it spawns. Their
+/// own stdio is passed explicitly, so this only keeps stray copies out of them.
+#[cfg(windows)]
+fn stdio_not_inherited() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetHandleInformation(handle: *mut c_void, mask: u32, flags: u32) -> i32;
+    }
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle has no preconditions; SetHandleInformation only changes the
+        // inherit flag of a handle this process owns, and fails harmlessly on a null or
+        // invalid one (no console, pseudo-handles).
+        unsafe {
+            let handle = GetStdHandle(which);
+            if !handle.is_null() && handle as isize != -1 {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
     }
 }
 

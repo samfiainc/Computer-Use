@@ -249,6 +249,14 @@ fn mcp_flags_and_client_configs() {
     // Client configuration snippets point at this binary.
     let exe = std::fs::canonicalize(BIN).unwrap();
     let exe = exe.to_str().unwrap();
+    // Windows: shown without the `\\?\` prefix `canonicalize` adds.
+    let exe = exe.strip_prefix(r"\\?\").unwrap_or(exe);
+    // A path with characters a POSIX shell treats specially (backslashes) is single-quoted.
+    let shell_exe = if exe.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-=:,+@".contains(&b)) {
+        exe.to_string()
+    } else {
+        format!("'{exe}'")
+    };
     for client in ["claude-code", "claude-desktop", "cursor"] {
         let v = json_of(&raw(&["--json", "mcp", "config", client]));
         let snippet: Value = serde_json::from_str(v["result"]["snippet"].as_str().unwrap()).unwrap();
@@ -269,7 +277,7 @@ fn mcp_flags_and_client_configs() {
         ),
         "{text}"
     );
-    assert!(text.contains(&format!("codex mcp add computer -- {exe} mcp --profile minimal")), "{text}");
+    assert!(text.contains(&format!("codex mcp add computer -- {shell_exe} mcp --profile minimal")), "{text}");
     let o = raw(&["mcp", "config", "claude-code", "--http", "--token", "0123456789abcdef"]);
     let text = stdout(&o);
     assert!(
@@ -383,7 +391,8 @@ fn daemon_settle_status_and_permissions() {
         (json!("granted"), json!("granted"))
     );
     assert_eq!((r["post_events"].clone(), r["all_granted"].clone()), (json!("unknown"), json!(true)));
-    assert!(r["daemon"]["executable"].as_str().unwrap().ends_with("cu"), "{r}");
+    let executable = r["daemon"]["executable"].as_str().unwrap();
+    assert!(executable.ends_with("cu") || executable.ends_with("cu.exe"), "{r}");
     let text = stdout(&raw(&["--socket", s, "permissions"]));
     assert!(text.starts_with("permissions of the daemon at "), "{text}");
     let v = json_of(&raw(&["--json", "--socket", s, "doctor", "--no-latency"]));

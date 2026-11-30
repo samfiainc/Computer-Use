@@ -129,6 +129,19 @@ struct Launch {
     http: Option<(String, Option<String>)>,
 }
 
+/// `canonicalize` on Windows returns verbatim paths (`\\?\C:\...`, `\\?\UNC\server\...`),
+/// which many MCP clients and shells mishandle; the ordinary spelling names the same file.
+fn plain_path(path: std::path::PathBuf) -> std::path::PathBuf {
+    let Some(text) = path.to_str() else { return path };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}").into();
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path,
+    }
+}
+
 fn shell_quote(s: &str) -> String {
     if !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-=:,+@".contains(&b)) {
         s.to_string()
@@ -290,7 +303,7 @@ fn client_config(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     validate(p)?;
     // The absolute path of the running binary: clients start servers without the user's PATH.
     let exe = std::env::current_exe()?;
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let exe = std::fs::canonicalize(&exe).map(plain_path).unwrap_or(exe);
     let mut args = vec!["mcp".to_string()];
     for (flag, _, is_switch) in FLAG_VARS {
         if *is_switch && p.has(flag) {
@@ -307,7 +320,7 @@ fn client_config(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         let policy = if crate::cmd::policy::is_preset(policy) {
             policy.clone()
         } else {
-            std::fs::canonicalize(policy)?
+            plain_path(std::fs::canonicalize(policy)?)
         };
         args.extend(["--policy".into(), policy.display().to_string()]);
     }
@@ -356,6 +369,15 @@ mod tests {
 
     fn launch(http: Option<(String, Option<String>)>) -> Launch {
         Launch { name: "computer".into(), command: "/opt/cu/bin/cu".into(), args: vec!["mcp".into()], http }
+    }
+
+    #[test]
+    fn verbatim_paths_are_shown_plainly() {
+        let plain = |s: &str| plain_path(s.into()).to_str().unwrap().to_string();
+        assert_eq!(plain(r"\\?\D:\a\cu.exe"), r"D:\a\cu.exe");
+        assert_eq!(plain(r"\\?\UNC\server\share\cu.exe"), r"\\server\share\cu.exe");
+        assert_eq!(plain(r"\\?\GLOBALROOT\x"), r"\\?\GLOBALROOT\x");
+        assert_eq!(plain("/opt/cu/bin/cu"), "/opt/cu/bin/cu");
     }
 
     #[test]
