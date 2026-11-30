@@ -146,9 +146,14 @@ impl Mcp {
 
     /// The same call `n` times, returning each latency in milliseconds.
     fn repeat(&mut self, label: &str, tool: &str, args: &Value, n: usize) -> Vec<f64> {
+        self.repeat_with(label, tool, n, |_| args.clone())
+    }
+
+    /// `n` calls with the arguments `args(i)`, returning each latency in milliseconds.
+    fn repeat_with(&mut self, label: &str, tool: &str, n: usize, args: impl Fn(usize) -> Value) -> Vec<f64> {
         (0..n)
-            .map(|_| {
-                self.call(label, tool, args.clone()).unwrap_or_else(|e| panic!("{label}: {e}"));
+            .map(|i| {
+                self.call(label, tool, args(i)).unwrap_or_else(|e| panic!("{label}: {e}"));
                 self.calls.last().unwrap().2
             })
             .collect()
@@ -189,6 +194,8 @@ struct Line {
     role: String,
     label: Option<String>,
     value: Option<String>,
+    /// `@x,y wxh`, in pixels of the latest screenshot.
+    frame: Option<[f64; 4]>,
 }
 
 /// The quoted string starting at `s` (just after the opening quote), unescaping `\"`.
@@ -218,7 +225,12 @@ fn parse_lines(text: &str) -> Vec<Line> {
             let after_role = &rest[role_end..];
             let label = after_role.trim_start_matches(|c: char| c != ' ').strip_prefix(" \"").map(quoted);
             let value = after_role.find("value=\"").map(|i| quoted(&after_role[i + 7..]));
-            Some(Line { index, role, label, value })
+            let frame = after_role.rfind(" @").and_then(|i| {
+                let geo = after_role[i + 2..].split(' ').take(2).collect::<Vec<_>>().join("x");
+                let n: Vec<f64> = geo.split([',', 'x']).filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 4).then(|| [n[0], n[1], n[2], n[3]])
+            });
+            Some(Line { index, role, label, value, frame })
         })
         .collect()
 }
@@ -432,7 +444,7 @@ fn speed_through_mcp() {
     }
     let (mut mcp, startup) = Mcp::start();
     let pid = launch_notepad(&mut mcp);
-    let (edit, _) = edit_area(&mut mcp, "tree", pid);
+    let (edit, role) = edit_area(&mut mcp, "tree", pid);
     mcp.ok("focus", "focus_element", json!({"element": edit}));
     mcp.ok("type", "type_text", json!({"text": "Speed run on the Windows runner\nsecond line"}));
 
@@ -453,14 +465,30 @@ fn speed_through_mcp() {
         fresh.extend(mcp.repeat("screenshot (after a change)", "screenshot", &shot, 1));
     }
     let tree = mcp.repeat("get_ui_tree", "get_ui_tree", &json!({"pid": pid}), 30);
-    let click = mcp.repeat("click", "click", &json!({"element": edit}), 30);
+    // Clicks alternate between two points of the text area, far enough apart that Windows
+    // would not join them into a double-click (cu-input waits out the double-click time
+    // before a click that would).
+    let r = mcp.ok("frame of the text area", "find_elements", json!({"role": role, "pid": pid}));
+    let text = text_of(&r);
+    let [x, y, w, _] = parse_lines(&text)
+        .into_iter()
+        .find_map(|l| (l.role == role).then_some(l.frame).flatten())
+        .unwrap_or_else(|| panic!("no frame for the text area: {text}"));
+    let at = |i: usize| {
+        let fx = [0.3, 0.7][i % 2];
+        json!({"x": (x + w * fx).round(), "y": (y + 20.0).round()})
+    };
+    let click = mcp.repeat_with("click", "click", 30, at);
     let typed = mcp.repeat("type 1 char", "type_text", &json!({"text": "y"}), 30);
     let key = mcp.repeat("press_key", "press_key", &json!({"key": "end"}), 30);
     // The same actions without waiting for the screen to settle: what the input itself costs
     // through MCP (one batch step each).
     let raw = |step: Value| json!({"settle": false, "observe": "none", "actions": [step]});
-    let click_raw =
-        mcp.repeat("click, no settle", "batch", &raw(json!({"tool": "click", "element": edit})), 30);
+    let click_raw = mcp.repeat_with("click, no settle", "batch", 30, |i| {
+        let mut step = at(i);
+        step["tool"] = json!("click");
+        raw(step)
+    });
     let typed_raw =
         mcp.repeat("type, no settle", "batch", &raw(json!({"tool": "type_text", "text": "z"})), 30);
     // The first OCR call creates the engine; the rest reuse it.
@@ -474,7 +502,7 @@ fn speed_through_mcp() {
         ("screenshot, unchanged screen", Some("screenshot"), cached),
         ("screenshot, after a change", Some("screenshot"), fresh),
         ("get_ui_tree (Notepad)", Some("get_ui_tree"), tree),
-        ("click (element, round trip incl. settle)", Some("click"), click),
+        ("click at x/y (round trip incl. settle)", Some("click"), click),
         ("type_text 1 char (round trip incl. settle)", Some("type_text"), typed),
         ("press_key (round trip incl. settle)", Some("press_key"), key),
         ("click, settle off (batch step)", Some("batch"), click_raw),
@@ -514,6 +542,8 @@ fn listing_lines_parse() {
     assert_eq!(l[0].value.as_deref(), Some("a \"b\"  c"));
     assert_eq!((l[1].index, l[1].label.as_deref(), l[1].value.as_deref()), (12, Some("Don't Save"), None));
     assert_eq!((l[2].role.as_str(), l[2].label.as_deref()), ("button", Some("Close")));
+    assert_eq!(l[0].frame, Some([1.0, 2.0, 3.0, 4.0]));
+    assert_eq!(l[2].frame, None);
     assert_eq!(squash("a\r\n b"), "a b");
     // A 2x3 PNG header.
     assert_eq!(
