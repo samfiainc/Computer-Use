@@ -203,8 +203,8 @@ struct Shared {
 ///   nothing and works on windows that are covered. This is the reliable background route.
 /// * **Then events for the window's process.** Points, on-screen text, typing and key chords
 ///   are delivered to the process that owns the window (`CGEventPostToPid` with the window
-///   stamped on mouse events). The user's cursor does not move and the application is not
-///   activated; the scope keeps a virtual cursor of its own ([`cursor`](Self::cursor)).
+///   stamped on mouse events; posted window messages on Windows). The user's cursor does not
+///   move and the application is not activated; the scope keeps a virtual cursor of its own ([`cursor`](Self::cursor)).
 /// * **Or nothing.** The window is looked up again before every event. If it is gone, or the
 ///   point lies outside its frame, or it has no frame (minimised, hidden), the action fails
 ///   with [`Error::NotFound`] or [`Error::Blocked`] rather than landing somewhere else.
@@ -226,7 +226,15 @@ struct Shared {
 /// some activate themselves when clicked, keyboard events go to the application's key window
 /// (which may not be this one), and Chromium and Mac Catalyst applications reportedly need
 /// the private SkyLight route (`cu-input`'s `skylight` feature, off by default and not
-/// enabled here). Treat [`Delivery::WindowEvents`] as best effort, check the result (a
+/// enabled here).
+///
+/// On Windows the element route is UI Automation (Invoke, Value, Toggle, ... patterns) and the
+/// event route posts window messages (`PostMessage`: `WM_LBUTTONDOWN`, `WM_MOUSEWHEEL`,
+/// `WM_KEYDOWN`, `WM_CHAR`) to the window under the point or the window's focused control.
+/// Posted modifiers do not change the target's keyboard state, so chords such as `ctrl+s`
+/// usually do nothing in the background there; typed text arrives as characters and works.
+/// Apps that read raw input or poll the key state ignore posted messages, and elevated windows
+/// refuse them (UIPI, [`Error::PermissionDenied`]). Treat [`Delivery::WindowEvents`] as best effort, check the result (a
 /// [`step`](Self::step) says whether the window changed), and prefer element targets.
 ///
 /// # Limits of this handle
