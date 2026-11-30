@@ -1,7 +1,9 @@
 //! Change notifications: how platform crates turn polled waits into event-driven ones.
 //!
-//! A platform crate that can observe the OS (a ScreenCaptureKit stream delivering frames, an
-//! `AXObserver`, `NSWorkspace` activation notifications) implements [`ChangeSource`]. Sources
+//! A platform crate that can observe the OS (on macOS a ScreenCaptureKit stream delivering
+//! frames, an `AXObserver`, `NSWorkspace` activation notifications; on Windows DXGI dirty
+//! rectangles, UI Automation event handlers, `SetWinEventHook` notifications) implements
+//! [`ChangeSource`]. Sources
 //! are attached to a [`ChangeHub`]; any number of them feed one hub, and any number of waits
 //! watch it. A wait whose probe depends only on kinds the hub's sources push sleeps until an
 //! event arrives instead of polling.

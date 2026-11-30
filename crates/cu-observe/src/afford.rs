@@ -11,9 +11,11 @@
 //!
 //! Everything here is derived from the pruned tree and the marks; nothing is asked of the
 //! backend. The default button is a guess — `cu_core::Element` has no `AXDefaultButton` — made
-//! from macOS conventions: inside a sheet or dialog, the right-most button of the bottom row
-//! unless it reads like a refusal; elsewhere only a button whose label is an unmistakable
-//! submit verb next to a text input.
+//! from an affirmative label (`OK`, `Save`, ...) first, then from the macOS convention: inside a
+//! sheet or dialog, the right-most button of the bottom row unless it reads like a refusal;
+//! elsewhere only a button whose label is an unmistakable submit verb next to a text input.
+//! On Windows, where `Cancel` sits right of `OK`, the label rule decides and the convention
+//! declines rather than pick the refusal.
 
 use std::ops::Range;
 

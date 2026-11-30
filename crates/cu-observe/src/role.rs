@@ -1,7 +1,8 @@
 //! Role classification: what an accessibility element *is* and whether an agent can act on it.
 //!
-//! macOS reports roles like `AXButton` plus an optional subrole (`AXSwitch`, `AXSearchField`,
-//! `AXTabButton`, ...). [`Kind`] folds the pair into one small enum with a short, model-friendly
+//! Backends report roles like `AXButton` plus an optional subrole (`AXSwitch`, `AXSearchField`,
+//! `AXTabButton`, ...): macOS natively, and the Windows backend maps UI Automation control types
+//! onto the same names. [`Kind`] folds the pair into one small enum with a short, model-friendly
 //! name (`button`, `switch`, `searchfield`, `tab`), and [`interaction`] decides whether an element
 //! is actionable from its kind plus the actions it advertises.
 
