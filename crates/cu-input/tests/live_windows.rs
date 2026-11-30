@@ -42,7 +42,7 @@ const WM_MOUSEHWHEEL: u32 = 0x020E;
 static RECORDED: Mutex<Vec<(u32, usize, isize)>> = Mutex::new(Vec::new());
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if (0x0200..=0x020E).contains(&msg) {
+    if (0x0200..=0x020E).contains(&msg) || (0x0100..=0x0109).contains(&msg) {
         RECORDED.lock().unwrap().push((msg, wparam.0, lparam.0));
     }
     // SAFETY: default processing for our own window.
@@ -178,7 +178,18 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
 }
 
 fn wait_text(expected: &str) {
-    wait_for(&format!("edit text {expected:?}"), || edit_text() == expected);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(3) {
+        if edit_text() == expected {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let keys: Vec<_> = RECORDED.lock().unwrap().iter().filter(|m| m.0 < 0x0200).copied().collect();
+    panic!(
+        "timed out waiting for edit text {expected:?}; it is {:?}; keyboard messages the parent got: {keys:x?}",
+        edit_text()
+    );
 }
 
 fn take_recorded() -> Vec<(u32, usize, isize)> {

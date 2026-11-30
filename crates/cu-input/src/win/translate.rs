@@ -62,6 +62,9 @@ pub const XBUTTON2: i32 = 2;
 
 const ABS: u32 = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
 
+/// Resolution of the millisecond tick clock Windows timestamps input with (`GetTickCount`).
+pub const TICK_SLACK_MS: u64 = 16;
+
 /// One `INPUT` record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WinInput {
@@ -304,7 +307,9 @@ impl Translator {
                     let near = (phys.0 - last.at.0).abs() <= dc.width / 2
                         && (phys.1 - last.at.1).abs() <= dc.height / 2;
                     if last.button == m.button && near && elapsed <= u64::from(dc.time_ms) {
-                        wait = Duration::from_millis(u64::from(dc.time_ms) - elapsed + 1);
+                        // The clock ticks every ~15.6 ms, so a measured gap can overstate the
+                        // real one by a tick: wait one tick longer than the arithmetic says.
+                        wait = Duration::from_millis(u64::from(dc.time_ms) - elapsed + 1 + TICK_SLACK_MS);
                     }
                 }
             }

@@ -296,7 +296,7 @@ fn double_click_needs_no_wait_but_two_single_clicks_do() {
     assert!(d.sink().waits.lock().unwrap().is_empty());
     // A separate single click on the same spot right away would join into a triple click.
     d.click(Point::new(11.0, 10.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
-    assert_eq!(*d.sink().waits.lock().unwrap(), [Duration::from_millis(501)]);
+    assert_eq!(*d.sink().waits.lock().unwrap(), [Duration::from_millis(501 + TICK_SLACK_MS)]);
     // Far enough away, or after the double-click time: no wait.
     d.sink().waits.lock().unwrap().clear();
     d.click(Point::new(300.0, 10.0), MouseButton::Left, 1, Modifiers::NONE).unwrap();
