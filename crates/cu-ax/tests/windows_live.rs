@@ -411,64 +411,102 @@ fn measure(what: &str, hwnd: usize) {
     }
 }
 
-/// Run the `uia_speed` example (the tree-read speed matrix: this backend against raw UI
-/// Automation strategies and plain Win32 on the fixture, Notepad, Explorer, the taskbar and
-/// Edge). It appends its table to `$GITHUB_STEP_SUMMARY`.
-fn speed_matrix(cargo_command: &str, release: bool) {
+/// Run one group of the `uia_speed` example (the tree-read speed matrix: this backend against
+/// raw UI Automation strategies and plain Win32 on the fixture, Notepad, Explorer, the taskbar
+/// and Edge). It appends its table to `$GITHUB_STEP_SUMMARY`. Each group is a test of its own
+/// so that each gets the full per-test deadline (tests run in name order, one at a time).
+fn speed_matrix(cargo_command: &str, release: bool, group: Option<&str>) {
     let mut command = std::process::Command::new(env!("CARGO"));
     command.args([cargo_command, "-q", "-p", "cu-ax", "--example", "uia_speed"]);
     if release {
         command.arg("--release");
     }
+    if let Some(group) = group {
+        command.args(["--", "--only", group]);
+    }
     let started = Instant::now();
     let status = command.current_dir(env!("CARGO_MANIFEST_DIR")).status().unwrap();
     report(&format!(
-        "cargo {cargo_command} uia_speed (release: {release}): {status} in {:?}",
+        "cargo {cargo_command} uia_speed {group:?} (release: {release}): {status} in {:?}",
         started.elapsed()
     ));
     assert!(status.success());
 }
 
-/// Builds the release speed matrix in a test of its own, so the build and the run each get the
-/// full per-test deadline (tests run in name order, one at a time).
+fn examples_dirs() -> Vec<std::path::PathBuf> {
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"), Into::into);
+    ["debug", "release"].iter().map(|p| target.join(p).join("examples")).collect()
+}
+
+fn speed_tables() -> Vec<std::path::PathBuf> {
+    let mut out: Vec<_> = examples_dirs()
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("uia_speed-") && n.ends_with(".md"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 #[test]
 #[ignore = "builds the release speed matrix; Windows CI only (CU_LIVE_TESTS=1)"]
 fn uia_speed_matrix_a_build_release() {
     if live() {
-        speed_matrix("build", true);
+        for stale in speed_tables() {
+            let _ = std::fs::remove_file(stale);
+        }
+        speed_matrix("build", true, None);
     }
 }
 
 #[test]
 #[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_b_debug() {
+fn uia_speed_matrix_b_debug_backend() {
     if live() {
-        speed_matrix("run", false);
+        speed_matrix("run", false, Some("backend"));
+    }
+}
+
+#[test]
+#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_c_release_fixtures() {
+    if live() {
+        speed_matrix("run", true, Some("fixtures"));
+    }
+}
+
+#[test]
+#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_d_release_properties() {
+    if live() {
+        speed_matrix("run", true, Some("properties"));
     }
 }
 
 #[test]
 #[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_c_release() {
+fn uia_speed_matrix_e_release_apps() {
     if live() {
-        speed_matrix("run", true);
+        speed_matrix("run", true, Some("apps"));
     }
 }
 
 /// Shows the speed matrices in the CI log. Passing tests' output is not shown there and the job
 /// summary is not readable through the API, so this one reports by failing, with the tables
-/// as its message, whenever both were produced.
+/// as its message, whenever any were produced.
 #[test]
 #[ignore = "reports the speed matrix; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_d_report() {
+fn uia_speed_matrix_z_report() {
     if !live() {
         return;
     }
-    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(target, std::path::PathBuf::from);
-    let tables: Vec<String> = ["debug", "release"]
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(target.join(p).join("examples/uia_speed.md")).ok())
-        .collect();
+    let tables: Vec<String> = speed_tables().iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     assert!(tables.is_empty(), "REPORT ONLY, not a defect: the UIA speed matrices\n\n{}", tables.join("\n"));
 }

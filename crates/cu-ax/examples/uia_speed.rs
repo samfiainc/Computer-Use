@@ -90,9 +90,9 @@ mod speed {
             self.notes.push(line);
         }
 
-        fn markdown(&self) -> String {
+        fn markdown(&self, group: &str) -> String {
             let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-            let mut out = format!("### cu-ax UIA tree-read speed ({profile} build)\n\n");
+            let mut out = format!("### cu-ax UIA tree-read speed: {group} ({profile} build)\n\n");
             out.push_str(
                 "| target | strategy | elements | best ms | µs/element |\n|---|---|---:|---:|---:|\n",
             );
@@ -127,8 +127,11 @@ mod speed {
     }
 
     /// Best time of `f` over up to `n` runs (fewer when a run is slow), with the count it saw.
+    /// Runs per configuration (the best is kept).
+    const N: usize = 3;
+
     fn best(n: usize, mut f: impl FnMut() -> Option<usize>) -> Option<(usize, Duration)> {
-        let budget = Instant::now() + Duration::from_secs(8);
+        let budget = Instant::now() + Duration::from_secs(4);
         let mut out: Option<(usize, Duration)> = None;
         for i in 0..n {
             let started = Instant::now();
@@ -465,10 +468,10 @@ mod speed {
             ..TreeOptions::default()
         };
         let _ = backend.tree(&options);
-        best(5, || backend.tree(&options).ok().map(|t| t.root.count()))
+        best(N, || backend.tree(&options).ok().map(|t| t.root.count()))
     }
 
-    fn measure(report: &mut Report, raw: &Raw, target: &Target, deep: bool) {
+    fn measure(report: &mut Report, raw: &Raw, target: &Target) {
         let name = target.name.as_str();
         let hwnd = target.hwnd;
         report.add(name, "cu-ax backend, whole subtree", backend_read(hwnd, true));
@@ -476,7 +479,7 @@ mod speed {
         let full = ELEMENT_PROPERTIES;
         let none = AutomationElementMode_None;
         let fullm = AutomationElementMode_Full;
-        let n = 5;
+        let n = N;
         let shapes: &[(&str, &[i32], &IUIAutomationCondition, AutomationElementMode)] = &[
             ("raw: subtree, 32 props, control view", full, &raw.control_view, fullm),
             ("raw: subtree, 32 props, control view, mode None", full, &raw.control_view, none),
@@ -525,9 +528,6 @@ mod speed {
                 best(n, || win32_children(hwnd)),
             );
         }
-        if deep {
-            properties(report, raw, target);
-        }
     }
 
     /// What each property adds to a whole-subtree read over RuntimeId + ControlType.
@@ -536,7 +536,7 @@ mod speed {
         let read = |props: &[i32]| {
             let request =
                 raw.request(props, TreeScope_Subtree, &raw.control_view, AutomationElementMode_Full).ok()?;
-            best(3, || raw.subtree(target.hwnd, &request, props))
+            best(2, || raw.subtree(target.hwnd, &request, props))
         };
         let Some((count, base_time)) = read(&base) else { return };
         let mut costs = Vec::new();
@@ -594,94 +594,73 @@ mod speed {
         Some((host, HWND(hwnd as *mut _)))
     }
 
+    /// What one invocation measures (`--only <group>`; everything without it).
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Group {
+        All,
+        /// The backend alone on the other-process fixture (a debug-versus-release comparison).
+        Backend,
+        /// Every strategy on both fixtures.
+        Fixtures,
+        /// Per-property marginal costs on the other-process fixture.
+        Properties,
+        /// Notepad, Explorer, the taskbar and Edge.
+        Apps,
+    }
+
+    fn group() -> Group {
+        let args: Vec<String> = std::env::args().collect();
+        let at = args.iter().position(|a| a == "--only");
+        match at.and_then(|i| args.get(i + 1)).map(String::as_str) {
+            Some("backend") => Group::Backend,
+            Some("fixtures") => Group::Fixtures,
+            Some("properties") => Group::Properties,
+            Some("apps") => Group::Apps,
+            _ => Group::All,
+        }
+    }
+
     pub fn run() {
         // SAFETY: joining the MTA on this thread for the life of the process.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let group = group();
         let mut report = Report::default();
         let Ok(raw) = automation().and_then(Raw::new) else {
             eprintln!("no UI Automation client");
             std::process::exit(1);
         };
-        client_costs(&mut report);
-
-        let own = fixture();
-        measure(
-            &mut report,
-            &raw,
-            &Target { name: "600 buttons, this process".into(), hwnd: own, win32: true },
-            false,
-        );
-
-        let host = spawn_host();
+        let wants = |g: Group| group == Group::All || group == g;
+        if wants(Group::Fixtures) {
+            client_costs(&mut report);
+            let own = fixture();
+            let target = Target { name: "600 buttons, this process".into(), hwnd: own, win32: true };
+            measure(&mut report, &raw, &target);
+        }
+        let host = (wants(Group::Fixtures) || wants(Group::Backend) || wants(Group::Properties))
+            .then(spawn_host)
+            .flatten();
         if let Some((_, hwnd)) = &host {
             let target = Target { name: "600 buttons, other process".into(), hwnd: *hwnd, win32: true };
-            measure(&mut report, &raw, &target, true);
-            // Client options: no event coalescing, no connection recovery.
-            if let Ok(six) = automation().and_then(|a| a.cast::<IUIAutomation6>()) {
-                // SAFETY: plain COM calls on a live interface.
-                unsafe {
-                    let _ = six.SetCoalesceEvents(CoalesceEventsOptions_Disabled);
-                    let _ = six.SetConnectionRecoveryBehavior(ConnectionRecoveryBehaviorOptions_Disabled);
-                }
-                if let Ok(tuned) = six.cast::<IUIAutomation>().and_then(Raw::new) {
-                    if let Ok(request) = tuned.request(
-                        ELEMENT_PROPERTIES,
-                        TreeScope_Subtree,
-                        &tuned.control_view,
-                        AutomationElementMode_Full,
-                    ) {
-                        report.add(
-                            &target.name,
-                            "raw: subtree, 32 props, coalescing + recovery off",
-                            best(5, || tuned.subtree(*hwnd, &request, ELEMENT_PROPERTIES)),
-                        );
-                    }
-                }
+            if group == Group::Backend {
+                report.add(&target.name, "cu-ax backend, whole subtree", backend_read(*hwnd, true));
             }
-        } else {
-            report.note("could not start the fixture host process".into());
-        }
-
-        let mut launched = Vec::new();
-        if let Ok(child) = std::process::Command::new("notepad.exe").spawn() {
-            launched.push(child);
-        }
-        match find_window(w!("Notepad"), Duration::from_secs(10)) {
-            Some(hwnd) => {
-                measure(&mut report, &raw, &Target { name: "Notepad".into(), hwnd, win32: true }, false)
+            if wants(Group::Fixtures) {
+                measure(&mut report, &raw, &target);
+                tuned_client(&mut report, &target);
             }
-            None => report.note("Notepad: no window".into()),
-        }
-        let _ = std::process::Command::new("explorer.exe").arg(r"C:\Windows").spawn();
-        match find_window(w!("CabinetWClass"), Duration::from_secs(15)) {
-            Some(hwnd) => {
-                std::thread::sleep(Duration::from_secs(2));
-                measure(
-                    &mut report,
-                    &raw,
-                    &Target { name: "Explorer C:\\Windows".into(), hwnd, win32: false },
-                    false,
-                )
+            if wants(Group::Properties) {
+                properties(&mut report, &raw, &target);
             }
-            None => report.note("Explorer: no folder window".into()),
         }
-        match find_window(w!("Shell_TrayWnd"), Duration::from_secs(1)) {
-            Some(hwnd) => {
-                measure(&mut report, &raw, &Target { name: "taskbar".into(), hwnd, win32: false }, false)
-            }
-            None => report.note("taskbar: none".into()),
-        }
-        edge(&mut report, &raw, &mut launched);
-
-        for mut child in launched {
-            let _ = child.kill();
+        if wants(Group::Apps) {
+            apps(&mut report, &raw);
         }
         if let Some((mut host, _)) = host {
             drop(host.stdin.take());
             let _ = host.kill();
             let _ = host.wait();
         }
-        let markdown = report.markdown();
+        let markdown = report.markdown(group_name(group));
         if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
             if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
                 let _ = f.write_all(markdown.as_bytes());
@@ -689,9 +668,73 @@ mod speed {
         }
         // Also next to the executable (`target/<profile>/examples/`), for the live test to show.
         if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_owned())) {
-            let _ = std::fs::write(dir.join("uia_speed.md"), &markdown);
+            let _ = std::fs::write(dir.join(format!("uia_speed-{}.md", group_name(group))), &markdown);
         }
         println!("\n{markdown}");
+    }
+
+    fn group_name(group: Group) -> &'static str {
+        match group {
+            Group::All => "all",
+            Group::Backend => "backend",
+            Group::Fixtures => "fixtures",
+            Group::Properties => "properties",
+            Group::Apps => "apps",
+        }
+    }
+
+    /// Client options: no event coalescing, no connection recovery.
+    fn tuned_client(report: &mut Report, target: &Target) {
+        let Ok(six) = automation().and_then(|a| a.cast::<IUIAutomation6>()) else {
+            report.note("IUIAutomation6: not available".into());
+            return;
+        };
+        // SAFETY: plain COM calls on a live interface.
+        unsafe {
+            let _ = six.SetCoalesceEvents(CoalesceEventsOptions_Disabled);
+            let _ = six.SetConnectionRecoveryBehavior(ConnectionRecoveryBehaviorOptions_Disabled);
+        }
+        let Ok(tuned) = six.cast::<IUIAutomation>().and_then(Raw::new) else { return };
+        if let Ok(request) = tuned.request(
+            ELEMENT_PROPERTIES,
+            TreeScope_Subtree,
+            &tuned.control_view,
+            AutomationElementMode_Full,
+        ) {
+            report.add(
+                &target.name,
+                "raw: subtree, 32 props, coalescing + recovery off",
+                best(N, || tuned.subtree(target.hwnd, &request, ELEMENT_PROPERTIES)),
+            );
+        }
+    }
+
+    fn apps(report: &mut Report, raw: &Raw) {
+        let mut launched = Vec::new();
+        if let Ok(child) = std::process::Command::new("notepad.exe").spawn() {
+            launched.push(child);
+        }
+        match find_window(w!("Notepad"), Duration::from_secs(10)) {
+            Some(hwnd) => measure(report, raw, &Target { name: "Notepad".into(), hwnd, win32: true }),
+            None => report.note("Notepad: no window".into()),
+        }
+        let _ = std::process::Command::new("explorer.exe").arg(r"C:\Windows").spawn();
+        match find_window(w!("CabinetWClass"), Duration::from_secs(15)) {
+            Some(hwnd) => {
+                std::thread::sleep(Duration::from_secs(2));
+                let target = Target { name: "Explorer C:\\Windows".into(), hwnd, win32: false };
+                measure(report, raw, &target)
+            }
+            None => report.note("Explorer: no folder window".into()),
+        }
+        match find_window(w!("Shell_TrayWnd"), Duration::from_secs(1)) {
+            Some(hwnd) => measure(report, raw, &Target { name: "taskbar".into(), hwnd, win32: false }),
+            None => report.note("taskbar: none".into()),
+        }
+        edge(report, raw, &mut launched);
+        for mut child in launched {
+            let _ = child.kill();
+        }
     }
 
     fn edge(report: &mut Report, raw: &Raw, launched: &mut Vec<std::process::Child>) {
@@ -727,6 +770,6 @@ mod speed {
         // Chromium builds its accessibility tree once a client asks: ask, then let it settle.
         let _ = backend_read(hwnd, true);
         std::thread::sleep(Duration::from_secs(3));
-        measure(report, raw, &Target { name: "Edge, 400-control page".into(), hwnd, win32: false }, false);
+        measure(report, raw, &Target { name: "Edge, 400-control page".into(), hwnd, win32: false });
     }
 }
