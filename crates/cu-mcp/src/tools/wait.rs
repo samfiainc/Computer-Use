@@ -35,6 +35,7 @@ pub(super) enum State {
 #[serde(deny_unknown_fields)]
 pub(super) struct WaitForArgs {
     element: Option<ElementRef>,
+    role: Option<String>,
     state: Option<State>,
     value: Option<String>,
     text: Option<String>,
@@ -82,11 +83,14 @@ pub(super) enum Condition {
         gone: bool,
         max_nodes: u32,
     },
-    /// Text recognised on the main display contains `needle` (lower-case).
+    /// Text on screen contains `needle` (lower-case): a label or value in the frontmost
+    /// app's accessibility tree, or text recognised on the main display when the backend has
+    /// a recogniser. `seen` remembers the last recognised screen and what it showed.
     Text {
         needle: String,
         gone: bool,
-        seen: Option<u64>,
+        seen: Option<(u64, Option<String>)>,
+        max_nodes: u32,
     },
     /// The frontmost application's name or bundle id is `app`.
     App {
@@ -102,7 +106,23 @@ pub(super) enum Condition {
     All(Vec<Condition>),
 }
 
-fn absent(e: &Error) -> bool {
+/// The visible part of the frontmost app's accessibility tree.
+pub(super) fn visible_tree(backend: &Backend, max_nodes: u32) -> Result<cu_core::Tree> {
+    backend.accessibility.tree(&TreeOptions {
+        target: TreeTarget::FocusedApp,
+        max_nodes: Some(max_nodes),
+        visible_only: true,
+        timeout_ms: 3000,
+        ..TreeOptions::default()
+    })
+}
+
+/// How many elements condition waits and target lookups read at most.
+pub(super) fn search_nodes(engine: &Engine) -> u32 {
+    engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000)
+}
+
+pub(super) fn absent(e: &Error) -> bool {
     matches!(e, Error::NotFound(_) | Error::StaleElement(_))
 }
 
@@ -115,7 +135,7 @@ fn element_line(e: &Element) -> String {
 }
 
 /// A cheap fingerprint of a frame's pixels (every 8th row), to skip OCR on an unchanged screen.
-fn frame_signature(f: &Frame) -> u64 {
+pub(super) fn frame_signature(f: &Frame) -> u64 {
     let mut h = DefaultHasher::new();
     (f.width, f.height).hash(&mut h);
     for y in (0..f.height).step_by(8) {
@@ -149,14 +169,7 @@ impl Condition {
                         Err(e) => return Err(e),
                     },
                     _ => {
-                        let options = TreeOptions {
-                            target: TreeTarget::FocusedApp,
-                            max_nodes: Some(*max_nodes),
-                            visible_only: true,
-                            timeout_ms: 3000,
-                            ..TreeOptions::default()
-                        };
-                        let tree = match backend.accessibility.tree(&options) {
+                        let tree = match visible_tree(backend, *max_nodes) {
                             Ok(tree) => tree,
                             Err(e) if absent(&e) => return Ok(gone.then(|| "gone".into())),
                             Err(e) => return Err(e),
@@ -187,25 +200,42 @@ impl Condition {
                     (true, Some(_)) => None,
                 })
             }
-            Condition::Text { needle, gone, seen } => {
-                if backend.ocr.is_none() {
-                    return Err(Error::Unsupported("no text recognizer configured".into()));
-                }
-                let frame = backend.screen.capture(&CaptureOptions::default())?;
-                // OCR is the expensive step: skip it while the screen is unchanged.
-                let signature = frame_signature(&frame);
-                if *seen == Some(signature) {
-                    return Ok(None);
-                }
-                let hit = backend
-                    .recognize_text(&frame)?
-                    .into_iter()
-                    .find(|r| r.text.to_lowercase().contains(&*needle));
-                *seen = Some(signature);
+            Condition::Text { needle, gone, seen, max_nodes } => {
+                let has_ocr = backend.ocr.is_some();
+                // The tree is the cheap source and the only one without a recogniser.
+                let in_tree = match visible_tree(backend, *max_nodes) {
+                    Ok(tree) => {
+                        let q = Query { text: Some(needle), role: None };
+                        tree.root.iter().map(|(e, _)| e).find(|e| q.matches(e)).map(element_line)
+                    }
+                    Err(e) if has_ocr || absent(&e) => None,
+                    Err(e) => return Err(e),
+                };
+                let hit = match in_tree {
+                    Some(line) => Some(line),
+                    None if has_ocr => {
+                        let frame = backend.screen.capture(&CaptureOptions::default())?;
+                        // OCR is the expensive step: skip it while the screen is unchanged.
+                        let signature = frame_signature(&frame);
+                        match seen {
+                            Some((s, hit)) if *s == signature => hit.clone(),
+                            _ => {
+                                let hit = backend
+                                    .recognize_text(&frame)?
+                                    .into_iter()
+                                    .find(|r| r.text.to_lowercase().contains(&*needle))
+                                    .map(|r| format!("{:?}", r.text));
+                                *seen = Some((signature, hit.clone()));
+                                hit
+                            }
+                        }
+                    }
+                    None => None,
+                };
                 Ok(match (*gone, hit) {
-                    (false, Some(r)) => Some(format!("{:?}", r.text)),
+                    (false, hit) => hit,
                     (true, None) => Some("gone".into()),
-                    _ => None,
+                    (true, Some(_)) => None,
                 })
             }
             Condition::App { app, gone } => {
@@ -305,16 +335,39 @@ pub(super) enum Waited {
     TimedOut(Duration),
 }
 
-/// Wait for `condition` with cu-wait's poller (event-driven with a host's hub).
+/// The kinds of change that can make a polled check succeed (event-driven waits).
 #[cfg(feature = "wait")]
-pub(super) fn run(
+pub(super) type Kinds = cu_wait::ChangeKinds;
+#[cfg(not(feature = "wait"))]
+pub(super) type Kinds = ();
+
+/// The interest of a check that reads the accessibility tree and may fall back to the screen.
+pub(super) fn tree_and_screen() -> Kinds {
+    #[cfg(feature = "wait")]
+    {
+        cu_wait::ChangeKinds::ACCESSIBILITY | cu_wait::ChangeKinds::SCREEN
+    }
+}
+
+/// How a polled check ended, short of an error.
+pub(super) enum Polled<T> {
+    /// It yielded a value, after this long.
+    Found(T, Duration),
+    /// The deadline passed.
+    TimedOut(Duration),
+}
+
+/// Run `check` until it yields a value or `timeout` passes: at once, then with cu-wait's
+/// adaptive poller (re-checking on events when a host's hub pushes everything in `interest`).
+#[cfg(feature = "wait")]
+pub(super) fn poll<T>(
     engine: &Engine,
     ctx: &Ctx<'_>,
-    mut condition: Condition,
+    description: String,
+    interest: Kinds,
     timeout: Duration,
-) -> std::result::Result<Waited, ToolError> {
-    let description = condition.describe();
-    let interest = condition.interest();
+    mut check: impl FnMut(&Backend) -> Result<Option<T>>,
+) -> std::result::Result<Polled<T>, ToolError> {
     let started = Instant::now();
     let total = timeout.as_millis() as f64;
     let probe = cu_wait::FnProbe {
@@ -322,40 +375,60 @@ pub(super) fn run(
         interest,
         check: |backend: &Backend| {
             ctx.progress(started.elapsed().as_millis() as f64, Some(total), "waiting");
-            condition.check(backend)
+            check(backend)
         },
     };
     match engine.waiter(ctx.cancel).wait_for(probe, &cu_wait::WaitOptions::timeout(timeout)) {
-        Ok(w) => Ok(Waited::Met(w.elapsed)),
-        Err(Error::Timeout(elapsed, _)) => Ok(Waited::TimedOut(elapsed)),
+        Ok(w) => Ok(Polled::Found(w.value, w.elapsed)),
+        Err(Error::Timeout(elapsed, _)) => Ok(Polled::TimedOut(elapsed)),
         Err(Error::Cancelled(_)) => Err(ToolError::Cancelled),
         Err(e) => Err(e.into()),
     }
 }
 
-/// Wait for `condition` by polling every 150 ms.
+/// Run `check` every 150 ms until it yields a value or `timeout` passes.
 #[cfg(not(feature = "wait"))]
-pub(super) fn run(
+pub(super) fn poll<T>(
     engine: &Engine,
     ctx: &Ctx<'_>,
-    mut condition: Condition,
+    _description: String,
+    _interest: Kinds,
     timeout: Duration,
-) -> std::result::Result<Waited, ToolError> {
+    mut check: impl FnMut(&Backend) -> Result<Option<T>>,
+) -> std::result::Result<Polled<T>, ToolError> {
     let started = Instant::now();
     loop {
         ctx.check_cancelled()?;
-        if condition.check(&engine.backend)?.is_some() {
-            return Ok(Waited::Met(started.elapsed()));
+        if let Some(value) = check(&engine.backend)? {
+            return Ok(Polled::Found(value, started.elapsed()));
         }
         let elapsed = started.elapsed();
         if elapsed >= timeout {
-            return Ok(Waited::TimedOut(elapsed));
+            return Ok(Polled::TimedOut(elapsed));
         }
         ctx.progress(elapsed.as_millis() as f64, Some(timeout.as_millis() as f64), "waiting");
         if !ctx.cancel.sleep(POLL.min(timeout - elapsed)) {
             return Err(ToolError::Cancelled);
         }
     }
+}
+
+/// Wait for `condition` (see [`poll`]).
+pub(super) fn run(
+    engine: &Engine,
+    ctx: &Ctx<'_>,
+    mut condition: Condition,
+    timeout: Duration,
+) -> std::result::Result<Waited, ToolError> {
+    #[cfg(feature = "wait")]
+    let interest = condition.interest();
+    #[cfg(not(feature = "wait"))]
+    let interest = ();
+    let polled = poll(engine, ctx, condition.describe(), interest, timeout, |b| condition.check(b))?;
+    Ok(match polled {
+        Polled::Found(_, elapsed) => Waited::Met(elapsed),
+        Polled::TimedOut(elapsed) => Waited::TimedOut(elapsed),
+    })
 }
 
 /// Wait for the screen to stop changing, for at most `timeout`. Returns whether it did and
@@ -451,49 +524,98 @@ fn target(engine: &Engine, r: &ElementRef) -> std::result::Result<Target, ToolEr
     Ok(Target::Id(engine.resolve_id(r)?))
 }
 
+/// A checked `wait_for` request, ready to run.
+pub(super) enum Plan {
+    Stable(Duration),
+    Condition(Condition, Duration),
+}
+
+/// Check the arguments of a `wait_for` (exactly one kind of condition) without waiting, so a
+/// malformed condition attached to an action is refused before the action runs.
+pub(super) fn plan(engine: &Engine, a: WaitForArgs) -> std::result::Result<Plan, ToolError> {
+    for (what, s) in [("value", &a.value), ("text", &a.text), ("app", &a.app), ("window", &a.window)] {
+        text_arg(what, s)?;
+    }
+    if a.role.as_deref().is_some_and(|r| r.trim().is_empty() || r.len() > 64) {
+        return Err(ToolError::Invalid("role must be 1 to 64 characters".into()));
+    }
+    let max = engine.config.max_wait_ms;
+    let timeout = Duration::from_millis(u64::from(a.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(max)));
+    let element = a.element.is_some() || a.role.is_some();
+    let given = [element, a.text.is_some(), a.app.is_some(), a.window.is_some(), a.stable];
+    if given.iter().filter(|g| **g).count() != 1 {
+        return Err(ToolError::Invalid(
+            "give exactly one of element (and/or role), text, app, window or stable".into(),
+        ));
+    }
+    if (a.state.is_some() || a.value.is_some()) && !element {
+        return Err(ToolError::Invalid("state and value apply to element".into()));
+    }
+    if a.stable {
+        return Ok(Plan::Stable(timeout));
+    }
+    let max_nodes = search_nodes(engine);
+    let condition = if element {
+        let mut target = match &a.element {
+            Some(r) => target(engine, r)?,
+            None => Target::Query { text: None, role: None },
+        };
+        if let Some(role) = &a.role {
+            match &mut target {
+                Target::Query { role: r, .. } => *r = Some(role.trim().to_string()),
+                _ => {
+                    return Err(ToolError::Invalid(
+                        "role goes with an element label, not with an index or selector".into(),
+                    ))
+                }
+            }
+        }
+        Condition::Element {
+            target,
+            state: a.state.unwrap_or_default(),
+            value: a.value.map(|v| v.to_lowercase()),
+            gone: a.gone,
+            max_nodes,
+        }
+    } else if let Some(t) = a.text {
+        Condition::Text { needle: t.to_lowercase(), gone: a.gone, seen: None, max_nodes }
+    } else if let Some(app) = a.app {
+        Condition::App { app: app.trim().to_string(), gone: a.gone }
+    } else {
+        Condition::Window { title: a.window.unwrap_or_default().to_lowercase(), gone: a.gone }
+    };
+    Ok(Plan::Condition(condition, timeout))
+}
+
+/// Run a checked `wait_for`.
+pub(super) fn execute(
+    engine: &Engine,
+    plan: Plan,
+    ctx: &Ctx<'_>,
+) -> std::result::Result<ToolOutput, ToolError> {
+    match plan {
+        Plan::Stable(timeout) => {
+            let (settled, elapsed) = stable(engine, ctx, timeout)?;
+            let ms = elapsed.as_millis();
+            Ok(if settled {
+                ToolOutput::text(format!("screen stable after {ms} ms"))
+            } else {
+                ToolOutput::error(format!("timed out after {ms} ms: the screen kept changing"))
+            })
+        }
+        Plan::Condition(condition, timeout) => {
+            Ok(outcome_within(&condition.describe(), run(engine, ctx, condition, timeout)?, timeout))
+        }
+    }
+}
+
 /// `wait_for`: wait for exactly one kind of condition.
 pub(super) fn wait_for(
     engine: &Engine,
     a: WaitForArgs,
     ctx: &Ctx<'_>,
 ) -> std::result::Result<ToolOutput, ToolError> {
-    for (what, s) in [("value", &a.value), ("text", &a.text), ("app", &a.app), ("window", &a.window)] {
-        text_arg(what, s)?;
-    }
-    let max = engine.config.max_wait_ms;
-    let timeout = Duration::from_millis(u64::from(a.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS).min(max)));
-    let given = [a.element.is_some(), a.text.is_some(), a.app.is_some(), a.window.is_some(), a.stable];
-    if given.iter().filter(|g| **g).count() != 1 {
-        return Err(ToolError::Invalid("give exactly one of element, text, app, window or stable".into()));
-    }
-    if (a.state.is_some() || a.value.is_some()) && a.element.is_none() {
-        return Err(ToolError::Invalid("state and value apply to element".into()));
-    }
-    if a.stable {
-        let (settled, elapsed) = stable(engine, ctx, timeout)?;
-        let ms = elapsed.as_millis();
-        return Ok(if settled {
-            ToolOutput::text(format!("screen stable after {ms} ms"))
-        } else {
-            ToolOutput::error(format!("timed out after {ms} ms: the screen kept changing"))
-        });
-    }
-    let condition = if let Some(r) = &a.element {
-        Condition::Element {
-            target: target(engine, r)?,
-            state: a.state.unwrap_or_default(),
-            value: a.value.map(|v| v.to_lowercase()),
-            gone: a.gone,
-            max_nodes: engine.config.tree_max_nodes.saturating_mul(5).clamp(1, 20_000),
-        }
-    } else if let Some(t) = a.text {
-        Condition::Text { needle: t.to_lowercase(), gone: a.gone, seen: None }
-    } else if let Some(app) = a.app {
-        Condition::App { app: app.trim().to_string(), gone: a.gone }
-    } else {
-        Condition::Window { title: a.window.unwrap_or_default().to_lowercase(), gone: a.gone }
-    };
-    Ok(outcome_within(&condition.describe(), run(engine, ctx, condition, timeout)?, timeout))
+    execute(engine, plan(engine, a)?, ctx)
 }
 
 /// The tool result for a finished condition wait.

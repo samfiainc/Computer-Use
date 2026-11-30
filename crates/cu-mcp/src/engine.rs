@@ -100,6 +100,16 @@ pub struct Ctx<'a> {
     /// Set while a `batch` step runs: steps observe only when they ask to, because the batch
     /// returns one observation at the end.
     pub(crate) in_batch: Cell<bool>,
+    /// Inside a `batch`: the frame the previous step's settle ended on, when the screen was
+    /// calm. It is the next step's "before" picture, which saves a capture per step.
+    pub(crate) carry: RefCell<Option<Frame>>,
+    /// Set while a tool that will settle runs: the screen is captured into `baseline` right
+    /// before its first action reaches the backend (after any wait for a late-bound target
+    /// and any confirmation, so the picture is the screen the action met).
+    pub(crate) want_baseline: Cell<bool>,
+    pub(crate) baseline: RefCell<Option<Frame>>,
+    /// Inside a `batch`: the settle of the step that just ran, if it settled.
+    pub(crate) step_settled: RefCell<Option<crate::observe::Settled>>,
     last_progress: Cell<f64>,
     /// The tool whose actions are being gated (a batch step reports its own tool).
     pub(crate) tool: Cell<&'static str>,
@@ -126,6 +136,10 @@ impl<'a> Ctx<'a> {
             cancel,
             notify,
             in_batch: Cell::new(false),
+            carry: RefCell::new(None),
+            want_baseline: Cell::new(false),
+            baseline: RefCell::new(None),
+            step_settled: RefCell::new(None),
             last_progress: Cell::new(f64::NEG_INFINITY),
             tool: Cell::new(""),
             performed: Cell::new(false),
@@ -250,10 +264,17 @@ impl Engine {
             state: Mutex::new(State::default()),
             action_lock: Mutex::new(()),
             #[cfg(feature = "wait")]
-            waiter: RwLock::new(cu_wait::Waiter::new(backend_for_waiter)),
+            waiter: RwLock::new(Self::default_waiter(backend_for_waiter)),
             gate: std::sync::RwLock::new(None),
             secret: RandomState::new(),
         }
+    }
+
+    /// A polling waiter over `backend` that treats frames with equal
+    /// [`sequence`](cu_core::Frame::sequence) as unchanged without comparing pixels.
+    #[cfg(feature = "wait")]
+    pub fn default_waiter(backend: Backend) -> cu_wait::Waiter {
+        cu_wait::Waiter::new(backend).with_differ(crate::observe::SequenceDiffer::default)
     }
 
     pub fn set_gate(&self, gate: Option<Arc<dyn ActionGate>>) {
@@ -288,6 +309,7 @@ impl Engine {
         }
         let Some(gate) = self.gate() else {
             ctx.performed.set(true);
+            self.snapshot(ctx);
             return Ok(run()?);
         };
         let intents = [intent];
@@ -314,12 +336,22 @@ impl Engine {
             },
         }
         ctx.performed.set(true);
+        self.snapshot(ctx);
         let result = run();
         match &result {
             Ok(_) => gate.audit(&request, &GateOutcome::Performed),
             Err(e) => gate.audit(&request, &GateOutcome::Failed(e)),
         }
         Ok(result?)
+    }
+
+    /// Capture the screen before the first action of a tool that will settle (see
+    /// [`Ctx::want_baseline`]); inside a batch the previous step's settled frame serves.
+    fn snapshot(&self, ctx: &Ctx<'_>) {
+        if ctx.want_baseline.replace(false) {
+            let frame = ctx.carry.take().or_else(|| crate::observe::before(self, None));
+            *ctx.baseline.borrow_mut() = frame;
+        }
     }
 
     /// Get a person's answer to a confirmation, the best way this request allows.

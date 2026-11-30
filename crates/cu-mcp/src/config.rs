@@ -106,6 +106,16 @@ pub struct Config {
     /// After an action, how long to wait for the screen to start changing before reporting
     /// that the action had no visible effect, in milliseconds (`wait` feature).
     pub settle_reaction_ms: u32,
+    /// Settle after every acting tool call and batch step, whether or not it observes: the call
+    /// returns once the screen has reacted and gone quiet (see `settle_reaction_ms`,
+    /// `settle_quiet_ms`, `settle_ms`) and its result says how long that took, or that nothing
+    /// changed. Off: only calls that return an observation settle. A call's `settle` argument
+    /// overrides this either way. Needs the `wait` feature and a capturable screen.
+    pub settle_actions: bool,
+    /// How long a late-bound `target` (an element named by text and/or role) may take to
+    /// appear before the call fails, in milliseconds, unless the target gives its own
+    /// `timeout_ms`.
+    pub target_timeout_ms: u32,
     /// Approximate token budget for one UI-tree observation (used by the `observe` feature's
     /// renderer; the built-in renderer is bounded by `tree_max_nodes`).
     pub tree_token_budget: u32,
@@ -140,6 +150,8 @@ impl Default for Config {
             settle_ms: 600,
             settle_quiet_ms: 100,
             settle_reaction_ms: 250,
+            settle_actions: true,
+            target_timeout_ms: 3000,
             tree_token_budget: 4000,
             open_url_schemes: vec!["http".into(), "https".into(), "mailto".into()],
             page_size: None,
@@ -157,6 +169,8 @@ impl Config {
     /// | `CU_MCP_SETTLE_MS` | `600` |
     /// | `CU_MCP_SETTLE_QUIET_MS` | `100` |
     /// | `CU_MCP_SETTLE_REACTION_MS` | `250` |
+    /// | `CU_MCP_SETTLE_ACTIONS` | `1` (default) or `0` |
+    /// | `CU_MCP_TARGET_TIMEOUT_MS` | `3000` |
     /// | `CU_MCP_TREE_TOKENS` | `4000` |
     /// | `CU_MCP_OPEN_URL_SCHEMES` | `http,https,mailto` (`*` for any, `file` for paths) |
     /// | `CU_MCP_PAGE_SIZE` | `50` |
@@ -218,6 +232,12 @@ impl Config {
         if let Some(n) = get("CU_MCP_SETTLE_REACTION_MS").and_then(|v| v.trim().parse().ok()) {
             self.settle_reaction_ms = n;
         }
+        if let Some(v) = get("CU_MCP_SETTLE_ACTIONS") {
+            self.settle_actions = !matches!(v.trim(), "0" | "false" | "no" | "off");
+        }
+        if let Some(n) = get("CU_MCP_TARGET_TIMEOUT_MS").and_then(|v| v.trim().parse().ok()) {
+            self.target_timeout_ms = n;
+        }
         if let Some(n) = get("CU_MCP_TREE_TOKENS").and_then(|v| v.trim().parse().ok()) {
             self.tree_token_budget = n;
         }
@@ -249,6 +269,8 @@ mod tests {
             ("CU_MCP_OBSERVE", "diff"),
             ("CU_MCP_OPEN_URL_SCHEMES", "HTTPS, file"),
             ("CU_MCP_PAGE_SIZE", "10"),
+            ("CU_MCP_SETTLE_ACTIONS", "off"),
+            ("CU_MCP_TARGET_TIMEOUT_MS", "750"),
         ];
         let c =
             Config::default().with_vars(|k| vars.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()));
@@ -259,6 +281,8 @@ mod tests {
         assert_eq!(c.observe, ObserveMode::Diff);
         assert_eq!(c.open_url_schemes, ["https", "file"]);
         assert_eq!(c.page_size, Some(10));
+        assert!(!c.settle_actions && Config::default().settle_actions);
+        assert_eq!(c.target_timeout_ms, 750);
         let minimal = Config::default().with_vars(|k| (k == "CU_MCP_PROFILE").then(|| "minimal".into()));
         assert_eq!(minimal.profile, ToolProfile::Minimal);
         let c: Config = serde_json::from_str(r#"{"max_dimension": 1024, "image_format": "png"}"#).unwrap();

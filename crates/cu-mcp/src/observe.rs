@@ -455,47 +455,132 @@ impl Effect {
     }
 }
 
+/// How long a settle may take: how long to wait for the screen to start changing, how long it
+/// must then stay quiet, and the cap on the whole wait. Comes from the server's configuration
+/// and a call's `settle` argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettleSpec {
+    pub reaction: Duration,
+    pub quiet: Duration,
+    pub max: Duration,
+}
+
+/// The cap used when a call asks for a settle on a server configured with `settle_ms: 0`.
+const FALLBACK_MAX_MS: u32 = 600;
+
+impl SettleSpec {
+    /// The server's settle timings.
+    pub fn from_config(c: &crate::config::Config) -> Self {
+        let max = if c.settle_ms == 0 { FALLBACK_MAX_MS } else { c.settle_ms };
+        Self {
+            reaction: Duration::from_millis(u64::from(c.settle_reaction_ms)),
+            quiet: Duration::from_millis(u64::from(c.settle_quiet_ms)),
+            max: Duration::from_millis(u64::from(max)),
+        }
+    }
+}
+
+/// A finished settle: what the action did to the screen, how long the wait took, and the last
+/// frame it captured.
+#[derive(Debug, Clone)]
+pub(crate) struct Settled {
+    pub effect: Effect,
+    pub elapsed: Duration,
+    /// The settled screen, captured with [`settle_capture`] at `max_dimension`.
+    pub frame: Option<Frame>,
+    pub max_dimension: u32,
+}
+
+impl Settled {
+    /// The words shown to the model: the effect and, when the screen changed, how long the
+    /// settle took.
+    pub fn text(&self) -> String {
+        let ms = self.elapsed.as_millis();
+        match self.effect {
+            Effect::NoChange => Effect::NoChange.text().to_string(),
+            Effect::Settled => format!("settled after {ms} ms; {}", Effect::Settled.text()),
+            Effect::Unsettled => format!("not settled after {ms} ms; {}", Effect::Unsettled.text()),
+        }
+    }
+
+    /// Whether the screen was calm when the settle ended.
+    pub fn calm(&self) -> bool {
+        self.effect != Effect::Unsettled
+    }
+
+    /// The settled frame, if it can serve as a capture at `max_dimension`.
+    fn frame_at(&self, max_dimension: u32) -> Option<&Frame> {
+        self.frame.as_ref().filter(|_| self.calm() && self.max_dimension == max_dimension)
+    }
+}
+
+/// Compares frames by [`Frame::sequence`] first: backends that only advance the sequence when
+/// pixels change (VNC, ScreenCaptureKit) make a poll of an unchanged screen free. Frames with
+/// different sequences are compared by cu-wait's sampled differ.
+#[cfg(feature = "wait")]
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SequenceDiffer(cu_wait::SampledDiffer);
+
+#[cfg(feature = "wait")]
+impl cu_wait::FrameDiffer for SequenceDiffer {
+    fn diff(&mut self, prev: &Frame, next: &Frame, scope: &cu_wait::DiffScope<'_>) -> cu_wait::FrameDelta {
+        // Sequence 0 is what `Frame::new` leaves behind: it says nothing.
+        let same = prev.sequence != 0
+            && prev.sequence == next.sequence
+            && (prev.width, prev.height, prev.format) == (next.width, next.height, next.format);
+        if same {
+            return cu_wait::FrameDelta::default();
+        }
+        self.0.diff(prev, next, scope)
+    }
+}
+
+fn clamp_dimension(engine: &Engine, max_dimension: Option<u32>) -> u32 {
+    max_dimension.unwrap_or(engine.config.max_dimension).clamp(16, 8192)
+}
+
 /// How settles capture the screen: the main display at the observation size, without the
 /// cursor (a pointer that moved is not a change the model cares about), so a settled frame can
 /// be encoded as the observation without capturing again.
 fn settle_capture(engine: &Engine, max_dimension: Option<u32>) -> CaptureOptions {
-    let max = max_dimension.unwrap_or(engine.config.max_dimension).clamp(16, 8192);
     CaptureOptions {
         target: CaptureTarget::MainDisplay,
-        max_dimension: Some(max),
+        max_dimension: Some(clamp_dimension(engine, max_dimension)),
         show_cursor: false,
         max_age_ms: 0,
     }
 }
 
 /// The screen before an action, so the settle after it can tell whether anything changed.
-/// `None` when settling is off, the `wait` feature is not built, or the screen cannot be
-/// captured (no Screen Recording permission: tree observations then settle on the tree alone).
+/// `None` when the `wait` feature is not built or the screen cannot be captured (no Screen
+/// Recording permission: tree observations then settle on the tree alone).
 pub(crate) fn before(engine: &Engine, max_dimension: Option<u32>) -> Option<Frame> {
-    if engine.config.settle_ms == 0 || !cfg!(feature = "wait") {
+    if !cfg!(feature = "wait") {
         return None;
     }
     engine.backend.screen.capture(&settle_capture(engine, max_dimension)).ok()
 }
 
-/// Wait for the screen to stop changing after an action, comparing against `baseline`.
-/// Returns the settled frame (captured with [`settle_capture`]) and the action's effect.
+/// Wait for the screen to stop changing. With a `baseline` (the screen before an action, from
+/// [`before`]) the wait first gives the screen `spec.reaction` to start changing and reports
+/// the action's effect; without one it only waits for `spec.quiet` of calm.
 #[cfg(feature = "wait")]
-fn settle_screen(
+pub(crate) fn settle_screen(
     engine: &Engine,
     ctx: &Ctx<'_>,
-    baseline: Frame,
+    baseline: Option<Frame>,
     max_dimension: Option<u32>,
-) -> Result<(Option<Frame>, Option<Effect>), ToolError> {
+    spec: SettleSpec,
+) -> Result<Option<Settled>, ToolError> {
     use cu_wait::{SettleOptions, SettleOutcome};
-    let c = &engine.config;
+    let reaction = if baseline.is_some() { spec.reaction } else { Duration::ZERO };
     let options = SettleOptions {
-        quiet: Duration::from_millis(u64::from(c.settle_quiet_ms)),
-        max_wait: Duration::from_millis(u64::from(c.settle_ms)),
-        reaction_window: Duration::from_millis(u64::from(c.settle_reaction_ms)),
+        quiet: spec.quiet,
+        max_wait: spec.max,
+        reaction_window: reaction,
         capture: settle_capture(engine, max_dimension),
         crop_capture: false,
-        baseline: Some(baseline),
+        baseline,
         ..SettleOptions::default()
     };
     let report = match engine.waiter(ctx.cancel).settle(&options) {
@@ -509,17 +594,23 @@ fn settle_screen(
         SettleOutcome::Stable => Effect::Settled,
         _ => Effect::Unsettled,
     };
-    Ok((report.frame, Some(effect)))
+    Ok(Some(Settled {
+        effect,
+        elapsed: report.elapsed,
+        frame: report.frame,
+        max_dimension: clamp_dimension(engine, max_dimension),
+    }))
 }
 
 #[cfg(not(feature = "wait"))]
-fn settle_screen(
+pub(crate) fn settle_screen(
     _engine: &Engine,
     _ctx: &Ctx<'_>,
-    _baseline: Frame,
+    _baseline: Option<Frame>,
     _max_dimension: Option<u32>,
-) -> Result<(Option<Frame>, Option<Effect>), ToolError> {
-    Ok((None, None))
+    _spec: SettleSpec,
+) -> Result<Option<Settled>, ToolError> {
+    Ok(None)
 }
 
 /// Read until two consecutive reads agree (or `budget` runs out) and return the last one.
@@ -560,9 +651,9 @@ fn agree<T>(
     }
 }
 
-/// The local settle used without a baseline: a grace period, then reads until two agree,
-/// within `settle_ms`.
-fn settled<T>(
+/// The local settle used when no screen settle ran: a grace period, then reads until two
+/// agree, within `settle_ms`.
+fn settled_local<T>(
     engine: &Engine,
     ctx: &Ctx<'_>,
     read: impl FnMut() -> Result<T, ToolError>,
@@ -582,79 +673,75 @@ fn frame_signature(f: &Frame) -> u64 {
     h.finish()
 }
 
-/// Wait for the screen to stop changing, then capture and encode it (registering a mapping).
-/// With a `baseline` from [`before`] the settle runs on cu-wait, reports the action's effect
-/// and its settled frame becomes the screenshot.
+/// Capture and encode the screen for an observation (registering a mapping). After a settle
+/// (`settled`) its last frame is the screenshot; otherwise the local settle runs first: reads
+/// until two agree.
 pub(crate) fn settled_screenshot(
     engine: &Engine,
     ctx: &Ctx<'_>,
     max_dimension: Option<u32>,
     format: Option<ImageFormat>,
-    baseline: Option<Frame>,
-) -> Result<(Shot, Option<Effect>), ToolError> {
-    let max = max_dimension.unwrap_or(engine.config.max_dimension).clamp(16, 8192);
+    settled: Option<&Settled>,
+) -> Result<Shot, ToolError> {
+    let max = clamp_dimension(engine, max_dimension);
     let options = settle_capture(engine, max_dimension);
-    if let Some(baseline) = baseline {
-        let (frame, effect) = settle_screen(engine, ctx, baseline, max_dimension)?;
-        let frame = match frame {
-            Some(frame) => frame,
+    let frame = match settled {
+        Some(s) => match s.frame_at(max) {
+            Some(frame) => frame.clone(),
             None => engine.backend.screen.capture(&options)?,
-        };
-        return Ok((engine.encode(&frame, max, format, None, true)?, effect));
-    }
-    let frame = settled(engine, ctx, || Ok(engine.backend.screen.capture(&options)?), frame_signature)?;
-    Ok((engine.encode(&frame, max, format, None, true)?, None))
+        },
+        None if engine.config.settle_ms == 0 => engine.backend.screen.capture(&options)?,
+        None => settled_local(engine, ctx, || Ok(engine.backend.screen.capture(&options)?), frame_signature)?,
+    };
+    engine.encode(&frame, max, format, None, true)
 }
 
-/// Wait for the UI to stop changing, then show its tree. With a `baseline` the screen is
-/// settled first (reporting the action's effect) and the tree is then confirmed by two
-/// agreeing reads; without one the tree alone is settled.
+/// Show the UI tree for an observation. After a settle (`settled`) the tree is confirmed by
+/// two agreeing reads; otherwise the tree alone is settled, after a grace period.
 pub(crate) fn settled_tree(
     engine: &Engine,
     ctx: &Ctx<'_>,
     diff: bool,
-    baseline: Option<Frame>,
-) -> Result<(String, Option<Effect>), ToolError> {
+    settled: Option<&Settled>,
+) -> Result<String, ToolError> {
     let req = TreeRequest::default();
-    let mut effect = None;
-    let mut grace = GRACE;
-    let started = Instant::now();
-    if let Some(baseline) = baseline {
-        effect = settle_screen(engine, ctx, baseline, None)?.1;
-        grace = Duration::ZERO;
-    }
-    let budget = Duration::from_millis(u64::from(engine.config.settle_ms)).saturating_sub(started.elapsed());
-    let reading = if engine.config.settle_ms == 0 {
-        read(engine, &req)?
-    } else {
-        agree(ctx, budget, grace, || read(engine, &req), Reading::signature)?
+    let budget = Duration::from_millis(u64::from(engine.config.settle_ms));
+    let reading = match settled {
+        _ if engine.config.settle_ms == 0 => read(engine, &req)?,
+        Some(s) => agree(
+            ctx,
+            budget.saturating_sub(s.elapsed),
+            Duration::ZERO,
+            || read(engine, &req),
+            Reading::signature,
+        )?,
+        None => agree(ctx, budget, GRACE, || read(engine, &req), Reading::signature)?,
     };
-    Ok((commit(engine, reading, diff)?, effect))
+    commit(engine, reading, diff)
 }
 
-/// Add an action's effect to its result: appended to the first line when that is plain text,
+/// Add a few words to an action's result: appended to the first line when that is plain text,
 /// otherwise as a block of its own (so a JSON mirror of structured output stays JSON).
-pub(crate) fn note_effect(out: &mut ToolOutput, effect: Option<Effect>) {
-    let Some(effect) = effect else { return };
+pub(crate) fn note(out: &mut ToolOutput, words: &str) {
     let plain = out.structured.is_none();
     match out.content.first_mut().and_then(|b| b.get_mut("text")) {
         Some(Value::String(text)) if plain => {
             text.push_str("; ");
-            text.push_str(effect.text());
+            text.push_str(words);
         }
-        _ => out.content.insert(usize::from(!out.content.is_empty()), text_block(effect.text())),
+        _ => out.content.insert(usize::from(!out.content.is_empty()), text_block(words)),
     }
 }
 
 /// Append the requested post-action observation to a tool result. A failed observation is
-/// reported in the text without turning a successful action into an error. `baseline` (from
-/// [`before`]) lets the settle report the action's effect.
+/// reported in the text without turning a successful action into an error. `settled` is the
+/// settle that already ran after the action, if one did.
 pub(crate) fn append(
     engine: &Engine,
     ctx: &Ctx<'_>,
     mode: ObserveMode,
     out: &mut ToolOutput,
-    baseline: Option<Frame>,
+    settled: Option<&Settled>,
 ) -> Result<(), ToolError> {
     let failed = |out: &mut ToolOutput, e: ToolError| match e {
         ToolError::Cancelled => Err(ToolError::Cancelled),
@@ -666,18 +753,16 @@ pub(crate) fn append(
     match mode {
         ObserveMode::None => Ok(()),
         ObserveMode::Tree | ObserveMode::Diff => {
-            match settled_tree(engine, ctx, mode == ObserveMode::Diff, baseline) {
-                Ok((text, effect)) => {
-                    note_effect(out, effect);
+            match settled_tree(engine, ctx, mode == ObserveMode::Diff, settled) {
+                Ok(text) => {
                     out.content.push(text_block(text));
                     Ok(())
                 }
                 Err(e) => failed(out, e),
             }
         }
-        ObserveMode::Screenshot => match settled_screenshot(engine, ctx, None, None, baseline) {
-            Ok((shot, effect)) => {
-                note_effect(out, effect);
+        ObserveMode::Screenshot => match settled_screenshot(engine, ctx, None, None, settled) {
+            Ok(shot) => {
                 out.content.push(text_block(format!(
                     "screenshot #{} ({}x{}); coordinates now refer to it",
                     shot.mapping.id, shot.mapping.width, shot.mapping.height

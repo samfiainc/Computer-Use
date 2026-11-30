@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::target::{Need, TargetArg};
 use super::{image_block, text_block, ElementRef, ToolError, ToolOutput, BATCHABLE, OBSERVING};
 use crate::config::ObserveMode;
 use crate::coords::Mapping;
@@ -17,7 +18,7 @@ use crate::engine::{Ctx, Engine, Shot};
 use crate::gate::Intent;
 use crate::image::ImageFormat;
 use crate::log::LogLevel;
-use crate::observe::{self, TreeRequest, UNTRUSTED_NOTE};
+use crate::observe::{self, SettleSpec, TreeRequest, UNTRUSTED_NOTE};
 use crate::tree::Query;
 
 /// Points scrolled per wheel notch.
@@ -78,30 +79,119 @@ fn run(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     result
 }
 
+/// The `settle` argument: `false` skips the settle, `true` asks for one, an object changes its
+/// timings for this call.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum SettleArg {
+    Flag(bool),
+    Times(SettleTimes),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettleTimes {
+    react_ms: Option<u32>,
+    quiet_ms: Option<u32>,
+    max_ms: Option<u32>,
+}
+
+/// Whether and how a call settles: its `settle` argument over the server's configuration.
+/// Without the argument a call settles when the server settles every action, or when it
+/// returns an observation (which must show the settled UI).
+fn settle_spec(
+    engine: &Engine,
+    arg: Option<&Value>,
+    observes: bool,
+) -> Result<Option<SettleSpec>, ToolError> {
+    let c = &engine.config;
+    let configured = SettleSpec::from_config(c);
+    let Some(arg) = arg else {
+        return Ok((c.settle_ms > 0 && (c.settle_actions || observes)).then_some(configured));
+    };
+    let invalid = || ToolError::Invalid("settle must be true, false or {react_ms, quiet_ms, max_ms}".into());
+    Ok(match SettleArg::deserialize(arg).map_err(|_| invalid())? {
+        SettleArg::Flag(false) => None,
+        SettleArg::Flag(true) => Some(configured),
+        SettleArg::Times(t) => {
+            let ms = |v: Option<u32>, default: Duration| {
+                v.map_or(default, |v| Duration::from_millis(u64::from(v.min(c.max_wait_ms))))
+            };
+            let spec = SettleSpec {
+                reaction: ms(t.react_ms, configured.reaction),
+                quiet: ms(t.quiet_ms, configured.quiet),
+                max: ms(t.max_ms, configured.max),
+            };
+            (!spec.max.is_zero()).then_some(spec)
+        }
+    })
+}
+
 fn run_observing(engine: &Engine, name: &str, args: &Value, ctx: &Ctx<'_>) -> R {
     if !OBSERVING.contains(&name) {
+        // Time passes while a read runs: the previous step's frame is no longer "before".
+        ctx.carry.take();
         return run_tool(engine, name, args, ctx);
     }
-    let (mode, stripped) = match args.get("observe") {
-        None | Some(Value::Null) => (None, None),
-        Some(v) => {
-            let mode = v.as_str().and_then(ObserveMode::parse).ok_or_else(|| {
-                ToolError::Invalid("observe must be one of none, tree, diff, screenshot".into())
-            })?;
-            let mut rest = args.as_object().cloned().unwrap_or_default();
-            rest.remove("observe");
-            (Some(mode), Some(Value::Object(rest)))
-        }
-    };
     // `wait` only observes on request: it is read-only and often used as a plain pause.
     let waits = name == "wait" || name == "wait_for";
+    let mut rest: Option<Map<String, Value>> = None;
+    let mut take = |key: &str| match args.get(key) {
+        None | Some(Value::Null) => None,
+        Some(_) => rest.get_or_insert_with(|| args.as_object().cloned().unwrap_or_default()).remove(key),
+    };
+    let mode = match take("observe") {
+        None => None,
+        Some(v) => Some(v.as_str().and_then(ObserveMode::parse).ok_or_else(|| {
+            ToolError::Invalid("observe must be one of none, tree, diff, screenshot".into())
+        })?),
+    };
+    let (settle, condition) = if waits { (None, None) } else { (take("settle"), take("wait_for")) };
+    let stripped = rest.map(Value::Object);
     let mode =
         mode.unwrap_or(if waits || ctx.in_batch.get() { ObserveMode::None } else { engine.config.observe });
-    // The screen before the action, so the settle can say whether it changed anything.
-    let baseline = (mode != ObserveMode::None && !waits).then(|| observe::before(engine, None)).flatten();
-    let mut out = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx)?;
-    if !out.is_error && ctx.input_required.borrow().is_none() {
-        observe::append(engine, ctx, mode, &mut out, baseline)?;
+    let spec = if waits { None } else { settle_spec(engine, settle.as_ref(), mode != ObserveMode::None)? };
+    // A malformed condition is refused before the action runs.
+    let plan = match &condition {
+        Some(c) => Some(super::wait::plan(engine, parse(c)?)?),
+        None => None,
+    };
+    if spec.is_none() {
+        ctx.carry.take();
+    }
+    // The screen right before the action, so the settle can say whether it changed anything.
+    ctx.baseline.take();
+    ctx.want_baseline.set(spec.is_some());
+    let result = run_tool(engine, name, stripped.as_ref().unwrap_or(args), ctx);
+    ctx.want_baseline.set(false);
+    let baseline = ctx.baseline.take();
+    let mut out = result?;
+    if out.is_error || ctx.input_required.borrow().is_some() {
+        return Ok(out);
+    }
+    let mut settled = None;
+    if let Some(plan) = plan {
+        // The condition says when the action has taken effect; then let the screen go quiet.
+        let waited = super::wait::execute(engine, plan, ctx)?;
+        let words = waited.content.first().and_then(|b| b["text"].as_str()).unwrap_or_default();
+        observe::note(&mut out, words);
+        if waited.is_error {
+            out.is_error = true;
+            return Ok(out);
+        }
+        if let Some(spec) = spec {
+            settled = observe::settle_screen(engine, ctx, None, None, spec)?;
+        }
+    } else if let (Some(spec), Some(baseline)) = (spec, baseline) {
+        settled = observe::settle_screen(engine, ctx, Some(baseline), None, spec)?;
+        if let Some(s) = &settled {
+            observe::note(&mut out, &s.text());
+        }
+    }
+    observe::append(engine, ctx, mode, &mut out, settled.as_ref())?;
+    if ctx.in_batch.get() {
+        *ctx.carry.borrow_mut() = settled.as_ref().filter(|s| s.calm()).and_then(|s| s.frame.clone());
+        *ctx.step_settled.borrow_mut() = settled;
     }
     Ok(out)
 }
@@ -256,6 +346,7 @@ struct ClickArgs {
     x: Option<f64>,
     y: Option<f64>,
     element: Option<ElementRef>,
+    target: Option<TargetArg>,
     screenshot_id: Option<u64>,
     #[serde(default)]
     button: Button,
@@ -270,6 +361,7 @@ struct PointArgs {
     x: Option<f64>,
     y: Option<f64>,
     element: Option<ElementRef>,
+    target: Option<TargetArg>,
     screenshot_id: Option<u64>,
 }
 
@@ -290,6 +382,7 @@ struct ScrollArgs {
     x: Option<f64>,
     y: Option<f64>,
     element: Option<ElementRef>,
+    target: Option<TargetArg>,
     screenshot_id: Option<u64>,
     direction: Direction,
     amount: Option<f64>,
@@ -299,6 +392,7 @@ struct ScrollArgs {
 #[serde(deny_unknown_fields)]
 struct TypeArgs {
     text: String,
+    target: Option<TargetArg>,
     #[serde(default)]
     submit: bool,
 }
@@ -345,21 +439,24 @@ struct FindArgs {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PressArgs {
-    element: ElementRef,
+    element: Option<ElementRef>,
+    target: Option<TargetArg>,
     action: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetValueArgs {
-    element: ElementRef,
+    element: Option<ElementRef>,
+    target: Option<TargetArg>,
     value: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ElementArgs {
-    element: ElementRef,
+    element: Option<ElementRef>,
+    target: Option<TargetArg>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -420,10 +517,9 @@ struct WaitArgs {
     timeout_ms: Option<u32>,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum Observe {
-    #[default]
     Screenshot,
     #[serde(alias = "ui_tree")]
     Tree,
@@ -435,8 +531,8 @@ enum Observe {
 #[serde(deny_unknown_fields)]
 struct BatchArgs {
     actions: Vec<Value>,
-    #[serde(default)]
-    observe: Observe,
+    observe: Option<Observe>,
+    settle: Option<Value>,
     stop_on_error: Option<bool>,
     #[serde(default)]
     pause_ms: u32,
@@ -447,15 +543,27 @@ struct BatchArgs {
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
 
-/// Resolve x/y (in the active coordinate space) or an element to a global point, plus a short
-/// description for the result text. `None` means "where the pointer is".
+/// Resolve x/y (in the active coordinate space), an element or a late-bound target to a global
+/// point, plus a short description for the result text. `None` means "where the pointer is".
 fn target(
     engine: &Engine,
+    ctx: &Ctx<'_>,
     x: Option<f64>,
     y: Option<f64>,
     element: Option<&ElementRef>,
+    late: Option<TargetArg>,
     screenshot_id: Option<u64>,
 ) -> Result<Option<(Point, String)>, ToolError> {
+    if let Some(late) = late {
+        if x.is_some() || y.is_some() || element.is_some() {
+            return Err(ToolError::Invalid("give one of x/y, element or target".into()));
+        }
+        let found = super::target::resolve(engine, ctx, late, Need::Point)?;
+        let point = found
+            .point
+            .ok_or_else(|| ToolError::Invalid(format!("target {} has no position on screen", found.what)))?;
+        return Ok(Some((point, found.what)));
+    }
     match (x, y, element) {
         (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
             Err(ToolError::Invalid("give either x/y or element, not both".into()))
@@ -471,6 +579,24 @@ fn target(
         }
         (None, None, None) => Ok(None),
         _ => Err(ToolError::Invalid("x and y must be given together".into())),
+    }
+}
+
+/// The accessibility handle an element tool acts on: an `element` reference or a late-bound
+/// `target`.
+fn handle(
+    engine: &Engine,
+    ctx: &Ctx<'_>,
+    element: Option<&ElementRef>,
+    late: Option<TargetArg>,
+) -> Result<cu_core::ElementId, ToolError> {
+    match (element, late) {
+        (Some(el), None) => engine.resolve_id(el),
+        (None, Some(late)) => {
+            let found = super::target::resolve(engine, ctx, late, Need::Handle)?;
+            found.id.ok_or_else(|| ToolError::Invalid(format!("target {} has no handle", found.what)))
+        }
+        _ => Err(ToolError::Invalid("give exactly one of element or target".into())),
     }
 }
 
@@ -561,7 +687,7 @@ fn click(engine: &Engine, a: ClickArgs, ctx: &Ctx<'_>) -> R {
     if !(1..=3).contains(&count) {
         return Err(ToolError::Invalid("count must be 1, 2 or 3".into()));
     }
-    let t = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?;
+    let t = target(engine, ctx, a.x, a.y, a.element.as_ref(), a.target, a.screenshot_id)?;
     let action = Action::Click {
         at: t.as_ref().map(|(p, _)| *p),
         button: a.button.into(),
@@ -583,8 +709,8 @@ fn click(engine: &Engine, a: ClickArgs, ctx: &Ctx<'_>) -> R {
 }
 
 fn move_mouse(engine: &Engine, a: PointArgs, ctx: &Ctx<'_>) -> R {
-    let (p, d) = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?
-        .ok_or_else(|| ToolError::Invalid("give x/y or element".into()))?;
+    let (p, d) = target(engine, ctx, a.x, a.y, a.element.as_ref(), a.target, a.screenshot_id)?
+        .ok_or_else(|| ToolError::Invalid("give x/y, element or target".into()))?;
     engine.perform(ctx, &Action::MouseMove { to: p })?;
     Ok(ToolOutput::text(format!("pointer moved to {d}")))
 }
@@ -612,7 +738,7 @@ fn scroll(engine: &Engine, a: ScrollArgs, ctx: &Ctx<'_>) -> R {
     if !(amount > 0.0 && amount <= 100.0) {
         return Err(ToolError::Invalid("amount must be in (0, 100]".into()));
     }
-    let t = target(engine, a.x, a.y, a.element.as_ref(), a.screenshot_id)?;
+    let t = target(engine, ctx, a.x, a.y, a.element.as_ref(), a.target, a.screenshot_id)?;
     let (dx, dy) = a.direction.delta(amount);
     engine.perform(ctx, &Action::Scroll { at: t.as_ref().map(|(p, _)| *p), dx, dy })?;
     let place = t.map(|(_, d)| format!(" at {d}")).unwrap_or_default();
@@ -621,6 +747,16 @@ fn scroll(engine: &Engine, a: ScrollArgs, ctx: &Ctx<'_>) -> R {
 
 fn type_text(engine: &Engine, a: TypeArgs, ctx: &Ctx<'_>) -> R {
     too_long("text", a.text.chars().count(), MAX_TYPE_CHARS)?;
+    // A target is the field to type into: click it first.
+    let field = match a.target {
+        Some(late) => {
+            let (point, what) = target(engine, ctx, None, None, None, Some(late), None)?
+                .ok_or_else(|| ToolError::Invalid("target has no position on screen".into()))?;
+            engine.perform(ctx, &Action::click(point))?;
+            format!(" into {what}")
+        }
+        None => String::new(),
+    };
     if !a.text.is_empty() {
         engine.perform(ctx, &Action::TypeText { text: a.text.clone() })?;
     }
@@ -628,7 +764,7 @@ fn type_text(engine: &Engine, a: TypeArgs, ctx: &Ctx<'_>) -> R {
         engine.perform(ctx, &Action::key(Key::Return))?;
     }
     Ok(ToolOutput::text(format!(
-        "typed {} characters{}",
+        "typed {} characters{field}{}",
         a.text.chars().count(),
         if a.submit { " and pressed return" } else { "" }
     )))
@@ -727,7 +863,7 @@ fn select(_tree: &cu_core::Tree, _selector: &str) -> Result<Vec<*const cu_core::
 }
 
 fn press_element(engine: &Engine, a: PressArgs, ctx: &Ctx<'_>) -> R {
-    let id = engine.resolve_id(&a.element)?;
+    let id = handle(engine, ctx, a.element.as_ref(), a.target)?;
     too_long("action", a.action.as_deref().map_or(0, str::len), 64)?;
     let action = ax_action(a.action.as_deref().unwrap_or("press"));
     engine.perform(ctx, &Action::Press { element: id.clone(), action: Some(action.clone()) })?;
@@ -735,14 +871,14 @@ fn press_element(engine: &Engine, a: PressArgs, ctx: &Ctx<'_>) -> R {
 }
 
 fn set_value(engine: &Engine, a: SetValueArgs, ctx: &Ctx<'_>) -> R {
-    let id = engine.resolve_id(&a.element)?;
+    let id = handle(engine, ctx, a.element.as_ref(), a.target)?;
     too_long("value", a.value.chars().count(), MAX_VALUE_CHARS)?;
     engine.perform(ctx, &Action::SetValue { element: id.clone(), value: a.value })?;
     Ok(ToolOutput::text(format!("set value of {id}")))
 }
 
 fn focus_element(engine: &Engine, a: ElementArgs, ctx: &Ctx<'_>) -> R {
-    let id = engine.resolve_id(&a.element)?;
+    let id = handle(engine, ctx, a.element.as_ref(), a.target)?;
     engine.perform(ctx, &Action::Focus { element: id.clone() })?;
     Ok(ToolOutput::text(format!("focused {id}")))
 }
@@ -934,7 +1070,12 @@ fn wait(engine: &Engine, a: WaitArgs, ctx: &Ctx<'_>) -> R {
     // Present-together semantics: with `gone`, both must be absent at once.
     let mut all = Vec::new();
     if let Some(text) = &a.text {
-        all.push(Condition::Text { needle: text.to_lowercase(), gone: a.gone, seen: None });
+        all.push(Condition::Text {
+            needle: text.to_lowercase(),
+            gone: a.gone,
+            seen: None,
+            max_nodes: super::wait::search_nodes(engine),
+        });
     }
     if has_element {
         all.push(Condition::Element {
@@ -970,18 +1111,37 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
     if n == 0 || n > MAX_BATCH {
         return Err(ToolError::Invalid(format!("actions must have 1 to {MAX_BATCH} steps")));
     }
+    if let Some(settle) = &a.settle {
+        settle_spec(engine, Some(settle), false)?;
+    }
+    let observe = a.observe.unwrap_or_else(|| default_batch_observe(engine));
     let stop_on_error = a.stop_on_error.unwrap_or(true);
     let pause = Duration::from_millis(u64::from(a.pause_ms.min(5000)));
-    let shot_size = if a.observe == Observe::Screenshot { a.max_dimension } else { None };
-    let baseline = (a.observe != Observe::None).then(|| observe::before(engine, shot_size)).flatten();
+    let shot_size = if observe == Observe::Screenshot { a.max_dimension } else { None };
+    // The screen before the batch: the first step's "before" picture and, when the last step
+    // does not settle, what the final observation's settle compares against.
+    let baseline = (observe != Observe::None && engine.config.settle_ms > 0)
+        .then(|| observe::before(engine, shot_size))
+        .flatten();
+    if shot_size.is_none() {
+        ctx.carry.replace(baseline.clone());
+    }
+    let started = Instant::now();
     let mut summary = String::new();
-    let mut failed = false;
+    let mut times: Vec<u128> = Vec::with_capacity(n);
+    let mut failures: Vec<(usize, String)> = Vec::new();
+    // What the steps' settles saw: whether any changed the screen, and the last step's.
+    let mut changed = false;
+    let mut last_settled: Option<observe::Settled> = None;
     for (i, step) in a.actions.iter().enumerate() {
         ctx.check_cancelled()?;
         if ctx.input_required.borrow().is_some() {
             // The call is answered with a request for confirmation; it will be retried whole.
+            ctx.carry.take();
             return Ok(ToolOutput::error(summary));
         }
+        let step_started = Instant::now();
+        ctx.step_settled.take();
         let (name, line, ok) = match step {
             Value::Object(obj) => {
                 let mut args = obj.clone();
@@ -996,6 +1156,12 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
                     }
                     Some(Value::String(name)) => {
                         ctx.progress(i as f64, Some(n as f64 + 1.0), &format!("step {}/{n}: {name}", i + 1));
+                        // The batch's `settle` applies to every acting step without its own.
+                        let settles =
+                            OBSERVING.contains(&name.as_str()) && name != "wait" && name != "wait_for";
+                        if let (true, Some(settle)) = (settles, &a.settle) {
+                            args.entry("settle").or_insert_with(|| settle.clone());
+                        }
                         ctx.in_batch.set(true);
                         let result = run(engine, &name, &Value::Object(args), ctx);
                         ctx.in_batch.set(false);
@@ -1010,7 +1176,10 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
                                 let ok = !out.is_error;
                                 (name, if ok { text } else { format!("ERROR: {text}") }, ok)
                             }
-                            Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
+                            Err(ToolError::Cancelled) => {
+                                ctx.carry.take();
+                                return Err(ToolError::Cancelled);
+                            }
                             Err(e) => (name, format!("ERROR: {}", e.message()), false),
                         }
                     }
@@ -1019,62 +1188,108 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
             }
             _ => ("?".to_string(), "ERROR: each step must be an object".to_string(), false),
         };
+        times.push(step_started.elapsed().as_millis());
+        last_settled = ctx.step_settled.take();
+        changed |= last_settled.as_ref().is_some_and(|s| s.effect != observe::Effect::NoChange);
         ctx.log(LogLevel::Info, json!({ "step": i + 1, "tool": name, "ok": ok }));
         summary.push_str(&format!("{}. {name}: {}\n", i + 1, line.trim_end()));
         if !ok {
-            failed = true;
+            failures.push((i + 1, name));
             if stop_on_error {
+                let (step, name) = &failures[0];
+                summary.push_str(&format!("step {step} ({name}) failed"));
                 if i + 1 < n {
-                    summary.push_str(&format!("stopped; {} remaining step(s) skipped\n", n - i - 1));
+                    summary.push_str(&format!(": stopped; {} remaining step(s) skipped", n - i - 1));
                 }
+                summary.push('\n');
                 break;
             }
         }
-        if i + 1 < n && !pause.is_zero() && !ctx.cancel.sleep(pause) {
-            return Err(ToolError::Cancelled);
+        if i + 1 < n && !pause.is_zero() {
+            ctx.carry.take();
+            if !ctx.cancel.sleep(pause) {
+                return Err(ToolError::Cancelled);
+            }
         }
     }
+    ctx.carry.take();
     ctx.check_cancelled()?;
     if ctx.input_required.borrow().is_some() {
         return Ok(ToolOutput::error(summary));
     }
+    if !stop_on_error && !failures.is_empty() {
+        let steps: Vec<String> = failures.iter().map(|(step, _)| step.to_string()).collect();
+        summary.push_str(&format!("failed steps: {}\n", steps.join(", ")));
+    }
+    if n > 1 {
+        let each: Vec<String> = times.iter().map(u128::to_string).collect();
+        summary.push_str(&format!("step ms: {}; total {}\n", each.join(" "), started.elapsed().as_millis()));
+    }
     ctx.progress(n as f64, Some(n as f64 + 1.0), "observing");
     let mut content = Vec::new();
-    match a.observe {
-        Observe::None => {}
-        Observe::Screenshot => {
-            match observe::settled_screenshot(engine, ctx, a.max_dimension, a.format, baseline) {
-                Ok((shot, effect)) => {
-                    push_effect(&mut summary, effect);
+    if observe != Observe::None {
+        // The last step's settle already calmed the screen; otherwise settle now, against the
+        // screen as it was before the batch.
+        let settled = match (last_settled, baseline) {
+            (Some(mut last), _) => {
+                if changed && last.effect == observe::Effect::NoChange {
+                    last.effect = observe::Effect::Settled;
+                }
+                Ok(Some(last))
+            }
+            (None, Some(baseline)) => observe::settle_screen(
+                engine,
+                ctx,
+                Some(baseline),
+                shot_size,
+                SettleSpec::from_config(&engine.config),
+            ),
+            (None, None) => Ok(None),
+        };
+        let observed = settled.and_then(|settled| {
+            if let Some(s) = &settled {
+                summary.push_str(&format!("effect: {}\n", s.effect.text()));
+            }
+            match observe {
+                Observe::Screenshot => {
+                    let shot = observe::settled_screenshot(
+                        engine,
+                        ctx,
+                        a.max_dimension,
+                        a.format,
+                        settled.as_ref(),
+                    )?;
                     summary.push_str(&format!(
                         "observation: screenshot #{} ({}x{}); coordinates now refer to it\n",
                         shot.mapping.id, shot.mapping.width, shot.mapping.height
                     ));
-                    content.push(image_block(&shot));
+                    Ok(image_block(&shot))
                 }
-                Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
-                Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
+                _ => Ok(text_block(observe::settled_tree(
+                    engine,
+                    ctx,
+                    observe == Observe::Diff,
+                    settled.as_ref(),
+                )?)),
             }
-        }
-        Observe::Tree | Observe::Diff => {
-            match observe::settled_tree(engine, ctx, a.observe == Observe::Diff, baseline) {
-                Ok((text, effect)) => {
-                    push_effect(&mut summary, effect);
-                    content.push(text_block(text));
-                }
-                Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
-                Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
-            }
+        });
+        match observed {
+            Ok(block) => content.push(block),
+            Err(ToolError::Cancelled) => return Err(ToolError::Cancelled),
+            Err(e) => summary.push_str(&format!("observation failed: {}\n", e.message())),
         }
     }
     content.insert(0, text_block(summary));
-    Ok(ToolOutput { content, structured: None, is_error: failed })
+    Ok(ToolOutput { content, structured: None, is_error: !failures.is_empty() })
 }
 
-/// The batch summary line for the steps' combined effect on the screen.
-fn push_effect(summary: &mut String, effect: Option<observe::Effect>) {
-    if let Some(effect) = effect {
-        summary.push_str(&format!("effect: {}\n", effect.text()));
+/// What a batch returns when it does not say: the server's configured `observe` mode, or a
+/// screenshot when none is configured.
+fn default_batch_observe(engine: &Engine) -> Observe {
+    match engine.config.observe {
+        ObserveMode::None | ObserveMode::Screenshot => Observe::Screenshot,
+        ObserveMode::Tree => Observe::Tree,
+        ObserveMode::Diff => Observe::Diff,
     }
 }
 

@@ -174,7 +174,7 @@ impl Server {
     /// watches `hub`.
     #[cfg(feature = "wait")]
     pub fn with_change_hub(self, hub: std::sync::Arc<cu_wait::ChangeHub>) -> Self {
-        let waiter = cu_wait::Waiter::new(self.engine.backend.clone()).with_hub(hub);
+        let waiter = Engine::default_waiter(self.engine.backend.clone()).with_hub(hub);
         self.with_waiter(waiter)
     }
 

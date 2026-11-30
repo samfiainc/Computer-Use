@@ -88,7 +88,16 @@ pub struct Client {
     pub notifications: Vec<Value>,
 }
 
+/// The configuration most tests run on: no logging, and no settle after actions that do not
+/// observe. Those tests pin each tool's own result line, and on the mock (a screen that never
+/// changes) every settle would wait out the whole reaction window. `tests/script.rs` covers
+/// the default, with settling on.
 pub fn quiet() -> Config {
+    Config { log_level: None, settle_actions: false, ..Config::default() }
+}
+
+/// [`quiet`] with the default settle after every action.
+pub fn settling() -> Config {
     Config { log_level: None, ..Config::default() }
 }
 
