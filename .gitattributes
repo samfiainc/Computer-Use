@@ -1,0 +1,10 @@
+# Golden files, docs and scripts are compared byte for byte by tests; keep LF on every OS
+# (Windows checkouts would otherwise convert them to CRLF).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.mp4 binary
+*.pptx binary
+*.xlsx binary
+*.docx binary
+*.qcow2 binary
