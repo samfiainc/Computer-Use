@@ -213,9 +213,10 @@ impl Server {
         if let Some(i) = &self.engine.config.instructions {
             return i.clone();
         }
-        let mut s = String::from(
-            "Sees and controls this Mac. Coordinates are pixels of the most recent screenshot; the server maps \
+        let mut s = format!(
+            "Sees and controls {}. Coordinates are pixels of the most recent screenshot; the server maps \
              them to the screen.",
+            crate::platform::MACHINE
         );
         if self.engine.config.profile != ToolProfile::Computer {
             s.push_str(

@@ -10,7 +10,7 @@ pub fn list(engine: &Engine) -> Vec<Value> {
     let mut prompts = vec![json!({
         "name": "operate_computer",
         "title": "Operate the computer",
-        "description": "Carry out a task on this Mac using the computer-use tools, efficiently.",
+        "description": format!("Carry out a task on {} using the computer-use tools, efficiently.", crate::platform::MACHINE),
         "arguments": [
             { "name": "task", "description": "What to accomplish.", "required": true },
             { "name": "app", "description": "App to work in (name of a running app).", "required": false }

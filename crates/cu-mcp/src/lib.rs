@@ -41,6 +41,7 @@ mod keys;
 pub mod log;
 pub mod observe;
 pub mod paging;
+mod platform;
 mod prompts;
 pub mod protocol;
 mod resources;

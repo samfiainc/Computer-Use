@@ -49,11 +49,13 @@ pub fn definition(config: &Config) -> ToolDef {
              most recent screenshot (longest edge {}px by default); take a screenshot first. Actions: screenshot; \
              zoom (region [x0, y0, x1, y1] at full detail; coordinates stay in full-screenshot space); \
              cursor_position; mouse_move, left_click, right_click, middle_click, double_click, triple_click \
-             (coordinate; text = modifiers to hold, e.g. \"shift\" or \"cmd+shift\"); left_click_drag \
+             (coordinate; text = modifiers to hold, e.g. \"shift\" or \"{held}\"); left_click_drag \
              (start_coordinate -> coordinate); left_mouse_down / left_mouse_up; scroll (coordinate, \
-             scroll_direction, scroll_amount in wheel notches); key (text = chord like \"cmd+c\" or \"Return\"; \
+             scroll_direction, scroll_amount in wheel notches); key (text = chord like \"{copy}\" or \"Return\"; \
              several separated by spaces); hold_key (text, duration seconds); type (text); wait (duration seconds).",
-            config.max_dimension
+            config.max_dimension,
+            held = crate::platform::HELD,
+            copy = crate::platform::COPY,
         ),
         input_schema: json!({
             "type": "object",
@@ -239,16 +241,16 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
             ok("scrolled".into())
         }
         "key" => {
-            let chords = text()?
+            let presses = text()?
                 .split_whitespace()
-                .map(|s| crate::keys::parse_chord(s).map_err(|e| ToolError::Invalid(e.to_string())))
+                .map(|s| crate::keys::parse_press(s).map_err(|e| ToolError::Invalid(e.to_string())))
                 .collect::<Result<Vec<_>, _>>()?;
-            if chords.is_empty() {
+            if presses.is_empty() {
                 return Err(ToolError::Invalid("key requires a non-empty text".into()));
             }
-            for chord in chords {
+            for p in presses {
                 ctx.check_cancelled()?;
-                engine.perform(ctx, &Action::Key { chord })?;
+                super::exec::press(engine, ctx, p)?;
             }
             ok("pressed".into())
         }

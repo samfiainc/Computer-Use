@@ -449,9 +449,12 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
         ToolDef {
             name: "press_key",
             title: "Press key",
-            description: "Press a key or chord: \"return\", \"escape\", \"cmd+c\", \"cmd+shift+t\", \"page_down\". \
-                          Modifiers: cmd, shift, alt, ctrl, fn."
-                .into(),
+            description: format!(
+                "Press a key or chord: \"return\", \"escape\", \"{}\", \"{}\", \"page_down\". {}",
+                crate::platform::COPY,
+                crate::platform::REOPEN_TAB,
+                crate::platform::MODIFIER_NOTE
+            ),
             input_schema: object(
                 props(json!({
                     "key": { "type": "string", "minLength": 1, "maxLength": 64 },
@@ -713,11 +716,12 @@ pub fn all_definitions(config: &Config) -> Vec<ToolDef> {
              arguments. Each acting step waits for the screen to settle before the next, so never add waits. To \
              script past UI you cannot see yet, give a step a `target` (found when the step runs) instead of x/y, \
              and/or a `wait_for` condition (as the wait_for tool) that must hold before continuing: \
-             [{{\"tool\":\"press_key\",\"key\":\"cmd+s\"}}, \
+             [{{\"tool\":\"press_key\",\"key\":\"{save}\"}}, \
              {{\"tool\":\"type_text\",\"target\":{{\"role\":\"textfield\"}},\"text\":\"a.pdf\"}}, \
              {{\"tool\":\"click\",\"target\":{{\"text\":\"Save\",\"role\":\"button\"}},\"wait_for\":{{\"text\":\"Saved\"}}}}]. \
              x/y refer to the screenshot you see now. Stops at the first failed step and says which.",
-            exec::MAX_BATCH
+            exec::MAX_BATCH,
+            save = crate::platform::SAVE,
         ),
         input_schema: object(
             props(json!({

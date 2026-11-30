@@ -770,13 +770,28 @@ fn type_text(engine: &Engine, a: TypeArgs, ctx: &Ctx<'_>) -> R {
     )))
 }
 
+/// Press one parsed chord, holding the Windows key around it when it names one (Windows
+/// only). The release is never gated: refusing it would leave the key down.
+pub(crate) fn press(engine: &Engine, ctx: &Ctx<'_>, press: crate::keys::Press) -> Result<(), ToolError> {
+    if !press.windows_key {
+        return engine.perform(ctx, &Action::Key { chord: press.chord });
+    }
+    let win = crate::keys::WINDOWS_KEY;
+    engine.perform(ctx, &Action::KeyDown { key: win })?;
+    let pressed = engine.perform(ctx, &Action::Key { chord: press.chord });
+    let released = engine.backend.input.key_up(win, Modifiers::NONE);
+    pressed?;
+    released.map_err(ToolError::from)
+}
+
 fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
     too_long("key", a.key.len(), 64)?;
-    let chord: KeyChord = crate::keys::parse_chord(&a.key).map_err(|e| ToolError::Invalid(e.to_string()))?;
+    let parsed = crate::keys::parse_press(&a.key).map_err(|e| ToolError::Invalid(e.to_string()))?;
+    let chord: KeyChord = parsed.chord;
     let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
     for _ in 0..repeat {
         ctx.check_cancelled()?;
-        engine.perform(ctx, &Action::Key { chord })?;
+        press(engine, ctx, parsed)?;
     }
     Ok(ToolOutput::text(if repeat == 1 {
         format!("pressed {chord}")

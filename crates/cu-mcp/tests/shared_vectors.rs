@@ -34,6 +34,9 @@ fn key_names() {
     let mut c = both();
     for case in vectors()["keys"].as_array().unwrap() {
         let input = case["input"].as_str().unwrap();
+        if cfg!(windows) && case.get("windows").is_some() {
+            continue; // means something else on Windows; see cu_mcp's keys tests
+        }
         // The granular tool and the Anthropic-shaped one parse keys the same way.
         for (tool, args) in
             [("press_key", json!({ "key": input })), ("computer", json!({ "action": "key", "text": input }))]

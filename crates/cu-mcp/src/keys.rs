@@ -13,11 +13,37 @@
 //! "delete" key. (Before this module the server used `cu_core`'s parser, where `delete` is
 //! backspace.) Letters are lower-cased when modifiers are held, so `ctrl+A` is `ctrl+a`.
 //! Copied from `cu-agent`'s `keys.rs` because neither crate may depend on the other.
+//!
+//! On Windows `cmd` stays the shortcut key (the input driver presses it as Ctrl, so `cmd+c`
+//! and `ctrl+c` both copy), while the *platform-key* names `super` / `win` / `Meta` / `os` mean
+//! the Windows key, which [`parse_press`] holds around the rest of the chord (`super+r`), and
+//! the PC keys a Mac lacks (`Print`, `Menu`, `Pause`, ...) are native virtual keys.
 
 use cu_core::{Error, Key, KeyChord, Modifiers, Result};
 
-/// Parse one key name in any supported dialect.
-pub(crate) fn parse_key(name: &str) -> Result<Key> {
+/// The Windows key as the Windows input driver names it (the right Command keycode, the key in
+/// the same place on a Mac keyboard). Held like a modifier.
+pub(crate) const WINDOWS_KEY: Key = Key::Raw(54);
+
+/// Key names that mean something else on Windows. Same table as `cu_agent::keys`.
+fn windows_named(lower: &str) -> Option<Key> {
+    let vk = |code: u16| Key::Raw(0x8000 | code);
+    Some(match lower {
+        "super" | "super_l" | "super_r" | "superl" | "superr" | "meta" | "meta_l" | "meta_r" | "metal"
+        | "metar" | "win" | "windows" | "os" | "hyper" | "hyper_l" | "hyper_r" | "win_key"
+        | "windows_key" | "lwin" | "rwin" | "start" => WINDOWS_KEY,
+        "print" | "printscreen" | "print_screen" | "snapshot" | "sys_req" | "sysreq" => vk(0x2C),
+        "scroll_lock" | "scrolllock" => vk(0x91),
+        "pause" => vk(0x13),
+        "break" | "cancel" => vk(0x03),
+        "menu" | "contextmenu" | "apps" => vk(0x5D),
+        "num_lock" | "numlock" => vk(0x90),
+        _ => return None,
+    })
+}
+
+/// Parse one key name in any supported dialect; `windows` selects the Windows meanings.
+fn parse_key_for(name: &str, windows: bool) -> Result<Key> {
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
         return Ok(if c == ' ' { Key::Space } else { Key::Char(c) });
@@ -25,6 +51,11 @@ pub(crate) fn parse_key(name: &str) -> Result<Key> {
     let lower = name.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return Err(Error::InvalidArgument("empty key name".into()));
+    }
+    if windows {
+        if let Some(key) = windows_named(&lower) {
+            return Ok(key);
+        }
     }
     if let Some(key) = named(&lower) {
         return Ok(key);
@@ -181,15 +212,52 @@ fn split_plus(text: &str) -> Vec<&str> {
 /// Parse one `+`-joined chord such as `cmd+shift+t`, `Return`, `super+c` or `cmd++`. A chord of
 /// modifiers only taps the last one with the others held (`shift` taps Shift).
 pub(crate) fn parse_chord(text: &str) -> Result<KeyChord> {
+    chord_of(text, &parse_tokens(text, cfg!(windows))?)
+}
+
+/// One key press: a chord, with the Windows key held around it when `windows_key` is set
+/// (`super+r` on Windows). Never set off Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Press {
+    pub(crate) windows_key: bool,
+    pub(crate) chord: KeyChord,
+}
+
+/// Parse a chord that may also name the Windows key (on Windows): `super` alone taps it,
+/// `super+r` holds it while `r` is tapped.
+pub(crate) fn parse_press(text: &str) -> Result<Press> {
+    parse_press_for(text, cfg!(windows))
+}
+
+fn parse_press_for(text: &str, windows: bool) -> Result<Press> {
+    let keys = parse_tokens(text, windows)?;
+    let rest: Vec<Key> = keys.iter().copied().filter(|k| *k != WINDOWS_KEY).collect();
+    if !windows || rest.is_empty() || rest.len() == keys.len() {
+        return Ok(Press { windows_key: false, chord: chord_of(text, &keys)? });
+    }
+    // Held like a modifier, so letters name the physical key as with any modifier.
+    let mut chord = chord_of(text, &rest)?;
+    if let Key::Char(c) = chord.key {
+        chord.key = Key::Char(c.to_ascii_lowercase());
+    }
+    Ok(Press { windows_key: true, chord })
+}
+
+fn parse_tokens(text: &str, windows: bool) -> Result<Vec<Key>> {
     if text.trim().is_empty() && text != " " {
         return Err(Error::InvalidArgument("empty key combination".into()));
     }
     let tokens = if text == " " { vec![" "] } else { split_plus(text) };
+    tokens
+        .into_iter()
+        .map(|token| parse_key_for(if token.chars().count() == 1 { token } else { token.trim() }, windows))
+        .collect()
+}
+
+fn chord_of(text: &str, parsed: &[Key]) -> Result<KeyChord> {
     let mut modifier_keys: Vec<Key> = Vec::new();
     let mut keys = Vec::new();
-    for token in tokens {
-        let token = if token.chars().count() == 1 { token } else { token.trim() };
-        let key = parse_key(token)?;
+    for &key in parsed {
         if key.is_modifier() {
             if !modifier_keys.contains(&key) {
                 modifier_keys.push(key);
@@ -253,16 +321,39 @@ mod tests {
         assert_eq!(chord("Return"), "return");
         assert_eq!(chord("BackSpace"), "delete");
         assert_eq!(chord("Delete"), "forward_delete");
-        assert_eq!(chord("super+C"), "cmd+c");
+        if !cfg!(windows) {
+            assert_eq!(chord("super+C"), "cmd+c");
+        }
         assert_eq!(chord("ctrl++"), "ctrl+plus");
         assert_eq!(chord("shift"), "shift");
         assert_eq!(chord("cmd+shift"), "cmd+shift");
         assert!(parse_chord("ctrl+a+b").is_err());
-        assert!(matches!(parse_chord("Print"), Err(Error::Unsupported(_))));
+        if !cfg!(windows) {
+            assert!(matches!(parse_chord("Print"), Err(Error::Unsupported(_))));
+        }
         assert_eq!(
             parse_modifiers("ctrl+shift").unwrap(),
             Modifiers { ctrl: true, shift: true, ..Modifiers::NONE }
         );
         assert!(parse_modifiers("a").is_err());
+    }
+
+    #[test]
+    fn windows_presses() {
+        let press = |s: &str| parse_press_for(s, true).unwrap();
+        let p = press("super+R");
+        assert!(p.windows_key);
+        assert_eq!(p.chord, KeyChord::new(Key::Char('r'), Modifiers::NONE));
+        let p = press("win+shift+s");
+        assert!(p.windows_key);
+        assert_eq!(p.chord, KeyChord::new(Key::Char('s'), Modifiers::SHIFT));
+        // Alone, it is tapped.
+        assert_eq!(press("super"), Press { windows_key: false, chord: WINDOWS_KEY.into() });
+        // cmd stays the shortcut key (Ctrl on Windows).
+        assert_eq!(press("cmd+c"), Press { windows_key: false, chord: "cmd+c".parse().unwrap() });
+        assert_eq!(press("Print").chord.key, Key::Raw(0x802C));
+        // Elsewhere super is cmd, and nothing is held.
+        let p = parse_press_for("super+c", false).unwrap();
+        assert_eq!(p, Press { windows_key: false, chord: "cmd+c".parse().unwrap() });
     }
 }
