@@ -98,18 +98,28 @@ pub fn ensure_com() {
     }
 }
 
+/// How long a Shell call may take before the caller gets [`Error::Timeout`] (the worker thread
+/// is left to finish on its own, so a wedged shell extension never blocks the caller forever).
+pub const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Run `f` on a fresh single-threaded-apartment thread, as the Shell APIs
-/// (`ShellExecuteEx`, Shell items, app activation) require, and return its result.
+/// (`ShellExecuteEx`, Shell items, app activation) require, and return its result, or
+/// [`Error::Timeout`] after [`SHELL_TIMEOUT`].
 pub fn on_sta_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> cu_core::Result<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("cu-apps-shell".into())
         .spawn(move || {
             // SAFETY: this thread is ours; it ends (and with it the apartment) after `f`.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
             dpi::ensure();
-            f()
+            let _ = tx.send(f());
         })
-        .map_err(Error::Io)?
-        .join()
-        .map_err(|_| Error::other("shell worker thread panicked"))
+        .map_err(Error::Io)?;
+    rx.recv_timeout(SHELL_TIMEOUT).map_err(|e| match e {
+        std::sync::mpsc::RecvTimeoutError::Timeout => {
+            Error::Timeout(SHELL_TIMEOUT, "a Windows Shell call did not return".into())
+        }
+        std::sync::mpsc::RecvTimeoutError::Disconnected => Error::other("shell worker thread panicked"),
+    })
 }
