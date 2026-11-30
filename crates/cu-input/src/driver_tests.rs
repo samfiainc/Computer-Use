@@ -585,6 +585,7 @@ fn caps_lock_is_a_flags_changed_toggle() {
 }
 
 #[test]
+#[cfg(not(windows))]
 fn f21_to_f24_are_unsupported_and_post_nothing() {
     let d = driver();
     assert!(matches!(d.key_chord(KeyChord::from(Key::F(21))), Err(Error::Unsupported(_))));

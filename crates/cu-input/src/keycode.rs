@@ -354,7 +354,7 @@ pub enum KeyTarget {
 ///
 /// Control characters in `Key::Char` map to their keys (`'\n'`/`'\r'` → Return, `'\t'` → Tab,
 /// `'\u{8}'`/`'\u{7f}'` → Delete, `'\u{1b}'` → Escape, `' '` → Space). F21–F24 have no macOS
-/// keycode and return [`Error::Unsupported`].
+/// keycode and return [`Error::Unsupported`] there; on Windows they map to native virtual keys.
 pub fn key_target(key: Key) -> Result<KeyTarget> {
     use KeyTarget::{Code, Media};
     Ok(match key {
@@ -367,6 +367,11 @@ pub fn key_target(key: Key) -> Result<KeyTarget> {
             c => KeyTarget::Char(c),
         },
         Key::F(n @ 1..=20) => Code(F_KEYS[n as usize - 1]),
+        #[cfg(windows)]
+        Key::F(n @ 21..=24) => {
+            Code(crate::win::keys::WIN_VK_BASE | (crate::win::keys::vk::F1 + u16::from(n) - 1))
+        }
+        #[cfg(not(windows))]
         Key::F(n @ 21..=24) => return Err(Error::Unsupported(format!("F{n} has no macOS virtual keycode"))),
         Key::F(n) => return Err(Error::InvalidArgument(format!("no such function key F{n}"))),
         Key::Raw(code) => Code(code),
@@ -466,7 +471,14 @@ fn keypad_from_name(name: &str) -> Option<Key> {
 /// `numpad_*`, and with symbols such as `kp_+`). Keypad keys come back as `Key::Raw`. Note that
 /// `cu_core` alone parses `kp_enter` as the main Return key; this function keeps it on the
 /// keypad.
+///
+/// Also accepts `win_key`, `windows_key`, `lwin` and `start` for the Windows key
+/// ([`crate::win::keys::windows_key`]; the right Command key on macOS), which `cu_core` cannot
+/// name because it parses `win` / `super` / `meta` as Command.
 pub fn parse_key(s: &str) -> Result<Key> {
+    if matches!(s.trim().to_ascii_lowercase().as_str(), "win_key" | "windows_key" | "lwin" | "start") {
+        return Ok(crate::win::keys::windows_key());
+    }
     match keypad_from_name(s) {
         Some(k) => Ok(k),
         None => s.parse(),
@@ -720,7 +732,12 @@ mod tests {
             assert_eq!(implicit_flags(code), expected, "F{}", i + 1);
         }
         for n in 21..=24 {
-            assert!(matches!(key_target(Key::F(n)), Err(Error::Unsupported(_))));
+            let r = key_target(Key::F(n));
+            if cfg!(windows) {
+                assert!(matches!(r, Ok(KeyTarget::Code(c)) if c & crate::win::keys::WIN_VK_BASE != 0));
+            } else {
+                assert!(matches!(r, Err(Error::Unsupported(_))));
+            }
         }
         assert!(matches!(key_target(Key::F(0)), Err(Error::InvalidArgument(_))));
         assert!(matches!(key_target(Key::F(25)), Err(Error::InvalidArgument(_))));
@@ -781,6 +798,9 @@ mod tests {
         assert_eq!(parse_key("kp_.").unwrap(), Key::Raw(kvk::KEYPAD_DECIMAL));
         assert_eq!(parse_key("kp_clear").unwrap(), Key::Raw(kvk::KEYPAD_CLEAR));
         assert_eq!(parse_key("return").unwrap(), Key::Return, "non-keypad names fall through");
+        assert_eq!(parse_key("win_key").unwrap(), Key::Raw(kvk::RIGHT_COMMAND));
+        assert_eq!(parse_key("Windows_Key").unwrap(), Key::Raw(kvk::RIGHT_COMMAND));
+        assert_eq!(parse_key("win").unwrap(), Key::Command, "cu_core's spelling is unchanged");
         assert!(parse_key("kp_x").is_err());
         assert_eq!(keypad_key('9'), Some(Key::Raw(kvk::KEYPAD_9)));
         assert_eq!(keypad_key('/'), Some(Key::Raw(kvk::KEYPAD_DIVIDE)));

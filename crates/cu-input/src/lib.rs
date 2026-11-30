@@ -61,6 +61,7 @@ pub mod quirks;
 pub mod scroll;
 pub mod sink;
 pub mod text;
+pub mod win;
 
 #[cfg(target_os = "macos")]
 mod macos;
