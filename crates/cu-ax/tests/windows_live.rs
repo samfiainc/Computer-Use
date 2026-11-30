@@ -154,6 +154,24 @@ fn find<'a>(root: &'a Element, role: &str, title: Option<&str>) -> &'a Element {
         .unwrap_or_else(|| panic!("no {role} {title:?} in {root:#?}"))
 }
 
+/// The first snapshot of a process can meet UI Automation still starting up (loading its
+/// proxies): retry a few times and report what happened.
+fn first_tree(backend: &AxBackend, options: &TreeOptions) -> cu_core::Tree {
+    for attempt in 1..=3 {
+        let started = Instant::now();
+        match backend.tree(options) {
+            Ok(tree) => {
+                report(&format!("first snapshot (attempt {attempt}): {:?}", started.elapsed()));
+                return tree;
+            }
+            Err(e) => {
+                report(&format!("first snapshot attempt {attempt} failed after {:?}: {e}", started.elapsed()))
+            }
+        }
+    }
+    panic!("no snapshot in three attempts");
+}
+
 fn wait_until(mut done: impl FnMut() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(3);
     while Instant::now() < until {
@@ -174,7 +192,7 @@ fn uia_tree_has_the_fixture_controls_with_their_roles() {
     let fixture = Fixture::new(0);
     let backend = AxBackend::new();
     assert!(backend.is_trusted());
-    let tree = backend.tree(&fixture.target()).unwrap();
+    let tree = first_tree(&backend, &fixture.target());
     assert_eq!(tree.pid as u32, std::process::id());
     assert_eq!(tree.root.role, "AXWindow");
     assert_eq!(tree.root.title.as_deref(), Some("cu-ax live"));
@@ -229,7 +247,7 @@ fn uia_press_set_value_and_focus_work() {
     }
     let fixture = Fixture::new(0);
     let backend = AxBackend::new();
-    let tree = backend.tree(&fixture.target()).unwrap();
+    let tree = first_tree(&backend, &fixture.target());
     let save = find(&tree.root, "AXButton", Some("Save")).id.clone().unwrap();
     let edit = find(&tree.root, "AXTextField", None).id.clone().unwrap();
     let agree = find(&tree.root, "AXCheckBox", Some("Agree")).id.clone().unwrap();
@@ -269,7 +287,7 @@ fn uia_change_events_arrive() {
     let fixture = Fixture::new(0);
     let backend = AxBackend::new();
     let pid = std::process::id() as i32;
-    let tree = backend.tree(&fixture.target()).unwrap();
+    let tree = first_tree(&backend, &fixture.target());
     let edit = find(&tree.root, "AXTextField", None).id.clone().unwrap();
     let agree = find(&tree.root, "AXCheckBox", Some("Agree")).id.clone().unwrap();
     let events = backend.watch(pid, ChangeMask::ALL).unwrap();
@@ -298,9 +316,50 @@ fn uia_tree_fetch_speed() {
         return;
     }
     let fixture = Fixture::new(600);
+    measure("in-process window", fixture.hwnd);
+
+    // The same window in another process (this test binary, re-run as a fixture host): the
+    // case that matters, where every request crosses a process boundary.
+    let mut host = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["fixture_host", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("CU_AX_FIXTURE_HOST", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(host.stdout.take().unwrap()));
+    let hwnd = lines
+        .find_map(|l| l.ok()?.strip_prefix("CU_AX_HWND=").map(|h| h.trim().parse::<usize>().unwrap()))
+        .expect("fixture host window");
+    std::thread::sleep(Duration::from_millis(300));
+    measure("other process", hwnd);
+    drop(host.stdin.take());
+    let _ = host.kill();
+    let _ = host.wait();
+}
+
+/// Host the 600-button window for `uia_tree_fetch_speed` when re-run as its child.
+#[test]
+#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn fixture_host() {
+    if std::env::var("CU_AX_FIXTURE_HOST").as_deref() != Ok("1") {
+        return;
+    }
+    let fixture = Fixture::new(600);
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "CU_AX_HWND={}", fixture.hwnd);
+    let _ = out.flush();
+    drop(out);
+    let mut sink = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut sink);
+}
+
+fn measure(what: &str, hwnd: usize) {
+    let target = TreeOptions { target: TreeTarget::Window(WindowId(hwnd as u32)), ..TreeOptions::default() };
+    first_tree(&AxBackend::new(), &target);
     for (label, whole) in [("whole subtree", Some(true)), ("level by level", Some(false))] {
         let backend = AxBackend::with_config(AxConfig { whole_subtree: whole, ..Default::default() });
-        let options = TreeOptions { visible_only: false, ..fixture.target() };
+        let options = TreeOptions { visible_only: false, ..target };
         let mut best = Duration::MAX;
         let mut count = 0;
         for _ in 0..5 {
@@ -312,8 +371,29 @@ fn uia_tree_fetch_speed() {
         assert!(count > 600, "{count}");
         let per_thousand = best.as_secs_f64() * 1000.0 * 1000.0 / count as f64;
         report(&format!(
-            "cu-ax UIA tree fetch ({label}): {count} elements in {:.2} ms = {per_thousand:.2} ms per 1000 elements",
+            "cu-ax UIA tree fetch, {what} ({label}): {count} elements in {:.2} ms = {per_thousand:.2} ms per 1000 elements",
             best.as_secs_f64() * 1000.0
         ));
+        if whole == Some(true) {
+            // What each property costs on one button, read on its own.
+            let tree = backend.tree(&options).unwrap();
+            let button = tree.root.find(|e| e.role == "AXButton").unwrap().id.clone().unwrap();
+            let names: Vec<&str> = cu_ax::uia::PROPERTY_NAMES.iter().map(|(_, n)| *n).collect();
+            let costs = backend.profile_attributes(&button, &names, 20).unwrap();
+            let line: Vec<String> = costs
+                .iter()
+                .map(|c| {
+                    format!(
+                        "{}={}us{}",
+                        c.attribute,
+                        c.mean.as_micros(),
+                        if c.supported { "" } else { "(-)" }
+                    )
+                })
+                .collect();
+            report(&format!("cu-ax UIA property costs, {what}: {}", line.join(" ")));
+            let batch = backend.profile_batch(&button, &names, 20).unwrap();
+            report(&format!("cu-ax UIA all properties in one request, {what}: {batch:?}"));
+        }
     }
 }
