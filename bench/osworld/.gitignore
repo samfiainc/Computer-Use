@@ -17,3 +17,4 @@ results/**/claude.stderr
 .uv-cache/
 logs_*.txt
 results/**/videos/
+vm-dev-*/
