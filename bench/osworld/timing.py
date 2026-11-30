@@ -18,8 +18,8 @@ and `result.json`:
 - first_s       session start -> first assistant event (part of model_s).
 - tool_s        tool execution: every gap that ends in a tool result (assistant tool call -> result).
 - wait_s        fixed waits the model asked for: the `ms` of every `wait` call, including the
-                `wait` steps inside `batch` (part of tool_s; `wait_for` is conditional and not
-                counted).
+                `wait` steps inside `batch`, plus a batch's `pause_ms` between its steps (part of
+                tool_s; `wait_for` and `settle` end on a condition and are not counted).
 - turns         model responses (assistant events grouped by message id; one response can
                 carry several tool calls).
 - screenshots   screenshots the model asked for: `screenshot` calls (also inside `batch`) plus
@@ -85,6 +85,12 @@ def inner_steps(name: str, args: dict):
 def count_requests(name: str, args: dict) -> dict:
     """Fixed waits and screenshots one tool call asks for."""
     out = {"wait_ms": 0.0, "waits": 0, "screenshots": 0}
+    if name == "batch":  # `pause_ms` sleeps between consecutive steps
+        steps = args.get("actions") or args.get("steps") or []
+        try:
+            out["wait_ms"] += float(args.get("pause_ms") or 0) * max(0, len(steps) - 1)
+        except (TypeError, ValueError):
+            pass
     for tool, a in inner_steps(name, args):
         if tool == "wait":
             ms = a.get("ms")
@@ -332,6 +338,9 @@ def report_md(runs: list[tuple[str, list[dict], dict]]) -> str:
     for name, _, s in runs:
         out += where_time_goes(name, s["overall"])
     for name, rows, s in runs:
+        if not rows:
+            out += [f"## `{name}`", "", "No task reached evaluation.", ""]
+            continue
         models = sorted({r.get("model") or "?" for r in rows})
         out += [f"## `{name}`", "", f"Model: {', '.join(models)}.", ""]
         out += domain_table(s)
