@@ -545,8 +545,12 @@ mod tests {
         let overlay = WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT;
         assert_eq!(layer_for(&raw("Overlay", overlay)), OVERLAY_LAYER);
         // Topmost and utility windows stay inside the band `window::window_at` hit-tests.
-        assert!((NORMAL_LAYER..=crate::window::STATUS_LAYER).contains(&TOPMOST_LAYER));
-        assert!(TOPMOST_LAYER < DOCK_LAYER && UTILITY_LAYER < TOPMOST_LAYER);
+        const {
+            assert!(
+                NORMAL_LAYER < UTILITY_LAYER && UTILITY_LAYER < TOPMOST_LAYER && TOPMOST_LAYER < DOCK_LAYER
+            )
+        };
+        const { assert!(TOPMOST_LAYER <= crate::window::STATUS_LAYER) };
     }
 
     #[test]
