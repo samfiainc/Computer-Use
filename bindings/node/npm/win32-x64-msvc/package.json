@@ -1,0 +1,18 @@
+{
+  "name": "computer-use-native-win32-x64-msvc",
+  "version": "0.1.0",
+  "description": "Prebuilt computer-use-native binary for Windows x64",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/samfiainc/Computer-Use.git",
+    "directory": "bindings/node"
+  },
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "main": "computer-use.win32-x64-msvc.node",
+  "files": ["computer-use.win32-x64-msvc.node"],
+  "engines": {
+    "node": ">=18.17"
+  }
+}

@@ -29,17 +29,17 @@ test('the adapters subpath matches the main entry', async () => {
   }
 });
 
-test('package.json declares both platforms and no install-time scripts', () => {
+test('package.json declares every platform and no install-time scripts', () => {
   const pkg = require('computer-use-native/package.json');
-  assert.deepEqual(pkg.napi.targets, ['aarch64-apple-darwin', 'x86_64-apple-darwin']);
-  assert.deepEqual(pkg.os, ['darwin']);
+  assert.deepEqual(pkg.napi.targets, ['aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc']);
+  assert.deepEqual(pkg.os, ['darwin', 'win32']);
   for (const hook of ['preinstall', 'install', 'postinstall']) assert.equal(pkg.scripts[hook], undefined);
-  for (const arch of ['arm64', 'x64']) {
-    const sub = require(`../npm/darwin-${arch}/package.json`);
-    assert.equal(sub.name, `${pkg.name}-darwin-${arch}`);
+  for (const [platform, os, arch] of [['darwin-arm64', 'darwin', 'arm64'], ['darwin-x64', 'darwin', 'x64'], ['win32-x64-msvc', 'win32', 'x64']]) {
+    const sub = require(`../npm/${platform}/package.json`);
+    assert.equal(sub.name, `${pkg.name}-${platform}`);
     assert.equal(sub.version, pkg.version);
-    assert.deepEqual([sub.os, sub.cpu], [['darwin'], [arch]]);
-    assert.equal(sub.main, `computer-use.darwin-${arch}.node`);
+    assert.deepEqual([sub.os, sub.cpu], [[os], [arch]]);
+    assert.equal(sub.main, `computer-use.${platform}.node`);
   }
 });
 
@@ -63,7 +63,7 @@ test('require and import share one native instance and one set of classes', asyn
 
 test('the loader tries every candidate and explains what went wrong', () => {
   const native = require('../lib/native.cjs');
-  assert.match(native.__path, /computer-use\.darwin-(arm64|x64)\.node$/);
+  assert.match(native.__path, /computer-use\.(darwin-(arm64|x64)|win32-x64-msvc)\.node$/);
   assert.ok(!Object.keys(native).includes('__path') && !Object.keys(native).includes('__load'));
   const load = native.__load;
 

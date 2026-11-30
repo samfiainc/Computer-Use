@@ -9,8 +9,9 @@
 const path = require('node:path');
 
 const { platform, arch } = process;
-const triple = `${platform}-${arch}`;
-const SUPPORTED = new Set(['darwin-arm64', 'darwin-x64']);
+// napi-rs names a Windows build after its ABI as well (`win32-x64-msvc`); macOS has none.
+const triple = platform === 'win32' ? `${platform}-${arch}-msvc` : `${platform}-${arch}`;
+const SUPPORTED = new Set(['darwin-arm64', 'darwin-x64', 'win32-x64-msvc']);
 
 /** Where the addon may be, in order of preference. */
 function candidates() {
@@ -41,7 +42,7 @@ function load(list = candidates(), req = require) {
     }
   }
   const hint = !SUPPORTED.has(triple)
-    ? `Prebuilt binaries exist for ${[...SUPPORTED].join(' and ')} only.`
+    ? `Prebuilt binaries exist for ${[...SUPPORTED].join(', ')} only.`
     : broken
       ? 'A binary was found but could not be loaded; rebuild it with `npm run build` in the package directory (needs a Rust toolchain) or reinstall the package.'
       : 'Reinstall so the optional dependency for this platform is fetched, or run `npm run build` in the package directory (needs a Rust toolchain).';

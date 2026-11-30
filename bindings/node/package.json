@@ -26,7 +26,7 @@
     "./package.json": "./package.json"
   },
   "files": ["lib", "README.md"],
-  "os": ["darwin"],
+  "os": ["darwin", "win32"],
   "cpu": ["arm64", "x64"],
   "engines": {
     "node": ">=18.17"
@@ -34,7 +34,7 @@
   "napi": {
     "binaryName": "computer-use",
     "packageName": "computer-use-native",
-    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
   },
   "scripts": {
     "build": "napi build --platform --release --no-js --dts lib/native.d.ts",

@@ -1,16 +1,17 @@
 # Releasing `computer-use-native`
 
 Nothing has been published yet. This is the manual procedure, followed by what an automated
-pipeline would need. Three npm packages make up a release, always at the same version:
+pipeline would need. Four npm packages make up a release, always at the same version:
 
 | Package | Contents | Source |
 | --- | --- | --- |
 | `computer-use-native` | `lib/` (JavaScript, typings) and the README | `bindings/node/` |
 | `computer-use-native-darwin-arm64` | `computer-use.darwin-arm64.node` | `bindings/node/npm/darwin-arm64/` |
 | `computer-use-native-darwin-x64` | `computer-use.darwin-x64.node` | `bindings/node/npm/darwin-x64/` |
+| `computer-use-native-win32-x64-msvc` | `computer-use.win32-x64-msvc.node` | `bindings/node/npm/win32-x64-msvc/` |
 
 The main package has no runtime dependencies. It finds the addon through
-`optionalDependencies` on the two platform packages; npm installs only the one whose `os` /
+`optionalDependencies` on the platform packages; npm installs only the one whose `os` /
 `cpu` match. `lib/native.cjs` prefers a locally built addon next to `package.json` (which only
 exists in a checkout) and otherwise loads the platform package.
 
@@ -43,11 +44,12 @@ exists in a checkout) and otherwise loads the platform package.
 
 ## 1. Bump the version
 
-The same version string goes in four places:
+The same version string goes in five places:
 
 - `bindings/node/package.json` (`version`)
 - `bindings/node/npm/darwin-arm64/package.json`
 - `bindings/node/npm/darwin-x64/package.json`
+- `bindings/node/npm/win32-x64-msvc/package.json`
 - `bindings/node/Cargo.toml` (`version`; not published anywhere, kept in step for crash reports)
 
 `npx napi version` copies the root version into the `npm/*` manifests. Then refresh the lock
@@ -55,6 +57,10 @@ file with `npm install --package-lock-only`. `test/entry.test.cjs` fails if the 
 disagree, and `scripts/verify-pack.sh` refuses to pack if they do.
 
 ## 2. Build both architectures
+
+(The Windows binary, `computer-use.win32-x64-msvc.node`, is built the same way with
+`npm run build` on a Windows x64 machine with the MSVC toolchain, as the `node binding
+(windows-latest)` CI job does.)
 
 On a Mac with Xcode's command-line tools and a Rust toolchain that has both targets
 (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`):
