@@ -454,3 +454,21 @@ fn uia_speed_matrix_c_release() {
         speed_matrix("run", true);
     }
 }
+
+/// Shows the speed matrices in the CI log. Passing tests' output is not shown there and the job
+/// summary is not readable through the API, so this one reports by failing, with the tables
+/// as its message, whenever both were produced.
+#[test]
+#[ignore = "reports the speed matrix; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_d_report() {
+    if !live() {
+        return;
+    }
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or(target, std::path::PathBuf::from);
+    let tables: Vec<String> = ["debug", "release"]
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(target.join(p).join("examples/uia_speed.md")).ok())
+        .collect();
+    assert!(tables.is_empty(), "REPORT ONLY, not a defect: the UIA speed matrices\n\n{}", tables.join("\n"));
+}

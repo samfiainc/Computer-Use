@@ -14,7 +14,8 @@
 //!
 //! It launches applications (Notepad, Explorer, Edge) and creates windows, so it must only run
 //! on a disposable machine: it refuses to start unless `CU_LIVE_TESTS=1`. It never sends input.
-//! Results go to stdout and, as a markdown table, to `$GITHUB_STEP_SUMMARY` when that is set.
+//! Results go to stdout, to `uia_speed.md` next to the executable and, as a markdown table,
+//! to `$GITHUB_STEP_SUMMARY` when that is set.
 
 #[cfg(not(windows))]
 fn main() {
@@ -685,6 +686,10 @@ mod speed {
             if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
                 let _ = f.write_all(markdown.as_bytes());
             }
+        }
+        // Also next to the executable (`target/<profile>/examples/`), for the live test to show.
+        if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_owned())) {
+            let _ = std::fs::write(dir.join("uia_speed.md"), &markdown);
         }
         println!("\n{markdown}");
     }
