@@ -12,7 +12,9 @@ use std::sync::{Mutex, OnceLock};
 use cu_core::{Error, Frame, Result};
 use windows::core::{Interface, HSTRING};
 use windows::Globalization::Language;
-use windows::Graphics::Imaging::{BitmapBufferAccessMode, BitmapPixelFormat, SoftwareBitmap};
+use windows::Graphics::Imaging::{
+    BitmapAlphaMode, BitmapBufferAccessMode, BitmapPixelFormat, SoftwareBitmap,
+};
 use windows::Media::Ocr::OcrEngine;
 use windows::Win32::System::WinRT::IMemoryBufferByteAccess;
 
@@ -141,8 +143,15 @@ impl WinOcr {
             return Ok(pool.swap_remove(i));
         }
         drop(pool);
-        SoftwareBitmap::Create(BitmapPixelFormat::Bgra8, width as i32, height as i32)
-            .map_err(|e| win_err("bitmap", e))
+        // Alpha is ignored: GDI-based captures leave it 0, which as premultiplied (the default
+        // mode) would read as fully transparent.
+        SoftwareBitmap::CreateWithAlpha(
+            BitmapPixelFormat::Bgra8,
+            width as i32,
+            height as i32,
+            BitmapAlphaMode::Ignore,
+        )
+        .map_err(|e| win_err("bitmap", e))
     }
 
     fn give(&self, bitmap: SoftwareBitmap) {

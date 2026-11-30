@@ -45,6 +45,13 @@
 //! # Ok(()) }
 //! ```
 //!
+//! On Windows the same API runs the on-device `Windows.Media.Ocr` engine instead of Vision:
+//! the frame's pixels are copied once into a `SoftwareBitmap`, frames beyond the engine's
+//! `MaxImageDimension` are downscaled or banded, and word boxes come back measured. The engine
+//! reports no confidence ([`WINDOWS_OCR_CONFIDENCE`] is used) and has one recognition level;
+//! see [`VisionOcr`] for which options apply. It needs an OCR language pack
+//! ([`VisionOcr::supported_languages`]).
+//!
 //! The search, layout, caching and geometry code is platform-free; on other platforms the
 //! recognition calls return [`cu_core::Error::Unsupported`].
 
