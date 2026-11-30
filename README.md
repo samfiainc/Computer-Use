@@ -1,6 +1,6 @@
 # Computer-Use
 
-A Rust toolkit that lets AI agents see and control a Mac: screen capture, synthetic mouse and
+A Rust toolkit that lets AI agents see and control a Mac or a Windows PC: screen capture, synthetic mouse and
 keyboard input, the accessibility tree, app and window control, and on-device OCR, plus the
 frontends that expose them: a Rust facade, the `cu` command line, an MCP server, a daemon, a C
 ABI, Python and Node bindings, and adapters for LLM providers' computer-use tool schemas.
@@ -31,6 +31,7 @@ It is a library first. Every capability sits behind a small trait in one platfor
 - [Measured numbers](#measured-numbers)
 - [Building and testing](#building-and-testing)
 - [macOS permissions](#macos-permissions)
+- [Windows](#windows)
 - [Open items](#open-items)
 - [Documentation](#documentation)
 
@@ -416,8 +417,9 @@ Several crate READMEs carry their own tables, each with the conditions it was ta
 
 ## Building and testing
 
-The workspace declares `rust-version = "1.88"`. The real backends target macOS; the workspace
-also compiles on Linux, where platform crates return `Error::Unsupported`.
+The workspace declares `rust-version = "1.88"`. The real backends target macOS and Windows
+([building on Windows](docs/windows.md#building-and-running)); the workspace also compiles on
+Linux, where platform crates return `Error::Unsupported`.
 
 ```sh
 cargo build --workspace
@@ -447,6 +449,29 @@ A missing permission is reported as `Error::PermissionDenied(Permission::…)`; 
 in a loop and tests skip rather than fail. [docs/permissions.md](docs/permissions.md) covers how
 to grant each permission to a terminal, an app bundle or a daemon, and how absence is detected.
 
+## Windows
+
+The same crates, types and `system_backend()` run on Windows 10 (1903+) and 11. Each platform
+crate has a `windows/` module next to its `macos/` one; frontends are unchanged.
+[docs/windows.md](docs/windows.md) covers the architecture, the coordinate model, UIPI and
+elevation, the key mapping (`cmd` is Ctrl), building with the MSVC or GNU toolchain, and the
+MCP configuration for Claude Desktop and Claude Code.
+
+| Capability | macOS | Windows |
+| --- | --- | --- |
+| Screen capture | ScreenCaptureKit streams | DXGI Desktop Duplication (dirty rects), Windows.Graphics.Capture for windows, GDI fallback |
+| Input | CGEvent | batched `SendInput`; `PostMessage` for background windows |
+| Accessibility | AXUIElement | UI Automation with cache requests (AX role names) |
+| Apps and windows | NSWorkspace, CGWindowList, AX | Win32 window list, shell launch, WinEvent hooks |
+| OCR | Vision | Windows.Media.Ocr |
+| Change events for waits | capture stream, AXObserver, workspace notifications | dirty rects, UIA events, WinEvent hooks |
+| Permissions | TCC grants (Screen Recording, Accessibility) | none to grant; UIPI blocks elevated windows unless the agent is elevated |
+| Kill switch | HID poll or listen-only event tap | `GetAsyncKeyState` poll or low-level hooks |
+| Daemon transport | Unix socket | AF_UNIX socket with SID checks |
+| Verified on real hardware | read paths (one session) | not yet: unit tests and live tests on CI runners only |
+
+Other systems (Linux) compile, and the platform crates return `Error::Unsupported`.
+
 ## Open items
 
 - **Real-OS validation is partial.** Capture and accessibility reads have run on a real screen
@@ -468,6 +493,7 @@ to grant each permission to a terminal, an app bundle or a daemon, and how absen
 - [docs/ci-status.md](docs/ci-status.md): the CI jobs and their current state
 - [docs/architecture.md](docs/architecture.md): layering, data flow, threading, latency, testing
 - [docs/permissions.md](docs/permissions.md): TCC permissions and how to grant them
+- [docs/windows.md](docs/windows.md): the Windows backends, coordinates, UIPI, keys, building
 - [docs/contributing.md](docs/contributing.md): toolchain, build, test, bench, live tests, commits
 - [docs/benchmarks/README.md](docs/benchmarks/README.md): benchmark results and methodology
 - [docs/research/landscape.md](docs/research/landscape.md): survey of existing computer-use tools
