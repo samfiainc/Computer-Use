@@ -20,6 +20,35 @@
 //! `open` (a URL, path or app name). Clicks on elements that support `AXPress` are pressed
 //! through accessibility (no mouse movement, works when occluded).
 //!
+//! # Scripts: a whole flow in one call
+//!
+//! A model turn costs seconds, so `act` is a small script language rather than a list of
+//! clicks on what is already visible:
+//!
+//! * **Late-bound targets.** Wherever a mark number goes, a *target* may go instead: a label
+//!   (`"Save"`) or `{"text": "Save", "role": "button", "timeout_ms": 3000}`. It is looked up
+//!   when the step runs — after the screen has settled from the steps before it — and waited
+//!   for if it is not there yet, so a script can click through a dialog the model has not
+//!   seen. A label that equals the text beats labels that merely contain it; anything still
+//!   ambiguous fails with the candidates and their mark numbers; a disabled match is waited
+//!   for until it is enabled. With no such element, text found on screen by OCR is clicked.
+//! * **Conditions.** Any step may carry `wait_for` (the input of the `wait_for` tool): after
+//!   the step's action, the script continues only once the condition holds. A step may also be
+//!   a `wait_for` alone. This replaces fixed waits and doubles as the script's assertion.
+//! * **Stop at the first failure.** The result names the failed step and carries the UI as
+//!   it is at that point, so the model continues from there instead of starting over.
+//!
+//! ```text
+//! {"actions": [
+//!   {"key": "cmd+s"},
+//!   {"type": "report.pdf", "into": {"role": "textfield"}},
+//!   {"click": "Save", "wait_for": {"window": "report.pdf"}}]}
+//! ```
+//!
+//! The vocabulary (`target` as text and role, `wait_for` conditions, stop at the first failed
+//! step) is the one `cu-mcp`'s `batch` tool teaches, so a model moves between the two
+//! frontends without relearning.
+//!
 //! The schemas are deliberately small (a few hundred tokens for all four). Declare them with
 //! [`anthropic_tools`], [`openai_tools`] or [`gemini_tools`] and route calls to
 //! [`FastTools::handle_call`] from [`crate::Agent::handle_custom_tools_with`]:
@@ -75,6 +104,7 @@ pub struct FastToolDef {
 pub fn definitions() -> Vec<FastToolDef> {
     let int = json!({"type": "integer"});
     let string = json!({"type": "string"});
+    let target = json!({"type": ["integer", "string", "object"]});
     vec![
         FastToolDef {
             name: OBSERVE,
@@ -84,16 +114,19 @@ pub fn definitions() -> Vec<FastToolDef> {
         },
         FastToolDef {
             name: ACT,
-            description: "Run UI actions in order, stop at the first failure, then return what changed. \
-                Each action has one verb: click|double_click|right_click|focus: mark; set: mark with value; \
-                type: text (into: mark); key: e.g. \"cmd+s\"; scroll: mark (optional) with dy/dx wheel clicks \
-                (+ = down/right); wait_ms; open: URL, file or app.",
+            description: "Run a script of UI actions in order, stop at the first failure, then return what \
+                changed. Put every step you are sure of in one call. Each action has one verb: \
+                click|double_click|right_click|focus: mark; set: mark with value; type: text (into: mark); \
+                key: e.g. \"cmd+s\"; scroll: mark (optional) with dy/dx wheel clicks (+ = down/right); open: \
+                URL, file or app. A mark is a number, or a target found when the step runs and waited for: \
+                \"Save\" or {text, role}; use it for UI an earlier step opens. Any step may add wait_for \
+                (same input as the wait_for tool) to continue only once it holds. Never add fixed waits.",
             parameters: json!({"type": "object", "properties": {
                 "actions": {"type": "array", "items": {"type": "object", "properties": {
-                    "click": int, "double_click": int, "right_click": int, "focus": int,
-                    "set": int, "value": string, "type": string, "into": int, "key": string,
-                    "scroll": int, "dy": {"type": "number"}, "dx": {"type": "number"},
-                    "wait_ms": int, "open": string}}},
+                    "click": target, "double_click": target, "right_click": target, "focus": target,
+                    "set": target, "value": string, "type": string, "into": target, "key": string,
+                    "scroll": target, "dy": {"type": "number"}, "dx": {"type": "number"},
+                    "wait_ms": int, "open": string, "wait_for": {"type": "object"}}}},
                 "observe": {"type": "string", "enum": ["delta", "full", "none"]}},
                 "required": ["actions"]}),
         },
@@ -105,10 +138,10 @@ pub fn definitions() -> Vec<FastToolDef> {
         FastToolDef {
             name: WAIT_FOR,
             description: "Wait for one condition instead of guessing a delay, then return the observation: text \
-                on screen; mark or label (element) exists, or has state / value; app or window (title) is \
-                frontmost; stable: the screen stopped changing. gone: the opposite.",
+                on screen; mark or label (element, optionally of a role) exists, or has state / value; app or \
+                window (title) is frontmost; stable: the screen stopped changing. gone: the opposite.",
             parameters: json!({"type": "object", "properties": {
-                "text": string, "mark": int, "label": string,
+                "text": string, "mark": int, "label": string, "role": string,
                 "state": {"type": "string", "enum": ["exists", "enabled", "disabled", "focused"]},
                 "value": string, "app": string, "window": string, "stable": {"type": "boolean"},
                 "gone": {"type": "boolean"}, "timeout_ms": int}}),
@@ -213,6 +246,9 @@ pub struct FastOptions {
     pub max_wait: Duration,
     /// Accessibility tree walk limit (built-in observer).
     pub max_nodes: u32,
+    /// How long a late-bound target (`{"click": "Save"}`) is waited for when it is not on
+    /// screen yet, unless the target says otherwise.
+    pub target_timeout: Duration,
 }
 
 impl Default for FastOptions {
@@ -223,6 +259,7 @@ impl Default for FastOptions {
             wait_poll: Duration::from_millis(150),
             max_wait: Duration::from_secs(15),
             max_nodes: 4000,
+            target_timeout: Duration::from_secs(3),
         }
     }
 }
@@ -319,8 +356,8 @@ impl FastTools {
         let mut failure = None;
         self.executor.set_call_name(ACT);
         for (i, action) in actions.iter().enumerate() {
-            match self.lower(action).and_then(|ops| self.executor.run(&ops)) {
-                Ok(_) => done += 1,
+            match self.step(action) {
+                Ok(()) => done += 1,
                 Err(e) => {
                     failure = Some(format!("action {} ({}) failed: {e}", i + 1, action));
                     break;
@@ -350,14 +387,160 @@ impl FastTools {
         Ok(CustomResult { text, is_error: failure.is_some() })
     }
 
-    fn mark(&self, value: &Value, verb: &str) -> Result<&FastMark> {
-        let index = value
+    /// One step of an `act` script: its action, then its `wait_for` condition if it has one.
+    fn step(&mut self, action: &Value) -> Result<()> {
+        let condition = action.get("wait_for").filter(|v| !v.is_null());
+        let has_verb =
+            action.as_object().is_some_and(|o| o.iter().any(|(k, v)| k != "wait_for" && !v.is_null()));
+        if has_verb || condition.is_none() {
+            let ops = self.lower(action)?;
+            self.executor.run(&ops)?;
+        }
+        if let Some(condition) = condition {
+            let (met, what, timeout) = self.await_condition(condition)?;
+            if !met {
+                return Err(Error::Timeout(timeout, what));
+            }
+        }
+        Ok(())
+    }
+
+    /// The mark a step refers to: a number from the last observation, or a late-bound target
+    /// looked up now.
+    fn mark(&mut self, value: &Value, verb: &str) -> Result<FastMark> {
+        let number = value
             .as_u64()
-            .or_else(|| value.as_str().and_then(|s| s.trim().trim_matches(['[', ']']).parse().ok()))
-            .ok_or_else(|| Error::InvalidArgument(format!("`{verb}` needs a mark number, got {value}")))?;
-        self.marks.iter().find(|m| u64::from(m.index) == index).ok_or_else(|| {
-            Error::NotFound(format!("no mark [{index}] in the last observation; observe again"))
-        })
+            .or_else(|| value.as_str().and_then(|s| s.trim().trim_matches(['[', ']']).parse().ok()));
+        if let Some(index) = number {
+            return self.marks.iter().find(|m| u64::from(m.index) == index).cloned().ok_or_else(|| {
+                Error::NotFound(format!("no mark [{index}] in the last observation; observe again"))
+            });
+        }
+        let want = Wanted::parse(value, self.options.target_timeout, self.options.max_wait)
+            .map_err(|e| Error::InvalidArgument(format!("`{verb}` needs a mark number or a target: {e}")))?;
+        self.resolve(want)
+    }
+
+    /// Find a late-bound target, waiting for it to appear (and to be enabled).
+    fn resolve(&mut self, want: Wanted) -> Result<FastMark> {
+        // What the earlier steps of the script did must be on screen before looking: the
+        // target may be in the dialog they open, or share its label with something they close.
+        self.executor.settle();
+        let timeout = want.timeout;
+        let what = want.what.clone();
+        let mut condition = WaitCondition::Target { want, found: None, last: String::new() };
+        let met = self.wait_until(&mut condition, false, timeout)?;
+        match condition {
+            WaitCondition::Target { found: Some(mark), .. } if met => Ok(mark),
+            WaitCondition::Target { last, .. } => Err(Error::NotFound(format!(
+                "no {what} appeared within {} ms{}",
+                timeout.as_millis(),
+                if last.is_empty() { String::new() } else { format!(" ({last})") }
+            ))),
+            _ => Err(Error::NotFound(format!("no {what}"))),
+        }
+    }
+
+    /// One look for a target: `Ok(Some)` when exactly one element fits and can be acted on,
+    /// `Ok(None)` (with the reason in `why`) when it is not there yet, `Err` when the request
+    /// is ambiguous and waiting cannot help.
+    fn look_for(&mut self, want: &Wanted, why: &mut String) -> Result<Option<FastMark>> {
+        self.snapshot()?;
+        let scored: Vec<(u8, &FastMark)> =
+            self.marks.iter().filter_map(|m| want.score(m).map(|score| (score, m))).collect();
+        let best = scored.iter().map(|(score, _)| *score).max();
+        let hits: Vec<&FastMark> =
+            scored.iter().filter(|(score, _)| Some(*score) == best).map(|(_, m)| *m).collect();
+        // Only a partial match among the marks: if a control with exactly this label exists
+        // but is disabled (and so is not a mark), it is the one meant. Wait for it.
+        if best == Some(1) {
+            if let Some(text) = &want.text {
+                let options = cu_core::TreeOptions {
+                    max_nodes: Some(self.options.max_nodes),
+                    visible_only: true,
+                    timeout_ms: 1500,
+                    ..cu_core::TreeOptions::default()
+                };
+                let tree = self.executor.backend().accessibility.tree(&options);
+                let disabled = tree.is_ok_and(|tree| {
+                    tree.root.iter().map(|(e, _)| e).any(|e| {
+                        !e.enabled
+                            && want.role.as_deref().is_none_or(|role| squash(&e.role) == role)
+                            && [&e.title, &e.description].into_iter().flatten().any(|l| normal(l) == *text)
+                    })
+                });
+                if disabled {
+                    *why = format!("{} is disabled", want.what);
+                    return Ok(None);
+                }
+            }
+        }
+        match hits.as_slice() {
+            [] => {}
+            [mark] => {
+                let mark = (*mark).clone();
+                // A control that exists but is disabled is usually about to be enabled.
+                if let Some(id) = &mark.id {
+                    match self.executor.backend().accessibility.element(id) {
+                        Ok(element) if !element.enabled => {
+                            *why = format!("{} is disabled", mark.line());
+                            return Ok(None);
+                        }
+                        _ => {}
+                    }
+                }
+                return Ok(Some(mark));
+            }
+            many => {
+                let listed: Vec<String> = many.iter().take(8).map(|m| m.line()).collect();
+                return Err(Error::InvalidArgument(format!(
+                    "{} is ambiguous: {}. Use a mark number, or add a role.",
+                    want.what,
+                    listed.join("; ")
+                )));
+            }
+        }
+        // Nothing in the accessibility tree: text painted on screen can still be clicked.
+        if let (Some(text), None) = (&want.text, &want.role) {
+            if let Some(point) = self.text_on_screen(text) {
+                return Ok(Some(FastMark {
+                    index: 0,
+                    role: "text".into(),
+                    label: Some(text.clone()),
+                    value: None,
+                    frame: None,
+                    point: Some(point),
+                    id: None,
+                    pressable: false,
+                    editable: false,
+                }));
+            }
+        }
+        *why = "nothing on screen matches".into();
+        Ok(None)
+    }
+
+    /// The centre of the one piece of recognised text that equals `text` (or, failing that,
+    /// the one that contains it).
+    fn text_on_screen(&self, text: &str) -> Option<Point> {
+        let backend = self.executor.backend();
+        let ocr = backend.ocr.as_ref()?;
+        let frame =
+            backend.screen.capture(&cu_core::CaptureOptions::target(self.executor.config().target)).ok()?;
+        let regions = ocr.recognize(&frame).ok()?;
+        let unique = |exact: bool| -> Option<Point> {
+            let mut hits = regions.iter().filter(|r| {
+                let seen = normal(&r.text);
+                if exact {
+                    seen == *text
+                } else {
+                    seen.contains(text)
+                }
+            });
+            let first = hits.next()?;
+            hits.next().is_none().then(|| first.bounds.center())
+        };
+        unique(true).or_else(|| unique(false))
     }
 
     fn point_of(mark: &FastMark) -> Result<Point> {
@@ -365,8 +548,8 @@ impl FastTools {
             .ok_or_else(|| Error::InvalidArgument(format!("mark [{}] has no on-screen position", mark.index)))
     }
 
-    /// Lower one `act` action to executor ops.
-    fn lower(&self, action: &Value) -> Result<Vec<Op>> {
+    /// Lower one `act` action to executor ops, resolving any late-bound target it names.
+    fn lower(&mut self, action: &Value) -> Result<Vec<Op>> {
         let get = |k: &str| action.get(k).filter(|v| !v.is_null());
         let click = |mark: &FastMark, button: MouseButton, count: u8| -> Result<Vec<Op>> {
             if button == MouseButton::Left && count == 1 && mark.pressable {
@@ -377,19 +560,19 @@ impl FastTools {
             Ok(vec![ops::click(Some(Self::point_of(mark)?), button, count, cu_core::Modifiers::NONE)])
         };
         if let Some(v) = get("click") {
-            return click(self.mark(v, "click")?, MouseButton::Left, 1);
+            return click(&self.mark(v, "click")?, MouseButton::Left, 1);
         }
         if let Some(v) = get("double_click") {
-            return click(self.mark(v, "double_click")?, MouseButton::Left, 2);
+            return click(&self.mark(v, "double_click")?, MouseButton::Left, 2);
         }
         if let Some(v) = get("right_click") {
-            return click(self.mark(v, "right_click")?, MouseButton::Right, 1);
+            return click(&self.mark(v, "right_click")?, MouseButton::Right, 1);
         }
         if let Some(v) = get("focus") {
             let mark = self.mark(v, "focus")?;
             return match &mark.id {
                 Some(id) => Ok(vec![Op::Act(Action::Focus { element: id.clone() })]),
-                None => click(mark, MouseButton::Left, 1),
+                None => click(&mark, MouseButton::Left, 1),
             };
         }
         if let Some(v) = get("set") {
@@ -401,7 +584,7 @@ impl FastTools {
                 Some(id) => Ok(vec![Op::Act(Action::SetValue { element: id.clone(), value: value.into() })]),
                 None => {
                     // No element handle: click it, select all, type over.
-                    let mut ops = click(mark, MouseButton::Left, 1)?;
+                    let mut ops = click(&mark, MouseButton::Left, 1)?;
                     ops.push(Op::Act(Action::key(cu_core::KeyChord::new(
                         cu_core::Key::Char('a'),
                         cu_core::Modifiers::CMD,
@@ -418,7 +601,7 @@ impl FastTools {
                 let mark = self.mark(v, "into")?;
                 ops.extend(match &mark.id {
                     Some(id) if mark.editable => vec![Op::Act(Action::Focus { element: id.clone() })],
-                    _ => click(mark, MouseButton::Left, 1)?,
+                    _ => click(&mark, MouseButton::Left, 1)?,
                 });
             }
             ops.push(Op::Act(Action::type_text(text)));
@@ -430,7 +613,9 @@ impl FastTools {
         }
         if get("scroll").is_some() || get("dy").is_some() || get("dx").is_some() {
             let at = match get("scroll") {
-                Some(m) if m.is_u64() || m.is_string() => Some(Self::point_of(self.mark(m, "scroll")?)?),
+                Some(m) if m.is_u64() || m.is_string() || m.is_object() => {
+                    Some(Self::point_of(&self.mark(m, "scroll")?)?)
+                }
                 _ => None,
             };
             let per = self.executor.config().tuning.scroll_points_per_click;
@@ -473,6 +658,20 @@ impl FastTools {
     }
 
     fn wait_for(&mut self, input: &Value) -> Result<CustomResult> {
+        let started = Instant::now();
+        let (met, what, timeout) = self.await_condition(input)?;
+        let snapshot = self.snapshot()?;
+        let ms = if met { started.elapsed() } else { timeout }.as_millis();
+        Ok(if met {
+            CustomResult::ok(format!("ok after {ms} ms\n{}", snapshot.text))
+        } else {
+            CustomResult::error(format!("timed out after {ms} ms waiting for {what}\n{}", snapshot.text))
+        })
+    }
+
+    /// Wait for the condition `input` describes (the `wait_for` tool's input, also accepted on
+    /// any `act` step). Returns whether it came to hold, what was waited for, and the timeout.
+    fn await_condition(&mut self, input: &Value) -> Result<(bool, String, Duration)> {
         let str_arg = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
         let gone = input.get("gone").and_then(Value::as_bool).unwrap_or(false);
         let stable = input.get("stable").and_then(Value::as_bool).unwrap_or(false);
@@ -481,14 +680,21 @@ impl FastTools {
             .and_then(Value::as_u64)
             .map_or(Duration::from_secs(5), Duration::from_millis)
             .min(self.options.max_wait);
-        let (text, label, app, window) =
-            (str_arg("text"), str_arg("label"), str_arg("app"), str_arg("window"));
-        let mark = input.get("mark").filter(|v| !v.is_null());
-        let given =
-            [text.is_some(), mark.is_some(), label.is_some(), app.is_some(), window.is_some(), stable];
+        let (text, mut label, app, window, role) =
+            (str_arg("text"), str_arg("label"), str_arg("app"), str_arg("window"), str_arg("role"));
+        // `element` is what the MCP frontend calls it: a label, or a mark number.
+        let mut mark = input.get("mark").filter(|v| !v.is_null());
+        match input.get("element").filter(|v| !v.is_null()) {
+            Some(v) if v.is_string() && label.is_none() => label = v.as_str().map(str::to_string),
+            Some(v) if mark.is_none() => mark = Some(v),
+            _ => {}
+        }
+        let element = label.is_some() || (role.is_some() && mark.is_none());
+        let given = [text.is_some(), mark.is_some(), element, app.is_some(), window.is_some(), stable];
         if given.iter().filter(|g| **g).count() != 1 {
             return Err(Error::InvalidArgument(
-                "`wait_for` needs exactly one of text, mark, label, app, window or stable".into(),
+                "`wait_for` needs exactly one of text, mark, label (and/or role), app, window or stable"
+                    .into(),
             ));
         }
         let state = match input.get("state").and_then(Value::as_str) {
@@ -499,35 +705,32 @@ impl FastTools {
             Some(other) => return Err(Error::InvalidArgument(format!("unknown state {other:?}"))),
         };
         let value = str_arg("value").map(|v| v.to_lowercase());
-        let started = Instant::now();
-        let (met, what) = if stable {
-            (self.wait_stable(timeout)?, "the screen to stop changing".to_string())
+        if stable {
+            return Ok((self.wait_stable(timeout)?, "the screen to stop changing".to_string(), timeout));
+        }
+        let mut condition = if let Some(text) = text {
+            WaitCondition::Text(text.to_lowercase())
+        } else if let Some(v) = mark {
+            let mark = self.mark(v, "mark")?;
+            let id = mark.id.clone().ok_or_else(|| {
+                Error::InvalidArgument(format!("mark [{}] is not an accessibility element", mark.index))
+            })?;
+            WaitCondition::Element { id: Some(id), label: None, role: None, state, value }
+        } else if element {
+            WaitCondition::Element {
+                id: None,
+                label: label.map(|l| l.to_lowercase()),
+                role: role.map(|r| squash(&r)),
+                state,
+                value,
+            }
+        } else if let Some(app) = app {
+            WaitCondition::App(app)
         } else {
-            let mut condition = if let Some(text) = text {
-                WaitCondition::Text(text.to_lowercase())
-            } else if let Some(v) = mark {
-                let mark = self.mark(v, "mark")?;
-                let id = mark.id.clone().ok_or_else(|| {
-                    Error::InvalidArgument(format!("mark [{}] is not an accessibility element", mark.index))
-                })?;
-                WaitCondition::Element { id: Some(id), label: None, state, value }
-            } else if let Some(label) = label {
-                WaitCondition::Element { id: None, label: Some(label.to_lowercase()), state, value }
-            } else if let Some(app) = app {
-                WaitCondition::App(app)
-            } else {
-                WaitCondition::Window(window.unwrap_or_default().to_lowercase())
-            };
-            let what = condition.describe(gone);
-            (self.wait_until(&mut condition, gone, timeout)?, what)
+            WaitCondition::Window(window.unwrap_or_default().to_lowercase())
         };
-        let snapshot = self.snapshot()?;
-        let ms = if met { started.elapsed() } else { timeout }.as_millis();
-        Ok(if met {
-            CustomResult::ok(format!("ok after {ms} ms\n{}", snapshot.text))
-        } else {
-            CustomResult::error(format!("timed out after {ms} ms waiting for {what}\n{}", snapshot.text))
-        })
+        let what = condition.describe(gone);
+        Ok((self.wait_until(&mut condition, gone, timeout)?, what, timeout))
     }
 
     /// Check `condition` (inverted by `gone`) until it holds or `timeout` passes.
@@ -723,8 +926,16 @@ enum WaitCondition {
     /// The rendered observation contains this (lower-case) text.
     Text(String),
     /// An element — a known handle, or any element whose title, description or value contains
-    /// `label` — is in `state` (and its value contains `value`).
-    Element { id: Option<ElementId>, label: Option<String>, state: WaitState, value: Option<String> },
+    /// `label` (and whose role is `role`) — is in `state` (and its value contains `value`).
+    Element {
+        id: Option<ElementId>,
+        label: Option<String>,
+        role: Option<String>,
+        state: WaitState,
+        value: Option<String>,
+    },
+    /// A late-bound target can be found; `found` holds it once it has been, `last` why not.
+    Target { want: Wanted, found: Option<FastMark>, last: String },
     /// The frontmost app's name or bundle id.
     App(String),
     /// The frontmost window's title or app name contains this (lower-case).
@@ -732,11 +943,15 @@ enum WaitCondition {
 }
 
 impl WaitCondition {
-    fn holds(&self, tools: &mut FastTools, backend: &cu_core::Backend) -> Result<bool> {
+    fn holds(&mut self, tools: &mut FastTools, backend: &cu_core::Backend) -> Result<bool> {
         let absent = |e: &Error| matches!(e, Error::NotFound(_) | Error::StaleElement(_));
         match self {
             WaitCondition::Text(text) => Ok(tools.snapshot()?.text.to_lowercase().contains(text.as_str())),
-            WaitCondition::Element { id, label, state, value } => {
+            WaitCondition::Target { want, found, last } => {
+                *found = tools.look_for(want, last)?;
+                Ok(found.is_some())
+            }
+            WaitCondition::Element { id, label, role, state, value } => {
                 let ok = |e: &Element| {
                     let state_ok = match state {
                         WaitState::Exists => true,
@@ -768,10 +983,12 @@ impl WaitCondition {
                 };
                 let needle = label.as_deref().unwrap_or_default();
                 Ok(tree.root.iter().map(|(e, _)| e).any(|e| {
-                    [&e.title, &e.description, &e.value]
-                        .into_iter()
-                        .flatten()
-                        .any(|s| s.to_lowercase().contains(needle))
+                    role.as_deref().is_none_or(|r| squash(&role_name(&e.role)) == r)
+                        && (needle.is_empty()
+                            || [&e.title, &e.description, &e.value]
+                                .into_iter()
+                                .flatten()
+                                .any(|s| s.to_lowercase().contains(needle)))
                         && ok(e)
                 }))
             }
@@ -793,11 +1010,14 @@ impl WaitCondition {
     fn describe(&self, gone: bool) -> String {
         let (what, verb) = match self {
             WaitCondition::Text(t) => (format!("{t:?}"), if gone { "to disappear" } else { "to appear" }),
-            WaitCondition::Element { id, label, state, value } => {
-                let what = match (id, label) {
-                    (Some(id), _) => format!("element {id}"),
-                    (None, Some(l)) => format!("element {l:?}"),
-                    (None, None) => "an element".into(),
+            WaitCondition::Target { want, .. } => (want.what.clone(), "to appear"),
+            WaitCondition::Element { id, label, role, state, value } => {
+                let what = match (id, label, role) {
+                    (Some(id), _, _) => format!("element {id}"),
+                    (None, Some(l), Some(r)) => format!("{r} {l:?}"),
+                    (None, Some(l), None) => format!("element {l:?}"),
+                    (None, None, Some(r)) => format!("a {r}"),
+                    (None, None, None) => "an element".into(),
                 };
                 let verb = match (gone, state) {
                     (true, _) => "to disappear",
@@ -825,13 +1045,92 @@ impl WaitCondition {
     fn interest(&self) -> cu_wait::ChangeKinds {
         use cu_wait::ChangeKinds as K;
         match self {
-            WaitCondition::Text(_) => K::ACCESSIBILITY,
+            WaitCondition::Text(_) | WaitCondition::Target { .. } => K::ACCESSIBILITY,
             WaitCondition::Element { state: WaitState::Focused, .. } => K::ACCESSIBILITY | K::FOCUS,
             WaitCondition::Element { .. } => K::ACCESSIBILITY,
             WaitCondition::App(_) => K::FRONTMOST_APP,
             WaitCondition::Window(_) => K::WINDOWS | K::FRONTMOST_APP,
         }
     }
+}
+
+/// A late-bound target as requested: what to look for and for how long.
+#[derive(Debug, Clone, PartialEq)]
+struct Wanted {
+    /// Normalised (see [`normal`]) text of the label.
+    text: Option<String>,
+    /// Role without case, spaces or underscores (`textfield`).
+    role: Option<String>,
+    /// The target in the model's own words, for messages: `button "Save"`.
+    what: String,
+    timeout: Duration,
+}
+
+impl Wanted {
+    /// `"Save"`, or `{"text": "Save", "role": "button", "timeout_ms": 3000}` (`name` and
+    /// `label` are accepted for `text`).
+    fn parse(value: &Value, default_timeout: Duration, max: Duration) -> std::result::Result<Self, String> {
+        let (text, role, timeout) = match value {
+            Value::String(text) => (Some(text.as_str()), None, None),
+            Value::Object(spec) => {
+                if let Some(key) = spec
+                    .keys()
+                    .find(|k| !["text", "name", "label", "role", "timeout_ms"].contains(&k.as_str()))
+                {
+                    return Err(format!("unknown target field `{key}`"));
+                }
+                (
+                    ["text", "name", "label"].iter().find_map(|k| spec.get(*k)).and_then(Value::as_str),
+                    spec.get("role").and_then(Value::as_str),
+                    spec.get("timeout_ms").and_then(Value::as_u64).map(Duration::from_millis),
+                )
+            }
+            other => return Err(format!("got {other}")),
+        };
+        let text = text.map(normal).filter(|t| !t.is_empty());
+        let role = role.map(squash).filter(|r| !r.is_empty());
+        let what = match (&text, &role) {
+            (Some(t), Some(r)) => format!("{r} {t:?}"),
+            (Some(t), None) => format!("element {t:?}"),
+            (None, Some(r)) => r.clone(),
+            (None, None) => return Err("a target needs `text` or `role`".into()),
+        };
+        Ok(Self { text, role, what, timeout: timeout.unwrap_or(default_timeout).min(max) })
+    }
+
+    /// How well a mark fits: 2 when its label is the text (or only a role was asked for),
+    /// 1 when its label or value contains the text, `None` when it does not fit.
+    fn score(&self, mark: &FastMark) -> Option<u8> {
+        if self.role.as_deref().is_some_and(|role| squash(&mark.role) != role) {
+            return None;
+        }
+        let Some(text) = &self.text else { return Some(2) };
+        let label = mark.label.as_deref().map(normal).unwrap_or_default();
+        if label == *text {
+            return Some(2);
+        }
+        let value = mark.value.as_deref().map(normal).unwrap_or_default();
+        (label.contains(text.as_str()) || (label.is_empty() && value.contains(text.as_str()))).then_some(1)
+    }
+}
+
+/// Lower-case and trimmed, without the decorations labels carry: a trailing ellipsis or colon.
+fn normal(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    s.trim_end_matches(['…', ':']).trim_end_matches("...").trim_end().to_string()
+}
+
+/// A role as models and accessibility APIs variously spell it, reduced to one form:
+/// `AXTextField`, `text field` and `text_field` are all `textfield`.
+fn squash(role: &str) -> String {
+    let role = role.trim();
+    let role = role.strip_prefix("AX").unwrap_or(role);
+    role.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Short lower-case role of an accessibility element (`AXButton` is `button`).
+fn role_name(role: &str) -> String {
+    role.strip_prefix("AX").unwrap_or(role).to_lowercase()
 }
 
 /// Lines added and removed between two renderings (mark numbers ignored when matching), or the
@@ -944,8 +1243,9 @@ mod tests {
         let defs = definitions();
         assert_eq!(defs.iter().map(|d| d.name).collect::<Vec<_>>(), NAMES);
         let all = serde_json::to_string(&gemini_tools()).unwrap();
-        // About 1,700 characters for all four tools: roughly 450 tokens.
-        assert!(all.len() < 2_200, "{}", all.len());
+        // About 2,600 characters for all four tools, the script language included: roughly
+        // 650 tokens, paid once and then read from the prompt cache.
+        assert!(all.len() < 2_800, "{}", all.len());
         for tool in anthropic_tools() {
             let v = serde_json::to_value(tool).unwrap();
             assert_eq!(v["input_schema"]["type"], "object");
