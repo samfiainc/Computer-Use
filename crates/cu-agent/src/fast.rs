@@ -86,6 +86,26 @@ use crate::ops::{self, Op};
 
 /// Tool names.
 pub const OBSERVE: &str = "observe";
+macro_rules! act_description {
+    ($save:literal) => {
+        concat!(
+            "Run a script of UI actions in order, stop at the first failure, then return what changed. Put \
+             every step you are sure of in one call. Each action has one verb: \
+             click|double_click|right_click|focus: mark; set: mark with value; type: text (into: mark); key: \
+             e.g. \"",
+            $save,
+            "\"; scroll: mark (optional) with dy/dx wheel clicks (+ = down/right); open: URL, file or app. A \
+             mark is a number, or a target found when the step runs and waited for: \"Save\" or {text, role}; \
+             use it for UI an earlier step opens. Any step may add wait_for (same input as the wait_for tool) \
+             to continue only once it holds. Never add fixed waits."
+        )
+    };
+}
+
+/// The `act` tool's description, with the save shortcut of the platform (Ctrl on Windows).
+const ACT_DESCRIPTION: &str =
+    if cfg!(windows) { act_description!("ctrl+s") } else { act_description!("cmd+s") };
+
 pub const ACT: &str = "act";
 pub const FIND: &str = "find";
 pub const WAIT_FOR: &str = "wait_for";
@@ -114,13 +134,7 @@ pub fn definitions() -> Vec<FastToolDef> {
         },
         FastToolDef {
             name: ACT,
-            description: "Run a script of UI actions in order, stop at the first failure, then return what \
-                changed. Put every step you are sure of in one call. Each action has one verb: \
-                click|double_click|right_click|focus: mark; set: mark with value; type: text (into: mark); \
-                key: e.g. \"cmd+s\"; scroll: mark (optional) with dy/dx wheel clicks (+ = down/right); open: \
-                URL, file or app. A mark is a number, or a target found when the step runs and waited for: \
-                \"Save\" or {text, role}; use it for UI an earlier step opens. Any step may add wait_for \
-                (same input as the wait_for tool) to continue only once it holds. Never add fixed waits.",
+            description: ACT_DESCRIPTION,
             parameters: json!({"type": "object", "properties": {
                 "actions": {"type": "array", "items": {"type": "object", "properties": {
                     "click": target, "double_click": target, "right_click": target, "focus": target,

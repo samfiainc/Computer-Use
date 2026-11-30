@@ -10,6 +10,16 @@
 //! One deliberate difference from `cu_core`'s own parser: here `Delete` / `DEL` mean *forward*
 //! delete (as on X11 and in the DOM) and only `BackSpace` means the Mac "delete" key.
 //!
+//! # On Windows
+//!
+//! `cmd` / `command` stay [`Key::Command`], which the Windows input driver presses as **Ctrl**,
+//! so `cmd+c` copies on both systems and `ctrl+c` means the same. The names models use for the
+//! *platform* key — `super`, `Super_L`, `win`, `Meta`, `os` — mean the **Windows key** there
+//! ([`WINDOWS_KEY`]): `super` opens Start, `super+r` holds the Windows key and taps R. And the
+//! PC keys a Mac lacks (`Print`, `Pause`, `Scroll_Lock`, `Menu`, `Num_Lock`) are native
+//! virtual keys there instead of errors. Safety policies refuse these raw keycodes unless they
+//! allow raw keycodes.
+//!
 //! Models trained on Linux and Windows desktops also emit that platform's shortcuts
 //! (`ctrl+c`, `ctrl+Left`, `ctrl+y`, `alt+Tab`). Two opt-in rewrites adapt them to macOS:
 //! the blunt [`KeyOptions::ctrl_as_cmd`] and the per-chord table of
@@ -26,6 +36,9 @@ pub struct KeyOptions {
     pub ctrl_as_cmd: bool,
     /// Lower-case single ASCII letters even without modifiers (OpenAI sends `"A"` for the A key).
     pub fold_case: bool,
+    /// macOS only — do not enable it when driving Windows, where these shortcuts already mean
+    /// what they say.
+    ///
     /// Translate common Linux/Windows editing and navigation shortcuts to their macOS
     /// equivalents chord by chord ([`mac_shortcut`]): `ctrl+c` → `cmd+c`, `ctrl+Left` →
     /// `alt+Left`, `ctrl+y` → `cmd+shift+z`, `ctrl+Home` → `cmd+Up`, `alt+Tab` → `cmd+Tab`, ...
@@ -88,8 +101,42 @@ pub fn modifiers_of(keys: &[Key]) -> Modifiers {
     m
 }
 
-/// Parse one key name in any supported dialect.
+/// The Windows key (Start), as the Windows input driver names it: the keycode of the right
+/// Command key (`raw:54`), the key in the same place on a Mac keyboard. The driver holds it as
+/// a modifier while other keys are tapped.
+pub const WINDOWS_KEY: Key = Key::Raw(54);
+
+/// A Windows virtual key passed straight through by the Windows input driver.
+const fn windows_vk(vk: u16) -> Key {
+    Key::Raw(0x8000 | vk)
+}
+
+/// Key names that mean something else on Windows: the platform key is the Windows key, and
+/// the PC keys a Mac lacks exist.
+fn windows_named(lower: &str) -> Option<Key> {
+    Some(match lower {
+        "super" | "super_l" | "super_r" | "superl" | "superr" | "meta" | "meta_l" | "meta_r" | "metal"
+        | "metar" | "win" | "windows" | "os" | "hyper" | "hyper_l" | "hyper_r" | "win_key"
+        | "windows_key" | "lwin" | "rwin" | "start" => WINDOWS_KEY,
+        "print" | "printscreen" | "print_screen" | "snapshot" | "sys_req" | "sysreq" => windows_vk(0x2C),
+        "scroll_lock" | "scrolllock" => windows_vk(0x91),
+        "pause" => windows_vk(0x13),
+        "break" | "cancel" => windows_vk(0x03),
+        "menu" | "contextmenu" | "apps" => windows_vk(0x5D),
+        "num_lock" | "numlock" => windows_vk(0x90),
+        _ => return None,
+    })
+}
+
+/// Parse one key name in any supported dialect, for the platform this is built for (see the
+/// module docs for what differs on Windows).
 pub fn parse_key(name: &str) -> Result<Key> {
+    parse_key_for(name, cfg!(windows))
+}
+
+/// [`parse_key`] for a chosen platform: `windows` selects the Windows meanings of the
+/// platform-key and PC-key names. For driving a Windows machine from another OS.
+pub fn parse_key_for(name: &str, windows: bool) -> Result<Key> {
     let mut chars = name.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
         return Ok(if c == ' ' { Key::Space } else { Key::Char(c) });
@@ -97,6 +144,11 @@ pub fn parse_key(name: &str) -> Result<Key> {
     let lower = name.trim().to_ascii_lowercase();
     if lower.is_empty() {
         return Err(Error::InvalidArgument("empty key name".into()));
+    }
+    if windows {
+        if let Some(key) = windows_named(&lower) {
+            return Ok(key);
+        }
     }
     if let Some(key) = named(&lower) {
         return Ok(key);
@@ -270,7 +322,8 @@ pub fn combo_from_keys<S: AsRef<str>>(names: &[S], options: KeyOptions) -> Resul
         }
     }
     combo.modifiers = modifiers_of(&combo.modifier_keys);
-    let fold = options.fold_case || !combo.modifier_keys.is_empty();
+    // The Windows key is held like a modifier: `super+R` names the R key.
+    let fold = options.fold_case || !combo.modifier_keys.is_empty() || combo.keys.contains(&WINDOWS_KEY);
     if fold {
         for key in &mut combo.keys {
             if let Key::Char(c) = key {
@@ -439,7 +492,9 @@ mod tests {
         assert_eq!(chord("bracketleft").key, Key::Char('['));
         assert_eq!(chord("KP_7").key, Key::Char('7'));
         assert_eq!(chord("XF86AudioMute").key, Key::Mute);
-        assert_eq!(chord("Super_L").key, Key::Command);
+        if !cfg!(windows) {
+            assert_eq!(chord("Super_L").key, Key::Command);
+        }
         let c = chord("ctrl+shift+Tab");
         assert_eq!(
             (c.key, c.modifiers),
@@ -447,8 +502,34 @@ mod tests {
         );
         let c = chord("alt+Tab");
         assert_eq!((c.key, c.modifiers), (Key::Tab, Modifiers::ALT));
-        let c = chord("super+space");
-        assert_eq!((c.key, c.modifiers), (Key::Space, Modifiers::CMD));
+        if !cfg!(windows) {
+            let c = chord("super+space");
+            assert_eq!((c.key, c.modifiers), (Key::Space, Modifiers::CMD));
+        }
+    }
+
+    #[test]
+    fn windows_names() {
+        let win = |s: &str| parse_key_for(s, true).unwrap();
+        for name in ["super", "Super_L", "win", "Meta", "os", "windows_key"] {
+            assert_eq!(win(name), WINDOWS_KEY, "{name}");
+        }
+        assert_eq!(win("cmd"), Key::Command, "cmd stays the platform shortcut key (Ctrl)");
+        assert_eq!(win("ctrl"), Key::Control);
+        assert_eq!(win("Print"), Key::Raw(0x802C));
+        assert_eq!(win("Menu"), Key::Raw(0x805D));
+        assert_eq!(win("Return"), Key::Return);
+        assert!(parse_key_for("Print", false).is_err());
+        assert_eq!(parse_key_for("super", false).unwrap(), Key::Command);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_key_combos_hold_the_windows_key() {
+        let combo = parse_combo("super+R", KeyOptions::default()).unwrap();
+        assert_eq!(combo.keys, [WINDOWS_KEY, Key::Char('r')]);
+        assert_eq!(combo.chord(), None, "pressed as a hold, not one chord");
+        assert_eq!(chord("super").key, WINDOWS_KEY);
     }
 
     #[test]
@@ -494,7 +575,7 @@ mod tests {
             ("Control", Key::Control),
             ("Meta", Key::Command),
         ] {
-            assert_eq!(parse_key(name).unwrap(), key, "{name}");
+            assert_eq!(parse_key_for(name, false).unwrap(), key, "{name}");
         }
         assert_eq!(combo_from_keys(&["A"], opts).unwrap().chord().unwrap().key, Key::Char('a'));
         assert_eq!(chord("Control+Shift+P").key, Key::Char('p'));
@@ -510,9 +591,9 @@ mod tests {
         assert_eq!(parse_key("BackSpace").unwrap(), Key::Delete);
         assert_eq!(parse_key("Backspace").unwrap(), Key::Delete);
         assert_eq!(parse_key("Clear").unwrap(), Key::Raw(71));
-        assert!(matches!(parse_key("Print"), Err(Error::Unsupported(_))));
-        assert!(matches!(parse_key("ContextMenu"), Err(Error::Unsupported(_))));
-        assert!(matches!(parse_key("Scroll_Lock"), Err(Error::Unsupported(_))));
+        assert!(matches!(parse_key_for("Print", false), Err(Error::Unsupported(_))));
+        assert!(matches!(parse_key_for("ContextMenu", false), Err(Error::Unsupported(_))));
+        assert!(matches!(parse_key_for("Scroll_Lock", false), Err(Error::Unsupported(_))));
     }
 
     #[test]

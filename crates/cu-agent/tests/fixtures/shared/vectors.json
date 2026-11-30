@@ -1,5 +1,5 @@
 {
-  "about": "Behaviour cu-agent and cu-mcp must agree on, read by crates/cu-agent/tests/shared_vectors.rs and crates/cu-mcp/tests/shared_vectors.rs. Chords and keys are cu_core canonical names (Key::name / KeyChord Display): `delete` is the Mac delete key (backspace), `forward_delete` the forward delete key. Coordinates: `px` is a model pixel of an image of size `image` covering `bounds` (global points, [x, y, width, height]); `point` is that pixel's centre and either crate may land anywhere within `tolerance` points of it (cu-agent maps whole pixels to their centre, cu-mcp to their top-left corner as the providers' `x * scale` formula does).",
+  "about": "Behaviour cu-agent and cu-mcp must agree on, read by crates/cu-agent/tests/shared_vectors.rs and crates/cu-mcp/tests/shared_vectors.rs. Chords and keys are cu_core canonical names (Key::name / KeyChord Display): `delete` is the Mac delete key (backspace), `forward_delete` the forward delete key. A `windows` note marks a case that means something else on Windows (the platform key is the Windows key, PC keys exist); the shared tests skip it there and each crate tests the Windows meaning itself. Coordinates: `px` is a model pixel of an image of size `image` covering `bounds` (global points, [x, y, width, height]); `point` is that pixel's centre and either crate may land anywhere within `tolerance` points of it (cu-agent maps whole pixels to their centre, cu-mcp to their top-left corner as the providers' `x * scale` formula does).",
   "keys": [
     { "input": "Return", "chord": "return", "why": "xdotool keysym (Anthropic)" },
     { "input": "Enter", "chord": "return", "why": "DOM / Playwright (Gemini samples)" },
@@ -10,8 +10,8 @@
     { "input": "BACKSPACE", "chord": "delete", "why": "OpenAI" },
     { "input": "Delete", "chord": "forward_delete", "why": "xdotool and DOM `Delete` is forward delete (cu-mcp used to send backspace)" },
     { "input": "DEL", "chord": "forward_delete", "why": "abbreviation" },
-    { "input": "super+c", "chord": "cmd+c", "why": "Anthropic modifier name for the platform key" },
-    { "input": "Meta+a", "chord": "cmd+a", "why": "DOM Meta is Command on macOS" },
+    { "input": "super+c", "chord": "cmd+c", "why": "Anthropic modifier name for the platform key", "windows": "the Windows key there, held while c is tapped" },
+    { "input": "Meta+a", "chord": "cmd+a", "why": "DOM Meta is Command on macOS", "windows": "the Windows key there" },
     { "input": "CMD+V", "chord": "cmd+v", "why": "OpenAI; letters are lower-cased when modifiers are held" },
     { "input": "cmd+shift+t", "chord": "shift+cmd+t" },
     { "input": "ctrl+s", "chord": "ctrl+s", "why": "no Control-to-Command rewrite by default" },
@@ -34,7 +34,7 @@
     { "input": "XF86AudioMute", "chord": "mute" },
     { "input": "shift", "chord": "shift", "why": "a lone modifier taps it" },
     { "input": "cmd+shift", "chord": "cmd+shift", "why": "modifiers only: the last is tapped with the others held" },
-    { "input": "Print", "error": true, "why": "no macOS equivalent" },
+    { "input": "Print", "error": true, "why": "no macOS equivalent", "windows": "a native virtual key there (VK_SNAPSHOT)" },
     { "input": "not_a_key", "error": true },
     { "input": "ctrl+a+b", "error": true, "why": "one chord presses one key; cu-agent holds the rest (`press`), cu-mcp asks for one key per chord, and neither may silently drop one" }
   ],

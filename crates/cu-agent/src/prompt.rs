@@ -15,7 +15,8 @@ pub struct PromptOptions {
     pub computer_tool: bool,
     /// The model has the [`crate::fast`] tools (`observe`, `act`, `find`, `wait_for`).
     pub fast_tools: bool,
-    /// What it is driving, for the opening line.
+    /// What it is driving, for the opening line. Defaults to the platform this is built for
+    /// ("a Mac", "a Windows PC").
     pub platform: String,
     /// Appended as its own paragraph (task-specific rules, credentials policy, ...).
     pub extra: Option<String>,
@@ -23,7 +24,18 @@ pub struct PromptOptions {
 
 impl Default for PromptOptions {
     fn default() -> Self {
-        Self { computer_tool: true, fast_tools: false, platform: "a Mac".into(), extra: None }
+        Self { computer_tool: true, fast_tools: false, platform: default_platform().into(), extra: None }
+    }
+}
+
+/// What this build drives: "a Mac", "a Windows PC", else "a computer".
+fn default_platform() -> &'static str {
+    if cfg!(windows) {
+        "a Windows PC"
+    } else if cfg!(target_os = "macos") {
+        "a Mac"
+    } else {
+        "a computer"
     }
 }
 

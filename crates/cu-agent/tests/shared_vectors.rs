@@ -42,6 +42,9 @@ fn key_names() {
     mock.set_frame(MockComputer::test_pattern(1280, 800, MockComputer::DISPLAY));
     for case in vectors()["keys"].as_array().unwrap() {
         let input = case["input"].as_str().unwrap();
+        if cfg!(windows) && case.get("windows").is_some() {
+            continue; // means something else on Windows; see cu_agent::keys' own tests
+        }
         let chord = parse_combo(input, KeyOptions::default()).ok().and_then(|c| c.chord());
         if case["error"] == true {
             assert!(chord.is_none(), "{input}: expected no single chord, got {chord:?}");
