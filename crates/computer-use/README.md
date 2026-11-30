@@ -126,7 +126,7 @@ Everything is on by default except the last two; turn off `default-features` and
 | `record` | trajectory recording and replay |
 | `daemon` | client for, and server of, the out-of-process daemon; server-side `step` |
 | `mcp` | Model Context Protocol server |
-| `agent` | provider tool-schema adapters and an agent loop |
+| `agent` | provider tool-schema adapters and an agent loop; `Computer::anthropic_agent` is the fast loop (scripted turns, streamed execution, event-driven settles: see `crates/cu-agent/docs/latency.md`) |
 | `agent-http` (off) | blocking HTTPS transport for the bundled model clients |
 | `kill-switch` (off) | `ComputerBuilder::watch_for_user`: the watcher that trips the kill switch |
 
