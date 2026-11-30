@@ -410,3 +410,47 @@ fn measure(what: &str, hwnd: usize) {
         }
     }
 }
+
+/// Run the `uia_speed` example (the tree-read speed matrix: this backend against raw UI
+/// Automation strategies and plain Win32 on the fixture, Notepad, Explorer, the taskbar and
+/// Edge). It appends its table to `$GITHUB_STEP_SUMMARY`.
+fn speed_matrix(cargo_command: &str, release: bool) {
+    let mut command = std::process::Command::new(env!("CARGO"));
+    command.args([cargo_command, "-q", "-p", "cu-ax", "--example", "uia_speed"]);
+    if release {
+        command.arg("--release");
+    }
+    let started = Instant::now();
+    let status = command.current_dir(env!("CARGO_MANIFEST_DIR")).status().unwrap();
+    report(&format!(
+        "cargo {cargo_command} uia_speed (release: {release}): {status} in {:?}",
+        started.elapsed()
+    ));
+    assert!(status.success());
+}
+
+/// Builds the release speed matrix in a test of its own, so the build and the run each get the
+/// full per-test deadline (tests run in name order, one at a time).
+#[test]
+#[ignore = "builds the release speed matrix; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_a_build_release() {
+    if live() {
+        speed_matrix("build", true);
+    }
+}
+
+#[test]
+#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_b_debug() {
+    if live() {
+        speed_matrix("run", false);
+    }
+}
+
+#[test]
+#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_c_release() {
+    if live() {
+        speed_matrix("run", true);
+    }
+}

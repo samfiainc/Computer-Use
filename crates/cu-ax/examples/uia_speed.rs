@@ -1,0 +1,727 @@
+//! UI Automation tree-read speed matrix (Windows only; meant for the throwaway CI runner).
+//!
+//! ```text
+//! cargo run --release -p cu-ax --example uia_speed            # every target, every strategy
+//! cargo run --release -p cu-ax --example uia_speed -- --host  # just host the fixture window
+//! ```
+//!
+//! Times one snapshot of several windows with this crate's backend and with raw UI Automation
+//! strategies (cache-request shapes, views, element modes, client options) and plain Win32
+//! enumeration, so each candidate speed-up is measured against the same windows:
+//!
+//! * a 600-button Win32 window owned by this process (another thread) and by a child process,
+//! * Notepad, an Explorer folder window, the taskbar and an Edge page when the runner has them.
+//!
+//! It launches applications (Notepad, Explorer, Edge) and creates windows, so it must only run
+//! on a disposable machine: it refuses to start unless `CU_LIVE_TESTS=1`. It never sends input.
+//! Results go to stdout and, as a markdown table, to `$GITHUB_STEP_SUMMARY` when that is set.
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("uia_speed runs on Windows only");
+}
+
+#[cfg(windows)]
+fn main() {
+    if std::env::var("CU_LIVE_TESTS").as_deref() != Ok("1") {
+        eprintln!("uia_speed launches applications; it runs only with CU_LIVE_TESTS=1 (CI runners)");
+        std::process::exit(2);
+    }
+    if std::env::args().any(|a| a == "--host") {
+        speed::host();
+    } else {
+        speed::run();
+    }
+}
+
+#[cfg(windows)]
+mod speed {
+    use std::fmt::Write as _;
+    use std::io::{BufRead, Write as _};
+    use std::time::{Duration, Instant};
+
+    use cu_ax::uia::{property, ELEMENT_PROPERTIES, PROPERTY_NAMES};
+    use cu_ax::{AxBackend, AxConfig};
+    use cu_core::{Accessibility, TreeOptions, TreeTarget, WindowId};
+    use windows::core::{w, Interface as _, BOOL, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Accessibility::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    /// One measured configuration.
+    struct Row {
+        target: String,
+        strategy: String,
+        count: usize,
+        best: Duration,
+    }
+
+    #[derive(Default)]
+    struct Report {
+        rows: Vec<Row>,
+        notes: Vec<String>,
+    }
+
+    impl Report {
+        fn add(&mut self, target: &str, strategy: &str, result: Option<(usize, Duration)>) {
+            match result {
+                Some((count, best)) => {
+                    let per = per_element(best, count);
+                    println!(
+                        "{target:<28} {strategy:<44} {count:>6} el {:>10.2} ms {per:>8.1} us/el",
+                        ms(best)
+                    );
+                    self.rows.push(Row { target: target.into(), strategy: strategy.into(), count, best });
+                }
+                None => {
+                    println!("{target:<28} {strategy:<44} failed");
+                    self.notes.push(format!("{target}: {strategy} failed"));
+                }
+            }
+        }
+
+        fn note(&mut self, line: String) {
+            println!("{line}");
+            self.notes.push(line);
+        }
+
+        fn markdown(&self) -> String {
+            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+            let mut out = format!("### cu-ax UIA tree-read speed ({profile} build)\n\n");
+            out.push_str(
+                "| target | strategy | elements | best ms | µs/element |\n|---|---|---:|---:|---:|\n",
+            );
+            for r in &self.rows {
+                let _ = writeln!(
+                    out,
+                    "| {} | {} | {} | {:.2} | {:.1} |",
+                    r.target,
+                    r.strategy,
+                    r.count,
+                    ms(r.best),
+                    per_element(r.best, r.count)
+                );
+            }
+            if !self.notes.is_empty() {
+                out.push('\n');
+                for n in &self.notes {
+                    let _ = writeln!(out, "- {n}");
+                }
+            }
+            out.push('\n');
+            out
+        }
+    }
+
+    fn ms(d: Duration) -> f64 {
+        d.as_secs_f64() * 1000.0
+    }
+
+    fn per_element(d: Duration, count: usize) -> f64 {
+        d.as_secs_f64() * 1e6 / count.max(1) as f64
+    }
+
+    /// Best time of `f` over up to `n` runs (fewer when a run is slow), with the count it saw.
+    fn best(n: usize, mut f: impl FnMut() -> Option<usize>) -> Option<(usize, Duration)> {
+        let budget = Instant::now() + Duration::from_secs(8);
+        let mut out: Option<(usize, Duration)> = None;
+        for i in 0..n {
+            let started = Instant::now();
+            let count = f()?;
+            let took = started.elapsed();
+            if out.is_none_or(|(_, b)| took < b) {
+                out = Some((count, took));
+            }
+            if i >= 1 && Instant::now() > budget {
+                break;
+            }
+        }
+        out
+    }
+
+    // ---- the fixture window -------------------------------------------------------------
+
+    unsafe extern "system" fn fixture_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if msg == WM_DESTROY {
+            // SAFETY: called on the window's own thread.
+            unsafe { PostQuitMessage(0) };
+            return LRESULT(0);
+        }
+        // SAFETY: default handling for everything else.
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    /// The live tests' fixture: "Save", an edit, "Agree" and 600 buttons, pumped on a thread of
+    /// its own. Returns the top-level window.
+    fn fixture() -> HWND {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: plain window creation and a message loop on this thread; every pointer
+            // argument is a static wide string or a local.
+            unsafe {
+                let instance = GetModuleHandleW(None).unwrap();
+                let class = WNDCLASSW {
+                    lpfnWndProc: Some(fixture_proc),
+                    hInstance: instance.into(),
+                    lpszClassName: w!("CuAxSpeed"),
+                    ..Default::default()
+                };
+                RegisterClassW(&class);
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("CuAxSpeed"),
+                    w!("cu-ax speed"),
+                    WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                    40,
+                    40,
+                    1300,
+                    950,
+                    None,
+                    None,
+                    Some(instance.into()),
+                    None,
+                )
+                .unwrap();
+                let child = |class: PCWSTR, text: PCWSTR, style: i32, id: usize, x, y, w, h| {
+                    let _ = CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        class,
+                        text,
+                        WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(style as u32),
+                        x,
+                        y,
+                        w,
+                        h,
+                        Some(hwnd),
+                        Some(HMENU(id as *mut _)),
+                        Some(instance.into()),
+                        None,
+                    );
+                };
+                child(w!("BUTTON"), w!("Save"), BS_PUSHBUTTON, 1, 10, 10, 100, 30);
+                child(w!("EDIT"), w!(""), ES_AUTOHSCROLL | WS_BORDER.0 as i32, 2, 120, 10, 200, 30);
+                child(w!("BUTTON"), w!("Agree"), BS_AUTOCHECKBOX, 3, 330, 10, 120, 30);
+                for i in 0..600usize {
+                    let (x, y) = (10 + (i % 30) as i32 * 42, 50 + (i / 30) as i32 * 42);
+                    child(w!("BUTTON"), w!("B"), BS_PUSHBUTTON, 100 + i, x, y, 40, 40);
+                }
+                let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+                tx.send(hwnd.0 as usize).unwrap();
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        });
+        let hwnd = rx.recv_timeout(Duration::from_secs(10)).expect("fixture window");
+        std::thread::sleep(Duration::from_millis(300));
+        HWND(hwnd as *mut _)
+    }
+
+    /// `--host`: show the fixture, print its handle, live until stdin closes.
+    pub fn host() {
+        let hwnd = fixture();
+        println!("CU_AX_HWND={}", hwnd.0 as usize);
+        let _ = std::io::stdout().flush();
+        let mut sink = String::new();
+        let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut sink);
+    }
+
+    // ---- raw UI Automation strategies ---------------------------------------------------
+
+    struct Raw {
+        automation: IUIAutomation,
+        control_view: IUIAutomationCondition,
+        raw_view: IUIAutomationCondition,
+        true_condition: IUIAutomationCondition,
+    }
+
+    fn automation() -> windows::core::Result<IUIAutomation> {
+        // SAFETY: COM is initialised (MTA) on this thread; documented client class.
+        unsafe {
+            let automation: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+            if let Ok(two) = automation.cast::<IUIAutomation2>() {
+                let _ = two.SetConnectionTimeout(10_000);
+                let _ = two.SetTransactionTimeout(10_000);
+            }
+            Ok(automation)
+        }
+    }
+
+    impl Raw {
+        fn new(automation: IUIAutomation) -> windows::core::Result<Self> {
+            // SAFETY: plain COM calls on a live interface.
+            unsafe {
+                Ok(Self {
+                    control_view: automation.ControlViewCondition()?,
+                    raw_view: automation.RawViewCondition()?,
+                    true_condition: automation.CreateTrueCondition()?,
+                    automation,
+                })
+            }
+        }
+
+        fn request(
+            &self,
+            properties: &[i32],
+            scope: TreeScope,
+            filter: &IUIAutomationCondition,
+            mode: AutomationElementMode,
+        ) -> windows::core::Result<IUIAutomationCacheRequest> {
+            // SAFETY: plain COM calls on live interfaces.
+            unsafe {
+                let request = self.automation.CreateCacheRequest()?;
+                for &p in properties {
+                    request.AddProperty(UIA_PROPERTY_ID(p))?;
+                }
+                request.SetTreeScope(scope)?;
+                request.SetTreeFilter(filter)?;
+                request.SetAutomationElementMode(mode)?;
+                Ok(request)
+            }
+        }
+
+        /// `BuildUpdatedCache(Subtree)` on the window; counts the cached tree and reads every
+        /// requested property of every element from the cache.
+        fn subtree(
+            &self,
+            hwnd: HWND,
+            request: &IUIAutomationCacheRequest,
+            properties: &[i32],
+        ) -> Option<usize> {
+            // SAFETY: plain COM calls on live interfaces.
+            unsafe {
+                let window = self.automation.ElementFromHandle(hwnd).ok()?;
+                let root = window.BuildUpdatedCache(request).ok()?;
+                Some(touch_tree(&root, properties))
+            }
+        }
+
+        /// `FindAllBuildCache(Subtree, condition)` with an element-scope request: a flat array.
+        fn find_all(
+            &self,
+            hwnd: HWND,
+            condition: &IUIAutomationCondition,
+            request: &IUIAutomationCacheRequest,
+            properties: &[i32],
+        ) -> Option<usize> {
+            // SAFETY: plain COM calls on live interfaces; indices are within the length.
+            unsafe {
+                let window = self.automation.ElementFromHandle(hwnd).ok()?;
+                let found = window.FindAllBuildCache(TreeScope_Subtree, condition, request).ok()?;
+                let n = found.Length().ok()?;
+                for i in 0..n {
+                    if let Ok(e) = found.GetElement(i) {
+                        touch(&e, properties);
+                    }
+                }
+                Some(n as usize + 1)
+            }
+        }
+    }
+
+    fn touch(element: &IUIAutomationElement, properties: &[i32]) {
+        for &p in properties {
+            // SAFETY: reads the in-process cache.
+            let v = unsafe { element.GetCachedPropertyValue(UIA_PROPERTY_ID(p)) };
+            std::hint::black_box(v.ok());
+        }
+    }
+
+    fn touch_tree(element: &IUIAutomationElement, properties: &[i32]) -> usize {
+        touch(element, properties);
+        // SAFETY: plain COM calls on the cached array; indices are within its length.
+        unsafe {
+            let Ok(children) = element.GetCachedChildren() else { return 1 };
+            let n = children.Length().unwrap_or(0);
+            let mut count = 1;
+            for i in 0..n {
+                if let Ok(child) = children.GetElement(i) {
+                    count += touch_tree(&child, properties);
+                }
+            }
+            count
+        }
+    }
+
+    // ---- plain Win32 ----------------------------------------------------------------------
+
+    unsafe extern "system" fn read_child(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the `&mut usize` passed by `win32_children`, alive for the call.
+        let count = unsafe { &mut *(data.0 as *mut usize) };
+        let mut class = [0u16; 64];
+        let mut text = [0u16; 256];
+        let mut rect = RECT::default();
+        // SAFETY: plain Win32 reads into locals.
+        unsafe {
+            let n = GetClassNameW(hwnd, &mut class);
+            let t = GetWindowTextW(hwnd, &mut text);
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let visible = IsWindowVisible(hwnd).as_bool();
+            let checked = if class[..n.max(0) as usize] == [66u16, 85, 84, 84, 79, 78] {
+                SendMessageW(hwnd, BM_GETCHECK, None, None).0
+            } else {
+                0
+            };
+            std::hint::black_box((t, style, visible, checked, rect));
+        }
+        *count += 1;
+        true.into()
+    }
+
+    /// Every descendant window with class, text, rectangle, style, visibility and (buttons)
+    /// check state: what the MSAA proxy derives a classic control's properties from.
+    fn win32_children(hwnd: HWND) -> Option<usize> {
+        let mut count = 0usize;
+        // SAFETY: the callback only touches `count` through the pointer, synchronously.
+        unsafe {
+            let _ = EnumChildWindows(Some(hwnd), Some(read_child), LPARAM(&mut count as *mut usize as isize));
+        }
+        Some(count + 1)
+    }
+
+    // ---- targets --------------------------------------------------------------------------
+
+    struct Target {
+        name: String,
+        hwnd: HWND,
+        win32: bool,
+    }
+
+    fn find_window(class: PCWSTR, wait: Duration) -> Option<HWND> {
+        let until = Instant::now() + wait;
+        loop {
+            // SAFETY: plain Win32 call with a static wide string.
+            if let Ok(h) = unsafe { FindWindowW(class, PCWSTR::null()) } {
+                if !h.0.is_null() {
+                    return Some(h);
+                }
+            }
+            if Instant::now() > until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    struct TitleSearch {
+        needle: Vec<u16>,
+        found: Option<HWND>,
+    }
+
+    unsafe extern "system" fn match_title(hwnd: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the `&mut TitleSearch` passed by `window_titled`.
+        let search = unsafe { &mut *(data.0 as *mut TitleSearch) };
+        let mut text = [0u16; 512];
+        // SAFETY: plain Win32 reads into a local.
+        let n = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+        if unsafe { IsWindowVisible(hwnd) }.as_bool()
+            && text[..n].windows(search.needle.len()).any(|w| w == search.needle)
+        {
+            search.found = Some(hwnd);
+            return false.into();
+        }
+        true.into()
+    }
+
+    fn window_titled(needle: &str, wait: Duration) -> Option<HWND> {
+        let until = Instant::now() + wait;
+        loop {
+            let mut search = TitleSearch { needle: needle.encode_utf16().collect(), found: None };
+            // SAFETY: the callback only touches `search` through the pointer, synchronously.
+            unsafe {
+                let _ = EnumWindows(Some(match_title), LPARAM(&mut search as *mut TitleSearch as isize));
+            }
+            if search.found.is_some() || Instant::now() > until {
+                return search.found;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    // ---- the run --------------------------------------------------------------------------
+
+    const MINIMAL: &[i32] = &[
+        property::RUNTIME_ID,
+        property::CONTROL_TYPE,
+        property::NAME,
+        property::BOUNDING_RECTANGLE,
+        property::IS_ENABLED,
+        property::IS_OFFSCREEN,
+    ];
+
+    fn backend_read(hwnd: HWND, whole: bool) -> Option<(usize, Duration)> {
+        let backend = AxBackend::with_config(AxConfig { whole_subtree: Some(whole), ..Default::default() });
+        let options = TreeOptions {
+            target: TreeTarget::Window(WindowId(hwnd.0 as usize as u32)),
+            visible_only: false,
+            ..TreeOptions::default()
+        };
+        let _ = backend.tree(&options);
+        best(5, || backend.tree(&options).ok().map(|t| t.root.count()))
+    }
+
+    fn measure(report: &mut Report, raw: &Raw, target: &Target, deep: bool) {
+        let name = target.name.as_str();
+        let hwnd = target.hwnd;
+        report.add(name, "cu-ax backend, whole subtree", backend_read(hwnd, true));
+        report.add(name, "cu-ax backend, level by level", backend_read(hwnd, false));
+        let full = ELEMENT_PROPERTIES;
+        let none = AutomationElementMode_None;
+        let fullm = AutomationElementMode_Full;
+        let n = 5;
+        let shapes: &[(&str, &[i32], &IUIAutomationCondition, AutomationElementMode)] = &[
+            ("raw: subtree, 32 props, control view", full, &raw.control_view, fullm),
+            ("raw: subtree, 32 props, control view, mode None", full, &raw.control_view, none),
+            ("raw: subtree, 6 props, control view", MINIMAL, &raw.control_view, fullm),
+            ("raw: subtree, 6 props, mode None", MINIMAL, &raw.control_view, none),
+            ("raw: subtree, 32 props, raw view", full, &raw.raw_view, fullm),
+            ("raw: subtree, RuntimeId only, control view", &[property::RUNTIME_ID], &raw.control_view, fullm),
+        ];
+        for &(label, props, filter, mode) in shapes {
+            let Ok(request) = raw.request(props, TreeScope_Subtree, filter, mode) else {
+                report.add(name, label, None);
+                continue;
+            };
+            report.add(name, label, best(n, || raw.subtree(hwnd, &request, props)));
+        }
+        if let Ok(request) = raw.request(full, TreeScope_Element, &raw.control_view, fullm) {
+            report.add(
+                name,
+                "raw: FindAllBuildCache(Subtree, True), 32 props",
+                best(n, || raw.find_all(hwnd, &raw.true_condition, &request, full)),
+            );
+        }
+        // Server-side pruning: only on-screen elements.
+        // SAFETY: plain COM calls on live interfaces.
+        let onscreen = unsafe {
+            raw.automation
+                .CreatePropertyCondition(
+                    UIA_IsOffscreenPropertyId,
+                    &windows::Win32::System::Variant::VARIANT::from(false),
+                )
+                .and_then(|c| raw.automation.CreateAndCondition(&c, &raw.control_view))
+        };
+        if let Ok(onscreen) = onscreen {
+            if let Ok(request) = raw.request(full, TreeScope_Subtree, &onscreen, fullm) {
+                report.add(
+                    name,
+                    "raw: subtree, 32 props, IsOffscreen=false filter",
+                    best(n, || raw.subtree(hwnd, &request, full)),
+                );
+            }
+        }
+        if target.win32 {
+            report.add(
+                name,
+                "win32: EnumChildWindows + text/class/rect/style",
+                best(n, || win32_children(hwnd)),
+            );
+        }
+        if deep {
+            properties(report, raw, target);
+        }
+    }
+
+    /// What each property adds to a whole-subtree read over RuntimeId + ControlType.
+    fn properties(report: &mut Report, raw: &Raw, target: &Target) {
+        let base = [property::RUNTIME_ID, property::CONTROL_TYPE];
+        let read = |props: &[i32]| {
+            let request =
+                raw.request(props, TreeScope_Subtree, &raw.control_view, AutomationElementMode_Full).ok()?;
+            best(3, || raw.subtree(target.hwnd, &request, props))
+        };
+        let Some((count, base_time)) = read(&base) else { return };
+        let mut costs = Vec::new();
+        for &p in ELEMENT_PROPERTIES {
+            if base.contains(&p) {
+                continue;
+            }
+            let props = [base[0], base[1], p];
+            if let Some((_, t)) = read(&props) {
+                let extra = t.as_secs_f64() - base_time.as_secs_f64();
+                costs.push((extra * 1e6 / count.max(1) as f64, p));
+            }
+        }
+        costs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let name_of = |p: i32| PROPERTY_NAMES.iter().find(|(id, _)| *id == p).map_or("?", |(_, n)| n);
+        let line: Vec<String> = costs.iter().map(|(us, p)| format!("{}={us:.1}", name_of(*p))).collect();
+        report.note(format!(
+            "{}: base (RuntimeId+ControlType) {:.1} us/el over {count} el; marginal us/el per property: {}",
+            target.name,
+            per_element(base_time, count),
+            line.join(", ")
+        ));
+    }
+
+    fn client_costs(report: &mut Report) {
+        let created = best(20, || {
+            let a = automation().ok()?;
+            let raw = Raw::new(a).ok()?;
+            raw.request(ELEMENT_PROPERTIES, TreeScope_Subtree, &raw.control_view, AutomationElementMode_Full)
+                .ok()?;
+            Some(1)
+        });
+        if let Some((_, t)) = created {
+            report.note(format!(
+                "creating IUIAutomation + conditions + a 32-property cache request: {:.1} us",
+                t.as_secs_f64() * 1e6
+            ));
+        }
+    }
+
+    fn spawn_host() -> Option<(std::process::Child, HWND)> {
+        let mut host = std::process::Command::new(std::env::current_exe().ok()?)
+            .arg("--host")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .ok()?;
+        let stdout = host.stdout.take()?;
+        let line = std::io::BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .find(|l| l.starts_with("CU_AX_HWND="))?;
+        let hwnd: usize = line["CU_AX_HWND=".len()..].trim().parse().ok()?;
+        std::thread::sleep(Duration::from_millis(300));
+        Some((host, HWND(hwnd as *mut _)))
+    }
+
+    pub fn run() {
+        // SAFETY: joining the MTA on this thread for the life of the process.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut report = Report::default();
+        let Ok(raw) = automation().and_then(Raw::new) else {
+            eprintln!("no UI Automation client");
+            std::process::exit(1);
+        };
+        client_costs(&mut report);
+
+        let own = fixture();
+        measure(
+            &mut report,
+            &raw,
+            &Target { name: "600 buttons, this process".into(), hwnd: own, win32: true },
+            false,
+        );
+
+        let host = spawn_host();
+        if let Some((_, hwnd)) = &host {
+            let target = Target { name: "600 buttons, other process".into(), hwnd: *hwnd, win32: true };
+            measure(&mut report, &raw, &target, true);
+            // Client options: no event coalescing, no connection recovery.
+            if let Ok(six) = automation().and_then(|a| a.cast::<IUIAutomation6>()) {
+                // SAFETY: plain COM calls on a live interface.
+                unsafe {
+                    let _ = six.SetCoalesceEvents(CoalesceEventsOptions_Disabled);
+                    let _ = six.SetConnectionRecoveryBehavior(ConnectionRecoveryBehaviorOptions_Disabled);
+                }
+                if let Ok(tuned) = six.cast::<IUIAutomation>().and_then(Raw::new) {
+                    if let Ok(request) = tuned.request(
+                        ELEMENT_PROPERTIES,
+                        TreeScope_Subtree,
+                        &tuned.control_view,
+                        AutomationElementMode_Full,
+                    ) {
+                        report.add(
+                            &target.name,
+                            "raw: subtree, 32 props, coalescing + recovery off",
+                            best(5, || tuned.subtree(*hwnd, &request, ELEMENT_PROPERTIES)),
+                        );
+                    }
+                }
+            }
+        } else {
+            report.note("could not start the fixture host process".into());
+        }
+
+        let mut launched = Vec::new();
+        if let Ok(child) = std::process::Command::new("notepad.exe").spawn() {
+            launched.push(child);
+        }
+        match find_window(w!("Notepad"), Duration::from_secs(10)) {
+            Some(hwnd) => {
+                measure(&mut report, &raw, &Target { name: "Notepad".into(), hwnd, win32: true }, false)
+            }
+            None => report.note("Notepad: no window".into()),
+        }
+        let _ = std::process::Command::new("explorer.exe").arg(r"C:\Windows").spawn();
+        match find_window(w!("CabinetWClass"), Duration::from_secs(15)) {
+            Some(hwnd) => {
+                std::thread::sleep(Duration::from_secs(2));
+                measure(
+                    &mut report,
+                    &raw,
+                    &Target { name: "Explorer C:\\Windows".into(), hwnd, win32: false },
+                    false,
+                )
+            }
+            None => report.note("Explorer: no folder window".into()),
+        }
+        match find_window(w!("Shell_TrayWnd"), Duration::from_secs(1)) {
+            Some(hwnd) => {
+                measure(&mut report, &raw, &Target { name: "taskbar".into(), hwnd, win32: false }, false)
+            }
+            None => report.note("taskbar: none".into()),
+        }
+        edge(&mut report, &raw, &mut launched);
+
+        for mut child in launched {
+            let _ = child.kill();
+        }
+        if let Some((mut host, _)) = host {
+            drop(host.stdin.take());
+            let _ = host.kill();
+            let _ = host.wait();
+        }
+        let markdown = report.markdown();
+        if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
+            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
+                let _ = f.write_all(markdown.as_bytes());
+            }
+        }
+        println!("\n{markdown}");
+    }
+
+    fn edge(report: &mut Report, raw: &Raw, launched: &mut Vec<std::process::Child>) {
+        let candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ];
+        let Some(exe) = candidates.iter().find(|p| std::path::Path::new(p).exists()) else {
+            report.note("Edge: not installed".into());
+            return;
+        };
+        let mut page = String::from("data:text/html,<title>cuaxspeed</title>");
+        for i in 0..200 {
+            let _ = write!(page, "<button>b{i}</button><a href='%23{i}'>l{i}</a> ");
+        }
+        let profile = std::env::temp_dir().join("cu-ax-speed-edge");
+        let child = std::process::Command::new(exe)
+            .args(["--no-first-run", "--no-default-browser-check", "--new-window"])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(page)
+            .spawn();
+        match child {
+            Ok(c) => launched.push(c),
+            Err(e) => {
+                report.note(format!("Edge: launch failed: {e}"));
+                return;
+            }
+        }
+        let Some(hwnd) = window_titled("cuaxspeed", Duration::from_secs(30)) else {
+            report.note("Edge: no window".into());
+            return;
+        };
+        // Chromium builds its accessibility tree once a client asks: ask, then let it settle.
+        let _ = backend_read(hwnd, true);
+        std::thread::sleep(Duration::from_secs(3));
+        measure(report, raw, &Target { name: "Edge, 400-control page".into(), hwnd, win32: false }, false);
+    }
+}
