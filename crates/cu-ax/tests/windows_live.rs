@@ -331,7 +331,12 @@ fn uia_tree_fetch_speed() {
     let (found, handshake) = mpsc::channel();
     std::thread::spawn(move || {
         let hwnd = std::io::BufRead::lines(std::io::BufReader::new(stdout))
-            .find_map(|l| l.ok()?.strip_prefix("CU_AX_HWND=").map(|h| h.trim().parse::<usize>().ok()))
+            // libtest prints `test fixture_host ... ` on the same line first.
+            .find_map(|l| {
+                let l = l.ok()?;
+                let at = l.find("CU_AX_HWND=")? + "CU_AX_HWND=".len();
+                Some(l[at..].split_whitespace().next()?.parse::<usize>().ok())
+            })
             .flatten();
         let _ = found.send(hwnd);
     });
