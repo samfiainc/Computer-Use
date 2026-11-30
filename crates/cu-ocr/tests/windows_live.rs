@@ -264,8 +264,13 @@ fn time_per_1080p_frame() {
     let t = Instant::now();
     ocr.recognize_full(&frame).unwrap();
     let hit_ms = t.elapsed().as_secs_f64() * 1000.0;
-    eprintln!(
-        "1920x1080 frame, {} lines: {ms:.1} ms per recognition (first call {first_ms:.1} ms), cache hit {hit_ms:.3} ms",
+    // Written to the process's stderr directly, which the test harness does not capture, so
+    // the figure shows in CI logs even when the test passes.
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "cu-ocr windows: 1920x1080 frame, {} lines: {ms:.1} ms per recognition (first call {first_ms:.1} ms), \
+         cache hit {hit_ms:.3} ms",
         first.lines.len()
     );
     assert!(first.lines.len() >= ls.len() / 2, "read only {} lines", first.lines.len());

@@ -91,6 +91,33 @@ pub(crate) struct RawLine {
     pub words: Vec<RawWord>,
 }
 
+/// Horizontal gap between two words, as a fraction of the line's height, below which they are
+/// one word the engine split. The Windows engine breaks small screen text inside words where
+/// kerning leaves a wide gap ("Or der", "C ancel"); a real space in UI fonts is at least about
+/// 0.3 of the line's ink height, a split inside a word under 0.1.
+const SPLIT_WORD_GAP: f64 = 0.18;
+
+/// Merge neighbouring words separated by less than [`SPLIT_WORD_GAP`] of `line_height`.
+fn join_split_words(words: Vec<RawWord>, line_height: f64) -> Vec<RawWord> {
+    let mut out: Vec<RawWord> = Vec::with_capacity(words.len());
+    for w in words {
+        if let Some(prev) = out.last_mut() {
+            let prev_right = f64::from(prev.rect[0]) + f64::from(prev.rect[2]);
+            let gap = f64::from(w.rect[0]) - prev_right;
+            if gap < SPLIT_WORD_GAP * line_height && gap > -0.5 * line_height {
+                let (x, y) = (prev.rect[0].min(w.rect[0]), prev.rect[1].min(w.rect[1]));
+                let right = (prev.rect[0] + prev.rect[2]).max(w.rect[0] + w.rect[2]);
+                let bottom = (prev.rect[1] + prev.rect[3]).max(w.rect[1] + w.rect[3]);
+                prev.rect = [x, y, right - x, bottom - y];
+                prev.text.push_str(&w.text);
+                continue;
+            }
+        }
+        out.push(w);
+    }
+    out
+}
+
 /// Byte ranges of `words` within `text`, found left to right; `None` if any word is missing.
 fn locate_words(text: &str, words: &[RawWord]) -> Option<Vec<(usize, usize)>> {
     let mut at = 0;
@@ -128,6 +155,7 @@ pub(crate) fn assemble(
             let [x, y, ww, wh] = w.rect.map(f64::from);
             (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + ww), y1.max(y + wh));
         }
+        let words = join_split_words(words, y1 - y0);
         if let Some((top, bottom)) = core {
             let cy = crop_y + (y0 + y1) / 2.0;
             if cy < top as f64 || cy >= bottom as f64 {
@@ -290,8 +318,32 @@ mod tests {
         assert_eq!(lines[0].text, "a bc");
         assert_eq!((lines[0].words[1].start, lines[0].words[1].end), (2, 4));
         assert_eq!(lines[1].text, "日本語");
-        assert_eq!(&lines[1].text[lines[1].words[1].start..lines[1].words[1].end], "語");
+        // Touching glyphs are one word.
+        assert_eq!(lines[1].words.len(), 1);
+        assert_eq!((lines[1].words[0].start, lines[1].words[0].end), (0, "日本語".len()));
         assert_eq!(lines[1].candidates.len(), 1);
+    }
+
+    #[test]
+    fn joins_words_the_engine_split_inside() {
+        let m = Mapper::new(Rect::new(0.0, 0.0, 400.0, 100.0), 400, 100, PixelRect::new(0, 0, 400, 100));
+        // "Submit Or der" as read from 16 px Segoe UI: a 4 px space, then a 1 px split.
+        let raw = vec![RawLine {
+            text: "Submit Or der".into(),
+            words: vec![
+                word("Submit", 10.0, 20.0, 46.0, 12.0),
+                word("Or", 60.0, 20.0, 16.0, 12.0),
+                word("der", 77.0, 20.0, 22.0, 12.0),
+            ],
+        }];
+        let lines = assemble(raw, &m, None, &OcrOptions::default());
+        assert_eq!(lines[0].text, "Submit Order");
+        let w: Vec<_> = lines[0].words.iter().map(|w| (w.text.as_str(), w.bounds)).collect();
+        assert_eq!(
+            w,
+            [("Submit", Rect::new(10.0, 20.0, 46.0, 12.0)), ("Order", Rect::new(60.0, 20.0, 39.0, 12.0))]
+        );
+        assert_eq!((lines[0].words[1].start, lines[0].words[1].end), (7, 12));
     }
 
     #[test]
