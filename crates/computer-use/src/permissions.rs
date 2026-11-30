@@ -48,14 +48,14 @@ pub struct Permissions {
     /// Whose permissions these are.
     pub scope: PermissionScope,
     /// Windows only (`None` elsewhere, and for a mock or daemon): whether this process runs
-    /// elevated. A process that is not elevated cannot send input to, or read the UI of,
+    /// elevated (or has `uiAccess`). A process that is not elevated cannot send input to, or read the UI of,
     /// windows of elevated processes — User Interface Privilege Isolation (UIPI) blocks it and
     /// those calls fail with [`Error::PermissionDenied`]. Everything else works either way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elevated: Option<bool>,
-    /// Windows only (`None` elsewhere or when it cannot be told): whether the interactive
-    /// session is locked or not attached to the console. While it is, the desktop cannot be
-    /// captured and input goes nowhere.
+    /// Windows only (`None` elsewhere or when it cannot be told): whether the input desktop is
+    /// not the user's — the lock screen, a UAC prompt or the screen saver (the secure desktop).
+    /// While it is, the desktop cannot be captured and input goes nowhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_locked: Option<bool>,
 }
@@ -65,20 +65,20 @@ impl Permissions {
     /// one TCC round trip (~10 ms) cold and microseconds warm, never a dialog. On Windows
     /// every permission is [`Granted`](PermissionState::Granted) and
     /// [`elevated`](Self::elevated) and [`session_locked`](Self::session_locked) are filled
-    /// in (two cheap system calls). Elsewhere everything is [`PermissionState::Unknown`].
+    /// in from `cu_apps::permissions::limits` (a token query and an input-desktop check). Elsewhere everything is [`PermissionState::Unknown`].
     pub fn of_this_process() -> Self {
         if cfg!(windows) {
             let granted = PermissionState::Granted;
+            let limits = cu_apps::permissions::limits();
             return Self {
                 screen_recording: granted,
                 accessibility: granted,
                 post_events: granted,
                 input_monitoring: granted,
                 scope: PermissionScope::Process,
-                elevated: crate::win::is_elevated(),
-                session_locked: cu_apps::system::session()
-                    .ok()
-                    .and_then(|s| s.screen_locked.map(|locked| locked || !s.on_console)),
+                // uiAccess processes are exempt from UIPI just as elevated ones are.
+                elevated: Some(limits.elevated || limits.ui_access),
+                session_locked: limits.secure_desktop,
             };
         }
         let status = cu_apps::permissions::status();
@@ -157,8 +157,8 @@ impl Permissions {
         let mut out = Vec::new();
         if self.session_locked == Some(true) {
             out.push(
-                "The Windows session is locked (or disconnected from the console): screenshots and \
-                 input fail until someone signs in again.",
+                "The lock screen or a UAC prompt is showing (the secure desktop): screenshots and input \
+                 fail until the user unlocks or answers it.",
             );
         }
         if self.elevated == Some(false) {

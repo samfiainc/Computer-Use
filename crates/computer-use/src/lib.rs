@@ -93,7 +93,6 @@ mod settle;
 mod step;
 mod system;
 mod target;
-mod win;
 
 /// Platform-free types and backend traits (`cu-core`).
 pub use cu_core as core;
