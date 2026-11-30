@@ -219,6 +219,62 @@ Backslashes are doubled in JSON. Restart Claude Desktop after editing. The serve
 the privileges of the client that starts it: to drive elevated apps, start the client elevated
 (and accept that everything it runs is elevated too).
 
+## Measured on GitHub's windows-latest runner
+
+The advisory `windows-e2e` CI job runs the product the way a user does: it starts the release
+`cu mcp` binary, speaks MCP to it over stdio, and does everything through tool calls
+(`crates/cu-cli/tests/windows_e2e.rs`). Against Notepad it launches the app, reads the UI tree
+and finds the text area by role (`textarea`), focuses it and types a two-line Unicode string
+(accents, `—`, `✓`, `日本語`, `€`), reads the value back from the tree, runs a `batch` that
+clicks the area by `target`, presses `ctrl+a` and types over the selection with an attached
+`wait_for` on the new value, takes a screenshot, finds the typed text with OCR (`find_text`),
+waits for it as screen text, then closes the window by its Close button and answers the save
+prompt with the "Don't Save" button found in the tree. Every step is asserted and timed.
+
+Source: [run 46539559204](https://github.com/samfiainc/Computer-Use/actions/runs/46539559204)
+at `c857b2c`, 2026-11-30. Image `windows-2025-vs2026` (Windows Server 2025, classic Notepad),
+a hosted VM with no GPU, screen set to 1920x1080 at 100 %. Release build. Wall time per MCP
+tool call measured by the client, so JSON-RPC, base64 and image encoding are included. One
+run on a shared VM: treat tails as noisy.
+
+| MCP tool call | n | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| Start `cu mcp` and answer `initialize` | 1 | 13.8 ms | — |
+| `screenshot` (JPEG, 1280 px), unchanged screen | 50 | 25.9 ms | 50.1 ms |
+| `screenshot` (JPEG, 1280 px), right after the screen changed | 50 | 26.8 ms | 48.8 ms |
+| `get_ui_tree` of Notepad | 30 | 35.7 ms | 36.7 ms |
+| `click` at x/y, returns once the screen has settled | 30 | 197 ms | 220 ms |
+| `type_text`, one character, settled | 30 | 163 ms | 206 ms |
+| `press_key` (`end`, nothing visibly changes), settled | 30 | 316 ms | 348 ms |
+| `click` as a `batch` step with `settle: false` | 30 | 1.2 ms | 1.9 ms |
+| `type_text`, one character, `settle: false` | 30 | 0.66 ms | 0.75 ms |
+| `find_text`, whole 1920x1080 screen OCR, first call in the process | 1 | 87.7 ms | — |
+| `find_text`, whole 1920x1080 screen OCR | 20 | 28.9 ms | 78.7 ms |
+
+Steps of the end-to-end run: `launch_app` 479 ms (to a pid; the window was listed 1 ms later),
+`type_text` of the two-line string 317 ms, the four-step `batch` 718 ms, `screenshot` 26 ms,
+first `find_text` of the process 758 ms, closing through the save prompt about 800 ms in
+three calls.
+
+How to read it:
+
+- **Settled actions are mostly waiting.** The input itself costs about a millisecond through
+  MCP (the `settle: false` rows). A settled action then waits for the screen to react and go
+  quiet; an action with no visible effect waits out the reaction window (250 ms by default,
+  `CU_MCP_SETTLE_REACTION_MS`), which is the `press_key` row. Repeated clicks on the *same*
+  spot are slower again: `cu-input` waits out the double-click time (500 ms) so that they are
+  not merged into a double-click, which is why the benchmark alternates between two points.
+- **Screenshots** are the same cost whether or not the screen changed: DXGI duplication
+  already holds the latest frame, and the time is the downscale, JPEG encode and base64 of a
+  1080p frame. The macOS row closest to this one (the README's "Fresh capture, JPEG q80 at the
+  Claude size, base64", 150 ms p50, a different machine and in-process) is dominated by
+  ScreenCaptureKit producing a fresh frame, which DXGI does not need to do.
+- **OCR** (Windows.Media.Ocr, capture included) is fast once its engine exists; the very first
+  recognition in a process took 0.76 s in the end-to-end run.
+
+The job summary carries the same tables for every run, and the `windows-e2e` artifact has the
+raw samples as JSON (`speed.json`, `e2e.json`).
+
 ## Known gaps
 
 - **Not run on real hardware.** Everything above is compiled, unit-tested on CI and exercised
