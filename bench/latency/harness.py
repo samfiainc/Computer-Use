@@ -110,7 +110,8 @@ QUIET_ENV = {
 FAST = ["--settings", '{"fastMode": true}']
 
 # name -> cell config. Keys: model, args (extra CLI args), env, result (text|image), k,
-# pad (system prompt bytes), parallel, warm (tasks per warm stream-json process), nopartial.
+# pad (system prompt bytes), parallel, warm (tasks per warm stream-json process), prespawn (seconds
+# a warm process idles before its first task), clean_env, nopartial.
 CELLS: dict[str, dict] = {
     "baseline": {},
     "baseline_nopartial": {"nopartial": True},
@@ -124,6 +125,7 @@ CELLS: dict[str, dict] = {
     "pad_20k": {"pad": 20000},
     "parallel": {"parallel": True},
     "warm": {"warm": 5},
+    "prespawn": {"warm": 1, "prespawn": 5},
     "image": {"result": "image", "k": 5},
     "image_fast": {"result": "image", "k": 5, "args": FAST},
     "opus": {"model": "opus"},
@@ -212,6 +214,8 @@ def summarise(cell: str, rep: int, cfg: dict, t0: float, events, calls, stderr_t
         "first_tool_event_s": round(tool_events[0] - t0, 3) if tool_events else None,
         "first_delta_s": round(first_delta - t0, 3) if first_delta else None,
         "turns": turns,
+        # Last tool result -> result event: a turn whose answer is a ~5-token "DONE".
+        "final_turn_s": round(t_res - calls[-1]["t_out"], 3) if calls and t_res else None,
         "turn_ttfe": turn_ttfe,
         "turn_ttft": turn_ttft,
         "n_calls": len(calls),
@@ -220,7 +224,11 @@ def summarise(cell: str, rep: int, cfg: dict, t0: float, events, calls, stderr_t
         "is_error": res.get("is_error"),
         "subtype": res.get("subtype"),
         "result_text": (res.get("result") or "")[:200],
-        "cost": res.get("total_cost_usd"),
+        # total_cost_usd is cumulative over a warm session; the per-result delta is in
+        # model_usage_since_last_result.
+        "cost": (round(sum(m.get("costUSD", 0) for m in res["model_usage_since_last_result"].values()), 7)
+                 if res.get("model_usage_since_last_result") else res.get("total_cost_usd")),
+        "session_cost": res.get("total_cost_usd"),
         "input_tokens": usage.get("input_tokens"),
         "cache_read": usage.get("cache_read_input_tokens"),
         "cache_creation": usage.get("cache_creation_input_tokens"),
@@ -278,8 +286,9 @@ def run_cell(cell: str, cfg: dict, rep: int) -> list[dict]:
             ev_start = len(reader.events)
             calls_before = len(read_calls(stub_log))
             if warm:
-                if task:
-                    time.sleep(1.0)  # an idle gap between tasks, as a driver would have
+                # An idle gap between tasks, as a driver would have; before the first task, an
+                # optional pre-spawn wait (the process boots and connects MCP while "idle").
+                time.sleep(1.0 if task else cfg.get("prespawn", 0))
                 t_task = time.time()
                 proc.stdin.write(json.dumps({"type": "user", "session_id": "",
                                              "message": {"role": "user",
@@ -339,9 +348,9 @@ def report(cells: list[str] | None = None) -> str:
             order.append(r["cell"])
     if cells:
         order = [c for c in order if c in cells]
-    lines = ["| cell | runs | init s (med) | first tool s (med / p90) | turn s (med / p90, n) | "
-             "out tok/run | cache read/run | cost/run $ | speed |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| cell | runs | init s | first tool s (med / p90) | turn s (med / p90, n) | "
+             "turn: wait for 1st stream event s (med) | wall s (med) | out tok / call | cost / run $ | speed |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for c in order:
         rs = [r for r in runs if r["cell"] == c and r.get("subtype") == "success"]
         if not rs:
@@ -349,21 +358,22 @@ def report(cells: list[str] | None = None) -> str:
         cold = [r for r in rs if not r.get("warm_task")]
         warm = [r for r in rs if r.get("warm_task")]
         turns = [t for r in rs for t in r["turns"]]
+        ttfe = [t for r in rs for t in r.get("turn_ttfe", [])]
         inits = [r["init_s"] for r in cold if r.get("init_s") is not None]
-        firsts = [r["first_tool_s"] for r in rs if r.get("first_tool_s") is not None]
+        firsts = [r["first_tool_s"] for r in cold if r.get("first_tool_s") is not None]
+        med = lambda xs, f="{:.2f}": f.format(statistics.median(xs)) if xs else "-"
+        first = f"{med(firsts)} / {pct(firsts, 90):.2f}" if firsts else "-"
         label = c
         if warm:
             wf = [r["first_tool_s"] for r in warm if r.get("first_tool_s") is not None]
             label = f"{c} (cold / warm tasks)"
-            first = (f"{statistics.median([r['first_tool_s'] for r in cold]):.2f} / "
-                     f"warm {statistics.median(wf):.2f} (p90 {pct(wf, 90):.2f})")
-        else:
-            first = f"{statistics.median(firsts):.2f} / {pct(firsts, 90):.2f}" if firsts else "-"
-        tturn = f"{statistics.median(turns):.2f} / {pct(turns, 90):.2f}, {len(turns)}" if turns else "-"
-        lines.append("| {} | {} | {} | {} | {} | {:.0f} | {:.0f} | {:.4f} | {} |".format(
-            label, len(rs), f"{statistics.median(inits):.2f}" if inits else "-", first, tturn,
-            statistics.mean(r["output_tokens"] or 0 for r in rs),
-            statistics.mean(r["cache_read"] or 0 for r in rs),
+            first = f"cold {med(firsts)} / warm {med(wf)} (p90 {pct(wf, 90):.2f}, n {len(wf)})"
+        tturn = f"{med(turns)} / {pct(turns, 90):.2f}, {len(turns)}" if turns else "-"
+        calls = sum(r["n_calls"] for r in rs) or 1
+        lines.append("| {} | {} | {} | {} | {} | {} | {} | {:.0f} | {:.4f} | {} |".format(
+            label, len(cold) if not warm else f"{len(cold)}+{len(warm)}", med(inits), first, tturn, med(ttfe),
+            med([r["wall_s"] for r in rs if r.get("wall_s")]),
+            sum(r["output_tokens"] or 0 for r in rs) / calls,
             statistics.mean(r["cost"] or 0 for r in rs),
             ",".join(sorted({str(r.get("speed")) for r in rs}))))
     lines.append("")
