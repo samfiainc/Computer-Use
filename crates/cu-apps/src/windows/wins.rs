@@ -181,7 +181,7 @@ fn app_identity(pid: Pid, h: HWND, app_window: bool, ctx: &mut Ctx) -> (String, 
         return v.clone();
     }
     let info = procs::info(pid);
-    let mut name = info.as_ref().map_or_else(String::new, |i| i.name.clone());
+    let mut name = info.as_ref().map_or_else(|| format!("pid {pid}"), |i| i.name.clone());
     let mut bundle = info.as_ref().and_then(|i| i.aumid.clone());
     if bundle.is_none() && app_window {
         let path = info.as_ref().and_then(|i| i.path.clone());

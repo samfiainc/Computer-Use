@@ -520,9 +520,9 @@ fn wait_ready(
         let ms = remaining(deadline).as_millis().min(u128::from(u32::MAX - 1)) as u32;
         // SAFETY: valid process handle. Returns at once (WAIT_FAILED) for console processes.
         let r = unsafe { WaitForInputIdle(h.0, ms) };
-        if r == u32::MAX {
+        if r == u32::MAX && !exited(h) {
             if let Some(p) = pid {
-                return Ok(p); // no message queue: nothing more to wait for
+                return Ok(p); // a console process: no message queue, nothing more to wait for
             }
         }
         idle_at = Some(Instant::now());

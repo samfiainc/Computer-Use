@@ -1,10 +1,10 @@
 # cu-apps
 
-macOS app, window, display and permission control for the computer-use toolkit. `Apps`
-implements `cu_core::AppControl` and adds richer, option-taking calls. Everything works in
-any host process — GUI app, CLI or daemon — whether or not it runs the main run loop.
-Every call is safe from any thread. On other platforms the crate compiles and returns
-`Error::Unsupported`.
+macOS and Windows app, window, display and permission control for the computer-use toolkit.
+`Apps` implements `cu_core::AppControl` and adds richer, option-taking calls, with the same
+API on both systems (see [Windows](#windows) for what differs). Everything works in any host
+process — GUI app, CLI or daemon — whether or not it runs the main run loop. Every call is
+safe from any thread. On other platforms the crate compiles and returns `Error::Unsupported`.
 
 ```rust
 use cu_apps::{Apps, ChangeMask, Change, OcclusionOptions, WindowQuery};
@@ -96,6 +96,52 @@ Public API only says "on screen", which means "on the active Space and not minim
   app bundle, launchd, SSH). `explain(permission)` gives a sentence to show the user.
 * `caveats(permission)` lists version-specific behaviour, such as the periodic Screen Recording
   re-confirmation on macOS 15+, and marks each item as documented, measured or unverified.
+
+## Windows
+
+`src/windows/` implements the same API; the platform-free rules it applies (DPI conversion,
+window classification, app references, quoting, error mapping) live in `src/winlogic.rs` and
+are unit-tested on every OS.
+
+* **Coordinates.** The process is made Per-Monitor-DPI-Aware-V2 once (and each calling thread
+  checked); a monitor with physical rect (x, y, w, h) and scale s = effective DPI / 96 has the
+  logical rect (x/s, y/s, w/s, h/s). Window bounds are DWM's extended frame bounds (no invisible
+  resize borders), divided by the scale of the monitor the window mostly lies on. Display ids
+  are the `n` of `\\.\DISPLAYn`.
+* **Windows.** `EnumWindows` order is front to back. On screen = visible, not minimized, not
+  cloaked (`DWMWA_CLOAKED`: other virtual desktops, suspended UWP apps). Layers map onto the
+  macOS numbers: 0 normal, 3 non-topmost tool windows, 8 topmost, 20 taskbar, 101 menus and
+  tooltips, 102 topmost click-through overlays, desktop below everything. `WindowId` is the
+  `HWND`. `sharing` is `ReadOnly` unless the app excluded the window from capture
+  (`SetWindowDisplayAffinity`). Hit-testing asks the OS first (`WindowFromPoint`).
+* **Apps** are processes with an Alt+Tab-style window; UWP frames are attributed to the app
+  process. `bundle_id` = AppUserModelID when there is one, else the executable path; the name
+  is the Start-menu name for packaged apps, else the executable's FileDescription. "Hidden" =
+  all app windows minimized.
+* **Launch** resolves running apps, the Start menu (`shell:AppsFolder`), `App Paths`, `PATH`,
+  then fuzzy names; starts `.exe`s with `CreateProcessW` (an app that needs elevation fails
+  with `PermissionDenied` rather than raising a UAC prompt), packaged apps with
+  `IApplicationActivationManager`, the rest with `ShellExecuteExW`, and follows hand-offs
+  (single-instance apps, the Windows 11 `notepad.exe` stub) to the process that shows the
+  window.
+* **Activate / focus** restore minimized windows and call `SetForegroundWindow`, then — only if
+  refused — retry attached to the foreground thread's input queue, then after one zero-distance
+  relative mouse move (`SendInput`, which lifts the foreground lock); each step is verified.
+* **Quit** posts `WM_CLOSE` to the app's windows; it counts as quit once the process exits or
+  stays windowless for a second (tray apps, suspended UWP). `force` terminates after the timeout.
+* **Changes** come from a monitor thread with out-of-context WinEvent hooks (foreground and
+  minimize always; window create/destroy/show/hide/reorder/location/cloak while someone is
+  interested), thread-pool waits on app process handles for exits, and a backup poll.
+* **Permissions**: nothing needs granting, so checks report `Granted`. `permissions::limits()`,
+  `can_drive(pid)` and `help()` report what does stop an agent: UIPI (a non-elevated process
+  cannot drive elevated apps; access-denied errors become `PermissionDenied`) and the secure
+  desktop (lock screen, UAC prompt).
+* **Virtual desktops** (the `spaces` API): window membership via the public
+  `IVirtualDesktopManager`; the desktop list and current desktop from Explorer's undocumented
+  registry state (disabled by `spaces::set_private_api_enabled(false)`).
+
+Verified by cross-compiling (`x86_64-pc-windows-gnu`, clippy clean) and by the Windows CI jobs;
+the live tests (`tests/live_windows.rs`) run only on the disposable CI runner.
 
 ## Measured (macOS 26.6, `cargo bench -p cu-apps`, two displays)
 

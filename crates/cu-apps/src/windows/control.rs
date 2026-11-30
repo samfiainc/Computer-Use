@@ -31,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{dpi, last_error, procs, wins};
+use crate::winlogic;
 use crate::{QuitOptions, DEFAULT_WINDOW_CACHE_TTL};
 
 /// Access needed to wait on a process and read its facts.
@@ -269,9 +270,21 @@ pub fn quit(pid: Pid, opts: &QuitOptions) -> Result<()> {
     if !procs::is_alive(pid) {
         return Err(Error::NotFound(format!("no running app with pid {pid}")));
     }
-    let all: Vec<wins::Entry> = wins::snapshot(false).into_iter().filter(|e| e.pid() == pid).collect();
-    let visible: Vec<&wins::Entry> = all.iter().filter(|e| e.app_window || e.raw.visible).collect();
-    let targets: Vec<&wins::Entry> = if visible.is_empty() { all.iter().collect() } else { visible };
+    // Never the desktop or taskbar: closing those asks the user to shut Windows down.
+    let shell = |e: &wins::Entry| {
+        winlogic::is_desktop_class(&e.raw.class) || winlogic::is_taskbar_class(&e.raw.class)
+    };
+    let all: Vec<wins::Entry> =
+        wins::snapshot(false).into_iter().filter(|e| e.pid() == pid && !shell(e)).collect();
+    let pick =
+        |f: &dyn Fn(&wins::Entry) -> bool| -> Vec<&wins::Entry> { all.iter().filter(|e| f(e)).collect() };
+    let mut targets = pick(&|e| e.app_window);
+    if targets.is_empty() {
+        targets = pick(&|e| e.raw.visible);
+    }
+    if targets.is_empty() {
+        targets = all.iter().collect();
+    }
     let mut posted = 0;
     let mut denied = false;
     for e in &targets {
