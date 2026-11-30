@@ -6,6 +6,7 @@ event area below. Every key, button, scroll and motion event is appended to /tmp
 one JSON object per line, with the guest's clock.
 """
 import json
+import os
 import time
 
 import gi
@@ -30,8 +31,10 @@ buf = text.get_buffer()
 
 
 def changed(b):
-    with open("/tmp/cu_rec.txt", "w") as f:
+    # Replace the file in one step: the host reads it while typing is still going on.
+    with open("/tmp/cu_rec.txt.new", "w") as f:
         f.write(b.get_text(b.get_start_iter(), b.get_end_iter(), True))
+    os.replace("/tmp/cu_rec.txt.new", "/tmp/cu_rec.txt")
 
 
 buf.connect("changed", changed)

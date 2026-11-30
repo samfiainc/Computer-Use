@@ -5,8 +5,10 @@
 //!     cargo run -p cu-osworld --release --example vnc_live -- <command>
 //! ```
 //!
-//! Commands: `capture`, `idle [seconds]`, `keys`, `pointer`, `latency`, `a11y`, `all`.
-//! `docs/vnc.md` records what they printed on the development machine.
+//! Commands: `capture`, `idle [seconds]`, `keys`, `pointer`, `latency`, `a11y`, `all`, and the
+//! narrower experiments `raw`, `probe`, `wheel`, `mix`, plus `shot <path>` and `escape`.
+//! `docs/vnc.md` records what they printed on the development machine. The key and pointer
+//! commands start a small recorder window in the guest (`recorder.py`, nothing is installed).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,6 +41,8 @@ fn pace(burst: u32, micros: u64) -> Pacing {
         key_interval: interval,
         pointer_burst: burst,
         pointer_interval: interval,
+        // Never hand text to the HTTP helper: these runs measure the VNC keyboard.
+        http_type_start: Duration::from_secs(3600),
         ..Pacing::default()
     }
 }
@@ -203,6 +207,11 @@ fn idle(live: &Live, seconds: u64) -> Res<()> {
     let mut sequence = live.vnc.sequence();
     let mut count = 0;
     while started.elapsed() < Duration::from_secs(seconds) {
+        if !live.vnc.is_connected() {
+            println!("  +{:8.1} ms  connection down", ms(started.elapsed()));
+            live.vnc.wait_connected(Duration::from_secs(30));
+            println!("  +{:8.1} ms  connection up again", ms(started.elapsed()));
+        }
         if let Some(d) = live.vnc.wait_change(sequence, Duration::from_millis(500)) {
             count += 1;
             if count <= 40 {
@@ -211,7 +220,7 @@ fn idle(live: &Live, seconds: u64) -> Res<()> {
             sequence = d.sequence;
         }
     }
-    println!("{count} changes in {seconds} s");
+    println!("{count} changes in {seconds} s; connections made: {}", live.vnc.connections());
     Ok(())
 }
 
@@ -410,22 +419,39 @@ fn pointer(live: &Live) -> Res<()> {
         println!("40 right clicks back to back, {gap_ms:2} ms from release to the next press, sent in {:.1} ms: {} presses, {placed} in order at the aimed x, {} releases", ms(sent), presses.len(), count(&log[mark..], "release"));
     }
 
-    // Wheel.
-    for (burst, gap_us) in [(8u32, 0u64), (8, 250), (8, 1000)] {
+    // Wheel: ten times five notches down, then the same up, with nothing in between.
+    for (burst, gap_us) in [(8u32, 0u64), (8, 250), (8, 1000), (8, 2000), (8, 4000), (2, 4000)] {
         let input = live.input(pace(burst, gap_us));
         let mark = live.log()?.len();
-        input.scroll(Some(c), 0.0, 40.0 * 30.0)?;
-        input.scroll(Some(c), 0.0, -40.0 * 10.0)?;
+        let t = Instant::now();
+        for _ in 0..10 {
+            input.scroll(Some(c), 0.0, 40.0 * 5.0)?;
+        }
+        for _ in 0..10 {
+            input.scroll(Some(c), 0.0, -40.0 * 5.0)?;
+        }
+        let sent = t.elapsed();
         std::thread::sleep(Duration::from_millis(800));
         let log = live.log()?;
         let scrolls: Vec<&Value> = log[mark..].iter().filter(|e| e["kind"] == "scroll").collect();
-        let down =
-            scrolls.iter().filter(|e| e["direction"] == 1 || e["dy"].as_f64().unwrap_or(0.0) > 0.0).count();
-        let up =
-            scrolls.iter().filter(|e| e["direction"] == 0 || e["dy"].as_f64().unwrap_or(0.0) < 0.0).count();
+        // Discrete events carry a direction (0 up, 1 down); smooth ones (4) a delta.
+        let total = |direction: i64, sign: f64| -> f64 {
+            scrolls
+                .iter()
+                .map(|e| match e["direction"].as_i64() {
+                    Some(d) if d == direction => 1.0,
+                    Some(4) => (e["dy"].as_f64().unwrap_or(0.0) * sign).max(0.0),
+                    _ => 0.0,
+                })
+                .sum()
+        };
         println!(
-            "30 notches down + 10 up (burst {burst}, then one per {:.2} ms): GTK saw {down} down, {up} up",
-            gap_us as f64 / 1000.0
+            "50 notches down + 50 up (burst {burst}, then one per {:.2} ms) sent in {:.0} ms: GTK saw {} down, {} up in {} events",
+            gap_us as f64 / 1000.0,
+            ms(sent),
+            total(1, 1.0),
+            total(0, -1.0),
+            scrolls.len()
         );
     }
     // Horizontal wheel buttons straight over RFB (buttons 6 and 7).
@@ -599,9 +625,13 @@ fn latency(live: &Live) -> Res<()> {
     vnc.type_text(&"line\n".repeat(40))?;
     live.vnc.wait_stable(Duration::from_millis(300), Duration::from_secs(20));
     let (mut a, mut b) = (Vec::new(), Vec::new());
+    // The view is at its end: scroll up, then down, alternately, each path on its own.
     for i in 0..n {
         let dy = if i % 2 == 0 { -120.0 } else { 120.0 };
         a.push(act(live, || vnc.scroll(Some(text.center()), 0.0, dy))?);
+    }
+    for i in 0..n {
+        let dy = if i % 2 == 0 { -120.0 } else { 120.0 };
         b.push(act(live, || http.scroll(Some(text.center()), 0.0, dy))?);
     }
     row("scroll 3 notches                   VNC", &a);
@@ -705,7 +735,7 @@ fn a11y(live: &Live) -> Res<()> {
         Ok(String::new())
     })?;
     println!("helper round trip with nothing to do (ping):   {}", stats(ping));
-    let (exec, _) = time(&|| Ok(live.sh("true")?))?;
+    let (exec, _) = time(&|| live.sh("true"))?;
     println!("POST /execute running `true`:                   {}", stats(exec));
     println!("in-guest imports: {}", live.sh(
         "python3 -c 'import time; t=time.time(); import json, os, subprocess, sys; a=time.time(); import pyatspi; b=time.time(); import lxml.etree; c=time.time(); import Xlib.display; d=time.time(); print(\"python start+stdlib %.0f ms (wall, from interpreter start not included), pyatspi %.0f ms, lxml %.0f ms, Xlib %.0f ms\" % ((a-t)*1e3, (b-a)*1e3, (c-b)*1e3, (d-c)*1e3))'; \
@@ -714,6 +744,22 @@ fn a11y(live: &Live) -> Res<()> {
     for (app, wait) in [("chromium", 12u64), ("calc", 12), ("writer", 10)] {
         let pid = live.fast.apps.launch(app)?;
         std::thread::sleep(Duration::from_secs(wait));
+        // The same screen through both capture paths.
+        let capture = CaptureOptions::default();
+        let (samples, note) = time(&|| {
+            let png = live.guest.screenshot_png()?;
+            let frame = cu_osworld::screen::frame_from_png(&png)?;
+            Ok(format!("{} kB of PNG, {}x{}", png.len() / 1024, frame.width, frame.height))
+        })?;
+        println!("{app:<9} HTTP screenshot + decode:            {}  [{note}]", stats(samples));
+        let mut vnc = Vec::new();
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(300));
+            let t = Instant::now();
+            std::hint::black_box(live.fast.screen.capture(&capture)?);
+            vnc.push(t.elapsed());
+        }
+        println!("{app:<9} VNC capture (300 ms after the last):  {}", stats(vnc));
         let options = TreeOptions::default();
         let (samples, note) = time(&|| {
             let tree = cu_core::Accessibility::tree(&ax, &options)?;
@@ -747,9 +793,8 @@ PY",
         )?;
         println!("  in-guest profile of one read:\n    {}", profile.trim().replace('\n', "\n    "));
         let t = Instant::now();
-        let official = live.sh(&format!(
-            "curl -s -o /dev/null -w '%{{size_download}} bytes' http://127.0.0.1:5000/accessibility"
-        ))?;
+        let official =
+            live.sh("curl -s -o /dev/null -w '%{size_download} bytes' http://127.0.0.1:5000/accessibility")?;
         println!(
             "{app:<9} official GET /accessibility:          {:.0} ms ({})",
             ms(t.elapsed()),
@@ -785,6 +830,53 @@ fn main() -> Res<()> {
             pointer(&live)?;
             latency(&live)?;
             a11y(&live)?;
+        }
+        "mix" => {
+            // Scratch experiment: short texts over VNC, alone and alternating with the HTTP helper.
+            let (text, _area) = live.recorder()?;
+            let vnc = live.input(Pacing::default());
+            let http = &live.http.input;
+            let mut bad = 0;
+            for i in 0..30 {
+                live.clear_text(&vnc, text)?;
+                vnc.type_text("hello")?;
+                live.vnc.wait_stable(Duration::from_millis(250), Duration::from_secs(3));
+                let got = live.typed()?;
+                if got != "hello" {
+                    bad += 1;
+                    println!("  VNC only, round {i}: {got:?}");
+                }
+            }
+            println!("VNC 'hello' x30 after clear (click, ctrl+a, backspace): {bad} wrong");
+            let mut bad = 0;
+            for i in 0..20 {
+                live.clear_text(&vnc, text)?;
+                vnc.type_text("abc")?;
+                http.type_text("DEF")?;
+                vnc.type_text("ghi")?;
+                http.key_chord(Key::Char('j').into())?;
+                vnc.key_chord(Key::Char('k').into())?;
+                live.vnc.wait_stable(Duration::from_millis(250), Duration::from_secs(3));
+                let got = live.typed()?;
+                if got != "abcDEFghijk" {
+                    bad += 1;
+                    println!("  alternating, round {i}: {got:?}");
+                }
+            }
+            println!("alternating VNC / HTTP typing x20: {bad} wrong");
+            let mut bad = 0;
+            for i in 0..20 {
+                live.clear_text(&vnc, text)?;
+                vnc.type_text("ab é cd")?;
+                vnc.type_text("xy")?;
+                live.vnc.wait_stable(Duration::from_millis(250), Duration::from_secs(3));
+                let got = live.typed()?;
+                if got != "ab é cdxy" {
+                    bad += 1;
+                    println!("  driver, round {i}: {got:?}");
+                }
+            }
+            println!("driver: type_text(\"ab é cd\") then type_text(\"xy\") x20: {bad} wrong");
         }
         "wheel" => {
             // Scratch experiment: when does a wheel notch arrive, relative to a move sent with it?
