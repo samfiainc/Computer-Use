@@ -73,28 +73,39 @@ fn create_engine(languages: &[String]) -> Result<OcrEngine> {
         .ok_or_else(no_language_pack)
 }
 
-/// Recogniser state: engines keyed by requested languages, and one reusable bitmap.
+/// Recogniser state: idle engines keyed by requested languages, and reusable bitmaps.
+///
+/// An `OcrEngine` runs one recognition at a time ("Another RecognizeAsync operation is already
+/// running!", seen on CI), so each call checks an engine out of the idle pool, creating one
+/// when none is free, and returns it afterwards.
 pub(crate) struct WinOcr {
     engines: Mutex<Vec<(Vec<String>, OcrEngine)>>,
     bitmaps: Mutex<Vec<SoftwareBitmap>>,
 }
+
+/// Idle engines kept per recogniser (across all language lists).
+const IDLE_ENGINES: usize = 8;
 
 impl WinOcr {
     pub(crate) fn new() -> Self {
         Self { engines: Mutex::new(Vec::new()), bitmaps: Mutex::new(Vec::new()) }
     }
 
-    fn engine(&self, languages: &[String]) -> Result<OcrEngine> {
-        let mut engines = self.engines.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, e)) = engines.iter().find(|(l, _)| l.as_slice() == languages) {
-            return Ok(e.clone());
+    fn take_engine(&self, languages: &[String]) -> Result<OcrEngine> {
+        let mut idle = self.engines.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = idle.iter().position(|(l, _)| l.as_slice() == languages) {
+            return Ok(idle.swap_remove(i).1);
         }
-        let engine = create_engine(languages)?;
-        if engines.len() >= 8 {
-            engines.remove(0);
+        drop(idle);
+        create_engine(languages)
+    }
+
+    fn give_engine(&self, languages: &[String], engine: OcrEngine) {
+        let mut idle = self.engines.lock().unwrap_or_else(|e| e.into_inner());
+        if idle.len() >= IDLE_ENGINES {
+            idle.remove(0);
         }
-        engines.push((languages.to_vec(), engine.clone()));
-        Ok(engine)
+        idle.push((languages.to_vec(), engine));
     }
 
     /// Recognise `crop` of `frame`; lines in global points (unsorted). Crops larger than
@@ -111,7 +122,19 @@ impl WinOcr {
                 frame.width, frame.height
             )));
         }
-        let engine = self.engine(&opts.languages)?;
+        let engine = self.take_engine(&opts.languages)?;
+        let out = self.recognize_with(&engine, frame, crop, opts);
+        self.give_engine(&opts.languages, engine);
+        out
+    }
+
+    fn recognize_with(
+        &self,
+        engine: &OcrEngine,
+        frame: &Frame,
+        crop: PixelRect,
+        opts: &OcrOptions,
+    ) -> Result<Vec<TextLine>> {
         let plan = plan_for_engine(crop.width, crop.height, max_image_dimension());
         let (src, base): (Cow<'_, Frame>, PixelRect) = match plan.scaled_to {
             Some((w, h)) => {
@@ -125,7 +148,7 @@ impl WinOcr {
         let mut out = Vec::new();
         for (band, (top, bottom)) in plan.bands {
             let piece = PixelRect::new(base.x + band.x, base.y + band.y, band.width, band.height);
-            let raw = self.run(&engine, &src, piece)?;
+            let raw = self.run(engine, &src, piece)?;
             let mapper = Mapper::new(src.bounds, src.width, src.height, piece);
             let core = banded.then_some((base.y + top, base.y + bottom));
             out.extend(assemble(raw, &mapper, core, opts));

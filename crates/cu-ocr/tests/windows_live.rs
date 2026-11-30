@@ -248,7 +248,9 @@ fn time_per_1080p_frame() {
             ));
         }
     }
-    let (frame, _) = render(1920.0, 1080.0, 1.0, (0.0, 0.0), &ls);
+    let (mut frame, _) = render(1920.0, 1080.0, 1.0, (0.0, 0.0), &ls);
+    // Captured frames carry a sequence number, which keys the cache without hashing pixels.
+    frame.sequence = 1;
     let ocr = VisionOcr::new();
     let opts = OcrOptions::default();
     let t = Instant::now();
