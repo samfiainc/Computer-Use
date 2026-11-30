@@ -316,6 +316,7 @@ fn gemini_turn_shares_one_screenshot_and_releases_held_keys_at_the_end() {
             TranscriptEvent::Released { held_keys, held_buttons } => {
                 format!("released {held_keys}+{held_buttons}")
             }
+            TranscriptEvent::Observed { step, .. } => format!("observed {step}"),
             TranscriptEvent::RunFinished { .. } => "finished".to_string(),
             _ => "other".to_string(),
         });
@@ -343,6 +344,7 @@ fn gemini_turn_shares_one_screenshot_and_releases_held_keys_at_the_end() {
             "result key_down",
             "result click",
             "result mouse_down",
+            "observed 1",
             "request 2",
             "response 2",
             "released 1+1",
