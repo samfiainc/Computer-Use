@@ -175,6 +175,20 @@ impl State {
     }
 }
 
+/// Calls per sample for an operation whose single-call warm-up median is `median_ns`: enough
+/// for a sample to last `min_sample_ns`, capped at 10,000. A median of 0 means the call is
+/// below the clock's resolution (one mach tick is 41.7 ns on Apple silicon), so it gets the
+/// full batch rather than none.
+pub fn batch_iters(median_ns: u64, min_sample_ns: u64) -> u32 {
+    if median_ns >= min_sample_ns {
+        1
+    } else if median_ns == 0 {
+        10_000
+    } else {
+        min_sample_ns.div_ceil(median_ns.max(1)).min(10_000) as u32
+    }
+}
+
 /// Run every case and return its samples (warm-up samples included, flagged).
 ///
 /// Warm cases first take `max(5, 1%)` warm-up samples (spec §8.8); cold cases take none, since
@@ -217,9 +231,7 @@ pub fn run(cases: Vec<Case>, opts: &RunOptions) -> Vec<CaseResult> {
             let mut warm: Vec<u64> = st.samples.iter().filter(|s| s.ok).map(|s| s.t_ns.e2e).collect();
             warm.sort_unstable();
             if let Some(&median) = warm.get(warm.len() / 2) {
-                if median > 0 && median < opts.min_sample_ns {
-                    st.iters = opts.min_sample_ns.div_ceil(median).min(10_000) as u32;
-                }
+                st.iters = batch_iters(median, opts.min_sample_ns);
             }
         }
     }
@@ -317,6 +329,15 @@ mod tests {
         assert_eq!(r.samples.iter().filter(|s| !s.ok).count(), 3);
         assert!(r.samples.iter().filter(|s| s.ok).all(|s| s.t_ns.e2e == 1234));
         assert_eq!(r.samples[1].error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn batch_sizes_cover_sub_resolution_calls() {
+        assert_eq!(batch_iters(0, 2000), 10_000, "a 0 ns median is below clock resolution");
+        assert_eq!(batch_iters(42, 2000), 48);
+        assert_eq!(batch_iters(1999, 2000), 2);
+        assert_eq!(batch_iters(2000, 2000), 1);
+        assert_eq!(batch_iters(1_000_000, 2000), 1);
     }
 
     #[test]
