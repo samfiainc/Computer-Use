@@ -75,6 +75,7 @@ pub mod keys;
 pub mod openai;
 pub mod ops;
 pub mod profile;
+pub mod prompt;
 pub mod scale;
 pub mod scripted;
 pub mod transport;

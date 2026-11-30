@@ -88,6 +88,12 @@ pub trait Transport {
         }
         Ok((response, headers))
     }
+
+    /// Open (and keep) a connection to `url`'s host ahead of the first request, without
+    /// blocking: the agent loop calls this before it captures the first screenshot, so the
+    /// TCP and TLS handshakes overlap with that work instead of delaying the first turn.
+    /// The default does nothing.
+    fn prewarm(&self, _url: &str) {}
 }
 
 /// Response headers as lower-case name / value pairs.
@@ -109,6 +115,10 @@ impl<T: Transport + ?Sized> Transport for &T {
     ) -> Result<(HttpResponse, Headers), AgentError> {
         (**self).send_wire(request, sink)
     }
+
+    fn prewarm(&self, url: &str) {
+        (**self).prewarm(url)
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
@@ -126,6 +136,10 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
         sink: Option<ChunkSink<'_>>,
     ) -> Result<(HttpResponse, Headers), AgentError> {
         (**self).send_wire(request, sink)
+    }
+
+    fn prewarm(&self, url: &str) {
+        (**self).prewarm(url)
     }
 }
 

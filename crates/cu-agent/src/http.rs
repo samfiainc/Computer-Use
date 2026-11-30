@@ -22,10 +22,12 @@ use crate::exec::{Executor, ExecutorConfig};
 use crate::gemini::{GeminiClient, GeminiConfig};
 use crate::openai::{OpenAiClient, OpenAiConfig};
 use crate::scale::ScalePolicy;
-use crate::transport::{AgentError, Headers, HttpRequest, HttpResponse, Transport};
+use crate::transport::{AgentError, ChunkSink, Headers, HttpRequest, HttpResponse, Transport, WireRequest};
 
-/// A blocking transport over `ureq` (rustls). Reads the whole response body, so streaming
-/// requests are delivered when the stream ends.
+/// A blocking transport over `ureq` (rustls, HTTP/1.1). Connections are kept alive and reused
+/// across turns; [`Transport::prewarm`] opens one ahead of the first request. Streaming
+/// requests ([`Transport::send_wire`] with a sink) are delivered as the bytes arrive; the
+/// `Value`-bodied methods read the whole response.
 #[derive(Debug, Clone)]
 pub struct UreqTransport {
     agent: ureq::Agent,
@@ -56,11 +58,22 @@ impl Transport for UreqTransport {
     }
 
     fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
-        let mut call = self.agent.request(request.method, &request.url);
-        for (name, value) in &request.headers {
+        let body = request.body.to_string();
+        let wire =
+            WireRequest { method: request.method, url: &request.url, headers: &request.headers, body: &body };
+        self.send_wire(&wire, None)
+    }
+
+    fn send_wire(
+        &self,
+        request: &WireRequest<'_>,
+        sink: Option<ChunkSink<'_>>,
+    ) -> Result<(HttpResponse, Headers), AgentError> {
+        let mut call = self.agent.request(request.method, request.url);
+        for (name, value) in request.headers {
             call = call.set(name, value);
         }
-        let response = match call.send_string(&request.body.to_string()) {
+        let response = match call.send_string(request.body) {
             Ok(response) => response,
             // Error statuses are data for the caller, not transport failures.
             Err(ureq::Error::Status(_, response)) => response,
@@ -75,9 +88,56 @@ impl Transport for UreqTransport {
                 Some((name.to_ascii_lowercase(), value))
             })
             .collect();
-        let body = response.into_string().map_err(|e| AgentError::Transport(e.to_string()))?;
-        Ok((HttpResponse { status, body }, headers))
+        let Some(sink) = sink.filter(|_| (200..300).contains(&status)) else {
+            let body = response.into_string().map_err(|e| AgentError::Transport(e.to_string()))?;
+            return Ok((HttpResponse { status, body }, headers));
+        };
+        // Hand over each read as it arrives. A read can end inside a UTF-8 sequence; the
+        // incomplete tail waits for the next one.
+        let mut reader = response.into_reader();
+        let mut buffer = vec![0u8; 16 * 1024];
+        let mut pending: Vec<u8> = Vec::new();
+        loop {
+            let n = std::io::Read::read(&mut reader, &mut buffer)
+                .map_err(|e| AgentError::Transport(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            pending.extend_from_slice(&buffer[..n]);
+            let valid = match std::str::from_utf8(&pending) {
+                Ok(text) => text.len(),
+                Err(e) if e.error_len().is_none() => e.valid_up_to(),
+                Err(e) => return Err(AgentError::Transport(format!("response is not UTF-8: {e}"))),
+            };
+            if valid > 0 {
+                let text = std::str::from_utf8(&pending[..valid])
+                    .map_err(|e| AgentError::Transport(e.to_string()))?;
+                sink(text)?;
+                pending.drain(..valid);
+            }
+        }
+        if !pending.is_empty() {
+            return Err(AgentError::Transport("response ended inside a UTF-8 sequence".into()));
+        }
+        Ok((HttpResponse { status, body: String::new() }, headers))
     }
+
+    fn prewarm(&self, url: &str) {
+        // Any request to the host leaves a pooled keep-alive connection behind; the answer
+        // (most likely 404 or 405 for the bare origin) does not matter.
+        let Some(origin) = origin_of(url) else { return };
+        let agent = self.agent.clone();
+        std::thread::spawn(move || {
+            let _ = agent.head(&origin).timeout(Duration::from_secs(10)).call();
+        });
+    }
+}
+
+/// `scheme://host[:port]/` of a URL.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())?;
+    Some(format!("{scheme}://{host}/"))
 }
 
 /// An agent on Anthropic's Messages API with the tool version, image limits and history policy

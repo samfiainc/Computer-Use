@@ -18,7 +18,7 @@ use crate::keys::{parse_combo, parse_modifiers, parse_sequence, KeyOptions};
 use crate::ops::{self, InputTuning, Op};
 use crate::scale::{CoordMap, ImageSize, ScalePolicy};
 use crate::transport::{
-    error_message, exchange, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage,
+    error_message, AgentError, HttpRequest, SseEvent, SseParser, Transport, Usage, WireRequest,
 };
 
 /// The `toolset_name` carried by computer toolset calls and echoed on their results.
@@ -1034,6 +1034,20 @@ pub struct AnthropicConfig {
     /// history policy allows edits; otherwise the run ends with
     /// [`crate::StopReason::ContextBudget`].
     pub max_images: usize,
+    /// `speed` (`"fast"`): fast mode, up to 2.5x the output tokens per second at premium
+    /// pricing on the models that have it (2x the standard rates on Claude Opus 5.5 and
+    /// Claude Fable 5.2 at the time of writing; see `docs/latency.md`). It does not shorten the
+    /// time to the first token, has its own rate limit, and requests at different speeds do
+    /// not share a prompt cache. `None` omits the field.
+    pub speed: Option<String>,
+    /// Keep the conversation in a server-side message thread (beta
+    /// `message-threads-2026-08-12`), so every turn after the first uploads only its new
+    /// messages instead of the whole history with all its screenshots. Best-effort by design:
+    /// the client keeps the full conversation and replays it when the API cannot continue a
+    /// thread, and falls back to plain requests when threads are unsupported. Needs an
+    /// append-only history ([`HistoryPolicy::AppendOnly`]; a pruning policy restarts the
+    /// thread at each prune). Not eligible for zero data retention. Off by default.
+    pub threads: bool,
 }
 
 impl AnthropicConfig {
@@ -1063,6 +1077,23 @@ impl AnthropicConfig {
             include_computer_tool: true,
             max_context_tokens: None,
             max_images: max_images_for_model(&model_for_limits),
+            speed: None,
+            threads: false,
+        }
+    }
+
+    /// [`new`](Self::new) tuned for wall-clock time: the reply is streamed (so the loop can
+    /// run each tool call the moment the model finishes writing it, and long turns cannot hit
+    /// an HTTP timeout), `max_tokens` leaves room for long scripted turns, and the system
+    /// prompt is [`crate::prompt::system_prompt`], which asks for whole plans in few turns.
+    /// Nothing here costs more per token; `speed`, `effort` and `threads` are left for you
+    /// to choose.
+    pub fn fast(api_key: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            stream: true,
+            max_tokens: 16_000,
+            system: Some(crate::prompt::system_prompt(&crate::prompt::PromptOptions::default())),
+            ..Self::new(api_key, model)
         }
     }
 
@@ -1094,16 +1125,32 @@ fn count_cache_markers(value: &Value) -> usize {
     }
 }
 
-/// Build a `POST /v1/messages` request for `messages` (the full conversation, oldest first).
-/// Pure: no I/O, and `messages` is not modified — cache breakpoints are added to a copy.
-pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpRequest {
+/// The beta that message threads need on every request of a thread.
+pub const THREADS_BETA: &str = "message-threads-2026-08-12";
+
+/// How a request relates to a server-side message thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ThreadMode {
+    /// No thread: the whole conversation, cache breakpoints on message blocks.
+    Plain,
+    /// The whole conversation, stored by the API under the response id.
+    Create,
+    /// Only the messages since the response `previous`.
+    Continue { previous: String },
+}
+
+/// Everything in the request body except `messages`.
+fn request_head(config: &AnthropicConfig, mode: &ThreadMode) -> Map<String, Value> {
     let mut tools: Vec<Value> =
         config.tools().iter().map(|t| serde_json::to_value(t).unwrap_or(Value::Null)).collect();
-    let mut messages = messages.to_vec();
     let mut body = Map::new();
     body.insert("model".into(), json!(config.model));
     body.insert("max_tokens".into(), json!(config.max_tokens));
+    let continuing = matches!(mode, ThreadMode::Continue { .. });
     match (&config.system, config.cache) {
+        // A thread keeps `system` and `tools` from its create request; sending either again is
+        // an error.
+        _ if continuing => {}
         (Some(system), true) => {
             // Tools render before the system prompt, so one breakpoint here covers both.
             body.insert(
@@ -1121,14 +1168,100 @@ pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpReques
         }
         (None, false) => {}
     }
+    if !continuing {
+        body.insert("tools".into(), Value::Array(tools));
+    }
+    if config.disable_parallel_tool_use {
+        body.insert("tool_choice".into(), json!({"type": "auto", "disable_parallel_tool_use": true}));
+    }
+    if let Some(display) = &config.thinking_display {
+        body.insert("thinking".into(), json!({"type": "adaptive", "display": display}));
+    }
+    if let Some(effort) = &config.effort {
+        body.insert("output_config".into(), json!({"effort": effort}));
+    }
+    if config.stream {
+        body.insert("stream".into(), json!(true));
+    }
+    if let Some(speed) = &config.speed {
+        body.insert("speed".into(), json!(speed));
+    }
+    match mode {
+        ThreadMode::Plain => {}
+        ThreadMode::Create => {
+            body.insert("thread".into(), json!({"type": "create"}));
+        }
+        ThreadMode::Continue { previous } => {
+            body.insert("thread".into(), json!({"type": "continue", "previous_message_id": previous}));
+        }
+    }
+    if *mode != ThreadMode::Plain && config.cache {
+        // In a thread the cache breakpoint is the automatic one: it sits on the last block of
+        // each request and may not move by hand.
+        body.insert("cache_control".into(), json!({"type": "ephemeral"}));
+    }
+    for (key, value) in &config.extra_body {
+        body.insert(key.clone(), value.clone());
+    }
+    body
+}
+
+/// How many message blocks may carry a cache breakpoint: the API allows four per request,
+/// less the ones already on the system prompt, the tools and the messages; never more than
+/// the three most recent tool turns.
+fn message_marker_budget(config: &AnthropicConfig, head: &Map<String, Value>, in_messages: usize) -> usize {
+    if !config.cache {
+        return 0;
+    }
+    let existing = head.get("tools").map_or(0, count_cache_markers) + in_messages;
+    let fixed = usize::from(config.system.is_some());
+    4usize.saturating_sub(existing + fixed).min(3)
+}
+
+fn request_headers(config: &AnthropicConfig) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("content-type".to_string(), "application/json".to_string()),
+        ("x-api-key".to_string(), config.api_key.clone()),
+        ("anthropic-version".to_string(), config.api_version.clone()),
+    ];
+    let mut betas: Vec<&str> = config.tool_version.beta_header().into_iter().collect();
+    if config.threads {
+        betas.push(THREADS_BETA);
+    }
+    for beta in &config.betas {
+        if !betas.contains(&beta.as_str()) {
+            betas.push(beta);
+        }
+    }
+    if !betas.is_empty() {
+        headers.push(("anthropic-beta".to_string(), betas.join(",")));
+    }
+    headers
+}
+
+fn messages_url(config: &AnthropicConfig) -> String {
+    format!("{}/v1/messages", config.base_url.trim_end_matches('/'))
+}
+
+/// Build a `POST /v1/messages` request for `messages` (the full conversation, oldest first).
+/// Pure: no I/O, and `messages` is not modified — cache breakpoints are added to a copy.
+///
+/// Breakpoints go on the system prompt (covering the tools, which render before it) and on
+/// the last `tool_result` of each of the three most recent tool turns, so every turn reads the
+/// whole earlier conversation from the cache and pays full price only for its new tail.
+///
+/// [`AnthropicClient`] produces the same body without walking the history: it keeps each
+/// message serialized and splices the breakpoints into the text. This function is the
+/// reference it is tested against, and the way to build a request by hand.
+pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpRequest {
+    let mut body = request_head(config, &ThreadMode::Plain);
+    let mut messages = messages.to_vec();
     if config.cache {
         // The last tool_result of each of the most recent tool turns, within the API's limit of
         // four breakpoints per request (counting any the caller placed on tools or messages).
-        let existing = count_cache_markers(&Value::Array(tools.clone()))
-            + count_cache_markers(&Value::Array(messages.clone()));
-        let fixed = usize::from(config.system.is_some());
+        let existing = messages.iter().map(count_cache_markers).sum();
+        let budget = message_marker_budget(config, &body, existing);
         let mut marked = 0;
-        let budget = 4usize.saturating_sub(existing + fixed).min(3);
         for message in messages.iter_mut().rev() {
             if marked >= budget {
                 break;
@@ -1144,42 +1277,14 @@ pub fn build_request(config: &AnthropicConfig, messages: &[Value]) -> HttpReques
             }
         }
     }
-    body.insert("tools".into(), Value::Array(tools));
-    if config.disable_parallel_tool_use {
-        body.insert("tool_choice".into(), json!({"type": "auto", "disable_parallel_tool_use": true}));
-    }
-    if let Some(display) = &config.thinking_display {
-        body.insert("thinking".into(), json!({"type": "adaptive", "display": display}));
-    }
-    if let Some(effort) = &config.effort {
-        body.insert("output_config".into(), json!({"effort": effort}));
-    }
-    if config.stream {
-        body.insert("stream".into(), json!(true));
-    }
     body.insert("messages".into(), Value::Array(messages));
     for (key, value) in &config.extra_body {
         body.insert(key.clone(), value.clone());
     }
-
-    let mut headers = vec![
-        ("content-type".to_string(), "application/json".to_string()),
-        ("x-api-key".to_string(), config.api_key.clone()),
-        ("anthropic-version".to_string(), config.api_version.clone()),
-    ];
-    let mut betas: Vec<&str> = config.tool_version.beta_header().into_iter().collect();
-    for beta in &config.betas {
-        if !betas.contains(&beta.as_str()) {
-            betas.push(beta);
-        }
-    }
-    if !betas.is_empty() {
-        headers.push(("anthropic-beta".to_string(), betas.join(",")));
-    }
     HttpRequest {
         method: "POST",
-        url: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),
-        headers,
+        url: messages_url(config),
+        headers: request_headers(config),
         body: Value::Object(body),
     }
 }
@@ -1275,6 +1380,8 @@ pub struct StreamAccumulator {
     blocks: Vec<Value>,
     partial_json: HashMap<usize, String>,
     stopped: bool,
+    /// Indices of the blocks whose `content_block_stop` has arrived.
+    complete: HashSet<usize>,
 }
 
 impl StreamAccumulator {
@@ -1284,8 +1391,44 @@ impl StreamAccumulator {
 
     /// Apply one event. Unknown event and delta types are ignored, as the API asks.
     pub fn push(&mut self, event: &SseEvent) -> std::result::Result<(), AgentError> {
+        self.push_event(event).map(|_| ())
+    }
+
+    /// A content block, by its index in the message, as far as it has streamed.
+    pub fn block(&self, index: usize) -> Option<&Value> {
+        self.blocks.get(index).filter(|b| !b.is_null())
+    }
+
+    /// Whether `message_stop` has arrived.
+    pub fn is_finished(&self) -> bool {
+        self.stopped
+    }
+
+    /// What a broken stream leaves behind: a message made of the blocks that had completed
+    /// (each is whole, signed where it needs to be, and so can be replayed), with
+    /// `stop_reason` set to `tool_use` when one of them is a tool call. The agent loop uses it
+    /// when a stream fails after some of its calls have already been run.
+    pub fn into_partial(self) -> MessagesResponse {
+        let mut message = self.message.unwrap_or_default();
+        let blocks: Vec<Value> = self
+            .blocks
+            .into_iter()
+            .enumerate()
+            .filter(|(i, b)| self.complete.contains(i) && !b.is_null())
+            .map(|(_, b)| b)
+            .collect();
+        let has_call = blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"));
+        message.insert("content".into(), Value::Array(blocks));
+        message.insert("stop_reason".into(), if has_call { json!("tool_use") } else { Value::Null });
+        serde_json::from_value(Value::Object(message)).unwrap_or_default()
+    }
+
+    /// Apply one event, like [`push`](Self::push), and return the index of the content block
+    /// it completed, if it completed one: from then on [`block`](Self::block) holds that block
+    /// in full, so a `tool_use` can be run while the rest of the message is still streaming.
+    pub fn push_event(&mut self, event: &SseEvent) -> std::result::Result<Option<usize>, AgentError> {
         if event.data.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let data: Value = serde_json::from_str(&event.data).map_err(AgentError::parse("stream event"))?;
         let kind = data.get("type").and_then(Value::as_str).unwrap_or(&event.event);
@@ -1295,16 +1438,16 @@ impl StreamAccumulator {
                 self.message = data.get("message").and_then(Value::as_object).cloned();
             }
             "content_block_start" => {
-                let Some(i) = index else { return Ok(()) };
+                let Some(i) = index else { return Ok(None) };
                 if self.blocks.len() <= i {
                     self.blocks.resize(i + 1, Value::Null);
                 }
                 self.blocks[i] = data.get("content_block").cloned().unwrap_or(Value::Null);
             }
             "content_block_delta" => {
-                let (Some(i), Some(delta)) = (index, data.get("delta")) else { return Ok(()) };
+                let (Some(i), Some(delta)) = (index, data.get("delta")) else { return Ok(None) };
                 let Some(block) = self.blocks.get_mut(i).and_then(Value::as_object_mut) else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 let append = |block: &mut Map<String, Value>, key: &str, piece: Option<&str>| {
                     if let Some(piece) = piece {
@@ -1331,7 +1474,7 @@ impl StreamAccumulator {
                 }
             }
             "content_block_stop" => {
-                let Some(i) = index else { return Ok(()) };
+                let Some(i) = index else { return Ok(None) };
                 if let Some(json_text) = self.partial_json.remove(&i).filter(|t| !t.trim().is_empty()) {
                     let input: Value =
                         serde_json::from_str(&json_text).map_err(AgentError::parse("streamed tool input"))?;
@@ -1339,6 +1482,8 @@ impl StreamAccumulator {
                         block.insert("input".into(), input);
                     }
                 }
+                self.complete.insert(i);
+                return Ok(Some(i));
             }
             "message_delta" => {
                 let message = self.message.get_or_insert_with(Map::new);
@@ -1365,7 +1510,7 @@ impl StreamAccumulator {
             }
             _ => {}
         }
-        Ok(())
+        Ok(None)
     }
 
     /// The assembled response. Fails if the stream ended before `message_stop`.
@@ -1391,6 +1536,136 @@ pub fn parse_stream(body: &str) -> std::result::Result<MessagesResponse, AgentEr
     acc.finish()
 }
 
+/// One message of the conversation as JSON text, ready to be copied into a request body.
+#[derive(Debug, Clone, Default)]
+struct WireText {
+    text: String,
+    /// The byte just after the `{` that opens the message's last `tool_result` block: where
+    /// a cache breakpoint is spliced in.
+    mark_at: Option<usize>,
+    /// The message is not the plain `{role, content: [...]}` this client builds, or already
+    /// carries a cache breakpoint: requests then take the reference path.
+    irregular: bool,
+}
+
+const MARKER: &str = "\"cache_control\":{\"type\":\"ephemeral\"},";
+
+impl WireText {
+    fn of(message: &Value) -> Self {
+        use std::fmt::Write;
+        let parts = message
+            .as_object()
+            .filter(|m| m.len() == 2)
+            .and_then(|m| Some((m.get("role")?.as_str()?, m.get("content")?.as_array()?)));
+        let Some((role, blocks)) = parts.filter(|_| count_cache_markers(message) == 0) else {
+            return Self { text: message.to_string(), mark_at: None, irregular: true };
+        };
+        let mut text = String::new();
+        let mut mark_at = None;
+        text.push_str("{\"content\":[");
+        for (i, block) in blocks.iter().enumerate() {
+            if i > 0 {
+                text.push(',');
+            }
+            if block.is_object() && block.get("type").and_then(Value::as_str) == Some("tool_result") {
+                mark_at = Some(text.len() + 1);
+            }
+            // `Value`'s `Display` is compact JSON, written straight into the buffer.
+            let _ = write!(text, "{block}");
+        }
+        let _ = write!(text, "],\"role\":{}}}", Value::String(role.to_string()));
+        Self { text, mark_at, irregular: false }
+    }
+
+    fn write(&self, out: &mut String, marked: bool) {
+        match self.mark_at.filter(|_| marked) {
+            Some(at) => {
+                out.push_str(&self.text[..at]);
+                out.push_str(MARKER);
+                out.push_str(&self.text[at..]);
+            }
+            None => out.push_str(&self.text),
+        }
+    }
+}
+
+/// The conversation as text, and the request body buffer it is assembled into. A turn costs
+/// serializing its own new messages plus copying the few messages whose cache breakpoints
+/// moved; everything older is already in the buffer.
+#[derive(Debug, Default)]
+struct Wire {
+    /// `texts[i]` is `messages[i]`; may trail `messages` by the not-yet-serialized tail.
+    texts: Vec<WireText>,
+    body: String,
+    /// The head (everything before the messages) the buffer starts with.
+    head: String,
+    /// How many leading messages in `body` are final, and the buffer length after them.
+    stable: (usize, usize),
+}
+
+impl Wire {
+    fn invalidate(&mut self) {
+        self.texts.clear();
+        // An empty head never matches, so the next assembly starts the buffer afresh.
+        self.head.clear();
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.texts.truncate(len);
+        if self.stable.0 > len {
+            self.head.clear();
+        }
+    }
+
+    fn sync(&mut self, messages: &[Value]) {
+        self.texts.truncate(messages.len());
+        for message in &messages[self.texts.len()..] {
+            self.texts.push(WireText::of(message));
+        }
+    }
+
+    /// Assemble `head` + `messages[from..]` into the buffer, with breakpoints on `marked`.
+    fn assemble(&mut self, head: &Map<String, Value>, from: usize, marked: &[usize]) {
+        let mut head_text = Value::Object(head.clone()).to_string();
+        head_text.pop();
+        head_text.push_str(if head.is_empty() { "\"messages\":[" } else { ",\"messages\":[" });
+        let first_marked = marked.iter().copied().min().unwrap_or(self.texts.len());
+        if from != 0 || head_text != self.head || self.stable.0 > first_marked {
+            self.body.clear();
+            self.body.push_str(&head_text);
+            self.stable = (from, self.body.len());
+            self.head = if from == 0 { head_text } else { String::new() };
+        }
+        self.body.truncate(self.stable.1);
+        for index in self.stable.0..self.texts.len() {
+            if index == first_marked.max(from) && from == 0 {
+                self.stable = (index, self.body.len());
+            }
+            if index > from {
+                self.body.push(',');
+            }
+            self.texts[index].write(&mut self.body, marked.contains(&index));
+        }
+        if from == 0 && first_marked >= self.texts.len() {
+            self.stable = (self.texts.len(), self.body.len());
+        }
+        self.body.push_str("]}");
+    }
+}
+
+/// Where the conversation stands in its server-side thread.
+#[derive(Debug, Default)]
+struct ThreadState {
+    /// The response id to continue from.
+    previous: Option<String>,
+    /// How many of `messages` the thread already holds.
+    sent: usize,
+    /// The last successful request was a replay of the whole conversation.
+    replayed: bool,
+    /// The API cannot keep this conversation in a thread; send plain requests from now on.
+    unsupported: bool,
+}
+
 /// A [`ModelClient`] for the Messages API. Owns the conversation history.
 pub struct AnthropicClient<T: Transport> {
     pub config: AnthropicConfig,
@@ -1402,10 +1677,15 @@ pub struct AnthropicClient<T: Transport> {
     tool_turns_since_compaction: u32,
     encoder: Arc<dyn ImageEncoder>,
     retry_hint: Option<std::time::Duration>,
+    wire: Wire,
+    thread: ThreadState,
 }
 
 /// How many `pause_turn` continuations one [`ModelClient::send`] follows before giving up.
 pub const MAX_PAUSE_CONTINUATIONS: u32 = 8;
+
+/// Called with each tool call the moment the model has finished writing it.
+type OnCall<'a> = &'a mut dyn FnMut(&ToolCall);
 
 impl<T: Transport> AnthropicClient<T> {
     pub fn new(config: AnthropicConfig, transport: T) -> Self {
@@ -1420,7 +1700,16 @@ impl<T: Transport> AnthropicClient<T> {
             tool_turns_since_compaction: 0,
             encoder: Arc::new(PngEncoder::default()),
             retry_hint: None,
+            wire: Wire::default(),
+            thread: ThreadState::default(),
         }
+    }
+
+    /// Earlier messages were edited: the serialized copies and any server-side thread no
+    /// longer match the conversation.
+    fn history_edited(&mut self) {
+        self.wire.invalidate();
+        self.thread.previous = None;
     }
 
     /// Estimated input tokens of the next request: text at ~3.5 characters a token, images by
@@ -1460,6 +1749,7 @@ impl<T: Transport> AnthropicClient<T> {
                 compact_images(&mut self.messages, keep, &mut |_| {
                     Some(json!({"type": "text", "text": PRUNED_TEXT}))
                 });
+                self.history_edited();
                 self.tool_turns_since_compaction = 0;
                 if (!over_images(self) && !over_tokens(self)) || keep <= 1 {
                     break;
@@ -1501,7 +1791,7 @@ impl<T: Transport> AnthropicClient<T> {
         self.tool_turns_since_compaction = 0;
         let (thumbnails, downsized, encoder) =
             (&mut self.thumbnails, &mut self.downsized, self.encoder.as_ref());
-        compact_images(&mut self.messages, keep_last, &mut |owner| {
+        let replaced = compact_images(&mut self.messages, keep_last, &mut |owner| {
             let placeholder = || Some(json!({"type": "text", "text": PRUNED_TEXT}));
             let Some(id) = owner.filter(|_| downsize) else { return placeholder() };
             if downsized.contains(id) {
@@ -1516,6 +1806,9 @@ impl<T: Transport> AnthropicClient<T> {
                 None => placeholder(),
             }
         });
+        if replaced > 0 {
+            self.history_edited();
+        }
     }
 
     fn push_input(&mut self, input: TurnInput) -> std::result::Result<(), AgentError> {
@@ -1551,6 +1844,23 @@ impl<T: Transport> AnthropicClient<T> {
         }
         Ok(())
     }
+
+    fn send_input(
+        &mut self,
+        input: TurnInput,
+        on_call: Option<OnCall<'_>>,
+    ) -> std::result::Result<ModelTurn, AgentError> {
+        // Remember the history so a failed attempt leaves no trace and can be retried.
+        let (len, turns) = (self.messages.len(), self.tool_turns_since_compaction);
+        let result =
+            self.push_input(input).and_then(|()| self.enforce_budget()).and_then(|()| self.exchange(on_call));
+        if result.is_err() {
+            self.messages.truncate(len);
+            self.wire.truncate(len);
+            self.tool_turns_since_compaction = turns;
+        }
+        result
+    }
 }
 
 impl<T: Transport> ModelClient for AnthropicClient<T> {
@@ -1559,40 +1869,234 @@ impl<T: Transport> ModelClient for AnthropicClient<T> {
     }
 
     fn send(&mut self, input: TurnInput) -> std::result::Result<ModelTurn, AgentError> {
-        // Remember the history so a failed attempt leaves no trace and can be retried.
-        let (len, turns) = (self.messages.len(), self.tool_turns_since_compaction);
-        let result =
-            self.push_input(input).and_then(|()| self.enforce_budget()).and_then(|()| self.exchange());
-        if result.is_err() {
-            self.messages.truncate(len);
-            self.tool_turns_since_compaction = turns;
-        }
-        result
+        self.send_input(input, None)
+    }
+
+    /// With [`AnthropicConfig::stream`] on, `on_call` receives each `tool_use` block as its
+    /// `content_block_stop` arrives, while the rest of the message is still being written. A
+    /// stream that breaks after calls were delivered is not an error: the turn is returned
+    /// with the blocks that completed (see [`StreamAccumulator::into_partial`]), since the
+    /// calls already ran and the request must not be repeated.
+    fn send_streaming(
+        &mut self,
+        input: TurnInput,
+        on_call: &mut dyn FnMut(&ToolCall),
+    ) -> std::result::Result<ModelTurn, AgentError> {
+        self.send_input(input, Some(on_call))
     }
 
     fn retry_after(&self) -> Option<std::time::Duration> {
         self.retry_hint
     }
+
+    fn prewarm(&mut self) {
+        self.transport.prewarm(&messages_url(&self.config));
+    }
+}
+
+/// What one HTTP exchange produced.
+enum Exchanged {
+    Message {
+        message: MessagesResponse,
+        salvaged: bool,
+    },
+    /// The API could not use the thread; carries `error.details.error_code`.
+    ThreadError(String),
+}
+
+/// `error.details.error_code` of an error body, when it is one of the message-thread codes.
+fn thread_error_code(body: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(body).ok()?;
+    let code = value.get("error")?.get("details")?.get("error_code")?.as_str()?;
+    code.starts_with("thread_").then(|| code.to_string())
 }
 
 impl<T: Transport> AnthropicClient<T> {
+    /// The thread mode of the next request.
+    fn thread_mode(&self) -> ThreadMode {
+        if !self.config.threads || self.thread.unsupported {
+            return ThreadMode::Plain;
+        }
+        match &self.thread.previous {
+            Some(previous) if self.thread.sent <= self.messages.len() => {
+                ThreadMode::Continue { previous: previous.clone() }
+            }
+            _ => ThreadMode::Create,
+        }
+    }
+
+    /// The request body for `mode` in `self.wire.body`; false when the conversation needs the
+    /// reference path ([`build_request`]).
+    fn assemble(&mut self, mode: &ThreadMode) -> bool {
+        if self.config.extra_body.contains_key("messages") {
+            return false;
+        }
+        self.wire.sync(&self.messages);
+        if self.wire.texts.iter().any(|t| t.irregular) {
+            return false;
+        }
+        let head = request_head(&self.config, mode);
+        let mut marked = Vec::new();
+        if *mode == ThreadMode::Plain {
+            let budget = message_marker_budget(&self.config, &head, 0);
+            marked.extend(
+                (0..self.wire.texts.len())
+                    .rev()
+                    .filter(|i| self.wire.texts[*i].mark_at.is_some())
+                    .take(budget),
+            );
+        }
+        let from = match mode {
+            ThreadMode::Continue { .. } => self.thread.sent,
+            _ => 0,
+        };
+        self.wire.assemble(&head, from, &marked);
+        true
+    }
+
+    /// One request and its reply, streamed when configured.
+    fn exchange_once(
+        &mut self,
+        mode: &ThreadMode,
+        on_call: &mut Option<OnCall<'_>>,
+    ) -> std::result::Result<Exchanged, AgentError> {
+        let url = messages_url(&self.config);
+        let headers = request_headers(&self.config);
+        let reference;
+        let body: String = if self.assemble(mode) {
+            std::mem::take(&mut self.wire.body)
+        } else {
+            reference = build_request(&self.config, &self.messages);
+            reference.body.to_string()
+        };
+        let request = WireRequest { method: "POST", url: &url, headers: &headers, body: &body };
+        self.retry_hint = None;
+        let mut parser = SseParser::new();
+        let mut accumulator = StreamAccumulator::new();
+        let mut delivered = 0usize;
+        let sent = if self.config.stream {
+            let mut sink = |chunk: &str| -> std::result::Result<(), AgentError> {
+                for event in parser.push(chunk) {
+                    let Some(index) = accumulator.push_event(&event)? else { continue };
+                    let (Some(on_call), Some(block)) = (on_call.as_mut(), accumulator.block(index)) else {
+                        continue;
+                    };
+                    if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                        let call: ToolUse = serde_json::from_value(block.clone())
+                            .map_err(AgentError::parse("tool_use block"))?;
+                        delivered += 1;
+                        on_call(&ToolCall::Anthropic(call));
+                    }
+                }
+                Ok(())
+            };
+            self.transport.send_wire(&request, Some(&mut sink))
+        } else {
+            self.transport.send_wire(&request, None)
+        };
+        // Hand the buffer back for the next turn.
+        if self.wire.body.is_empty() {
+            self.wire.body = body;
+        }
+        let (response, response_headers) = match sent {
+            Ok(pair) => pair,
+            // The calls that streamed in have run; keep what completed instead of failing a
+            // turn that cannot be repeated.
+            Err(_) if delivered > 0 => {
+                return Ok(Exchanged::Message { message: accumulator.into_partial(), salvaged: true });
+            }
+            Err(e) => return Err(e),
+        };
+        if !(200..300).contains(&response.status) {
+            if let Some(code) = thread_error_code(&response.body).filter(|_| *mode != ThreadMode::Plain) {
+                return Ok(Exchanged::ThreadError(code));
+            }
+            self.retry_hint = crate::transport::retry_after(&response_headers, &response.body);
+            crate::transport::check_status(&response)?;
+        }
+        let message = if self.config.stream {
+            // A transport without incremental delivery returns the stream in the body.
+            let mut finish = |accumulator: &mut StreamAccumulator| -> std::result::Result<(), AgentError> {
+                let mut events = parser.push(&response.body);
+                events.extend(parser.finish());
+                events.iter().try_for_each(|event| accumulator.push(event))
+            };
+            match finish(&mut accumulator).and_then(|()| {
+                if accumulator.is_finished() {
+                    Ok(())
+                } else {
+                    Err(AgentError::Protocol("stream ended before message_stop".into()))
+                }
+            }) {
+                Ok(()) => accumulator.finish()?,
+                Err(_) if delivered > 0 => {
+                    return Ok(Exchanged::Message { message: accumulator.into_partial(), salvaged: true });
+                }
+                Err(e) => return Err(e),
+            }
+        } else {
+            parse_response(&response.body)?
+        };
+        Ok(Exchanged::Message { message, salvaged: false })
+    }
+
+    /// One reply from the model, creating, continuing or replaying the message thread as
+    /// needed.
+    fn round_trip(
+        &mut self,
+        on_call: &mut Option<OnCall<'_>>,
+    ) -> std::result::Result<(MessagesResponse, bool), AgentError> {
+        // Continue, then at most one replay, then at most one plain request.
+        for _ in 0..3 {
+            let mode = self.thread_mode();
+            match self.exchange_once(&mode, on_call)? {
+                Exchanged::Message { message, salvaged } => {
+                    let fell_back =
+                        message.usage.extra.get("iterations").and_then(Value::as_array).is_some_and(|i| {
+                            i.iter().any(|e| e.get("type") == Some(&json!("fallback_message")))
+                        });
+                    let keep = mode != ThreadMode::Plain
+                        && !salvaged
+                        && !fell_back
+                        && !message.id.is_empty()
+                        && message.stop_reason.as_deref() != Some("refusal");
+                    self.thread.replayed = mode == ThreadMode::Create && self.thread.sent > 0;
+                    self.thread.previous = keep.then(|| message.id.clone());
+                    return Ok((message, salvaged));
+                }
+                Exchanged::ThreadError(code) => {
+                    let continuing = matches!(mode, ThreadMode::Continue { .. });
+                    // A thread that cannot be found right after it was created by a replay
+                    // is a conversation the API cannot store.
+                    if code == "thread_unsupported_request"
+                        || !continuing
+                        || (code == "thread_not_found" && self.thread.replayed)
+                    {
+                        self.thread.unsupported = true;
+                    }
+                    self.thread.previous = None;
+                }
+            }
+        }
+        Err(AgentError::Protocol("the message thread could not be created or replayed".into()))
+    }
+
     /// Send the conversation, following `pause_turn` continuations, and append the reply.
-    fn exchange(&mut self) -> std::result::Result<ModelTurn, AgentError> {
+    fn exchange(&mut self, mut on_call: Option<OnCall<'_>>) -> std::result::Result<ModelTurn, AgentError> {
         let mut usage = Usage::default();
         let mut text = String::new();
         for _ in 0..=MAX_PAUSE_CONTINUATIONS {
-            let request = build_request(&self.config, &self.messages);
-            let response = exchange(&self.transport, &request, &mut self.retry_hint)?;
-            let message = if self.config.stream {
-                parse_stream(&response.body)?
-            } else {
-                parse_response(&response.body)?
-            };
+            let (message, salvaged) = self.round_trip(&mut on_call)?;
             let calls: Vec<ToolCall> = message.tool_uses()?.into_iter().map(ToolCall::Anthropic).collect();
             usage.add(&Usage::from(&message.usage));
             text.push_str(&message.text());
+            let mut raw = serde_json::to_value(&message).unwrap_or(Value::Null);
+            if let (true, Some(raw)) = (salvaged, raw.as_object_mut()) {
+                raw.insert("salvaged_from_broken_stream".into(), json!(true));
+            }
             // Replay the assistant turn exactly as received.
             self.messages.push(json!({"role": "assistant", "content": message.content}));
+            self.thread.sent = self.messages.len();
             let stop = match message.stop_reason.as_deref() {
                 // A server-side tool loop paused; send the conversation back as it is to resume.
                 Some("pause_turn") if calls.is_empty() => continue,
@@ -1602,13 +2106,7 @@ impl<T: Transport> AnthropicClient<T> {
                 Some("refusal") => TurnStop::Refusal(message.refusal_category()),
                 Some(other) => TurnStop::Other(other.to_string()),
             };
-            return Ok(ModelTurn {
-                text,
-                calls,
-                usage,
-                stop,
-                raw: serde_json::to_value(&message).unwrap_or(Value::Null),
-            });
+            return Ok(ModelTurn { text, calls, usage, stop, raw });
         }
         Err(AgentError::Protocol(format!(
             "still paused after {MAX_PAUSE_CONTINUATIONS} pause_turn continuations"
