@@ -21,6 +21,21 @@ import computer_use as cu
 
 LONG = {"type": "delay", "ms": 60_000}
 
+# Windows cannot deliver a POSIX signal to a process (`os.kill` there terminates it, Ctrl-C is a
+# console event shared by the whole console). The child interpreters therefore raise the signal
+# with `_thread.interrupt_main`, which trips the same handler flag the C-level handler does, so
+# the binding's polling of `PyErr_CheckSignals` is still what is under test.
+WINDOWS = sys.platform == "win32"
+# A second signal with a Python-level handler: SIGUSR1 on POSIX, SIGBREAK (Ctrl-Break) on Windows.
+CUSTOM_SIGNAL = "signal.SIGBREAK" if WINDOWS else "signal.SIGUSR1"
+
+
+def raise_in_child(signal_name: str) -> str:
+    """Python source, for a child interpreter, that delivers `signal_name` to its main thread."""
+    if WINDOWS:
+        return f"__import__('_thread').interrupt_main({signal_name})"
+    return f"os.kill(os.getpid(), {signal_name})"
+
 
 def cancel_after(token: cu.CancelToken, seconds: float, reason: str = "stop pressed") -> threading.Thread:
     thread = threading.Thread(target=lambda: (time.sleep(seconds), token.cancel(reason)))
@@ -179,6 +194,7 @@ computer = cu.Computer.mock()
 token = cu.CancelToken()
 outcome = {"interrupted": False}
 {setup}
+{self_interrupt}
 print("ready", flush=True)
 try:
     {call}
@@ -220,19 +236,29 @@ INTERRUPTIBLE = {
 @pytest.mark.parametrize("name", sorted(INTERRUPTIBLE))
 def test_ctrl_c_interrupts(name):
     setup, call, events = INTERRUPTIBLE[name]
-    script = CHILD.replace("{setup}", setup).replace("{call}", call).replace("{{", "{").replace("}}", "}")
+    # On Windows the child interrupts itself 0.3 s after it is ready (see `raise_in_child`).
+    self_interrupt = (
+        "def _interrupt():\n"
+        "    outcome['sent'] = time.time()\n"
+        "    " + raise_in_child("signal.SIGINT") + "\n"
+        "threading.Timer(0.3, _interrupt).start()"
+    ) if WINDOWS else ""
+    script = (CHILD.replace("{setup}", setup).replace("{self_interrupt}", self_interrupt)
+              .replace("{call}", call).replace("{{", "{").replace("}}", "}"))
     child = subprocess.Popen([sys.executable, "-c", textwrap.dedent(script)], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
     try:
         assert child.stdout.readline().strip() == "ready", child.stderr.read()
         time.sleep(0.3)  # let it get into the blocking call
         sent = time.time()
-        child.send_signal(signal.SIGINT)
+        if not WINDOWS:
+            child.send_signal(signal.SIGINT)
         out, err = child.communicate(timeout=20)
     finally:
         child.kill()
     assert child.returncode == 0, err
     outcome = json.loads(out)
+    sent = outcome.get("sent", sent)
     assert outcome["interrupted"] is True, outcome
     # Well under 200 ms from the signal to `except KeyboardInterrupt` (the allowance covers a
     # loaded machine); the whole exit, 150 ms of deliberate sleep included, within a second.
@@ -253,7 +279,7 @@ def test_ctrl_c_latency():
         def interrupt():
             time.sleep(0.2)
             sent.append(time.perf_counter())
-            os.kill(os.getpid(), signal.SIGINT)
+            KILL
         worst = 0.0
         for _ in range(5):
             threading.Thread(target=interrupt).start()
@@ -262,7 +288,7 @@ def test_ctrl_c_latency():
             except KeyboardInterrupt:
                 worst = max(worst, time.perf_counter() - sent.pop())
         print(worst)
-    """)
+    """).replace("KILL", raise_in_child("signal.SIGINT"))
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert float(out.stdout) < 0.2, out.stdout
@@ -274,15 +300,15 @@ def test_a_custom_signal_handler_exception_propagates():
         import computer_use as cu
         class Stop(Exception): pass
         def handler(signum, frame): raise Stop("handler ran")
-        signal.signal(signal.SIGUSR1, handler)
+        signal.signal(SIG, handler)
         computer = cu.Computer.mock()
-        threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGUSR1)).start()
+        threading.Timer(0.2, lambda: RAISE).start()
         try:
             computer.step([{"type": "type_text", "text": "a"}, {"type": "wait", "ms": 60000},
                            {"type": "type_text", "text": "b"}], settle=False)
         except Stop as error:
             print(error, len(computer.mock_controls.events()))
-    """)
+    """).replace("SIG", CUSTOM_SIGNAL).replace("RAISE", raise_in_child(CUSTOM_SIGNAL))
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "handler ran 1"
@@ -295,13 +321,13 @@ def test_a_handler_that_returns_does_not_cancel_the_call():
         import os, signal, threading, time
         import computer_use as cu
         seen = []
-        signal.signal(signal.SIGUSR1, lambda *a: seen.append(time.perf_counter()))
+        signal.signal(SIG, lambda *a: seen.append(time.perf_counter()))
         computer = cu.Computer.mock()
         start = time.perf_counter()
-        threading.Timer(0.1, os.kill, (os.getpid(), signal.SIGUSR1)).start()
+        threading.Timer(0.1, lambda: RAISE).start()
         report = computer.wait_for({"type": "delay", "ms": 400})
         print(len(seen), seen[0] - start < 0.3, report.elapsed_ms >= 399)
-    """)
+    """).replace("SIG", CUSTOM_SIGNAL).replace("RAISE", raise_in_child(CUSTOM_SIGNAL))
     out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     assert out.stdout.split() == ["1", "True", "True"]

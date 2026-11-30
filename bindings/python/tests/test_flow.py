@@ -251,7 +251,9 @@ def test_the_gil_is_released_while_waiting(computer):
     during = ticks - before
     stop.set()
     thread.join()
-    assert during > 40, during  # with the GIL held it would be 0
+    # With the GIL held it would be 0 or 1. Hosted runners round `sleep(0.001)` up to several
+    # milliseconds, so the ideal ~200 ticks can be as few as ~35 there; 10 still separates the cases.
+    assert during > 10, during
 
 
 # ----- step --------------------------------------------------------------------------------------

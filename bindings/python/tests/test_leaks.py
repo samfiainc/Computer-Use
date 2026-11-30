@@ -54,7 +54,8 @@ def big_tree(n: int = 300) -> dict:
 def one_round(computer: cu.Computer, observer: cu.Observer, i: int) -> int:
     shot = computer.screenshot().crop(i % 100, i % 50, 64, 64)  # a fresh 128x128 px buffer
     view = memoryview(shot)
-    flat = shot.__buffer__(0)
+    # `obj.__buffer__` is Python 3.12+ (PEP 688); the abi3 wheel is also tested on 3.11.
+    flat = shot.__buffer__(0) if sys.version_info >= (3, 12) else memoryview(shot).cast("B")
     total = view[0, 0, 0] + flat[5] + view.nbytes
     del shot  # the views keep it alive
 
