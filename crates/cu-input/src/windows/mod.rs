@@ -477,3 +477,6 @@ impl EventSink for CgSink {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
