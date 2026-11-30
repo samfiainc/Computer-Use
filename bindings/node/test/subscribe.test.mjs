@@ -332,7 +332,10 @@ test('await using closes a subscription', { skip: typeof Symbol.asyncDispose !==
 });
 
 /** Threads of this process, as the OS counts them (read-only `ps`). */
-const threadCount = () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
+// `ps -M` lists a process's threads on macOS; Windows has no `ps`, so ask PowerShell.
+const threadCount = process.platform === 'win32'
+  ? () => Number(execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid}).Threads.Count`]).toString().trim())
+  : () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
 
 test('an abandoned subscription is collected: its signal listener, its thread and its connection go', async () => {
   const { daemon, remote } = fixture();

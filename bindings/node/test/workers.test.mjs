@@ -216,7 +216,10 @@ const native = require(workerData.root + '/lib/native.cjs');
 `;
 
 test('a worker using waits, observers, annotated frames and subscriptions can be terminated mid-flight', async (t) => {
-  const threadCount = () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
+  // `ps -M` lists a process's threads on macOS; Windows has no `ps`, so ask PowerShell.
+  const threadCount = process.platform === 'win32'
+    ? () => Number(execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid}).Threads.Count`]).toString().trim())
+    : () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const computer = Computer.mock();
   await settle();
