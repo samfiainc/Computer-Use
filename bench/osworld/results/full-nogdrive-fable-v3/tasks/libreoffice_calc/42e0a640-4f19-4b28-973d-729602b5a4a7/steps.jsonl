@@ -1,0 +1,9 @@
+{"action":"click at (405, 76)","counted":true,"n":1,"ok":true,"t":1796014958.179015,"tool":"click"}
+{"action":"click at (478, 328)","counted":true,"n":2,"ok":true,"t":1796014962.638481,"tool":"click"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796014963.79563,"tool":"press_key"}
+{"action":"click at (144, 186)","counted":true,"n":4,"ok":true,"t":1796014965.005716,"tool":"click"}
+{"action":"type \"A1\\n\"","counted":true,"n":5,"ok":true,"t":1796014965.154525,"tool":"type_text"}
+{"action":"type \"Total Revenue\\tTotal Expenses\\n=SUM($Sheet1.A2:A20)\\t=SUM($Sheet1.B2:B20)\\n\"","counted":true,"n":6,"ok":true,"t":1796014966.256698,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":7,"ok":true,"t":1796014966.409834,"tool":"press_key"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796014968.040646,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796014973.199912,"tool":"press_key"}

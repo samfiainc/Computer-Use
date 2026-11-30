@@ -1,0 +1,21 @@
+{"action":"click at (422, 404)","counted":true,"n":1,"ok":true,"t":1796027567.059947,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":2,"ok":true,"t":1796027567.274113,"tool":"press_key"}
+{"action":"click at (289, 76)","counted":true,"n":3,"ok":true,"t":1796027567.476401,"tool":"click"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796027571.184785,"tool":"press_key"}
+{"action":"click at (1657, 328)","counted":true,"n":5,"ok":true,"t":1796027571.385786,"tool":"click"}
+{"action":"click at (1626, 447)","counted":true,"n":6,"ok":true,"t":1796027580.681304,"tool":"click"}
+{"action":"press escape","counted":true,"n":7,"ok":true,"t":1796027580.793975,"tool":"press_key"}
+{"action":"click at (1090, 566)","counted":true,"n":8,"ok":true,"t":1796027581.067232,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796027581.223642,"tool":"press_key"}
+{"action":"click at (1657, 328)","counted":true,"n":10,"ok":true,"t":1796027581.425185,"tool":"click"}
+{"action":"mouse move","counted":true,"n":11,"ok":true,"t":1796027582.34275,"tool":"move_mouse"}
+{"action":"click at (1698, 447)","counted":true,"n":12,"ok":true,"t":1796027588.261195,"tool":"click"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1796027588.376336,"tool":"press_key"}
+{"action":"click at (1004, 894)","counted":true,"n":14,"ok":true,"t":1796027588.585482,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":15,"ok":true,"t":1796027588.738518,"tool":"press_key"}
+{"action":"click at (1657, 328)","counted":true,"n":16,"ok":true,"t":1796027588.935561,"tool":"click"}
+{"action":"mouse move","counted":true,"n":17,"ok":true,"t":1796027589.873475,"tool":"move_mouse"}
+{"action":"click at (1806, 447)","counted":true,"n":18,"ok":true,"t":1796027594.459797,"tool":"click"}
+{"action":"press escape","counted":true,"n":19,"ok":true,"t":1796027594.575689,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796027594.732113,"tool":"press_key"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796027595.862778,"tool":"press_key"}

@@ -1,0 +1,8 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796012645.470895,"tool":"click"}
+{"action":"type \"chrome://history/?q=youtube\\n\"","counted":true,"n":2,"ok":true,"t":1796012646.011829,"tool":"type_text"}
+{"action":"click at (667, 366)","counted":true,"n":3,"ok":true,"t":1796012651.347379,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796012651.523563,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":5,"ok":true,"t":1796012651.666847,"tool":"scroll"}
+{"action":"click at (1566, 179)","counted":true,"n":6,"ok":true,"t":1796012654.995922,"tool":"click"}
+{"action":"click at (1194, 651)","counted":true,"n":7,"ok":true,"t":1796012657.296266,"tool":"click"}
+{"action":"press f5","counted":true,"n":8,"ok":true,"t":1796012658.94765,"tool":"press_key"}

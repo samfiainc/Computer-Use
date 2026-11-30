@@ -1,0 +1,16 @@
+{"action":"click at (175, 157)","counted":true,"n":1,"ok":true,"t":1796054738.734731,"tool":"computer"}
+{"action":"click at (1887, 981)","counted":true,"n":2,"ok":true,"t":1796054740.025234,"tool":"computer"}
+{"action":"click at (1887, 981)","counted":true,"n":3,"ok":true,"t":1796054742.202929,"tool":"computer"}
+{"action":"click at (1887, 959)","counted":true,"n":4,"ok":true,"t":1796054744.821917,"tool":"computer"}
+{"action":"click at (175, 223)","counted":true,"n":5,"ok":true,"t":1796054745.243155,"tool":"computer"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796054749.622011,"tool":"computer"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796054751.985943,"tool":"computer"}
+{"action":"scroll","counted":true,"n":8,"ok":true,"t":1796054754.648057,"tool":"computer"}
+{"action":"scroll","counted":true,"n":9,"ok":true,"t":1796054757.828463,"tool":"computer"}
+{"action":"click at (857, 568)","counted":true,"n":10,"ok":true,"t":1796054764.141014,"tool":"computer"}
+{"action":"press end","counted":true,"n":11,"ok":true,"t":1796054764.473898,"tool":"computer"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796054764.629338,"tool":"computer"}
+{"action":"type \"if self.intersect(): self.block.rotation = (self.block.rotation - 1) % len(self.\"…","counted":true,"n":13,"ok":true,"t":1796054766.388109,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796054768.828016,"tool":"computer"}
+{"action":"press ctrl+alt+t","counted":true,"n":15,"ok":true,"t":1796054769.523507,"tool":"computer"}
+{"action":"type \"cd \\\"$(dirname \\\"$(find ~ -name tetris.py -not -path '*/.*' | head -1)\\\")\\\" && pwd &\"…","counted":true,"n":16,"ok":true,"t":1796054777.923534,"tool":"computer"}

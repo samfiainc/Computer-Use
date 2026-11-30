@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796040317.315296,"tool":"launch_app"}
+{"action":"focus window 73400330","counted":true,"n":2,"ok":true,"t":1796040319.586064,"tool":"focus_window"}
+{"action":"type \"find / -iname '*osworld*' -not -path '/proc/*' 2>/dev/null | head; ls ~ ~/Deskto\"…","counted":true,"n":3,"ok":true,"t":1796040321.539911,"tool":"type_text"}
+{"action":"type \"clear; cd /home/user/Documents/Projects/OSWorld; nautilus /home/user/Documents/P\"…","counted":true,"n":4,"ok":true,"t":1796040336.00079,"tool":"type_text"}
+{"action":"focus window 73400330","counted":true,"n":5,"ok":true,"t":1796040339.089768,"tool":"focus_window"}
+{"action":"type \"clear; ps -eo args | grep -i 'chrom' | grep -v -e '--type=' -e grep | cut -c1-40\"…","counted":true,"n":6,"ok":true,"t":1796040344.538613,"tool":"type_text"}
+{"action":"type \"clear; (chromium https://github.com https://docs.python.org/3/ >/dev/null 2>&1 &\"…","counted":true,"n":7,"ok":true,"t":1796040350.53463,"tool":"type_text"}

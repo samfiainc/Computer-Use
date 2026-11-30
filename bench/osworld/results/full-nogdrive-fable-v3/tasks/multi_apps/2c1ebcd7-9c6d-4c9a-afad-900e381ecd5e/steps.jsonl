@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034283.498955,"tool":"launch_app"}
+{"action":"press cmd+up","counted":true,"n":2,"ok":true,"t":1796034288.962113,"tool":"press_key"}
+{"action":"type \"cd ~/Desktop/'students work' && ls -la && python3 -c \\\"\\nimport docx\\nd=docx.Docume\"…","counted":true,"n":3,"ok":true,"t":1796034295.029427,"tool":"type_text"}
+{"action":"type \"clear; unzip -p 'case study.docx' word/document.xml | python3 -c \\\"\\nimport sys,re\"…","counted":true,"n":4,"ok":true,"t":1796034306.71025,"tool":"type_text"}
+{"action":"type \"clear; cat > /tmp/fix.py <<'EOF'\\nimport zipfile,re,shutil,os\\nf='case study.docx'\"…","counted":true,"n":5,"ok":true,"t":1796034388.221946,"tool":"type_text"}
+{"action":"type \"clear; unzip -p /tmp/orig.docx word/document.xml | grep -o '2018-Survey/[^<]*'; \"…","counted":true,"n":6,"ok":true,"t":1796034400.162332,"tool":"type_text"}

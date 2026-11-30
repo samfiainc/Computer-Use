@@ -1,0 +1,37 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796055670.82237,"tool":"computer"}
+{"action":"type \"cd /tmp && curl -sL -A \\\"Mozilla/5.0\\\" \\\"https://arxiv.org/list/cs.CL/2023-10?skip=\"…","counted":true,"n":2,"ok":true,"t":1796055682.784607,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":3,"ok":true,"t":1796055686.908986,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":4,"ok":true,"t":1796055687.104847,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":5,"ok":true,"t":1796055687.283332,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":6,"ok":true,"t":1796055687.455464,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":7,"ok":true,"t":1796055687.648456,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":8,"ok":true,"t":1796055687.877875,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":9,"ok":true,"t":1796055688.175074,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":10,"ok":true,"t":1796055688.38312,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":11,"ok":true,"t":1796055688.628277,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":12,"ok":true,"t":1796055688.829314,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":13,"ok":true,"t":1796055689.055442,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":14,"ok":true,"t":1796055689.277933,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":15,"ok":true,"t":1796055689.448284,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":16,"ok":true,"t":1796055689.627259,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":17,"ok":true,"t":1796055689.830625,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":18,"ok":true,"t":1796055690.023569,"tool":"computer"}
+{"action":"press cmd","counted":true,"n":19,"ok":true,"t":1796055693.242258,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":20,"ok":true,"t":1796055693.794116,"tool":"computer"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796055694.298001,"tool":"computer"}
+{"action":"click at (993, 184)","counted":true,"n":22,"ok":true,"t":1796055696.71235,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":23,"ok":true,"t":1796055698.998883,"tool":"computer"}
+{"action":"multi-click at (473, 86)","counted":true,"n":24,"ok":true,"t":1796055702.674002,"tool":"computer"}
+{"action":"type \"cd /tmp && curl -sL -A \\\"Mozilla/5.0\\\" \\\"https://arxiv.org/list/cs.CL/2023-10?skip=\"…","counted":true,"n":25,"ok":true,"t":1796055712.854705,"tool":"computer"}
+{"action":"type \"clear; curl -sL -A \\\"Mozilla/5.0\\\" \\\"https://arxiv.org/list/cs.CL/2023-10?skip=2000\"…","counted":true,"n":26,"ok":true,"t":1796055737.991694,"tool":"computer"}
+{"action":"type \"clear; for i in 06694 06825 06830 07347 06434 07096 06488 06773 07276 06266 0728\"…","counted":true,"n":27,"ok":true,"t":1796055756.303651,"tool":"computer"}
+{"action":"type \"clear; for i in 06694 06825 06830 07347 06434 07096 06488 06773 07276 06266 0728\"…","counted":true,"n":28,"ok":true,"t":1796055779.881838,"tool":"computer"}
+{"action":"click at (34, 407)","counted":true,"n":29,"ok":true,"t":1796055801.780048,"tool":"computer"}
+{"action":"click at (940, 333)","counted":true,"n":30,"ok":true,"t":1796055802.275426,"tool":"computer"}
+{"action":"click at (784, 351)","counted":true,"n":31,"ok":true,"t":1796055803.033669,"tool":"computer"}
+{"action":"press up","counted":true,"n":32,"ok":true,"t":1796055803.439429,"tool":"computer"}
+{"action":"click at (367, 351)","counted":true,"n":33,"ok":true,"t":1796055806.354835,"tool":"computer"}
+{"action":"type \"Lemur: Harmonizing Natural Language and Code for Language Agents\\thttps://arxiv.o\"…","counted":true,"n":34,"ok":true,"t":1796055809.824925,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":35,"ok":true,"t":1796055810.128802,"tool":"computer"}
+{"action":"press return","counted":true,"n":36,"ok":true,"t":1796055810.49283,"tool":"computer"}
+{"action":"click at (940, 372)","counted":true,"n":37,"ok":true,"t":1796055810.817842,"tool":"computer"}

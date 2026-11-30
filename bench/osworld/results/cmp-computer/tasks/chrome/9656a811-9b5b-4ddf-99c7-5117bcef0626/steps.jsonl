@@ -1,0 +1,5 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796049713.884725,"tool":"computer"}
+{"action":"type \"chrome://settings/security\\n\"","counted":true,"n":2,"ok":true,"t":1796049714.73708,"tool":"computer"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796049716.354598,"tool":"computer"}
+{"action":"click at (992, 929)","counted":true,"n":4,"ok":true,"t":1796049718.136452,"tool":"computer"}
+{"action":"click at (676, 386)","counted":true,"n":5,"ok":true,"t":1796049723.226115,"tool":"computer"}

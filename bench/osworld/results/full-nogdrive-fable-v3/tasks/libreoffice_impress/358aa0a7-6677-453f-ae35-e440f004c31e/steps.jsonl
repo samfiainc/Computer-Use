@@ -1,0 +1,11 @@
+{"action":"press alt+f11","counted":true,"n":1,"ok":true,"t":1796022678.194435,"tool":"press_key"}
+{"action":"click at (854, 406)","counted":true,"n":2,"ok":true,"t":1796022681.579404,"tool":"click"}
+{"action":"click at (1262, 465)","counted":true,"n":3,"ok":true,"t":1796022681.897886,"tool":"click"}
+{"action":"click at (1195, 198)","counted":true,"n":4,"ok":true,"t":1796022692.396569,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1796022692.553552,"tool":"press_key"}
+{"action":"type \"Sub ApplyText(t)\\nOn Error Resume Next\\nDim c\\nc = t.createTextCursor()\\nc.gotoStart\"…","counted":true,"n":6,"ok":true,"t":1796022706.757475,"tool":"type_text"}
+{"action":"press f5","counted":true,"n":7,"ok":true,"t":1796022706.915284,"tool":"press_key"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796022710.123569,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":9,"ok":true,"t":1796022710.284244,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796022713.870088,"tool":"press_key"}
+{"action":"press return","counted":true,"n":11,"ok":true,"t":1796022715.495755,"tool":"press_key"}

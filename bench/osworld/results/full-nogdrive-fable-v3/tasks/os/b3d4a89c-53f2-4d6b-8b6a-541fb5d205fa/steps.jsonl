@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043167.075796,"tool":"launch_app"}
+{"action":"type \"rfkill list; bluetoothctl show | head -8; ls /sys/class/bluetooth\\n\"","counted":true,"n":2,"ok":true,"t":1796043171.129027,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796043188.023777,"tool":"press_key"}
+{"action":"type \"clear; rfkill list; echo ---; ls /sys/class/bluetooth; echo ---; systemctl is-ac\"…","counted":true,"n":4,"ok":true,"t":1796043190.832398,"tool":"type_text"}

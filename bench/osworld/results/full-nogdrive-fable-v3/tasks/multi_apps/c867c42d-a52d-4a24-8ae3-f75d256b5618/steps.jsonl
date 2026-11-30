@@ -1,0 +1,5 @@
+{"action":"click at (249, 257)","counted":true,"n":1,"ok":true,"t":1796030764.824375,"tool":"click"}
+{"action":"click at (313, 327)","counted":true,"n":2,"ok":true,"t":1796030767.015347,"tool":"click"}
+{"action":"type \"/home/user/Desktop/contacts.csv\\n\"","counted":true,"n":3,"ok":true,"t":1796030775.164172,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":4,"ok":true,"t":1796030776.97763,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && soffice --headless --convert-to xlsx contacts.csv; ls -la; head \"…","counted":true,"n":5,"ok":true,"t":1796030781.156939,"tool":"type_text"}

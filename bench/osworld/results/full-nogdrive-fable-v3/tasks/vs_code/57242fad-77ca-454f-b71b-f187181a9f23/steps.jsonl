@@ -1,0 +1,5 @@
+{"action":"click at (980, 735)","counted":true,"n":1,"ok":true,"t":1796048265.467066,"tool":"click"}
+{"action":"press ctrl+n","counted":true,"n":2,"ok":true,"t":1796048265.636134,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":3,"ok":true,"t":1796048266.806615,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796048271.378737,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/test.py\\n\"","counted":true,"n":5,"ok":true,"t":1796048271.853149,"tool":"type_text"}

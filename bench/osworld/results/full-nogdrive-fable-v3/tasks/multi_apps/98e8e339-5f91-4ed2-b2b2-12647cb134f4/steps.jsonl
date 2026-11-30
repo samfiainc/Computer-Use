@@ -1,0 +1,35 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796041385.302889,"tool":"launch_app"}
+{"action":"type \"D=$(dirname $(find / -name doc_process.py -not -path '*/__MACOSX/*' 2>/dev/null \"…","counted":true,"n":2,"ok":true,"t":1796041390.505645,"tool":"type_text"}
+{"action":"type \"clear; echo $D; wc $D/*.txt; tail -c 20 $D/*.txt | cat -A; ls ~/Desktop\\n\"","counted":true,"n":3,"ok":true,"t":1796041400.038842,"tool":"type_text"}
+{"action":"type \"clear; for i in 1 2 3 4 5; do cat $D/$i.txt; echo; done | head -c -1 > /tmp/conc\"…","counted":true,"n":4,"ok":true,"t":1796041406.83896,"tool":"type_text"}
+{"action":"click at (955, 551)","counted":true,"n":5,"ok":true,"t":1796041420.642458,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1796041420.849904,"tool":"press_key"}
+{"action":"multi-click at (610, 147)","counted":true,"n":7,"ok":true,"t":1796041421.257247,"tool":"click"}
+{"action":"type \"12\\n\"","counted":true,"n":8,"ok":true,"t":1796041421.410841,"tool":"type_text"}
+{"action":"multi-click at (610, 147)","counted":true,"n":9,"ok":true,"t":1796041421.834902,"tool":"click"}
+{"action":"type \"10\\n\"","counted":true,"n":10,"ok":true,"t":1796041421.990334,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":11,"ok":true,"t":1796041422.206975,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":12,"ok":true,"t":1796041426.194486,"tool":"click"}
+{"action":"click at (1572, 1004)","counted":true,"n":13,"ok":true,"t":1796041430.624638,"tool":"click"}
+{"action":"click at (1348, 775)","counted":true,"n":14,"ok":true,"t":1796041433.840668,"tool":"click"}
+{"action":"multi-click at (1019, 69)","counted":true,"n":15,"ok":true,"t":1796041434.250735,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796041434.404461,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/concat.docx\\n\"","counted":true,"n":17,"ok":true,"t":1796041434.972393,"tool":"type_text"}
+{"action":"press return","counted":true,"n":18,"ok":true,"t":1796041437.132918,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":19,"ok":true,"t":1796041443.149183,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":20,"ok":true,"t":1796041443.304884,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":21,"ok":true,"t":1796041443.464181,"tool":"press_key"}
+{"action":"click at (610, 147)","counted":true,"n":22,"ok":true,"t":1796041446.271151,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":23,"ok":true,"t":1796041446.434919,"tool":"press_key"}
+{"action":"type \"12\"","counted":true,"n":24,"ok":true,"t":1796041446.570849,"tool":"type_text"}
+{"action":"press return","counted":true,"n":25,"ok":true,"t":1796041450.571275,"tool":"press_key"}
+{"action":"click at (610, 147)","counted":true,"n":26,"ok":true,"t":1796041450.798268,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":27,"ok":true,"t":1796041450.984965,"tool":"press_key"}
+{"action":"type \"10\"","counted":true,"n":28,"ok":true,"t":1796041451.123517,"tool":"type_text"}
+{"action":"press return","counted":true,"n":29,"ok":true,"t":1796041451.27767,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":30,"ok":true,"t":1796041452.006213,"tool":"press_key"}
+{"action":"press return","counted":true,"n":31,"ok":true,"t":1796041453.663733,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":32,"ok":true,"t":1796041458.694841,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":33,"ok":true,"t":1796041461.337759,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":34,"ok":true,"t":1796041467.714895,"tool":"launch_app"}
+{"action":"type \"clear; ls -la ~/Desktop; unzip -p ~/Desktop/concat.docx word/document.xml | grep\"…","counted":true,"n":35,"ok":true,"t":1796041473.707245,"tool":"type_text"}

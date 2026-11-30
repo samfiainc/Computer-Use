@@ -1,0 +1,12 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796055882.815461,"tool":"computer"}
+{"action":"type \"find / -iname \\\"*.oxt\\\" -not -path \\\"/proc/*\\\" 2>/dev/null; ls ~ ~/Downloads ~/Deskt\"…","counted":true,"n":2,"ok":true,"t":1796055886.023792,"tool":"computer"}
+{"action":"click at (1231, 746)","counted":true,"n":3,"ok":true,"t":1796055888.330594,"tool":"computer"}
+{"action":"press cmd","counted":true,"n":4,"ok":true,"t":1796055890.886307,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":5,"ok":true,"t":1796055891.502111,"tool":"computer"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796055892.129909,"tool":"computer"}
+{"action":"click at (993, 184)","counted":true,"n":7,"ok":true,"t":1796055893.885281,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":8,"ok":true,"t":1796055898.306835,"tool":"computer"}
+{"action":"type \"find / -iname \\\"*.oxt\\\" -not -path \\\"/proc/*\\\" 2>/dev/null; ls ~ ~/Downloads ~/Deskt\"…","counted":true,"n":9,"ok":true,"t":1796055903.534438,"tool":"computer"}
+{"action":"type \"clear; ls ~/server; mkdir -p ~/Downloads/lt && cd ~/Downloads/lt && wget -q --sh\"…","counted":true,"n":10,"ok":true,"t":1796055933.34954,"tool":"computer"}
+{"action":"type \"clear; unopkg add -s -f ~/Downloads/lt/LanguageTool-6.4.oxt; echo EXIT=$?; unopk\"…","counted":true,"n":11,"ok":true,"t":1796055968.655671,"tool":"computer"}
+{"action":"type \"clear; unopkg list | grep -i -A3 \\\"^Identifier\\\"; ls ~/.config/libreoffice/4/user/\"…","counted":true,"n":12,"ok":true,"t":1796056020.09028,"tool":"computer"}

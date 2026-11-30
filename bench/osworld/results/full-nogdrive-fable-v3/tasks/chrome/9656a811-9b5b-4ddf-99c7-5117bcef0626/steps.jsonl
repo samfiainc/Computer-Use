@@ -1,0 +1,5 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796010062.199251,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796010064.410143,"tool":"press_key"}
+{"action":"type \"chrome://settings/security\"","counted":true,"n":3,"ok":true,"t":1796010064.889243,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796010065.022487,"tool":"type_text"}
+{"action":"click at (676, 384)","counted":true,"n":5,"ok":true,"t":1796010070.931056,"tool":"click"}

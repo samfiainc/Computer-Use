@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796035945.373192,"tool":"launch_app"}
+{"action":"type \"find / -name 'secret.docx' 2>/dev/null\\n\"","counted":true,"n":2,"ok":true,"t":1796035948.928471,"tool":"type_text"}
+{"action":"type \"which xclip xsel wl-copy; echo -n /home/user/Data3/List3/secret.docx | xclip -se\"…","counted":true,"n":3,"ok":true,"t":1796035963.961921,"tool":"type_text"}
+{"action":"type \"clear; echo -n /home/user/Data3/List3/secret.docx | xsel -b -i; echo \\\"[$(xsel -b\"…","counted":true,"n":4,"ok":true,"t":1796035970.341871,"tool":"type_text"}

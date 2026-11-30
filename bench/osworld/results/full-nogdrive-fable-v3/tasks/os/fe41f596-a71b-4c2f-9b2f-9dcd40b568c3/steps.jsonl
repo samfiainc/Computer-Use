@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043328.147432,"tool":"launch_app"}
+{"action":"type \"gsettings set org.gnome.desktop.interface show-battery-percentage true; gsetting\"…","counted":true,"n":2,"ok":true,"t":1796043333.320291,"tool":"type_text"}

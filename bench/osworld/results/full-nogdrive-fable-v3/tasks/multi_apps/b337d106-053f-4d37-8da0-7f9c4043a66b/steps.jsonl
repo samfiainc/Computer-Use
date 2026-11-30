@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037151.860332,"tool":"launch_app"}
+{"action":"type \"cat ~/.vimrc; echo 'set number' >> ~/.vimrc; echo ---; cat ~/.vimrc\\n\"","counted":true,"n":2,"ok":true,"t":1796037155.280132,"tool":"type_text"}

@@ -1,0 +1,4 @@
+{"action":"click at (262, 73)","counted":true,"n":1,"ok":true,"t":1796045940.399946,"tool":"click"}
+{"action":"click at (313, 310)","counted":true,"n":2,"ok":true,"t":1796045944.542539,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796045946.356067,"tool":"launch_app"}
+{"action":"type \"f=$(find ~ -name 'vlcsnap*' -mmin -5 2>/dev/null | head -1); echo \\\"$f\\\"; mv \\\"$f\\\" \"…","counted":true,"n":4,"ok":true,"t":1796045951.098969,"tool":"type_text"}

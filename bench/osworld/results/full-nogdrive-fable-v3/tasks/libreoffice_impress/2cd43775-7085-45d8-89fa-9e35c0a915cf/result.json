@@ -1,0 +1,85 @@
+{
+ "domain": "libreoffice_impress",
+ "id": "2cd43775-7085-45d8-89fa-9e35c0a915cf",
+ "instruction": "Enable auto-save every 3min for me, so that I don't need to hit \"ctrl-s\" that much",
+ "infeasible_by_design": false,
+ "needs_proxy": false,
+ "started_at": "2026-11-30T02:09:12",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 3.8,
+ "marker": "DONE",
+ "steps": 8,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 6,
+ "turns": 8,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 20.3,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 14,
+  "cache_creation_input_tokens": 8864,
+  "cache_read_input_tokens": 75650,
+  "output_tokens": 713,
+  "output_tokens_details": {
+   "thinking_tokens": 28
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 756,
+   "ephemeral_5m_input_tokens": 8108
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 175,
+    "cache_read_input_tokens": 14184,
+    "cache_creation_input_tokens": 1987,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1987,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.1370682,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "LibreOffice is now set to save AutoRecovery information every 3 minutes (Tools > Options > Load/Save > General); the option was off before, with a 10-minute interval. I confirmed the box was ticked and the interval read 3 before closing the dialog with OK.\n\nNote that this saves recovery data rather than writing to your file itself, so you'd get your work back after a crash, but Ctrl+S is still needed to update the actual document. This version's options page didn't offer a separate \"also save the document\" setting.\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 0.1,
+ "wall_seconds": 74.5
+}

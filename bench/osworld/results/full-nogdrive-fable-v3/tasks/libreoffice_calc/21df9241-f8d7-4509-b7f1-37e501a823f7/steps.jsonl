@@ -1,0 +1,6 @@
+{"action":"multi-click at (159, 186)","counted":true,"n":1,"ok":true,"t":1796019443.200811,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":2,"ok":true,"t":1796019443.367986,"tool":"type_text"}
+{"action":"type \"=TEXT(ROUND(A2/1000000;1);\\\"0.0\\\")&\\\" M\\\"\\t=TEXT(ROUND(A2/1000000000;1);\\\"0.0\\\")&\\\" B\\\"\\n=\"…","counted":true,"n":3,"ok":true,"t":1796019451.030963,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796019451.1914,"tool":"press_key"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796019451.368465,"tool":"press_key"}
+{"action":"click at (245, 464)","counted":true,"n":6,"ok":true,"t":1796019451.617723,"tool":"click"}

@@ -1,0 +1,5 @@
+{"action":"click at (901, 931)","counted":true,"n":1,"ok":true,"t":1796053301.380572,"tool":"computer"}
+{"action":"press ctrl+shift+s","counted":true,"n":2,"ok":true,"t":1796053301.970784,"tool":"computer"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796053306.514504,"tool":"computer"}
+{"action":"type \"/home/user/Desktop/pre.pptx\\n\"","counted":true,"n":4,"ok":true,"t":1796053307.552739,"tool":"computer"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796053307.949211,"tool":"computer"}

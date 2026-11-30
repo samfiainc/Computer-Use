@@ -1,0 +1,13 @@
+{"action":"launch files","counted":true,"n":1,"ok":true,"t":1796033828.111959,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796033831.867819,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/IDS LLM seminar\\n\"","counted":true,"n":3,"ok":true,"t":1796033832.49693,"tool":"type_text"}
+{"action":"press ctrl+plus","counted":true,"n":4,"ok":true,"t":1796033834.677448,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":true,"n":5,"ok":true,"t":1796033834.832664,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":true,"n":6,"ok":true,"t":1796033834.986384,"tool":"press_key"}
+{"action":"multi-click at (471, 315)","counted":true,"n":7,"ok":true,"t":1796033842.197198,"tool":"click"}
+{"action":"press right","counted":true,"n":8,"ok":true,"t":1796033848.133276,"tool":"press_key"}
+{"action":"press right","counted":true,"n":9,"ok":true,"t":1796033848.255773,"tool":"press_key"}
+{"action":"press right","counted":true,"n":10,"ok":true,"t":1796033853.25491,"tool":"press_key"}
+{"action":"press right","counted":true,"n":11,"ok":true,"t":1796033853.36725,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":12,"ok":true,"t":1796033859.910429,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && mkdir -p presenter && cp 'IDS LLM seminar'/DSC00{495,554,574,657\"…","counted":true,"n":13,"ok":true,"t":1796033866.483969,"tool":"type_text"}

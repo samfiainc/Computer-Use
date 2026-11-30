@@ -1,0 +1,5 @@
+{"action":"click at (735, 126)","counted":true,"n":1,"ok":true,"t":1796011883.170273,"tool":"click"}
+{"action":"type \"https://store.steampowered.com/app/570/Dota_2/\\n\"","counted":true,"n":2,"ok":true,"t":1796011883.960644,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796011892.200051,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796011895.318426,"tool":"scroll"}
+{"action":"click at (1090, 364)","counted":true,"n":5,"ok":true,"t":1796011897.975352,"tool":"click"}

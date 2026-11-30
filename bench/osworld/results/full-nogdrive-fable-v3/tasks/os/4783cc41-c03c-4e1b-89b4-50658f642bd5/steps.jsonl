@@ -1,0 +1,2 @@
+{"action":"click at (612, 306)","counted":true,"n":1,"ok":true,"t":1796043856.359138,"tool":"click"}
+{"action":"type \"echo \\\"[$sourceDir] [$targetDir]\\\"; env | grep -i dir; ls ~ ~/Desktop; find ~/Desk\"…","counted":true,"n":2,"ok":true,"t":1796043858.175205,"tool":"type_text"}

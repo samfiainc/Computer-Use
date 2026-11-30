@@ -1,0 +1,12 @@
+{"action":"launch files","counted":true,"n":1,"ok":true,"t":1796039274.729804,"tool":"launch_app"}
+{"action":"click at (168, 528)","counted":true,"n":2,"ok":true,"t":1796039277.807538,"tool":"click"}
+{"action":"multi-click at (929, 217)","counted":true,"n":3,"ok":true,"t":1796039278.119286,"tool":"click"}
+{"action":"click at (372, 129)","counted":true,"n":4,"ok":true,"t":1796039284.360124,"tool":"click"}
+{"action":"press f2","counted":true,"n":5,"ok":true,"t":1796039284.497618,"tool":"press_key"}
+{"action":"type \"Kilimanjaro\\n\"","counted":true,"n":6,"ok":true,"t":1796039284.788567,"tool":"type_text"}
+{"action":"click at (589, 135)","counted":true,"n":7,"ok":true,"t":1796039289.774653,"tool":"click"}
+{"action":"press f2","counted":true,"n":8,"ok":true,"t":1796039289.996836,"tool":"press_key"}
+{"action":"type \"Mount Everest\\n\"","counted":true,"n":9,"ok":true,"t":1796039290.426619,"tool":"type_text"}
+{"action":"click at (806, 129)","counted":true,"n":10,"ok":true,"t":1796039291.702917,"tool":"click"}
+{"action":"press f2","counted":true,"n":11,"ok":true,"t":1796039291.83165,"tool":"press_key"}
+{"action":"type \"Mount Hua\\n\"","counted":true,"n":12,"ok":true,"t":1796039292.094556,"tool":"type_text"}

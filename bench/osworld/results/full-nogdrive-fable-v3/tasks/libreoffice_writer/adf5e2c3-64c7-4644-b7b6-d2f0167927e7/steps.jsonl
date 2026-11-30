@@ -1,0 +1,37 @@
+{"action":"click at (1859, 186)","counted":true,"n":1,"ok":true,"t":1796029272.651703,"tool":"click"}
+{"action":"click at (1859, 187)","counted":true,"n":2,"ok":true,"t":1796029272.884285,"tool":"click"}
+{"action":"click at (965, 612)","counted":true,"n":3,"ok":true,"t":1796029273.094695,"tool":"click"}
+{"action":"press ctrl+end","counted":true,"n":4,"ok":true,"t":1796029273.263976,"tool":"press_key"}
+{"action":"click at (1212, 721)","counted":true,"n":5,"ok":true,"t":1796029279.569329,"tool":"click"}
+{"action":"press end","counted":true,"n":6,"ok":true,"t":1796029279.677763,"tool":"press_key"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796029279.788318,"tool":"press_key"}
+{"action":"type \"Steinberg, F. M., Bearden, M. M., & Keen, C. L. (2003). Cocoa and chocolate flav\"…","counted":true,"n":8,"ok":true,"t":1796029283.295071,"tool":"type_text"}
+{"action":"press ctrl+shift+up","counted":true,"n":9,"ok":true,"t":1796029286.834855,"tool":"press_key"}
+{"action":"click at (931, 758)","counted":true,"n":10,"ok":true,"t":1796029287.041002,"tool":"click"}
+{"action":"click at (1038, 877)","counted":true,"n":11,"ok":true,"t":1796029289.531539,"tool":"click"}
+{"action":"multi-click at (441, 147)","counted":true,"n":12,"ok":true,"t":1796029294.596949,"tool":"click"}
+{"action":"type \"Arial\\n\"","counted":true,"n":13,"ok":true,"t":1796029294.805531,"tool":"type_text"}
+{"action":"press ctrl+h","counted":true,"n":14,"ok":true,"t":1796029294.979014,"tool":"press_key"}
+{"action":"type \"<add here>\"","counted":true,"n":15,"ok":true,"t":1796029296.742742,"tool":"type_text"}
+{"action":"press alt+a","counted":true,"n":16,"ok":true,"t":1796029296.89346,"tool":"press_key"}
+{"action":"click at (1294, 818)","counted":true,"n":17,"ok":true,"t":1796029300.385829,"tool":"click"}
+{"action":"press forward_delete","counted":true,"n":18,"ok":true,"t":1796029300.515231,"tool":"press_key"}
+{"action":"click at (228, 76)","counted":true,"n":19,"ok":true,"t":1796029300.770286,"tool":"click"}
+{"action":"click at (289, 506)","counted":true,"n":20,"ok":true,"t":1796029304.187588,"tool":"click"}
+{"action":"click at (740, 502)","counted":true,"n":21,"ok":true,"t":1796029306.659325,"tool":"click"}
+{"action":"click at (1107, 437)","counted":true,"n":22,"ok":true,"t":1796029306.865298,"tool":"click"}
+{"action":"type \"Steinberg\"","counted":true,"n":23,"ok":true,"t":1796029307.115524,"tool":"type_text"}
+{"action":"click at (1102, 479)","counted":true,"n":24,"ok":true,"t":1796029310.579073,"tool":"click"}
+{"action":"click at (692, 785)","counted":true,"n":25,"ok":true,"t":1796029310.783423,"tool":"click"}
+{"action":"click at (1292, 894)","counted":true,"n":26,"ok":true,"t":1796029311.038317,"tool":"click"}
+{"action":"click at (1204, 894)","counted":true,"n":27,"ok":true,"t":1796029311.288826,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":28,"ok":true,"t":1796029311.46509,"tool":"press_key"}
+{"action":"press return","counted":true,"n":29,"ok":true,"t":1796029313.107484,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":30,"ok":true,"t":1796029319.980083,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":31,"ok":true,"t":1796029320.154111,"tool":"press_key"}
+{"action":"press shift+left","counted":true,"n":32,"ok":true,"t":1796029327.329816,"tool":"press_key"}
+{"action":"press ctrl+b","counted":true,"n":33,"ok":true,"t":1796029327.490111,"tool":"press_key"}
+{"action":"press right","counted":true,"n":34,"ok":true,"t":1796029327.601061,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":35,"ok":true,"t":1796029327.767202,"tool":"press_key"}
+{"action":"press ctrl+end","counted":true,"n":36,"ok":true,"t":1796029333.890699,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":37,"ok":true,"t":1796029336.387294,"tool":"press_key"}

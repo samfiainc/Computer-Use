@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796033740.994961,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Desktop; ls -la . ~ | head -60; which pdftotext; for f in *.pdf; do \"…","counted":true,"n":2,"ok":true,"t":1796033745.724062,"tool":"type_text"}
+{"action":"multi-click at (624, 78)","counted":true,"n":3,"ok":true,"t":1796033751.201889,"tool":"click"}
+{"action":"type \"clear; ls -d ~/*/ ~/Desktop/*; for f in [Ii]nvoice*.pdf; do echo \\\"== $f\\\"; pdftot\"…","counted":true,"n":4,"ok":true,"t":1796033755.37192,"tool":"type_text"}
+{"action":"type \"clear; find ~ -iname '*problematic*' -not -path '*/snap/*' 2>/dev/null; ls ~/Des\"…","counted":true,"n":5,"ok":true,"t":1796033759.057412,"tool":"type_text"}
+{"action":"type \"mkdir -p problematic && mv \\\"Invoice # 243729.pdf\\\" problematic/; ls . problematic\"…","counted":true,"n":6,"ok":true,"t":1796033762.631656,"tool":"type_text"}

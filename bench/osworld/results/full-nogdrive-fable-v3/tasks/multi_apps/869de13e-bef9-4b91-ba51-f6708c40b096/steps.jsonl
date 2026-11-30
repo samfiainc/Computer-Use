@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034192.628571,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && ls -laR . | head -80 && file * | cut -c1-150\\n\"","counted":true,"n":2,"ok":true,"t":1796034194.120485,"tool":"type_text"}
+{"action":"type \"clear; ls -A; ls -A Miscellaneous Projects Paper_reading 2-if-for-array assign1-\"…","counted":true,"n":3,"ok":true,"t":1796034202.043031,"tool":"type_text"}
+{"action":"type \"clear; mv 1706.03762.pdf 1802.05365.pdf 1909.10351.pdf GLUE*.pdf paper01.pdf Pap\"…","counted":true,"n":4,"ok":true,"t":1796034212.26313,"tool":"type_text"}

@@ -1,0 +1,14 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042358.168252,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; python3 -c \\\"\\nimport openpyxl\\nfor r in openpyxl.load_workbo\"…","counted":true,"n":2,"ok":true,"t":1796042363.922273,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":3,"ok":true,"t":1796042371.53845,"tool":"focus_window"}
+{"action":"press ctrl+shift+f10","counted":true,"n":4,"ok":true,"t":1796042371.841377,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":5,"ok":true,"t":1796042371.975421,"tool":"press_key"}
+{"action":"click at (141, 186)","counted":true,"n":6,"ok":true,"t":1796042377.883915,"tool":"click"}
+{"action":"type \"A3\\n\"","counted":true,"n":7,"ok":true,"t":1796042378.03855,"tool":"type_text"}
+{"action":"type \"Vocabulary Learning via Optimal Transport for Neural Machine Translation\\t2021\\tJi\"…","counted":true,"n":8,"ok":true,"t":1796042380.57276,"tool":"type_text"}
+{"action":"type \"Beyond Accuracy: Behavioral Testing of NLP Models with CheckList\\t2020\\tMarco Tuli\"…","counted":true,"n":9,"ok":true,"t":1796042383.179544,"tool":"type_text"}
+{"action":"type \"Bridging the Gap between Training and Inference for Neural Machine Translation\\t2\"…","counted":true,"n":10,"ok":true,"t":1796042385.643839,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796042385.81233,"tool":"press_key"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796042385.938485,"tool":"press_key"}
+{"action":"focus window 77594634","counted":true,"n":13,"ok":true,"t":1796042387.481757,"tool":"focus_window"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl\\nfor r in openpyxl.load_workbook('best_awards\"…","counted":true,"n":14,"ok":true,"t":1796042389.732283,"tool":"type_text"}

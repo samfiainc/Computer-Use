@@ -1,0 +1,25 @@
+{"action":"click at (404, 76)","counted":true,"n":1,"ok":true,"t":1796019151.928092,"tool":"click"}
+{"action":"click at (478, 328)","counted":true,"n":2,"ok":true,"t":1796019154.730892,"tool":"click"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796019159.280384,"tool":"press_key"}
+{"action":"click at (144, 186)","counted":true,"n":4,"ok":true,"t":1796019160.30155,"tool":"click"}
+{"action":"type \"A1\\nInvestment Summary\\nHigh Interest Rate\\t\\tLow Interest Rate\\n\"","counted":true,"n":5,"ok":true,"t":1796019161.245716,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":6,"ok":true,"t":1796019161.449475,"tool":"click"}
+{"action":"type \"A1:C1\\n\"","counted":true,"n":7,"ok":true,"t":1796019161.655087,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":8,"ok":true,"t":1796019161.870563,"tool":"click"}
+{"action":"click at (370, 304)","counted":true,"n":9,"ok":true,"t":1796019164.248219,"tool":"click"}
+{"action":"mouse move","counted":true,"n":10,"ok":true,"t":1796019169.82304,"tool":"move_mouse"}
+{"action":"click at (626, 328)","counted":true,"n":11,"ok":true,"t":1796019170.562817,"tool":"click"}
+{"action":"click at (144, 186)","counted":true,"n":12,"ok":true,"t":1796019171.277502,"tool":"click"}
+{"action":"type \"A2:B2\\n\"","counted":true,"n":13,"ok":true,"t":1796019171.995354,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":14,"ok":true,"t":1796019172.715065,"tool":"click"}
+{"action":"click at (370, 304)","counted":true,"n":15,"ok":true,"t":1796019173.427528,"tool":"click"}
+{"action":"mouse move","counted":true,"n":16,"ok":true,"t":1796019174.046321,"tool":"move_mouse"}
+{"action":"click at (626, 328)","counted":true,"n":17,"ok":true,"t":1796019174.765254,"tool":"click"}
+{"action":"click at (144, 186)","counted":true,"n":18,"ok":true,"t":1796019175.473863,"tool":"click"}
+{"action":"type \"C2:D2\\n\"","counted":true,"n":19,"ok":true,"t":1796019176.16907,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":20,"ok":true,"t":1796019176.895832,"tool":"click"}
+{"action":"click at (370, 304)","counted":true,"n":21,"ok":true,"t":1796019177.618702,"tool":"click"}
+{"action":"mouse move","counted":true,"n":22,"ok":true,"t":1796019178.234518,"tool":"move_mouse"}
+{"action":"click at (626, 328)","counted":true,"n":23,"ok":true,"t":1796019178.957751,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":24,"ok":true,"t":1796019179.614701,"tool":"press_key"}
+{"action":"press return","counted":true,"n":25,"ok":true,"t":1796019182.246741,"tool":"press_key"}

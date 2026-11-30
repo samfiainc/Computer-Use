@@ -1,0 +1,14 @@
+{"action":"click at (157, 351)","counted":true,"n":1,"ok":true,"t":1796023901.065559,"tool":"click"}
+{"action":"click at (906, 355)","counted":true,"n":2,"ok":true,"t":1796023907.685197,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796023907.864297,"tool":"press_key"}
+{"action":"press ctrl+b","counted":true,"n":4,"ok":true,"t":1796023908.02616,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":5,"ok":true,"t":1796023908.156369,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":6,"ok":true,"t":1796023908.278036,"tool":"press_key"}
+{"action":"click at (178, 76)","counted":true,"n":7,"ok":true,"t":1796023908.883556,"tool":"click"}
+{"action":"click at (202, 152)","counted":true,"n":8,"ok":true,"t":1796023912.047094,"tool":"click"}
+{"action":"click at (902, 796)","counted":true,"n":9,"ok":true,"t":1796023915.135348,"tool":"click"}
+{"action":"type \"Team Members\"","counted":true,"n":10,"ok":true,"t":1796023915.428996,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":11,"ok":true,"t":1796023915.541706,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":12,"ok":true,"t":1796023915.651789,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796023915.806377,"tool":"press_key"}
+{"action":"press return","counted":true,"n":14,"ok":true,"t":1796023916.948449,"tool":"press_key"}

@@ -1,0 +1,20 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796054849.383072,"tool":"computer"}
+{"action":"type \"clear; ps aux | grep -o '[^ ]*\\\\.\\\\(xlsx\\\\|docx\\\\|ods\\\\|odt\\\\|doc\\\\|xls\\\\|pdf\\\\)' | sort \"…","counted":true,"n":2,"ok":true,"t":1796054853.643372,"tool":"computer"}
+{"action":"click at (1258, 906)","counted":true,"n":3,"ok":true,"t":1796054856.11276,"tool":"computer"}
+{"action":"press cmd","counted":true,"n":4,"ok":true,"t":1796054858.127234,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":5,"ok":true,"t":1796054858.733196,"tool":"computer"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796054859.160975,"tool":"computer"}
+{"action":"click at (993, 184)","counted":true,"n":7,"ok":true,"t":1796054861.267849,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":8,"ok":true,"t":1796054863.849543,"tool":"computer"}
+{"action":"multi-click at (473, 87)","counted":true,"n":9,"ok":true,"t":1796054865.997334,"tool":"computer"}
+{"action":"type \"clear; ps aux | grep -o '[^ ]*\\\\.\\\\(xlsx\\\\|docx\\\\|ods\\\\|odt\\\\|doc\\\\|xls\\\\|pdf\\\\)' | sort \"…","counted":true,"n":10,"ok":true,"t":1796054869.623294,"tool":"computer"}
+{"action":"type \"clear; cd ~/exam; ls -la; for f in *.docx; do echo \\\"== $f\\\"; unzip -p \\\"$f\\\" word/d\"…","counted":true,"n":11,"ok":true,"t":1796054875.787824,"tool":"computer"}
+{"action":"type \"for f in answer*.docx; do unzip -p \\\"$f\\\" word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g;\"…","counted":true,"n":12,"ok":true,"t":1796054883.450283,"tool":"computer"}
+{"action":"click at (34, 405)","counted":true,"n":13,"ok":true,"t":1796054895.391813,"tool":"computer"}
+{"action":"click at (492, 371)","counted":true,"n":14,"ok":true,"t":1796054897.224909,"tool":"computer"}
+{"action":"type \"1\\t1\\t0\\t1\\t1\\t0\\t1\\t0\\t1\\t1\\t70\\n1\\t1\\t1\\t1\\t0\\t0\\t1\\t0\\t1\\t1\\t70\\n0\\t1\\t1\\t1\\t1\\t1\\t1\\t0\\t1\\t1\\t80\\n1\\t1\\t1\\t1\\t0\\t1\"…","counted":true,"n":15,"ok":true,"t":1796054901.903933,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":16,"ok":true,"t":1796054902.116311,"tool":"computer"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796054902.35746,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796054906.010607,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":19,"ok":true,"t":1796054909.626289,"tool":"computer"}
+{"action":"type \"clear; ls -la; python3 -c \\\"\\nimport openpyxl\\nws=openpyxl.load_workbook('grades.xl\"…","counted":true,"n":20,"ok":true,"t":1796054912.910976,"tool":"computer"}

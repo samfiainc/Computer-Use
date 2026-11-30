@@ -1,0 +1,10 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796009854.1336,"tool":"click"}
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":2,"ok":true,"t":1796009854.660218,"tool":"type_text"}
+{"action":"click at (682, 392)","counted":true,"n":3,"ok":true,"t":1796009859.170469,"tool":"click"}
+{"action":"click at (682, 296)","counted":true,"n":4,"ok":true,"t":1796009863.120178,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796009865.059717,"tool":"launch_app"}
+{"action":"type \"clear; ps aux | grep -i chrom | grep -v grep | head -3 | cut -c1-400; grep -rli \"…","counted":true,"n":6,"ok":true,"t":1796009875.249269,"tool":"type_text"}
+{"action":"type \"clear; ls ~/snap/chromium/common/chromium/; grep -o '\\\"session\\\":{[^}]*}' ~/snap/c\"…","counted":true,"n":7,"ok":true,"t":1796009885.589173,"tool":"type_text"}
+{"action":"type \"clear; cd ~/snap/chromium/common/chromium/; ls -d */Preferences; grep -c . */Pre\"…","counted":true,"n":8,"ok":true,"t":1796009899.995423,"tool":"type_text"}
+{"action":"type \"clear; grep -rlis funbrain /var/lib/snapd/desktop /usr/share/applications ~/Desk\"…","counted":true,"n":9,"ok":true,"t":1796009911.504682,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":10,"ok":true,"t":1796009918.264814,"tool":"type_text"}

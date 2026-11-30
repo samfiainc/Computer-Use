@@ -1,0 +1,2 @@
+{"action":"click at (612, 306)","counted":true,"n":1,"ok":true,"t":1796044230.51175,"tool":"click"}
+{"action":"type \"find . -type f -exec chmod 644 {} +; echo rc=$?; find . -type f ! -perm 644 | wc\"…","counted":true,"n":2,"ok":true,"t":1796044231.937421,"tool":"type_text"}

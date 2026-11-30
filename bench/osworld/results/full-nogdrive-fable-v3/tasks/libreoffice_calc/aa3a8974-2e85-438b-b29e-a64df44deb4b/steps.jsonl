@@ -1,0 +1,16 @@
+{"action":"click at (289, 76)","counted":true,"n":1,"ok":true,"t":1796049584.307112,"tool":"click"}
+{"action":"click at (326, 380)","counted":true,"n":2,"ok":true,"t":1796049587.486581,"tool":"click"}
+{"action":"click at (1184, 300)","counted":true,"n":3,"ok":true,"t":1796049591.613657,"tool":"click"}
+{"action":"click at (1053, 689)","counted":true,"n":4,"ok":true,"t":1796049594.002756,"tool":"click"}
+{"action":"click at (864, 742)","counted":true,"n":5,"ok":true,"t":1796049596.578984,"tool":"click"}
+{"action":"click at (1319, 844)","counted":true,"n":6,"ok":true,"t":1796049600.604469,"tool":"click"}
+{"action":"click at (89, 76)","counted":true,"n":7,"ok":true,"t":1796049601.657105,"tool":"click"}
+{"action":"click at (151, 480)","counted":true,"n":8,"ok":true,"t":1796049604.674307,"tool":"click"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796049606.404163,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796049610.699387,"tool":"press_key"}
+{"action":"type \"/home/user/Resize_Cells_Fit_Page.pdf\\n\"","counted":true,"n":11,"ok":true,"t":1796049611.349014,"tool":"type_text"}
+{"action":"press ctrl+o","counted":true,"n":12,"ok":true,"t":1796049618.406336,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":13,"ok":true,"t":1796049620.074863,"tool":"press_key"}
+{"action":"type \"/home/user/Resize\"","counted":true,"n":14,"ok":true,"t":1796049620.458657,"tool":"type_text"}
+{"action":"click at (438, 69)","counted":true,"n":15,"ok":true,"t":1796049624.511916,"tool":"click"}
+{"action":"click at (438, 69)","counted":true,"n":16,"ok":true,"t":1796049626.655848,"tool":"click"}

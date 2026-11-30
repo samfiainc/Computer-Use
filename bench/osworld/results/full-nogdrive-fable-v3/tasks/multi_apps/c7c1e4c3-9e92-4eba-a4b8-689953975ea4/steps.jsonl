@@ -1,0 +1,13 @@
+{"action":"open https://leuchine.github.io/","counted":true,"n":1,"ok":true,"t":1796033222.597345,"tool":"open_url"}
+{"action":"open https://taoyds.github.io/","counted":true,"n":2,"ok":true,"t":1796033225.112813,"tool":"open_url"}
+{"action":"open https://ikekonglp.github.io/","counted":true,"n":3,"ok":true,"t":1796033226.975551,"tool":"open_url"}
+{"action":"click at (995, 254)","counted":true,"n":4,"ok":true,"t":1796033230.759711,"tool":"click"}
+{"action":"click at (1420, 253)","counted":true,"n":5,"ok":true,"t":1796033232.398328,"tool":"click"}
+{"action":"click at (438, 87)","counted":true,"n":6,"ok":true,"t":1796033234.999537,"tool":"click"}
+{"action":"press alt+1","counted":true,"n":7,"ok":true,"t":1796033240.345664,"tool":"press_key"}
+{"action":"mouse move","counted":true,"n":8,"ok":true,"t":1796033242.253213,"tool":"move_mouse"}
+{"action":"focus window 52428950","counted":true,"n":9,"ok":true,"t":1796033246.393932,"tool":"focus_window"}
+{"action":"click at (1256, 381)","counted":true,"n":10,"ok":true,"t":1796033249.596914,"tool":"click"}
+{"action":"type \"liuqi@cs.hku.hk\\ntao.yu.nlp@gmail.com\\nlpk@cs.hku.hk\\n\"","counted":true,"n":11,"ok":true,"t":1796033250.481665,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796033250.641636,"tool":"press_key"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796033250.768853,"tool":"press_key"}

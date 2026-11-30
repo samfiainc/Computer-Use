@@ -1,0 +1,9 @@
+{"action":"multi-click at (1851, 185)","counted":true,"n":1,"ok":true,"t":1796054656.467939,"tool":"computer"}
+{"action":"click at (343, 387)","counted":true,"n":2,"ok":true,"t":1796054665.470888,"tool":"computer"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796054665.849302,"tool":"computer"}
+{"action":"click at (895, 487)","counted":true,"n":4,"ok":true,"t":1796054666.372068,"tool":"computer"}
+{"action":"press ctrl+v","counted":true,"n":5,"ok":true,"t":1796054666.851091,"tool":"computer"}
+{"action":"type \"Lec 2 (12:00-14:00)\\n\"","counted":true,"n":6,"ok":true,"t":1796054667.615847,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":7,"ok":true,"t":1796054669.831518,"tool":"computer"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796054670.281045,"tool":"computer"}
+{"action":"click at (1172, 796)","counted":true,"n":9,"ok":true,"t":1796054670.806331,"tool":"computer"}

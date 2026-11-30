@@ -1,0 +1,6 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796016970.686704,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":2,"ok":true,"t":1796016970.855369,"tool":"type_text"}
+{"action":"type \"No. 1\\nNo. 2\\nNo. 3\\nNo. 4\\nNo. 5\\nNo. 6\\nNo. 7\\nNo. 8\\nNo. 9\\nNo. 10\\nNo. 11\\nNo. 12\\nNo. 1\"…","counted":true,"n":3,"ok":true,"t":1796016973.608624,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796016973.790429,"tool":"press_key"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796016973.942086,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796016978.739598,"tool":"press_key"}

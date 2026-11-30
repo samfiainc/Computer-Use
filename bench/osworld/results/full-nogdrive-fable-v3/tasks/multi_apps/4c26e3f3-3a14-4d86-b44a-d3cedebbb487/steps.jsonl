@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037586.63995,"tool":"launch_app"}
+{"action":"type \"cd /tmp && F=$(find ~ /tmp -name 'PPT-Template_widescreen.pptx' 2>/dev/null | he\"…","counted":true,"n":2,"ok":true,"t":1796037593.945599,"tool":"type_text"}
+{"action":"type \"clear; tr '>' '\\\\n' < px/ppt/slides/_rels/slide2.xml.rels | grep -io 'Target=\\\"[^\\\"\"…","counted":true,"n":3,"ok":true,"t":1796037605.92689,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"from PIL import Image,ImageEnhance as E; im=Image.open('/tmp/\"…","counted":true,"n":4,"ok":true,"t":1796037615.110025,"tool":"type_text"}

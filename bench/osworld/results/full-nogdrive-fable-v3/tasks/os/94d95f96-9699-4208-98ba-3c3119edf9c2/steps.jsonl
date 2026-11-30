@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042461.567101,"tool":"launch_app"}
+{"action":"type \"echo password | sudo -S snap install spotify; snap list spotify; which spotify\\n\"","counted":true,"n":2,"ok":true,"t":1796042466.303976,"tool":"type_text"}

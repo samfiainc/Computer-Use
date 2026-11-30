@@ -1,0 +1,12 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796016873.810996,"tool":"click"}
+{"action":"type \"J2:J10\\n\"","counted":true,"n":2,"ok":true,"t":1796016874.041894,"tool":"type_text"}
+{"action":"type \"=B2-C2-D2-F2-G2-H2\"","counted":true,"n":3,"ok":true,"t":1796016874.419502,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":4,"ok":true,"t":1796016874.586321,"tool":"press_key"}
+{"action":"click at (406, 76)","counted":true,"n":5,"ok":true,"t":1796016875.525124,"tool":"click"}
+{"action":"click at (478, 328)","counted":true,"n":6,"ok":true,"t":1796016878.935761,"tool":"click"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796016885.634114,"tool":"press_key"}
+{"action":"click at (141, 186)","counted":true,"n":8,"ok":true,"t":1796016891.15745,"tool":"click"}
+{"action":"type \"A1\\n\"","counted":true,"n":9,"ok":true,"t":1796016891.31043,"tool":"type_text"}
+{"action":"type \"Year_Profit\\n=TEXT(Sheet1.A2,\\\"0\\\")&\\\"_\\\"&TEXT(INT(Sheet1.J2),\\\"0\\\")\\n=TEXT(Sheet1.A3,\\\"0\"…","counted":true,"n":10,"ok":true,"t":1796016897.856906,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796016898.043161,"tool":"press_key"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796016898.191613,"tool":"press_key"}

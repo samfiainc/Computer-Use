@@ -1,0 +1,18 @@
+{"action":"click at (857, 355)","counted":true,"n":1,"ok":true,"t":1796025709.013986,"tool":"click"}
+{"action":"type \"Happy Family\"","counted":true,"n":2,"ok":true,"t":1796025709.359922,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796025709.515688,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":4,"ok":true,"t":1796025713.963898,"tool":"press_key"}
+{"action":"type \"Happy\"","counted":true,"n":5,"ok":true,"t":1796025714.546888,"tool":"type_text"}
+{"action":"type \" Family\"","counted":true,"n":6,"ok":true,"t":1796025715.170183,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796025715.736291,"tool":"press_key"}
+{"action":"multi-click at (1714, 238)","counted":true,"n":8,"ok":true,"t":1796025716.544659,"tool":"click"}
+{"action":"type \"Microsoft JhengHei\\n\"","counted":true,"n":9,"ok":true,"t":1796025717.355148,"tool":"type_text"}
+{"action":"click at (894, 980)","counted":true,"n":10,"ok":true,"t":1796025721.637015,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796025721.806441,"tool":"press_key"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796025723.139899,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1796025727.85578,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":14,"ok":true,"t":1796025727.993055,"tool":"press_key"}
+{"action":"click at (531, 355)","counted":true,"n":15,"ok":true,"t":1796025728.207828,"tool":"click"}
+{"action":"press escape","counted":true,"n":16,"ok":true,"t":1796025732.281167,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":17,"ok":true,"t":1796025732.391151,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796025732.54401,"tool":"press_key"}

@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796032055.829167,"tool":"launch_app"}
+{"action":"type \"cd /home/user && git clone https://github.com/xlang-ai/instructor-embedding; ls \"…","counted":true,"n":2,"ok":true,"t":1796032060.206326,"tool":"type_text"}

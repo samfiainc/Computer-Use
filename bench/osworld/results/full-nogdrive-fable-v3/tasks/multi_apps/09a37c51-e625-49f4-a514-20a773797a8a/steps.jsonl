@@ -1,0 +1,8 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037767.066832,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop; which rembg gimp convert python3 libreoffice; python3 -c 'impo\"…","counted":true,"n":2,"ok":true,"t":1796037771.700137,"tool":"type_text"}
+{"action":"type \"cd ~/Desktop; python3 -c \\\"import cv2,glob;print(cv2.imread(glob.glob('Ch*.jpg')[\"…","counted":true,"n":3,"ok":true,"t":1796037780.714885,"tool":"type_text"}
+{"action":"type \"pkill eog; cat > /tmp/g.py <<'EOF'\\nimport cv2,glob,numpy as np\\nim=cv2.imread(glo\"…","counted":true,"n":4,"ok":true,"t":1796037802.258312,"tool":"type_text"}
+{"action":"click at (1262, 268)","counted":true,"n":5,"ok":true,"t":1796037813.013584,"tool":"click"}
+{"action":"click at (465, 490)","counted":true,"n":6,"ok":true,"t":1796037813.311633,"tool":"click"}
+{"action":"type \"clear; cat > /tmp/g.py <<'EOF'\\nimport cv2,glob,numpy as np\\nim=cv2.imread(glob.gl\"…","counted":true,"n":7,"ok":true,"t":1796037822.883918,"tool":"type_text"}
+{"action":"click at (1262, 268)","counted":true,"n":8,"ok":true,"t":1796037832.338364,"tool":"click"}

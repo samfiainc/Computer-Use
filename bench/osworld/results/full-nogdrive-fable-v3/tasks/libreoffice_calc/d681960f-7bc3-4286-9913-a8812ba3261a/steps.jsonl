@@ -1,0 +1,7 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796016791.095055,"tool":"click"}
+{"action":"type \"F10:F23\\n\"","counted":true,"n":2,"ok":true,"t":1796016791.337643,"tool":"type_text"}
+{"action":"type \"=VLOOKUP(E10;$D$2:$E$7;2;1)\"","counted":true,"n":3,"ok":true,"t":1796016791.837778,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":4,"ok":true,"t":1796016792.001697,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796016792.16347,"tool":"press_key"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796016792.339129,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":7,"ok":true,"t":1796016797.578764,"tool":"press_key"}

@@ -1,0 +1,4 @@
+{"action":"click at (87, 76)","counted":true,"n":1,"ok":true,"t":1796047946.429014,"tool":"click"}
+{"action":"click at (149, 327)","counted":true,"n":2,"ok":true,"t":1796047949.160832,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796047955.647336,"tool":"press_key"}
+{"action":"type \"/home/user/project/project.code-workspace\\n\"","counted":true,"n":4,"ok":true,"t":1796047956.346921,"tool":"type_text"}

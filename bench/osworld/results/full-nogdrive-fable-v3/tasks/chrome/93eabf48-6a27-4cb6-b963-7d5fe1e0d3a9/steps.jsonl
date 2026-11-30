@@ -1,0 +1,9 @@
+{"action":"open https://www.google.com","counted":true,"n":1,"ok":true,"t":1796009665.232345,"tool":"open_url"}
+{"action":"click at (980, 126)","counted":true,"n":2,"ok":true,"t":1796009668.288235,"tool":"click"}
+{"action":"type \"chrome://settings/appearance\\n\"","counted":true,"n":3,"ok":true,"t":1796009668.93075,"tool":"type_text"}
+{"action":"press ctrl+q","counted":true,"n":4,"ok":true,"t":1796009674.426345,"tool":"press_key"}
+{"action":"click at (34, 65)","counted":true,"n":5,"ok":true,"t":1796009676.235246,"tool":"click"}
+{"action":"click at (1070, 304)","counted":true,"n":6,"ok":true,"t":1796009681.241126,"tool":"click"}
+{"action":"click at (1629, 276)","counted":true,"n":7,"ok":true,"t":1796009684.36683,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796009685.594728,"tool":"press_key"}
+{"action":"type \"chrome://flags/#enable-force-dark\\n\"","counted":true,"n":9,"ok":true,"t":1796009686.260052,"tool":"type_text"}

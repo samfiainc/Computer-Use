@@ -1,0 +1,22 @@
+{"action":"multi-click at (147, 186)","counted":true,"n":1,"ok":true,"t":1796019349.473162,"tool":"click"}
+{"action":"type \"G2:H30\\n\"","counted":true,"n":2,"ok":true,"t":1796019349.706993,"tool":"type_text"}
+{"action":"type \"=IF(B2=\\\"\\\";G1;B2)\"","counted":true,"n":3,"ok":true,"t":1796019350.063307,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":4,"ok":true,"t":1796019350.214934,"tool":"press_key"}
+{"action":"click at (456, 76)","counted":true,"n":5,"ok":true,"t":1796019350.424784,"tool":"click"}
+{"action":"click at (456, 76)","counted":true,"n":6,"ok":true,"t":1796019350.658012,"tool":"click"}
+{"action":"press escape","counted":true,"n":7,"ok":true,"t":1796019355.256524,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":8,"ok":true,"t":1796019355.364074,"tool":"press_key"}
+{"action":"press ctrl+c","counted":true,"n":9,"ok":true,"t":1796019355.519161,"tool":"press_key"}
+{"action":"multi-click at (147, 186)","counted":true,"n":10,"ok":true,"t":1796019355.914886,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":11,"ok":true,"t":1796019356.067132,"tool":"type_text"}
+{"action":"press ctrl+shift+v","counted":true,"n":12,"ok":true,"t":1796019356.26094,"tool":"press_key"}
+{"action":"click at (842, 418)","counted":true,"n":13,"ok":true,"t":1796019359.536838,"tool":"click"}
+{"action":"click at (1207, 610)","counted":true,"n":14,"ok":true,"t":1796019363.103148,"tool":"click"}
+{"action":"multi-click at (147, 186)","counted":true,"n":15,"ok":true,"t":1796019363.497737,"tool":"click"}
+{"action":"type \"G2:H30\\n\"","counted":true,"n":16,"ok":true,"t":1796019363.71519,"tool":"type_text"}
+{"action":"press forward_delete","counted":true,"n":17,"ok":true,"t":1796019363.864078,"tool":"press_key"}
+{"action":"multi-click at (147, 186)","counted":true,"n":18,"ok":true,"t":1796019364.26353,"tool":"click"}
+{"action":"type \"A1\\n\"","counted":true,"n":19,"ok":true,"t":1796019364.426639,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796019364.582291,"tool":"press_key"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796019366.22289,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":22,"ok":true,"t":1796019370.526954,"tool":"press_key"}

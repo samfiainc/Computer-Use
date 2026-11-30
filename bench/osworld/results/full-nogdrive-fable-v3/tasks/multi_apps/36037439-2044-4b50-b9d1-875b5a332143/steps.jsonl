@@ -1,0 +1,12 @@
+{"action":"click at (62, 122)","counted":true,"n":1,"ok":true,"t":1796035811.545682,"tool":"click"}
+{"action":"scroll","counted":true,"n":2,"ok":true,"t":1796035816.05813,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796035818.878571,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796035821.970191,"tool":"scroll"}
+{"action":"launch chrome","counted":true,"n":5,"ok":true,"t":1796035826.681539,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796035829.393233,"tool":"press_key"}
+{"action":"type \"https://scholar.google.com/citations?view_op=search_authors&mauthors=Tianlin+Shi\"…","counted":true,"n":7,"ok":true,"t":1796035830.584909,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796035839.155055,"tool":"press_key"}
+{"action":"type \"https://duckduckgo.com/?q=Tianlin+Shi+Stanford+site%3Ascholar.google.com\\n\"","counted":true,"n":9,"ok":true,"t":1796035840.24891,"tool":"type_text"}
+{"action":"click at (393, 410)","counted":true,"n":10,"ok":true,"t":1796035847.609919,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":11,"ok":true,"t":1796035875.82669,"tool":"press_key"}
+{"action":"type \"https://scholar.google.com/citations?user=qRAQ5BsAAAAJ\\n\"","counted":true,"n":12,"ok":true,"t":1796035876.678627,"tool":"type_text"}

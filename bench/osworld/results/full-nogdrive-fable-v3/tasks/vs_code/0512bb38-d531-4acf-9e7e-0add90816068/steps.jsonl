@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796048405.575421,"tool":"launch_app"}
+{"action":"type \"ls -la /home/user/test.vsix; code --install-extension /home/user/test.vsix; code\"…","counted":true,"n":2,"ok":true,"t":1796048409.863422,"tool":"type_text"}

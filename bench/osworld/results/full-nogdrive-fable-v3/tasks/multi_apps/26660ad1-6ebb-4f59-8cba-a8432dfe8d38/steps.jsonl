@@ -1,0 +1,10 @@
+{"action":"open https://www.speedtest.net","counted":true,"n":1,"ok":true,"t":1796035392.489628,"tool":"open_url"}
+{"action":"click at (917, 511)","counted":true,"n":2,"ok":true,"t":1796035397.987599,"tool":"click"}
+{"action":"click at (924, 569)","counted":true,"n":3,"ok":true,"t":1796035456.152663,"tool":"click"}
+{"action":"click at (686, 256)","counted":true,"n":4,"ok":true,"t":1796035518.832451,"tool":"click"}
+{"action":"click at (857, 129)","counted":true,"n":5,"ok":true,"t":1796035595.3793,"tool":"click"}
+{"action":"type \"https://www.speedtest.net/results\\n\"","counted":true,"n":6,"ok":true,"t":1796035596.546695,"tool":"type_text"}
+{"action":"click at (1155, 407)","counted":true,"n":7,"ok":true,"t":1796035618.408615,"tool":"click"}
+{"action":"scroll","counted":true,"n":8,"ok":true,"t":1796035631.820792,"tool":"scroll"}
+{"action":"launch terminal","counted":true,"n":9,"ok":true,"t":1796035635.66874,"tool":"launch_app"}
+{"action":"type \"mkdir -p ~/Test/Speed && printf 'Ping 922\\\\nDownload 211.14\\\\nUpload 39.69\\\\n' > ~/\"…","counted":true,"n":10,"ok":true,"t":1796035638.826667,"tool":"type_text"}

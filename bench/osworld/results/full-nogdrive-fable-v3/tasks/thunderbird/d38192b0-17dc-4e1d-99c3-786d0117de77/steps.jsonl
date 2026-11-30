@@ -1,0 +1,4 @@
+{"action":"press ctrl+shift+a","counted":true,"n":1,"ok":true,"t":1796045043.371286,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796045046.64957,"tool":"press_key"}
+{"action":"type \"~/aws-bill.pdf\"","counted":true,"n":3,"ok":true,"t":1796045046.996997,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796045047.937316,"tool":"press_key"}

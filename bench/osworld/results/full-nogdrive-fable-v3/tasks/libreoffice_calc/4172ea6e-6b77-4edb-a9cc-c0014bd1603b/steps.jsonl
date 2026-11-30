@@ -1,0 +1,7 @@
+{"action":"set the value of 3527:/0/0/1/0/1/2/0/0/0/0/0/0/0/0","counted":true,"n":1,"ok":true,"t":1796020343.128971,"tool":"set_value"}
+{"action":"click at (142, 186)","counted":true,"n":2,"ok":true,"t":1796020344.008005,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796020344.192629,"tool":"press_key"}
+{"action":"type \"C1\\n\"","counted":true,"n":4,"ok":true,"t":1796020344.34785,"tool":"type_text"}
+{"action":"type \"Maturity Date\\n=A2+B2\\n=A3+B3\\n=A4+B4\\n=A5+B5\\n=A6+B6\\n=A7+B7\\n=A8+B8\\n=A9+B9\\n=A10+B10\\n\"","counted":true,"n":5,"ok":true,"t":1796020345.528373,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796020345.675723,"tool":"press_key"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796020345.795791,"tool":"press_key"}

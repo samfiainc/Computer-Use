@@ -1,0 +1,5 @@
+{"action":"click at (987, 600)","counted":true,"n":1,"ok":true,"t":1796012919.725135,"tool":"click"}
+{"action":"press ctrl+shift+e","counted":true,"n":2,"ok":true,"t":1796012919.991477,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796012921.676315,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/export.jpg\\n\"","counted":true,"n":4,"ok":true,"t":1796012922.261071,"tool":"type_text"}
+{"action":"click at (1087, 833)","counted":true,"n":5,"ok":true,"t":1796012926.953136,"tool":"click"}

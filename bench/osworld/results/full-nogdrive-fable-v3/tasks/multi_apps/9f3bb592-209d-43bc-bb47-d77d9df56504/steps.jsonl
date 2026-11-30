@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796039100.881936,"tool":"launch_app"}
+{"action":"type \"ps aux | grep -i [v]lc; which ffmpeg; ls ~ ~/Desktop ~/Downloads ~/Videos\\n\"","counted":true,"n":2,"ok":true,"t":1796039106.590526,"tool":"type_text"}
+{"action":"type \"clear; cd ~; ffmpeg -v error -i video.mp4 -map 0:s:0 subtitles.srt && ffmpeg -v \"…","counted":true,"n":3,"ok":true,"t":1796039116.404061,"tool":"type_text"}

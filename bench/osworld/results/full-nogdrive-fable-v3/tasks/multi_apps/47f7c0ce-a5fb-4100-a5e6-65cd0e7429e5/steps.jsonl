@@ -1,0 +1,15 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796040002.503497,"tool":"launch_app"}
+{"action":"type \"cd ~; V=$(find / -name landscape.mp4 2>/dev/null | head -1); echo $V; ffmpeg -y \"…","counted":true,"n":2,"ok":true,"t":1796040010.233651,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":3,"ok":true,"t":1796040025.059649,"tool":"focus_window"}
+{"action":"click at (154, 317)","counted":true,"n":4,"ok":true,"t":1796040027.741911,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":5,"ok":true,"t":1796040028.003549,"tool":"click"}
+{"action":"click at (431, 252)","counted":true,"n":6,"ok":true,"t":1796040030.607303,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":7,"ok":true,"t":1796040032.31597,"tool":"press_key"}
+{"action":"type \"/home/user/frame_0008.png\\n\"","counted":true,"n":8,"ok":true,"t":1796040032.876908,"tool":"type_text"}
+{"action":"click at (1550, 69)","counted":true,"n":9,"ok":true,"t":1796040038.169364,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796040044.491807,"tool":"press_key"}
+{"action":"press return","counted":true,"n":11,"ok":true,"t":1796040046.181954,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":12,"ok":true,"t":1796040052.025013,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796040054.553348,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":14,"ok":true,"t":1796040062.113181,"tool":"launch_app"}
+{"action":"type \"clear; date; ls -la ~/Desktop; unzip -l ~/Desktop/Robotic_Workshop_Infographics.\"…","counted":true,"n":15,"ok":true,"t":1796040066.597226,"tool":"type_text"}

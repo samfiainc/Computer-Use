@@ -1,0 +1,10 @@
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":1,"ok":true,"t":1796049342.50234,"tool":"computer"}
+{"action":"click at (682, 392)","counted":true,"n":2,"ok":true,"t":1796049347.122228,"tool":"computer"}
+{"action":"click at (682, 296)","counted":true,"n":3,"ok":true,"t":1796049352.056974,"tool":"computer"}
+{"action":"press ctrl+alt+t","counted":true,"n":4,"ok":true,"t":1796049352.515067,"tool":"computer"}
+{"action":"type \"clear; ps aux | grep -i chrom | grep -v grep | grep -v 'type=' | cut -c1-600; gr\"…","counted":true,"n":5,"ok":true,"t":1796049357.471599,"tool":"computer"}
+{"action":"type \"grep -rl funbrain ~/snap/chromium/common/chromium --include=Preferences --includ\"…","counted":true,"n":6,"ok":true,"t":1796049365.433272,"tool":"computer"}
+{"action":"type \"clear; grep -rl funbrain ~/snap/chromium/common/chromium/Default/*Preferences ~/\"…","counted":true,"n":7,"ok":true,"t":1796049383.229099,"tool":"computer"}
+{"action":"type \"clear; sudo -S grep -rIl funbrain /etc /home/user/snap/chromium/common/chromium/\"…","counted":true,"n":8,"ok":true,"t":1796049391.65725,"tool":"computer"}
+{"action":"type \"exit\\n\"","counted":true,"n":9,"ok":true,"t":1796049404.567826,"tool":"computer"}
+{"action":"press f5","counted":true,"n":10,"ok":true,"t":1796049404.808061,"tool":"computer"}

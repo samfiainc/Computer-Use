@@ -1,0 +1,5 @@
+{"action":"click at (887, 227)","counted":true,"n":1,"ok":true,"t":1796045585.262101,"tool":"click"}
+{"action":"press ctrl+o","counted":true,"n":2,"ok":true,"t":1796045585.476535,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796045587.156165,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/\\n\"","counted":true,"n":4,"ok":true,"t":1796045587.575425,"tool":"type_text"}
+{"action":"type \"Rick Astley - Never Gonna Give You Up (Official Music Video).mp4\\n\"","counted":true,"n":5,"ok":true,"t":1796045593.544064,"tool":"type_text"}

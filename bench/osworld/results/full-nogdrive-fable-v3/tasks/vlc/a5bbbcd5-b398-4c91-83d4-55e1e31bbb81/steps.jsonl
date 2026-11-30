@@ -1,0 +1,4 @@
+{"action":"click at (887, 441)","counted":true,"n":1,"ok":true,"t":1796046584.338379,"tool":"click"}
+{"action":"press ctrl+q","counted":true,"n":2,"ok":true,"t":1796046584.524245,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796046584.82676,"tool":"launch_app"}
+{"action":"type \"f=~/.config/vlc/vlcrc; mkdir -p ~/.config/vlc; pkill -x vlc; sleep 1; if grep -q\"…","counted":true,"n":4,"ok":true,"t":1796046593.55939,"tool":"type_text"}

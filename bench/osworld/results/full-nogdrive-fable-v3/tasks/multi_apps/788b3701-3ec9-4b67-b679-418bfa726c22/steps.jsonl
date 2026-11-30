@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796040238.925295,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Novels/4th*; ls; curl -sL https://raw.githubusercontent.com/liang\"…","counted":true,"n":2,"ok":true,"t":1796040244.972159,"tool":"type_text"}
+{"action":"type \"clear; curl -sfL -o \\\"Early Buildings.tex\\\" \\\"https://raw.githubusercontent.com/lia\"…","counted":true,"n":3,"ok":true,"t":1796040251.351806,"tool":"type_text"}

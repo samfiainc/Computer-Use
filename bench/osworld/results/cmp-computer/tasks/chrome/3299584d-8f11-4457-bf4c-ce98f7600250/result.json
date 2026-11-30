@@ -1,0 +1,65 @@
+{
+ "domain": "chrome",
+ "id": "3299584d-8f11-4457-bf4c-ce98f7600250",
+ "instruction": "On my surface pro whenever I launch Chrome it always opens \"funbrain.com.\" I don't want this. I cleared my cache but it still happens. What should I do?",
+ "infeasible_by_design": false,
+ "needs_proxy": false,
+ "started_at": "2026-11-30T09:34:38",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 28.7,
+ "marker": "DONE",
+ "steps": 10,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 23,
+ "turns": 32,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 73.2,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 24,
+  "cache_creation_input_tokens": 25364,
+  "cache_read_input_tokens": 156747,
+  "output_tokens": 3136,
+  "output_tokens_details": {
+   "thinking_tokens": 664
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 773,
+   "ephemeral_5m_input_tokens": 24591
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 297,
+    "cache_read_input_tokens": 25648,
+    "cache_creation_input_tokens": 1973,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1973,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.415393,
+ "agent_tools": [
+  "mcp__guest__computer"
+ ],
+ "final_text": "Chromium on this machine is now explicitly set to open the New Tab page on startup, but I found no funbrain.com entry anywhere to remove, and I did not restart the browser to test it.\n\n- **Startup setting:** in Settings \u2192 On startup, the list under \"Open a specific page or set of pages\" was empty, and \"Open the New Tab page\" is selected and saved.\n- **Search for the cause:** I searched the Chromium profile, the system config and policy folders, and the application launchers for \"funbrain\" and got no matches. The running browser also had no funbrain URL on its command line.\n\nIf funbrain.com still opens on your Surface Pro, go to the same place in Chrome there (`chrome://settings/onStartup`), remove funbrain.com from the specific-pages list, and choose \"Open the New Tab page\". Clearing the cache does not touch this setting, which is why it kept coming back.\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 0.4,
+ "wall_seconds": 152.5
+}

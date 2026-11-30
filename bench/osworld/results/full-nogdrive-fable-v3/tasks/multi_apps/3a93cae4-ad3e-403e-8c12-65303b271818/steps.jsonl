@@ -1,0 +1,12 @@
+{"action":"multi-click at (1851, 184)","counted":true,"n":1,"ok":true,"t":1796034473.864951,"tool":"click"}
+{"action":"click at (159, 186)","counted":true,"n":2,"ok":true,"t":1796034485.600672,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":3,"ok":true,"t":1796034485.779434,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":4,"ok":true,"t":1796034485.933265,"tool":"press_key"}
+{"action":"click at (159, 186)","counted":true,"n":5,"ok":true,"t":1796034486.135769,"tool":"click"}
+{"action":"type \"D5\\n\"","counted":true,"n":6,"ok":true,"t":1796034486.283726,"tool":"type_text"}
+{"action":"press ctrl+v","counted":true,"n":7,"ok":true,"t":1796034486.440554,"tool":"press_key"}
+{"action":"type \"Lec 2 (12:00-14:00)\\n\"","counted":true,"n":8,"ok":true,"t":1796034486.828657,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796034486.994733,"tool":"press_key"}
+{"action":"press return","counted":true,"n":10,"ok":true,"t":1796034487.124783,"tool":"press_key"}
+{"action":"click at (159, 186)","counted":true,"n":11,"ok":true,"t":1796034487.359072,"tool":"click"}
+{"action":"type \"D5\\n\"","counted":true,"n":12,"ok":true,"t":1796034487.522916,"tool":"type_text"}

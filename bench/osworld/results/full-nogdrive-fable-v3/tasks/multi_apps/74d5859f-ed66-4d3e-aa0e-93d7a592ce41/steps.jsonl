@@ -1,0 +1,15 @@
+{"action":"click at (994, 661)","counted":true,"n":1,"ok":true,"t":1796031718.992275,"tool":"click"}
+{"action":"type \"happy-extension\"","counted":true,"n":2,"ok":true,"t":1796031722.14857,"tool":"type_text"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796031722.282375,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796031725.323498,"tool":"press_key"}
+{"action":"type \"0.0.1\"","counted":true,"n":5,"ok":true,"t":1796031728.738014,"tool":"type_text"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796031728.850248,"tool":"type_text"}
+{"action":"click at (934, 630)","counted":true,"n":7,"ok":true,"t":1796031732.302004,"tool":"click"}
+{"action":"click at (938, 630)","counted":true,"n":8,"ok":true,"t":1796031735.279104,"tool":"click"}
+{"action":"click at (1052, 630)","counted":true,"n":9,"ok":true,"t":1796031738.47649,"tool":"click"}
+{"action":"click at (938, 630)","counted":true,"n":10,"ok":true,"t":1796031741.752202,"tool":"click"}
+{"action":"click at (1052, 630)","counted":true,"n":11,"ok":true,"t":1796031744.844513,"tool":"click"}
+{"action":"click at (1052, 630)","counted":true,"n":12,"ok":true,"t":1796031748.236126,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":13,"ok":true,"t":1796031752.932524,"tool":"launch_app"}
+{"action":"type \"clear; ls ~/Downloads; unzip -l ~/Downloads/happy-extension.zip\\n\"","counted":true,"n":14,"ok":true,"t":1796031754.767938,"tool":"type_text"}
+{"action":"type \"clear; unzip -o ~/Downloads/happy-extension.zip -d ~/Projects >/dev/null; find ~\"…","counted":true,"n":15,"ok":true,"t":1796031761.246584,"tool":"type_text"}

@@ -1,0 +1,25 @@
+{"action":"focus window 52428950","counted":true,"n":1,"ok":true,"t":1796033322.97768,"tool":"focus_window"}
+{"action":"open https://www.google.com/maps/search/Ming+Pavilion+Hong+Kong","counted":true,"n":2,"ok":true,"t":1796033325.432189,"tool":"open_url"}
+{"action":"mouse move","counted":true,"n":3,"ok":true,"t":1796033340.641774,"tool":"move_mouse"}
+{"action":"open https://www.google.com/maps/search/Cristal+Room+by+Anne-Sophie+Pic+Hong+Kong","counted":true,"n":4,"ok":true,"t":1796033344.367614,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Leela+restaurant+Hong+Kong","counted":true,"n":5,"ok":true,"t":1796033351.80622,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Nobu+Hong+Kong","counted":true,"n":6,"ok":true,"t":1796033359.272808,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Niras+Hong+Kong","counted":true,"n":7,"ok":true,"t":1796033366.634604,"tool":"open_url"}
+{"action":"click at (900, 86)","counted":true,"n":8,"ok":true,"t":1796033377.020718,"tool":"click"}
+{"action":"scroll","counted":true,"n":9,"ok":true,"t":1796033377.193633,"tool":"scroll"}
+{"action":"mouse move","counted":true,"n":10,"ok":true,"t":1796033380.477192,"tool":"move_mouse"}
+{"action":"click at (673, 86)","counted":true,"n":11,"ok":true,"t":1796033381.470271,"tool":"click"}
+{"action":"mouse move","counted":true,"n":12,"ok":true,"t":1796033381.685516,"tool":"move_mouse"}
+{"action":"click at (447, 86)","counted":true,"n":13,"ok":true,"t":1796033383.750661,"tool":"click"}
+{"action":"mouse move","counted":true,"n":14,"ok":true,"t":1796033383.873993,"tool":"move_mouse"}
+{"action":"focus window 52428950","counted":true,"n":15,"ok":true,"t":1796033392.086936,"tool":"focus_window"}
+{"action":"multi-click at (141, 186)","counted":true,"n":16,"ok":true,"t":1796033397.525473,"tool":"click"}
+{"action":"type \"A2\\n\"","counted":true,"n":17,"ok":true,"t":1796033397.702598,"tool":"type_text"}
+{"action":"type \"Ming Pavilion\\tLevel 8, Pacific Place, Supreme Court Road, Central, Admiralty, Ho\"…","counted":true,"n":18,"ok":true,"t":1796033400.635223,"tool":"type_text"}
+{"action":"type \"Cristal Room by Anne-Sophie Pic\\t43-45/F, FORTY-FIVE, Gloucester Tower, Landmark,\"…","counted":true,"n":19,"ok":true,"t":1796033403.340994,"tool":"type_text"}
+{"action":"type \"Leela\\tShop 301-310, 1 Sunning Rd, Causeway Bay, Hong Kong Island, Hong Kong\\t+852\"…","counted":true,"n":20,"ok":true,"t":1796033405.052087,"tool":"type_text"}
+{"action":"type \"Nobu\\tSecond Floor, Regent Hong Kong, 18 Salisbury Rd, Tsim Sha Tsui, Kowloon, Ho\"…","counted":true,"n":21,"ok":true,"t":1796033407.565726,"tool":"type_text"}
+{"action":"type \"Niras\\tShop 704, 7/F, K11 MUSEA Victoria Dockside, 18 Salisbury Rd, Tsim Sha Tsui\"…","counted":true,"n":22,"ok":true,"t":1796033409.315686,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":23,"ok":true,"t":1796033409.484748,"tool":"press_key"}
+{"action":"press return","counted":true,"n":24,"ok":true,"t":1796033409.647113,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":25,"ok":true,"t":1796033415.703982,"tool":"press_key"}

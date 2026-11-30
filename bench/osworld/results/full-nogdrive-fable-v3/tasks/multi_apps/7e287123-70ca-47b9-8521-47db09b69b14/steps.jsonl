@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796035047.546924,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Fundings/grf && ls && for y in 19 20 21 22 23; do pdftotext -layo\"…","counted":true,"n":2,"ok":true,"t":1796035053.515878,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796035060.804653,"tool":"press_key"}
+{"action":"type \"clear; for y in 19 20 21 22 23; do echo == $y; pdftotext -layout grf$y.pdf - | g\"…","counted":true,"n":4,"ok":true,"t":1796035063.395143,"tool":"type_text"}
+{"action":"type \"clear; for y in 19 20; do echo == $y; pdftotext -layout grf$y.pdf - | grep -i -E\"…","counted":true,"n":5,"ok":true,"t":1796035073.365796,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl\\nwb=openpyxl.Workbook(); ws=wb.active\\nws.appe\"…","counted":true,"n":6,"ok":true,"t":1796035091.530498,"tool":"type_text"}

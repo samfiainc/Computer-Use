@@ -1,0 +1,12 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796019249.935823,"tool":"launch_app"}
+{"action":"type \"cat -A /home/user/age-reference-date.txt\\n\"","counted":true,"n":2,"ok":true,"t":1796019252.722103,"tool":"type_text"}
+{"action":"activate pid 3533","counted":true,"n":3,"ok":true,"t":1796019258.418589,"tool":"activate_app"}
+{"action":"click at (144, 186)","counted":true,"n":4,"ok":true,"t":1796019258.67882,"tool":"click"}
+{"action":"type \"D2:D29\\n\"","counted":true,"n":5,"ok":true,"t":1796019258.903043,"tool":"type_text"}
+{"action":"type \"=DATEDIF(C2;DATE(2026;11;30);\\\"y\\\")\"","counted":true,"n":6,"ok":true,"t":1796019259.487265,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":7,"ok":true,"t":1796019259.647579,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":8,"ok":true,"t":1796019259.804192,"tool":"press_key"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796019261.436736,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796019266.713541,"tool":"press_key"}
+{"action":"activate pid 3650","counted":true,"n":11,"ok":true,"t":1796019273.530006,"tool":"activate_app"}
+{"action":"type \"clear; date; ls -l --time-style=full-iso /home/user/*.xlsx; unzip -p /home/user/\"…","counted":true,"n":12,"ok":true,"t":1796019276.215614,"tool":"type_text"}

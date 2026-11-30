@@ -1,0 +1,65 @@
+{
+ "domain": "chrome",
+ "id": "7f52cab9-535c-4835-ac8c-391ee64dc930",
+ "instruction": "On Google Shopping, search for drip coffee makers and filter the results to show only items that are on sale, priced between $25-60, and have a black finish. Stay on the search results page.",
+ "infeasible_by_design": false,
+ "needs_proxy": true,
+ "started_at": "2026-11-30T09:38:37",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 6.9,
+ "marker": "FAIL",
+ "steps": 2,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 6,
+ "turns": 8,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 13.2,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 7088,
+  "cache_read_input_tokens": 17537,
+  "output_tokens": 614,
+  "output_tokens_details": {
+   "thinking_tokens": 81
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 778,
+   "ephemeral_5m_input_tokens": 6310
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 214,
+    "cache_read_input_tokens": 7237,
+    "cache_creation_input_tokens": 2108,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 2108,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.1038124,
+ "agent_tools": [
+  "mcp__guest__computer"
+ ],
+ "final_text": "Google blocked the search with a reCAPTCHA \"I'm not a robot\" check (\"unusual traffic from your computer network\"), so I could not reach the results page or apply any filters. I searched for \"drip coffee maker\" from Google Shopping, but I don't solve CAPTCHAs, so I stopped there; the on-sale, $25\u201360 and black filters were never applied.\n\nRESULT: FAIL",
+ "score": 0.0,
+ "evaluate_seconds": 0.1,
+ "wall_seconds": 70.6
+}

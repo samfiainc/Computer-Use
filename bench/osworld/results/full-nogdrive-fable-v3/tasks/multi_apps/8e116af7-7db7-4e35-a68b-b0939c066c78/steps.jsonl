@@ -1,0 +1,19 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796033621.467555,"tool":"launch_app"}
+{"action":"type \"ls -R ~/Desktop ~/Documents ~/Downloads ~ | head -60; ps aux | grep -o 'soffice.\"…","counted":true,"n":2,"ok":true,"t":1796033625.090244,"tool":"type_text"}
+{"action":"type \"clear; ls -la ~/Desktop ~/Desktop/*/ ~/Documents ~/Downloads\\n\"","counted":true,"n":3,"ok":true,"t":1796033628.930811,"tool":"type_text"}
+{"action":"type \"eog ~/Desktop/receipt_0.jpeg &\\n\"","counted":true,"n":4,"ok":true,"t":1796033632.605344,"tool":"type_text"}
+{"action":"press f11","counted":true,"n":5,"ok":true,"t":1796033635.245001,"tool":"press_key"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796033639.4399,"tool":"press_key"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796033639.783629,"tool":"press_key"}
+{"action":"press right","counted":true,"n":8,"ok":true,"t":1796033639.888509,"tool":"press_key"}
+{"action":"press left","counted":true,"n":9,"ok":true,"t":1796033642.471876,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":10,"ok":true,"t":1796033645.75177,"tool":"press_key"}
+{"action":"type \"evince -f ~/Desktop/receipt_3.pdf &\\n\"","counted":true,"n":11,"ok":true,"t":1796033647.476423,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":12,"ok":true,"t":1796033652.370229,"tool":"scroll"}
+{"action":"press ctrl+w","counted":true,"n":13,"ok":true,"t":1796033662.137284,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":14,"ok":true,"t":1796033667.296807,"tool":"focus_window"}
+{"action":"click at (159, 186)","counted":true,"n":15,"ok":true,"t":1796033668.5506,"tool":"click"}
+{"action":"type \"A9\\n\"","counted":true,"n":16,"ok":true,"t":1796033668.718739,"tool":"type_text"}
+{"action":"type \"Grocery Shopping\\tGroceries\\tExpense\\t-186.93\\t603.07\\nCash Out to Bank of America\\tTr\"…","counted":true,"n":17,"ok":true,"t":1796033672.368317,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796033672.525353,"tool":"press_key"}
+{"action":"press return","counted":true,"n":19,"ok":true,"t":1796033672.703442,"tool":"press_key"}

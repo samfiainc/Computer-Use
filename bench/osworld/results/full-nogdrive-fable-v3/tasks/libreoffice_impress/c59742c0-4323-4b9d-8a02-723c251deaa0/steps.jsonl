@@ -1,0 +1,11 @@
+{"action":"click at (230, 76)","counted":true,"n":1,"ok":true,"t":1796021370.980502,"tool":"click"}
+{"action":"click at (338, 126)","counted":true,"n":2,"ok":true,"t":1796021374.098133,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796021375.779965,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/Baseball.mp3\\n\"","counted":true,"n":4,"ok":true,"t":1796021376.383748,"tool":"type_text"}
+{"action":"click at (413, 1043)","counted":true,"n":5,"ok":true,"t":1796021382.64691,"tool":"click"}
+{"action":"click at (1550, 69)","counted":true,"n":6,"ok":true,"t":1796021382.854762,"tool":"click"}
+{"action":"click at (459, 191)","counted":true,"n":7,"ok":true,"t":1796021388.390655,"tool":"click"}
+{"action":"multi-click at (632, 176)","counted":true,"n":8,"ok":true,"t":1796021391.167027,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796021398.322232,"tool":"press_key"}
+{"action":"press return","counted":true,"n":10,"ok":true,"t":1796021399.958764,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796021407.629458,"tool":"press_key"}

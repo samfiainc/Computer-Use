@@ -1,0 +1,25 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796054045.676193,"tool":"computer"}
+{"action":"type \"cd ~; find . -newer /etc/hostname \\\\( -name '*.pdf' -o -name '*.xlsx' \\\\) -not -pa\"…","counted":true,"n":2,"ok":true,"t":1796054049.197743,"tool":"computer"}
+{"action":"press escape","counted":true,"n":3,"ok":true,"t":1796054053.093561,"tool":"computer"}
+{"action":"press cmd","counted":true,"n":4,"ok":true,"t":1796054053.757754,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":5,"ok":true,"t":1796054054.554249,"tool":"computer"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796054055.305815,"tool":"computer"}
+{"action":"click at (1004, 70)","counted":true,"n":7,"ok":true,"t":1796054059.686839,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":8,"ok":true,"t":1796054060.208258,"tool":"computer"}
+{"action":"press escape","counted":true,"n":9,"ok":true,"t":1796054062.945409,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":10,"ok":true,"t":1796054063.483141,"tool":"computer"}
+{"action":"multi-click at (523, 136)","counted":true,"n":11,"ok":true,"t":1796054066.203184,"tool":"computer"}
+{"action":"type \"cd ~; find . \\\\( -name '*.pdf' -o -name '*.xlsx' \\\\) -not -path './.*' -not -path \"…","counted":true,"n":12,"ok":true,"t":1796054070.418944,"tool":"computer"}
+{"action":"type \"clear; for m in pypdf PyPDF2 openpyxl pandas pdfrw reportlab; do python3 -c \\\"imp\"…","counted":true,"n":13,"ok":true,"t":1796054081.186087,"tool":"computer"}
+{"action":"type \"clear; pip install pypdf pymupdf 2>&1 | tail -2; python3 -c \\\"\\nimport pypdf\\nr=pyp\"…","counted":true,"n":14,"ok":true,"t":1796054093.125051,"tool":"computer"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl\\nws=openpyxl.load_workbook('Desktop/Employee \"…","counted":true,"n":15,"ok":true,"t":1796054126.741409,"tool":"computer"}
+{"action":"type \"clear; cd ~/Desktop; python3 -c \\\"\\nimport openpyxl, pypdf, datetime\\nws=openpyxl.l\"…","counted":true,"n":16,"ok":true,"t":1796054150.565453,"tool":"computer"}
+{"action":"press escape","counted":true,"n":17,"ok":true,"t":1796054183.888373,"tool":"computer"}
+{"action":"click at (343, 612)","counted":true,"n":18,"ok":true,"t":1796054184.48693,"tool":"computer"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl, fitz, datetime\\nws=openpyxl.load_workbook('E\"…","counted":true,"n":19,"ok":true,"t":1796054203.550291,"tool":"computer"}
+{"action":"type \"clear; pdftoppm -png -r 90 'Linda Green.pdf' /tmp/lg; eog /tmp/lg-1.png 2>/dev/n\"…","counted":true,"n":20,"ok":true,"t":1796054213.563032,"tool":"computer"}
+{"action":"press escape","counted":true,"n":21,"ok":true,"t":1796054223.922708,"tool":"computer"}
+{"action":"click at (343, 612)","counted":true,"n":22,"ok":true,"t":1796054224.419626,"tool":"computer"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl, fitz, datetime\\nws=openpyxl.load_workbook('E\"…","counted":true,"n":23,"ok":true,"t":1796054252.098458,"tool":"computer"}
+{"action":"press escape","counted":true,"n":24,"ok":true,"t":1796054260.388783,"tool":"computer"}
+{"action":"click at (1313, 114)","counted":true,"n":25,"ok":true,"t":1796054263.18047,"tool":"computer"}

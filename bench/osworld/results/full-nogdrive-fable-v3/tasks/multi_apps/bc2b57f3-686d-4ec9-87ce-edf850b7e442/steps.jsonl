@@ -1,0 +1,58 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796031573.160923,"tool":"launch_app"}
+{"action":"type \"clear; unzip -p ~/Desktop/reminder.docx word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g;\"…","counted":true,"n":2,"ok":true,"t":1796031575.887035,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":3,"ok":true,"t":1796031583.92623,"tool":"focus_window"}
+{"action":"click at (147, 186)","counted":true,"n":4,"ok":true,"t":1796031584.205146,"tool":"click"}
+{"action":"type \"ReadMe.A1\\n\"","counted":true,"n":5,"ok":true,"t":1796031584.486827,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":6,"ok":true,"t":1796031584.686305,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":7,"ok":true,"t":1796031587.157143,"tool":"click"}
+{"action":"click at (1064, 790)","counted":true,"n":8,"ok":true,"t":1796031597.522444,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":9,"ok":true,"t":1796031597.732205,"tool":"click"}
+{"action":"type \"$'Mkt Tera'.A1\\n\"","counted":true,"n":10,"ok":true,"t":1796031598.089029,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":11,"ok":true,"t":1796031598.298775,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":12,"ok":true,"t":1796031598.505395,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":13,"ok":true,"t":1796031604.154605,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":14,"ok":true,"t":1796031604.419952,"tool":"click"}
+{"action":"type \"$'Mkt Ouallam'.A1\\n\"","counted":true,"n":15,"ok":true,"t":1796031604.800753,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":16,"ok":true,"t":1796031605.007547,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":17,"ok":true,"t":1796031605.213049,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":18,"ok":true,"t":1796031606.230483,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":19,"ok":true,"t":1796031606.484948,"tool":"click"}
+{"action":"type \"$'Mkt Mangaize'.A1\\n\"","counted":true,"n":20,"ok":true,"t":1796031606.877407,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":21,"ok":true,"t":1796031607.09148,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":22,"ok":true,"t":1796031607.294712,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":23,"ok":true,"t":1796031615.604992,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":24,"ok":true,"t":1796031615.856421,"tool":"click"}
+{"action":"type \"$'Mkt Gotheye'.A1\\n\"","counted":true,"n":25,"ok":true,"t":1796031616.25156,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":26,"ok":true,"t":1796031616.464244,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":27,"ok":true,"t":1796031616.669047,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":28,"ok":true,"t":1796031617.694165,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":29,"ok":true,"t":1796031617.898657,"tool":"click"}
+{"action":"type \"Sorghum.A1\\n\"","counted":true,"n":30,"ok":true,"t":1796031618.159167,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":31,"ok":true,"t":1796031618.361398,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":32,"ok":true,"t":1796031618.56214,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":33,"ok":true,"t":1796031619.56607,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":34,"ok":true,"t":1796031619.779838,"tool":"click"}
+{"action":"type \"Millet.A1\\n\"","counted":true,"n":35,"ok":true,"t":1796031620.040593,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":36,"ok":true,"t":1796031620.248938,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":37,"ok":true,"t":1796031620.469071,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":38,"ok":true,"t":1796031621.499565,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":39,"ok":true,"t":1796031621.711744,"tool":"click"}
+{"action":"type \"Beans.A1\\n\"","counted":true,"n":40,"ok":true,"t":1796031621.971839,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":41,"ok":true,"t":1796031622.19148,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":42,"ok":true,"t":1796031622.403576,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":43,"ok":true,"t":1796031623.416016,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":44,"ok":true,"t":1796031623.623952,"tool":"click"}
+{"action":"type \"Raw_data.A1\\n\"","counted":true,"n":45,"ok":true,"t":1796031623.901865,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":46,"ok":true,"t":1796031624.113309,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":47,"ok":true,"t":1796031624.32339,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":48,"ok":true,"t":1796031625.415814,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":49,"ok":true,"t":1796031625.63101,"tool":"click"}
+{"action":"type \"ReadMe.A1\\n\"","counted":true,"n":50,"ok":true,"t":1796031625.919951,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":51,"ok":true,"t":1796031626.136686,"tool":"click"}
+{"action":"click at (480, 632)","counted":true,"n":52,"ok":true,"t":1796031626.352981,"tool":"click"}
+{"action":"click at (1155, 790)","counted":true,"n":53,"ok":true,"t":1796031630.823445,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":54,"ok":true,"t":1796031630.990328,"tool":"press_key"}
+{"action":"press return","counted":true,"n":55,"ok":true,"t":1796031632.633232,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":56,"ok":true,"t":1796031637.593348,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":57,"ok":true,"t":1796031644.41189,"tool":"launch_app"}
+{"action":"type \"clear; date; f=$(find ~ -name 'workbook-with-sample-database.xlsx' | head -1); l\"…","counted":true,"n":58,"ok":true,"t":1796031646.972851,"tool":"type_text"}

@@ -1,0 +1,10 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796050985.230554,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; python3 -c 'import pptx, docx; print(pptx.__version__)'; p\"…","counted":true,"n":2,"ok":true,"t":1796050990.71476,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport zipfile,re,pptx\\nx=zipfile.ZipFile('notes.docx').read(\"…","counted":true,"n":3,"ok":true,"t":1796051006.557094,"tool":"type_text"}
+{"action":"multi-click at (776, 87)","counted":true,"n":4,"ok":true,"t":1796051008.480593,"tool":"click"}
+{"action":"type \"clear; python3 - <<'EOF'\\nimport pptx\\nf='lecture1-2021-with-ink.pptx'\\np=pptx.Pres\"…","counted":true,"n":5,"ok":true,"t":1796051026.318734,"tool":"type_text"}
+{"action":"click at (34, 475)","counted":true,"n":6,"ok":true,"t":1796051032.510291,"tool":"click"}
+{"action":"click at (89, 76)","counted":true,"n":7,"ok":true,"t":1796051033.811913,"tool":"click"}
+{"action":"click at (121, 278)","counted":true,"n":8,"ok":true,"t":1796051036.725873,"tool":"click"}
+{"action":"click at (176, 76)","counted":true,"n":9,"ok":true,"t":1796051040.200581,"tool":"click"}
+{"action":"click at (201, 152)","counted":true,"n":10,"ok":true,"t":1796051043.25603,"tool":"click"}

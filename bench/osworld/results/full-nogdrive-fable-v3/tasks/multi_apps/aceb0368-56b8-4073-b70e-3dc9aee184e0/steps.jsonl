@@ -1,0 +1,13 @@
+{"action":"focus window 56623274","counted":true,"n":1,"ok":true,"t":1796041938.647426,"tool":"focus_window"}
+{"action":"focus window 54525960","counted":true,"n":2,"ok":true,"t":1796041940.868052,"tool":"focus_window"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796041944.619894,"tool":"launch_app"}
+{"action":"type \"clear; cd \\\"$(dirname \\\"$(find ~ -name answer_sheet0.docx | head -1)\\\")\\\"; pwd; for \"…","counted":true,"n":4,"ok":true,"t":1796041951.560236,"tool":"type_text"}
+{"action":"type \"clear; for f in ReferenceAnswers answer_sheet{0..9}; do echo \\\"$f: $(unzip -p $f.\"…","counted":true,"n":5,"ok":true,"t":1796041961.180068,"tool":"type_text"}
+{"action":"type \"clear; for f in ReferenceAnswers answer_sheet{0..9}; do echo \\\"$f: $(unzip -p $f.\"…","counted":true,"n":6,"ok":true,"t":1796041967.4765,"tool":"type_text"}
+{"action":"type \"clear; for f in answer_sheet{0..9}; do echo \\\"$f: $(unzip -p $f.docx word/documen\"…","counted":true,"n":7,"ok":true,"t":1796041976.593443,"tool":"type_text"}
+{"action":"focus window 56623254","counted":true,"n":8,"ok":true,"t":1796041981.649804,"tool":"focus_window"}
+{"action":"click at (147, 186)","counted":true,"n":9,"ok":true,"t":1796041981.955517,"tool":"click"}
+{"action":"type \"C3\\n\"","counted":true,"n":10,"ok":true,"t":1796041982.148587,"tool":"type_text"}
+{"action":"type \"1\\t1\\t0\\t1\\t1\\t0\\t1\\t0\\t1\\t1\\t70\\n1\\t1\\t1\\t1\\t0\\t0\\t1\\t0\\t1\\t1\\t70\\n0\\t1\\t1\\t1\\t1\\t1\\t1\\t0\\t1\\t1\\t80\\n1\\t1\\t1\\t1\\t0\\t1\"…","counted":true,"n":11,"ok":true,"t":1796041985.161363,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796041985.327482,"tool":"press_key"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796041985.500422,"tool":"press_key"}

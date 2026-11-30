@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030285.931222,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && soffice --headless --convert-to csv --outdir /tmp/conv file1.xls\"…","counted":true,"n":2,"ok":true,"t":1796030294.29939,"tool":"type_text"}
+{"action":"type \"libreoffice --calc output.csv &\\n\"","counted":true,"n":3,"ok":true,"t":1796030309.714981,"tool":"type_text"}
+{"action":"click at (1298, 879)","counted":true,"n":4,"ok":true,"t":1796030320.554383,"tool":"click"}

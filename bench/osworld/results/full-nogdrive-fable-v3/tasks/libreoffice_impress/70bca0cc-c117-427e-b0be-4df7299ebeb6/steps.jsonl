@@ -1,0 +1,20 @@
+{"action":"click at (157, 351)","counted":true,"n":1,"ok":true,"t":1796025612.464352,"tool":"click"}
+{"action":"click at (901, 355)","counted":true,"n":2,"ok":true,"t":1796025612.682998,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796025612.874079,"tool":"press_key"}
+{"action":"click at (289, 76)","counted":true,"n":4,"ok":true,"t":1796025613.110629,"tool":"click"}
+{"action":"click at (323, 253)","counted":true,"n":5,"ok":true,"t":1796025615.882873,"tool":"click"}
+{"action":"click at (289, 76)","counted":true,"n":6,"ok":true,"t":1796025618.588843,"tool":"click"}
+{"action":"click at (323, 253)","counted":true,"n":7,"ok":true,"t":1796025619.613017,"tool":"click"}
+{"action":"click at (816, 306)","counted":true,"n":8,"ok":true,"t":1796025623.266351,"tool":"click"}
+{"action":"click at (1169, 838)","counted":true,"n":9,"ok":true,"t":1796025625.863193,"tool":"click"}
+{"action":"press escape","counted":true,"n":10,"ok":true,"t":1796025625.989464,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":11,"ok":true,"t":1796025626.106694,"tool":"press_key"}
+{"action":"click at (347, 76)","counted":true,"n":12,"ok":true,"t":1796025626.304509,"tool":"click"}
+{"action":"click at (410, 278)","counted":true,"n":13,"ok":true,"t":1796025628.812022,"tool":"click"}
+{"action":"click at (699, 295)","counted":true,"n":14,"ok":true,"t":1796025631.111777,"tool":"click"}
+{"action":"click at (836, 339)","counted":true,"n":15,"ok":true,"t":1796025633.554161,"tool":"click"}
+{"action":"multi-click at (1271, 595)","counted":true,"n":16,"ok":true,"t":1796025633.965563,"tool":"click"}
+{"action":"type \"ff0000\\t\"","counted":true,"n":17,"ok":true,"t":1796025634.170851,"tool":"type_text"}
+{"action":"click at (1371, 850)","counted":true,"n":18,"ok":true,"t":1796025636.988722,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796025639.92264,"tool":"press_key"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796025641.546539,"tool":"press_key"}

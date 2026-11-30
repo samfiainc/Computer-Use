@@ -1,0 +1,6 @@
+{"action":"click at (1815, 138)","counted":true,"n":1,"ok":true,"t":1796044725.961295,"tool":"click"}
+{"action":"click at (814, 675)","counted":true,"n":2,"ok":true,"t":1796044728.231379,"tool":"click"}
+{"action":"type \"Anonym\\nXYZ Lab\"","counted":true,"n":3,"ok":true,"t":1796044728.556589,"tool":"type_text"}
+{"action":"press tab","counted":true,"n":4,"ok":true,"t":1796044728.666305,"tool":"press_key"}
+{"action":"click at (225, 224)","counted":true,"n":5,"ok":true,"t":1796044731.686813,"tool":"click"}
+{"action":"click at (274, 198)","counted":true,"n":6,"ok":true,"t":1796044732.919927,"tool":"click"}

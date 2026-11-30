@@ -1,0 +1,13 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796051868.816403,"tool":"launch_app"}
+{"action":"type \"cd ~; f=$(find / -name researchers.xlsx 2>/dev/null | head -1); echo $f; python3\"…","counted":true,"n":2,"ok":true,"t":1796051874.34431,"tool":"type_text"}
+{"action":"open https://scholar.google.com/citations?hl=en&view_op=search_authors&mauthors=Yann+LeCun","counted":true,"n":3,"ok":true,"t":1796051874.382125,"tool":"open_url"}
+{"action":"focus window 79691786","counted":true,"n":4,"ok":true,"t":1796051883.275771,"tool":"focus_window"}
+{"action":"focus window 56623108","counted":true,"n":5,"ok":true,"t":1796051897.308284,"tool":"focus_window"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796051898.063415,"tool":"press_key"}
+{"action":"type \"https://scholar.google.com/citations?user=WLN3QrAAAAAJ&hl=en\\n\"","counted":true,"n":7,"ok":true,"t":1796051899.600848,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796051916.061024,"tool":"press_key"}
+{"action":"type \"https://web.archive.org/web/2026/https://scholar.google.com/citations?user=WLN3Q\"…","counted":true,"n":9,"ok":true,"t":1796051918.16387,"tool":"type_text"}
+{"action":"click at (448, 758)","counted":true,"n":10,"ok":true,"t":1796051933.755302,"tool":"click"}
+{"action":"mouse move","counted":true,"n":11,"ok":true,"t":1796051947.838395,"tool":"move_mouse"}
+{"action":"focus window 79691786","counted":true,"n":12,"ok":true,"t":1796051951.926706,"tool":"focus_window"}
+{"action":"type \"clear; python3 -c \\\"import openpyxl;p='/home/user/Desktop/researchers.xlsx';wb=op\"…","counted":true,"n":13,"ok":true,"t":1796051956.8525,"tool":"type_text"}

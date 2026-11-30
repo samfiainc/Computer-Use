@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796031825.727543,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Papers; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | \"…","counted":true,"n":2,"ok":true,"t":1796031831.539319,"tool":"type_text"}
+{"action":"click at (1664, 217)","counted":true,"n":3,"ok":true,"t":1796031838.936506,"tool":"click"}
+{"action":"type \"clear; for f in [dkn]*.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | grep -v '^$\"…","counted":true,"n":4,"ok":true,"t":1796031840.816426,"tool":"type_text"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | grep -i -B2 -A1 \"…","counted":true,"n":5,"ok":true,"t":1796031847.770318,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"import openpyxl as o; w=o.Workbook(); s=w.active; [s.append(r\"…","counted":true,"n":6,"ok":true,"t":1796031865.067593,"tool":"type_text"}

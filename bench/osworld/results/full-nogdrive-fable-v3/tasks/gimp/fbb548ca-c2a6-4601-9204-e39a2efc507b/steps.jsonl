@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796014317.045121,"tool":"launch_app"}
+{"action":"type \"gimp --version; ls /usr/share/gimp/2.0/themes ~/.config/GIMP/*/themes; snap list\"…","counted":true,"n":2,"ok":true,"t":1796014322.88521,"tool":"type_text"}

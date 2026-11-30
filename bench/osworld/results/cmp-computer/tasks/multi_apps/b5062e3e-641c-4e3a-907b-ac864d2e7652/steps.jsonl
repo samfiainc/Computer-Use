@@ -1,0 +1,12 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796054987.470986,"tool":"computer"}
+{"action":"type \"cd ~/Documents/Papers; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | \"…","counted":true,"n":2,"ok":true,"t":1796054990.028742,"tool":"computer"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796054990.2487,"tool":"computer"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796054993.016932,"tool":"computer"}
+{"action":"click at (759, 588)","counted":true,"n":5,"ok":true,"t":1796054994.24637,"tool":"computer"}
+{"action":"click at (846, 708)","counted":true,"n":6,"ok":true,"t":1796054998.308391,"tool":"computer"}
+{"action":"type \"for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | grep -v '^$' | head -22\"…","counted":true,"n":7,"ok":true,"t":1796055002.177647,"tool":"computer"}
+{"action":"press cmd+up","counted":true,"n":8,"ok":true,"t":1796055002.467083,"tool":"computer"}
+{"action":"multi-click at (449, 99)","counted":true,"n":9,"ok":true,"t":1796055005.177278,"tool":"computer"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 \\\"$f\\\" - | grep -v '^$' | h\"…","counted":true,"n":10,"ok":true,"t":1796055007.423167,"tool":"computer"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 2 \\\"$f\\\" - | grep -B2 -A2 '@'\"…","counted":true,"n":11,"ok":true,"t":1796055011.718697,"tool":"computer"}
+{"action":"type \"clear; python3 -c \\\"\\nimport openpyxl\\nwb=openpyxl.Workbook(); ws=wb.active\\nrows=[(\"…","counted":true,"n":12,"ok":true,"t":1796055035.6919,"tool":"computer"}

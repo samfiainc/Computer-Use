@@ -1,0 +1,4 @@
+{"action":"click at (857, 796)","counted":true,"n":1,"ok":true,"t":1796047877.563677,"tool":"click"}
+{"action":"press ctrl+,","counted":true,"n":2,"ok":true,"t":1796047877.726794,"tool":"press_key"}
+{"action":"type \"workbench.editor.wrapTabs\"","counted":true,"n":3,"ok":true,"t":1796047880.197403,"tool":"type_text"}
+{"action":"click at (793, 266)","counted":true,"n":4,"ok":true,"t":1796047884.295034,"tool":"click"}

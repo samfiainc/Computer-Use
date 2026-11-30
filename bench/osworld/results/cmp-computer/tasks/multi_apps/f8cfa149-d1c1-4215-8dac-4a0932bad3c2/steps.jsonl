@@ -1,0 +1,10 @@
+{"action":"multi-click at (141, 186)","counted":true,"n":1,"ok":true,"t":1796056106.02879,"tool":"computer"}
+{"action":"type \"B6\\n\"","counted":true,"n":2,"ok":true,"t":1796056106.292828,"tool":"computer"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796056106.497416,"tool":"computer"}
+{"action":"click at (34, 66)","counted":true,"n":4,"ok":true,"t":1796056107.138502,"tool":"computer"}
+{"action":"press ctrl+t","counted":true,"n":5,"ok":true,"t":1796056109.488819,"tool":"computer"}
+{"action":"press ctrl+v","counted":true,"n":6,"ok":true,"t":1796056110.188249,"tool":"computer"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796056112.560617,"tool":"computer"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796056114.891354,"tool":"computer"}
+{"action":"press ctrl+l","counted":true,"n":9,"ok":true,"t":1796056121.841771,"tool":"computer"}
+{"action":"type \"https://www.google.com/search?q=Nereida\\n\"","counted":true,"n":10,"ok":true,"t":1796056122.807807,"tool":"computer"}

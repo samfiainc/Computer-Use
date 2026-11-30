@@ -1,0 +1,34 @@
+{"action":"click at (506, 76)","counted":true,"n":1,"ok":true,"t":1796049914.997797,"tool":"click"}
+{"action":"press m","counted":true,"n":2,"ok":true,"t":1796049915.187387,"tool":"press_key"}
+{"action":"press e","counted":true,"n":3,"ok":true,"t":1796049915.360611,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796049921.046498,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":5,"ok":true,"t":1796049921.171979,"tool":"press_key"}
+{"action":"click at (506, 76)","counted":true,"n":6,"ok":true,"t":1796049921.392314,"tool":"click"}
+{"action":"click at (534, 533)","counted":true,"n":7,"ok":true,"t":1796049923.832768,"tool":"click"}
+{"action":"click at (901, 558)","counted":true,"n":8,"ok":true,"t":1796049926.077053,"tool":"click"}
+{"action":"click at (1102, 490)","counted":true,"n":9,"ok":true,"t":1796049938.315975,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796049938.503908,"tool":"press_key"}
+{"action":"type \"Sub Main\\ndoc = ThisComponent\\nsheets = doc.Sheets\\nIf Not sheets.hasByName(\\\"Sheet2\"…","counted":true,"n":11,"ok":true,"t":1796049956.03365,"tool":"type_text"}
+{"action":"press f5","counted":true,"n":12,"ok":true,"t":1796049956.269481,"tool":"press_key"}
+{"action":"click at (1188, 819)","counted":true,"n":13,"ok":true,"t":1796049963.017043,"tool":"click"}
+{"action":"click at (1224, 312)","counted":true,"n":14,"ok":true,"t":1796049963.341898,"tool":"click"}
+{"action":"press f5","counted":true,"n":15,"ok":true,"t":1796049963.479201,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":16,"ok":true,"t":1796049969.684258,"tool":"focus_window"}
+{"action":"click at (244, 1046)","counted":true,"n":17,"ok":true,"t":1796049969.99717,"tool":"click"}
+{"action":"click at (307, 1046)","counted":true,"n":18,"ok":true,"t":1796049974.213278,"tool":"click"}
+{"action":"focus window 52440629","counted":true,"n":19,"ok":true,"t":1796049988.003854,"tool":"focus_window"}
+{"action":"click at (1224, 568)","counted":true,"n":20,"ok":true,"t":1796049988.362626,"tool":"click"}
+{"action":"press home","counted":true,"n":21,"ok":true,"t":1796049988.538086,"tool":"press_key"}
+{"action":"press shift+end","counted":true,"n":22,"ok":true,"t":1796049988.877351,"tool":"press_key"}
+{"action":"type \"f = d.DataPilotFields.getByName(\\\"Respondents\\\") : f.Orientation = com.sun.star.sh\"…","counted":true,"n":23,"ok":true,"t":1796049993.462971,"tool":"type_text"}
+{"action":"click at (1224, 492)","counted":true,"n":24,"ok":true,"t":1796049996.006135,"tool":"click"}
+{"action":"press home","counted":true,"n":25,"ok":true,"t":1796049996.692397,"tool":"press_key"}
+{"action":"type \"If tables.hasByName(\\\"Pivot\\\" & i) Then tables.removeByName(\\\"Pivot\\\" & i)\\n\"","counted":true,"n":26,"ok":true,"t":1796049997.970373,"tool":"type_text"}
+{"action":"press f5","counted":true,"n":27,"ok":true,"t":1796049998.12646,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":28,"ok":true,"t":1796050005.265456,"tool":"focus_window"}
+{"action":"focus window 52440629","counted":true,"n":29,"ok":true,"t":1796050009.267052,"tool":"focus_window"}
+{"action":"press f5","counted":true,"n":30,"ok":true,"t":1796050009.521731,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":31,"ok":true,"t":1796050012.584512,"tool":"focus_window"}
+{"action":"press ctrl+s","counted":true,"n":32,"ok":true,"t":1796050016.143279,"tool":"press_key"}
+{"action":"press return","counted":true,"n":33,"ok":true,"t":1796050017.804835,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":34,"ok":true,"t":1796050023.911082,"tool":"press_key"}

@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796045745.376882,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && (ffmpeg -y -i 'Baby Justin Bieber.mp4' -vn -c:a libmp3lame -b:a \"…","counted":true,"n":2,"ok":true,"t":1796045752.80551,"tool":"type_text"}

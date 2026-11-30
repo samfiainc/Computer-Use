@@ -1,0 +1,10 @@
+{"action":"click at (147, 186)","counted":true,"n":1,"ok":true,"t":1796019520.815922,"tool":"click"}
+{"action":"type \"C2:C29\\n\"","counted":true,"n":2,"ok":true,"t":1796019521.094615,"tool":"type_text"}
+{"action":"type \"=PROPER(TRIM(B2))\"","counted":true,"n":3,"ok":true,"t":1796019521.497375,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":4,"ok":true,"t":1796019521.663374,"tool":"press_key"}
+{"action":"click at (456, 76)","counted":true,"n":5,"ok":true,"t":1796019521.926397,"tool":"click"}
+{"action":"click at (492, 331)","counted":true,"n":6,"ok":true,"t":1796019525.125488,"tool":"click"}
+{"action":"click at (806, 381)","counted":true,"n":7,"ok":true,"t":1796019528.108814,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":8,"ok":true,"t":1796019528.266603,"tool":"press_key"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796019529.618798,"tool":"press_key"}
+{"action":"click at (645, 784)","counted":true,"n":10,"ok":true,"t":1796019531.044355,"tool":"click"}

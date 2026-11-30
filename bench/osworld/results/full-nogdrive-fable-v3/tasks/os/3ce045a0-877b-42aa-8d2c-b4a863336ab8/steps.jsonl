@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043258.595497,"tool":"launch_app"}
+{"action":"type \"gsettings set org.gnome.desktop.interface text-scaling-factor 1.25; gsettings ge\"…","counted":true,"n":2,"ok":true,"t":1796043263.870941,"tool":"type_text"}

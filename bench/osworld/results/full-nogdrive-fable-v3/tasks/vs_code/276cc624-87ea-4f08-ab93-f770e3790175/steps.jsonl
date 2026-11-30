@@ -1,0 +1,6 @@
+{"action":"press ctrl+,","counted":true,"n":1,"ok":true,"t":1796047806.413351,"tool":"press_key"}
+{"action":"type \"editor.wordWrapColumn\"","counted":true,"n":2,"ok":true,"t":1796047808.851382,"tool":"type_text"}
+{"action":"click at (890, 296)","counted":true,"n":3,"ok":true,"t":1796047813.514319,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796047813.678941,"tool":"press_key"}
+{"action":"type \"50\"","counted":true,"n":5,"ok":true,"t":1796047813.819014,"tool":"type_text"}
+{"action":"press tab","counted":true,"n":6,"ok":true,"t":1796047813.937489,"tool":"press_key"}

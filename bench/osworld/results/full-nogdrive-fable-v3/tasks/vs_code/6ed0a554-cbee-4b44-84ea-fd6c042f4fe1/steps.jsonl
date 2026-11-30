@@ -1,0 +1,6 @@
+{"action":"click at (980, 735)","counted":true,"n":1,"ok":true,"t":1796048019.867142,"tool":"click"}
+{"action":"press ctrl+shift+`","counted":true,"n":2,"ok":true,"t":1796048020.093491,"tool":"press_key"}
+{"action":"type \"code --add /home/user/data1 /home/user/data2\\n\"","counted":true,"n":3,"ok":true,"t":1796048023.817152,"tool":"type_text"}
+{"action":"click at (1102, 931)","counted":true,"n":4,"ok":true,"t":1796048030.448313,"tool":"click"}
+{"action":"type \"code --add /home/user/data1 /home/user/data2\\n\"","counted":true,"n":5,"ok":true,"t":1796048031.166589,"tool":"type_text"}
+{"action":"click at (1207, 653)","counted":true,"n":6,"ok":true,"t":1796048038.295575,"tool":"click"}

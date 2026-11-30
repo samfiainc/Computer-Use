@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796036643.039561,"tool":"launch_app"}
+{"action":"type \"which sar; sar 1 30 > ~/Desktop/System_Resources_Report.txt; tail -3 ~/Desktop/S\"…","counted":true,"n":2,"ok":true,"t":1796036647.983743,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S apt-get install -y sysstat 2>&1 | tail -4; which \"…","counted":true,"n":3,"ok":true,"t":1796036685.849202,"tool":"type_text"}
+{"action":"type \"clear; sar 1 30 > ~/Desktop/System_Resources_Report.txt; wc -l ~/Desktop/System_\"…","counted":true,"n":4,"ok":true,"t":1796036733.364686,"tool":"type_text"}

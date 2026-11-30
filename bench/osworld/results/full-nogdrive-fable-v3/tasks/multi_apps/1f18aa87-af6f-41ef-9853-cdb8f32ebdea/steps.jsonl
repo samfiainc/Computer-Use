@@ -1,0 +1,17 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034552.673258,"tool":"launch_app"}
+{"action":"focus window 60817418","counted":true,"n":2,"ok":true,"t":1796034564.710081,"tool":"focus_window"}
+{"action":"type \"cd ~/Desktop; ls -R 'Grammar test' | head -30; python3 -c 'import docx; print(do\"…","counted":true,"n":3,"ok":true,"t":1796034568.818486,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":4,"ok":true,"t":1796034568.982611,"tool":"press_key"}
+{"action":"type \"clear; for f in Gram*2.docx Gram*3.docx; do echo \\\"== $f\\\"; unzip -p \\\"$f\\\" word/doc\"…","counted":true,"n":5,"ok":true,"t":1796034576.497533,"tool":"type_text"}
+{"action":"type \"clear; unzip -p Gram*2.docx word/document.xml | sed 's/<\\\\/w:p>/\\\\n/g; s/<[^>]*>//\"…","counted":true,"n":6,"ok":true,"t":1796034580.879138,"tool":"type_text"}
+{"action":"type \"soffice --writer ~/Desktop/Answer.docx &\\n\"","counted":true,"n":7,"ok":true,"t":1796034585.315879,"tool":"type_text"}
+{"action":"click at (857, 487)","counted":true,"n":8,"ok":true,"t":1796034593.949906,"tool":"click"}
+{"action":"press end","counted":true,"n":9,"ok":true,"t":1796034594.063182,"tool":"press_key"}
+{"action":"type \"\\naaaaa\"","counted":true,"n":10,"ok":true,"t":1796034594.267541,"tool":"type_text"}
+{"action":"click at (857, 446)","counted":true,"n":11,"ok":true,"t":1796034594.481778,"tool":"click"}
+{"action":"press end","counted":true,"n":12,"ok":true,"t":1796034594.594839,"tool":"press_key"}
+{"action":"type \"\\nbaaad\"","counted":true,"n":13,"ok":true,"t":1796034594.791986,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796034594.948966,"tool":"press_key"}
+{"action":"press return","counted":true,"n":15,"ok":true,"t":1796034595.060299,"tool":"press_key"}
+{"action":"focus window 60817418","counted":true,"n":16,"ok":true,"t":1796034603.152287,"tool":"focus_window"}
+{"action":"type \"clear; unzip -p Answer.docx word/document.xml | sed 's/<\\\\/w:p>/|\\\\n/g; s/<w:br\\\\/>\"…","counted":true,"n":17,"ok":true,"t":1796034604.899508,"tool":"type_text"}

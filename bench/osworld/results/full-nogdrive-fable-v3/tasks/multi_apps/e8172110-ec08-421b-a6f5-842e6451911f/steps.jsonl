@@ -1,0 +1,20 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796040614.460756,"tool":"launch_app"}
+{"action":"type \"find ~ -name 'character*' -not -path '*/.cache/*'; python3 -c 'import PIL,numpy,\"…","counted":true,"n":2,"ok":true,"t":1796040621.562594,"tool":"type_text"}
+{"action":"click at (1347, 45)","counted":true,"n":3,"ok":true,"t":1796040627.692565,"tool":"click"}
+{"action":"click at (318, 76)","counted":true,"n":4,"ok":true,"t":1796040627.923808,"tool":"click"}
+{"action":"click at (370, 317)","counted":true,"n":5,"ok":true,"t":1796040631.017,"tool":"click"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796040633.612046,"tool":"press_key"}
+{"action":"click at (683, 317)","counted":true,"n":7,"ok":true,"t":1796040635.783424,"tool":"click"}
+{"action":"click at (234, 144)","counted":true,"n":8,"ok":true,"t":1796040636.003564,"tool":"click"}
+{"action":"click at (86, 427)","counted":true,"n":9,"ok":true,"t":1796040640.360885,"tool":"click"}
+{"action":"click at (735, 857)","counted":true,"n":10,"ok":true,"t":1796040640.576307,"tool":"click"}
+{"action":"press forward_delete","counted":true,"n":11,"ok":true,"t":1796040641.720945,"tool":"press_key"}
+{"action":"press ctrl+shift+a","counted":true,"n":12,"ok":true,"t":1796040641.932092,"tool":"press_key"}
+{"action":"press ctrl+shift+e","counted":true,"n":13,"ok":true,"t":1796040642.933481,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796040646.872444,"tool":"press_key"}
+{"action":"type \"character_gimp.png\\n\"","counted":true,"n":15,"ok":true,"t":1796040647.297088,"tool":"type_text"}
+{"action":"click at (840, 937)","counted":true,"n":16,"ok":true,"t":1796040653.533389,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":17,"ok":true,"t":1796040656.333993,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Desktop; ls -la; head -c 600 test.py\\n\"","counted":true,"n":18,"ok":true,"t":1796040658.731094,"tool":"type_text"}
+{"action":"type \"clear; cat > extract_character.py << 'EOF'\\n#!/usr/bin/env python3\\n\\\"\\\"\\\"Reproduce t\"…","counted":true,"n":19,"ok":true,"t":1796040688.850608,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nfrom PIL import Image; import numpy as np\\ns=np.array(Image.o\"…","counted":true,"n":20,"ok":true,"t":1796040712.090684,"tool":"type_text"}

@@ -1,0 +1,7 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796056364.606833,"tool":"computer"}
+{"action":"type \"clear; gio trash --list; ls -la ~/.local/share/Trash/files ~/.local/share/Trash/\"…","counted":true,"n":2,"ok":true,"t":1796056366.332127,"tool":"computer"}
+{"action":"click at (131, 81)","counted":true,"n":3,"ok":true,"t":1796056369.598127,"tool":"computer"}
+{"action":"click at (34, 817)","counted":true,"n":4,"ok":true,"t":1796056369.991369,"tool":"computer"}
+{"action":"click at (372, 321)","counted":true,"n":5,"ok":true,"t":1796056376.224726,"tool":"computer"}
+{"action":"click at (830, 264)","counted":true,"n":6,"ok":true,"t":1796056376.622092,"tool":"computer"}
+{"action":"press f5","counted":true,"n":7,"ok":true,"t":1796056378.863543,"tool":"computer"}

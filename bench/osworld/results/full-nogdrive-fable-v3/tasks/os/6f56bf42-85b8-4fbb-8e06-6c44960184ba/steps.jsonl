@@ -1,0 +1,3 @@
+{"action":"click at (612, 306)","counted":true,"n":1,"ok":true,"t":1796044298.509034,"tool":"click"}
+{"action":"type \"pwd; ls -la; find / -name file1 -not -path '/proc/*' 2>/dev/null; find / -type d\"…","counted":true,"n":2,"ok":true,"t":1796044300.615513,"tool":"type_text"}
+{"action":"type \"clear; cd ~; for d in dir1 dir2 dir3; do cp file1 $d/; done; ls -l dir1 dir2 dir\"…","counted":true,"n":3,"ok":true,"t":1796044310.117311,"tool":"type_text"}

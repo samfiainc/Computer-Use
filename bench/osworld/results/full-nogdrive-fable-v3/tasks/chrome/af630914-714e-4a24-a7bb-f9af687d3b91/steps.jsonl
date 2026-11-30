@@ -1,0 +1,9 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796009257.570792,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796009258.229206,"tool":"press_key"}
+{"action":"type \"chrome://settings/appearance\"","counted":true,"n":3,"ok":true,"t":1796009258.750849,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796009258.884643,"tool":"type_text"}
+{"action":"click at (1213, 866)","counted":true,"n":5,"ok":true,"t":1796009263.477975,"tool":"click"}
+{"action":"press escape","counted":true,"n":6,"ok":true,"t":1796009266.082319,"tool":"press_key"}
+{"action":"press end","counted":true,"n":7,"ok":true,"t":1796009266.243663,"tool":"press_key"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796009266.406208,"tool":"press_key"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796009269.902368,"tool":"press_key"}

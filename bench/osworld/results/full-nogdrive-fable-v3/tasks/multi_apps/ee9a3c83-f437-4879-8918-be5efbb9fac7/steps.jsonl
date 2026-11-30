@@ -1,0 +1,2 @@
+{"action":"focus window 56623114","counted":true,"n":1,"ok":true,"t":1796031061.934608,"tool":"focus_window"}
+{"action":"type \"cd ~/Desktop && soffice -env:UserInstallation=file:///tmp/lo_conv --headless --c\"…","counted":true,"n":2,"ok":true,"t":1796031064.619235,"tool":"type_text"}

@@ -1,0 +1,16 @@
+{"action":"click at (247, 470)","counted":true,"n":1,"ok":true,"t":1796044797.712463,"tool":"click"}
+{"action":"press escape","counted":true,"n":2,"ok":true,"t":1796044801.511297,"tool":"press_key"}
+{"action":"click at (212, 431)","counted":true,"n":3,"ok":true,"t":1796044801.728738,"tool":"click"}
+{"action":"click at (291, 535)","counted":true,"n":4,"ok":true,"t":1796044803.814538,"tool":"click"}
+{"action":"type \"Promotions\"","counted":true,"n":5,"ok":true,"t":1796044805.084008,"tool":"type_text"}
+{"action":"click at (1043, 637)","counted":true,"n":6,"ok":true,"t":1796044807.72788,"tool":"click"}
+{"action":"click at (1015, 211)","counted":true,"n":7,"ok":true,"t":1796044808.945593,"tool":"click"}
+{"action":"click at (1305, 431)","counted":true,"n":8,"ok":true,"t":1796044813.23146,"tool":"click"}
+{"action":"type \"Promotions\"","counted":true,"n":9,"ok":true,"t":1796044815.005726,"tool":"type_text"}
+{"action":"click at (1207, 540)","counted":true,"n":10,"ok":true,"t":1796044817.794858,"tool":"click"}
+{"action":"type \"discount\"","counted":true,"n":11,"ok":true,"t":1796044818.012991,"tool":"type_text"}
+{"action":"click at (1035, 694)","counted":true,"n":12,"ok":true,"t":1796044818.220824,"tool":"click"}
+{"action":"click at (857, 785)","counted":true,"n":13,"ok":true,"t":1796044821.565529,"tool":"click"}
+{"action":"click at (1400, 841)","counted":true,"n":14,"ok":true,"t":1796044824.201906,"tool":"click"}
+{"action":"click at (1387, 862)","counted":true,"n":15,"ok":true,"t":1796044826.504743,"tool":"click"}
+{"action":"click at (1376, 321)","counted":true,"n":16,"ok":true,"t":1796044829.260203,"tool":"click"}

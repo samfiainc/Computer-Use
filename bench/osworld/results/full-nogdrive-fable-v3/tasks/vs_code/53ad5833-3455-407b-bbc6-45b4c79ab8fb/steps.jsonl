@@ -1,0 +1,5 @@
+{"action":"press ctrl+k","counted":true,"n":1,"ok":true,"t":1796047142.08785,"tool":"press_key"}
+{"action":"press ctrl+o","counted":true,"n":2,"ok":true,"t":1796047142.289351,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796047146.462395,"tool":"press_key"}
+{"action":"type \"/home/user/project\"","counted":true,"n":4,"ok":true,"t":1796047146.874191,"tool":"type_text"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796047149.973458,"tool":"press_key"}

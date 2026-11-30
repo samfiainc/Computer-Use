@@ -1,0 +1,6 @@
+{"action":"click at (465, 331)","counted":true,"n":1,"ok":true,"t":1796032400.045053,"tool":"click"}
+{"action":"type \"ls -d ~/*conda* ~/anaconda3 /opt/*conda* ~/Downloads/* ~/*.sh 2>/dev/null; which\"…","counted":true,"n":2,"ok":true,"t":1796032402.202464,"tool":"type_text"}
+{"action":"type \"clear; wget -q https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-aarch\"…","counted":true,"n":3,"ok":true,"t":1796032416.486161,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S ln -sf ~/miniconda3/bin/conda /usr/local/bin/cond\"…","counted":true,"n":4,"ok":true,"t":1796032470.80416,"tool":"type_text"}
+{"action":"type \"clear; conda config --add channels conda-forge; conda config --remove channels d\"…","counted":true,"n":5,"ok":true,"t":1796032517.22871,"tool":"type_text"}
+{"action":"type \"clear; cat ~/miniconda3/.condarc; sed -i '/defaults/d;/repo.anaconda.com/d' ~/mi\"…","counted":true,"n":6,"ok":true,"t":1796032583.5114,"tool":"type_text"}

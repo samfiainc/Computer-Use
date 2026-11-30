@@ -1,0 +1,7 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796009091.909985,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796009094.187106,"tool":"press_key"}
+{"action":"type \"chrome://settings/manageProfile\\n\"","counted":true,"n":3,"ok":true,"t":1796009094.836509,"tool":"type_text"}
+{"action":"click at (851, 339)","counted":true,"n":4,"ok":true,"t":1796009108.314826,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1796009108.512321,"tool":"press_key"}
+{"action":"type \"Thomas\\n\"","counted":true,"n":6,"ok":true,"t":1796009108.756302,"tool":"type_text"}
+{"action":"click at (1592, 490)","counted":true,"n":7,"ok":true,"t":1796009109.001603,"tool":"click"}

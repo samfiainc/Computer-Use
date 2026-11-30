@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030683.487157,"tool":"launch_app"}
+{"action":"type \"D=$(basename $(ls /usr/share/applications/vlc.desktop /var/lib/snapd/desktop/app\"…","counted":true,"n":2,"ok":true,"t":1796030697.757187,"tool":"type_text"}

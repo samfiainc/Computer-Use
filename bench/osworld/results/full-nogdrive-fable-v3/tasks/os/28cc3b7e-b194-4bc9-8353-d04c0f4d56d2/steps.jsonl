@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042874.962836,"tool":"launch_app"}
+{"action":"type \"pactl set-sink-mute @DEFAULT_SINK@ 0; pactl set-sink-volume @DEFAULT_SINK@ 100%;\"…","counted":true,"n":2,"ok":true,"t":1796042881.567667,"tool":"type_text"}

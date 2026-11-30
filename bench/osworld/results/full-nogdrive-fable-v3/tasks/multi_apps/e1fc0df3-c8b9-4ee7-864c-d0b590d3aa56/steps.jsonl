@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796039503.721943,"tool":"launch_app"}
+{"action":"type \"cd ~; find / -iname '*.oxt' 2>/dev/null; ls ~ ~/Downloads ~/Desktop; unopkg list\"…","counted":true,"n":2,"ok":true,"t":1796039508.61978,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Downloads && wget -q --timeout=30 https://languagetool.org/download/\"…","counted":true,"n":3,"ok":true,"t":1796039520.079809,"tool":"type_text"}
+{"action":"type \"clear; unopkg add -s -f ~/Downloads/LanguageTool-stable.oxt; echo rc=$?; unopkg \"…","counted":true,"n":4,"ok":true,"t":1796039572.04294,"tool":"type_text"}
+{"action":"type \"clear; ls ~/.config/libreoffice/4/user/uno_packages/cache/uno_packages/*/; unopk\"…","counted":true,"n":5,"ok":true,"t":1796039626.410917,"tool":"type_text"}

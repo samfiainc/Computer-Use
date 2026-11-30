@@ -1,0 +1,5 @@
+{"action":"click at (988, 735)","counted":true,"n":1,"ok":true,"t":1796012994.489362,"tool":"click"}
+{"action":"press m","counted":true,"n":2,"ok":true,"t":1796012994.639139,"tool":"press_key"}
+{"action":"drag","counted":true,"n":3,"ok":true,"t":1796012996.54559,"tool":"drag"}
+{"action":"drag","counted":true,"n":4,"ok":true,"t":1796013005.639824,"tool":"drag"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796013005.818687,"tool":"press_key"}

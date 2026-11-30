@@ -1,0 +1,24 @@
+{"action":"open file:///home/user/Documents/awesome-desktop/expe-results.xlsx","counted":true,"n":1,"ok":true,"t":1796031932.676863,"tool":"open_url"}
+{"action":"focus window 52428950","counted":true,"n":2,"ok":true,"t":1796031939.995913,"tool":"focus_window"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796031946.392011,"tool":"scroll"}
+{"action":"click at (857, 484)","counted":true,"n":4,"ok":true,"t":1796031949.163238,"tool":"click"}
+{"action":"press ctrl+f12","counted":true,"n":5,"ok":true,"t":1796031949.347248,"tool":"press_key"}
+{"action":"set the value of 3539:/2/0/0/0/0/3","counted":true,"n":6,"ok":true,"t":1796031955.130032,"tool":"set_value"}
+{"action":"click at (1218, 809)","counted":true,"n":7,"ok":true,"t":1796031955.516387,"tool":"click"}
+{"action":"type \"model\\tos\\tcalc\\timpress\\twriter\\tvlc\\tgimp\\tchrome\\tthunderbird\\tvscode\\tmulti\\tavg\\tGpt-4\\t\"…","counted":true,"n":8,"ok":true,"t":1796031957.993087,"tool":"type_text"}
+{"action":"click at (404, 76)","counted":true,"n":9,"ok":true,"t":1796031962.380297,"tool":"click"}
+{"action":"click at (430, 152)","counted":true,"n":10,"ok":true,"t":1796031965.211677,"tool":"click"}
+{"action":"click at (774, 202)","counted":true,"n":11,"ok":true,"t":1796031968.266707,"tool":"click"}
+{"action":"focus window 52439655","counted":true,"n":12,"ok":true,"t":1796031972.310595,"tool":"focus_window"}
+{"action":"click at (141, 186)","counted":true,"n":13,"ok":true,"t":1796031972.533546,"tool":"click"}
+{"action":"type \"A1:L2\\n\"","counted":true,"n":14,"ok":true,"t":1796031972.751281,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":15,"ok":true,"t":1796031972.911105,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":16,"ok":true,"t":1796031972.942543,"tool":"focus_window"}
+{"action":"click at (857, 484)","counted":true,"n":17,"ok":true,"t":1796031976.129247,"tool":"click"}
+{"action":"press ctrl+shift+v","counted":true,"n":18,"ok":true,"t":1796031976.323183,"tool":"press_key"}
+{"action":"click at (1011, 606)","counted":true,"n":19,"ok":true,"t":1796031980.306993,"tool":"click"}
+{"action":"click at (1119, 688)","counted":true,"n":20,"ok":true,"t":1796031980.660941,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":21,"ok":true,"t":1796031984.773653,"tool":"press_key"}
+{"action":"press return","counted":true,"n":22,"ok":true,"t":1796031985.89595,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":23,"ok":true,"t":1796031990.624611,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":24,"ok":true,"t":1796031990.792993,"tool":"press_key"}

@@ -1,0 +1,17 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037036.044648,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls; python3 -c \\\"import docx; print(docx.__file__)\\\"; gimp *.xcf &\\n\"","counted":true,"n":2,"ok":true,"t":1796037039.624273,"tool":"type_text"}
+{"action":"click at (980, 980)","counted":true,"n":3,"ok":true,"t":1796037057.574702,"tool":"click"}
+{"action":"press ctrl+shift+c","counted":true,"n":4,"ok":true,"t":1796037057.77521,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":5,"ok":true,"t":1796037058.075802,"tool":"launch_app"}
+{"action":"press ctrl+v","counted":true,"n":6,"ok":true,"t":1796037066.281709,"tool":"press_key"}
+{"action":"press ctrl+shift+s","counted":true,"n":7,"ok":true,"t":1796037069.501546,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":8,"ok":true,"t":1796037074.728056,"tool":"click"}
+{"action":"press down","counted":true,"n":9,"ok":true,"t":1796037077.464628,"tool":"press_key"}
+{"action":"press down","counted":true,"n":10,"ok":true,"t":1796037077.575529,"tool":"press_key"}
+{"action":"press down","counted":true,"n":11,"ok":true,"t":1796037077.68906,"tool":"press_key"}
+{"action":"press down","counted":true,"n":12,"ok":true,"t":1796037077.809756,"tool":"press_key"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796037080.458047,"tool":"press_key"}
+{"action":"click at (1019, 69)","counted":true,"n":14,"ok":true,"t":1796037080.708976,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":15,"ok":true,"t":1796037080.871288,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/image.docx\\n\"","counted":true,"n":16,"ok":true,"t":1796037081.446965,"tool":"type_text"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796037083.573393,"tool":"press_key"}

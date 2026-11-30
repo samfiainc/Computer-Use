@@ -1,0 +1,8 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796036362.750245,"tool":"click"}
+{"action":"type \"C2\\n\"","counted":true,"n":2,"ok":true,"t":1796036362.924273,"tool":"type_text"}
+{"action":"type \"Scottsdale\\nAtlanta\\nLake Tahoe\\nBanff\\nBeijing\\nMontreal\\nSan Diego\\nLille\\nMontreal\\nSa\"…","counted":true,"n":3,"ok":true,"t":1796036365.623598,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796036365.779679,"tool":"press_key"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796036365.894471,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796036372.016873,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":7,"ok":true,"t":1796036380.524876,"tool":"launch_app"}
+{"action":"type \"ls -l --time-style=full-iso ~/Desktop/; date; ls -a ~/Desktop\\n\"","counted":true,"n":8,"ok":true,"t":1796036383.616488,"tool":"type_text"}

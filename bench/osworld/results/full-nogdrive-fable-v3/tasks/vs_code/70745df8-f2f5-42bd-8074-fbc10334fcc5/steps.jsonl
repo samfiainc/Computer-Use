@@ -1,0 +1,22 @@
+{"action":"click at (857, 735)","counted":true,"n":1,"ok":true,"t":1796048164.507562,"tool":"click"}
+{"action":"press ctrl+,","counted":true,"n":2,"ok":true,"t":1796048164.682396,"tool":"press_key"}
+{"action":"type \"files.autoSave\"","counted":true,"n":3,"ok":true,"t":1796048167.005285,"tool":"type_text"}
+{"action":"click at (943, 296)","counted":true,"n":4,"ok":true,"t":1796048171.105482,"tool":"click"}
+{"action":"click at (822, 345)","counted":true,"n":5,"ok":true,"t":1796048173.494977,"tool":"click"}
+{"action":"click at (1078, 151)","counted":true,"n":6,"ok":true,"t":1796048175.230871,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796048175.384911,"tool":"press_key"}
+{"action":"type \"files.autoSaveDelay\"","counted":true,"n":8,"ok":true,"t":1796048175.763909,"tool":"type_text"}
+{"action":"click at (890, 296)","counted":true,"n":9,"ok":true,"t":1796048181.119573,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796048181.285319,"tool":"press_key"}
+{"action":"type \"500\"","counted":true,"n":11,"ok":true,"t":1796048181.436975,"tool":"type_text"}
+{"action":"press tab","counted":true,"n":12,"ok":true,"t":1796048181.546508,"tool":"press_key"}
+{"action":"click at (1078, 151)","counted":true,"n":13,"ok":true,"t":1796048183.263321,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796048183.419725,"tool":"press_key"}
+{"action":"type \"@modified\"","counted":true,"n":15,"ok":true,"t":1796048183.66187,"tool":"type_text"}
+{"action":"click at (980, 151)","counted":true,"n":16,"ok":true,"t":1796048190.854047,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":17,"ok":true,"t":1796048191.014351,"tool":"press_key"}
+{"action":"type \"@modified\"","counted":true,"n":18,"ok":true,"t":1796048191.268246,"tool":"type_text"}
+{"action":"press ctrl+shift+p","counted":true,"n":19,"ok":true,"t":1796048197.272157,"tool":"press_key"}
+{"action":"type \"Preferences: Open User Settings (JSON)\"","counted":true,"n":20,"ok":true,"t":1796048198.91171,"tool":"type_text"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796048200.04887,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":22,"ok":true,"t":1796048204.215841,"tool":"press_key"}

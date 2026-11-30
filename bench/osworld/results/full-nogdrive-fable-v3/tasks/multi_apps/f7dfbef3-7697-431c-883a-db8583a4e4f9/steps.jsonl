@@ -1,0 +1,2 @@
+{"action":"click at (980, 490)","counted":true,"n":1,"ok":true,"t":1796031147.510997,"tool":"click"}
+{"action":"type \"ls; soffice --headless --convert-to pdf *.doc; ls -la\\n\"","counted":true,"n":2,"ok":true,"t":1796031148.465427,"tool":"type_text"}

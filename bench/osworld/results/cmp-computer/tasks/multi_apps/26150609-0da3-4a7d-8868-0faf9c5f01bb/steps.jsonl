@@ -1,0 +1,6 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796054336.707116,"tool":"computer"}
+{"action":"type \"cd \\\"$(dirname \\\"$(find ~ -name food.py -not -path '*/.*' | head -1)\\\")\\\"; pwd; ls; \"…","counted":true,"n":2,"ok":true,"t":1796054339.927994,"tool":"computer"}
+{"action":"multi-click at (473, 86)","counted":true,"n":3,"ok":true,"t":1796054342.668755,"tool":"computer"}
+{"action":"type \"clear; cat food.py; grep -n \\\"position\\\" snake.py\\n\"","counted":true,"n":4,"ok":true,"t":1796054345.380101,"tool":"computer"}
+{"action":"type \"clear; grep -n \\\"randint\\\" food.py | fold -w 60; grep -n \\\"positions = \\\\|new_head\\\\|\"…","counted":true,"n":5,"ok":true,"t":1796054349.567949,"tool":"computer"}
+{"action":"type \"clear; sed -i 's|^\\\\( *\\\\)self.position = (random.randint(0, WIDTH-SNAKE_SIZE).*|\\\\\"…","counted":true,"n":6,"ok":true,"t":1796054360.278084,"tool":"computer"}

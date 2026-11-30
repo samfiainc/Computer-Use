@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030194.411916,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && ls && which ffmpeg vlc gimp && ffprobe -hide_banner src.mp4 2>&1\"…","counted":true,"n":2,"ok":true,"t":1796030199.032741,"tool":"type_text"}
+{"action":"type \"clear; ffmpeg -loglevel error -ss 00:00:03 -t 5 -i src.mp4 src_clip.gif; ffprobe\"…","counted":true,"n":3,"ok":true,"t":1796030210.590584,"tool":"type_text"}

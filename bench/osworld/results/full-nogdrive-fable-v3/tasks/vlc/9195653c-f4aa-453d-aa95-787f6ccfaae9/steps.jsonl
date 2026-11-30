@@ -1,0 +1,13 @@
+{"action":"click at (885, 429)","counted":true,"n":1,"ok":true,"t":1796046389.892172,"tool":"click"}
+{"action":"press ctrl+p","counted":true,"n":2,"ok":true,"t":1796046390.08308,"tool":"press_key"}
+{"action":"click at (590, 780)","counted":true,"n":3,"ok":true,"t":1796046394.66071,"tool":"click"}
+{"action":"click at (659, 133)","counted":true,"n":4,"ok":true,"t":1796046399.475256,"tool":"click"}
+{"action":"type \"Maximum Volume displayed\"","counted":true,"n":5,"ok":true,"t":1796046399.961906,"tool":"type_text"}
+{"action":"click at (576, 245)","counted":true,"n":6,"ok":true,"t":1796046404.16575,"tool":"click"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796046409.802489,"tool":"scroll"}
+{"action":"multi-click at (1227, 643)","counted":true,"n":8,"ok":true,"t":1796046413.445839,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796046413.614224,"tool":"press_key"}
+{"action":"type \"200\\t\"","counted":true,"n":10,"ok":true,"t":1796046413.789595,"tool":"type_text"}
+{"action":"click at (1150, 784)","counted":true,"n":11,"ok":true,"t":1796046416.020713,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":12,"ok":true,"t":1796046417.439205,"tool":"launch_app"}
+{"action":"type \"grep -n 'qt-max-volume' ~/.config/vlc/vlcrc\\n\"","counted":true,"n":13,"ok":true,"t":1796046420.784855,"tool":"type_text"}

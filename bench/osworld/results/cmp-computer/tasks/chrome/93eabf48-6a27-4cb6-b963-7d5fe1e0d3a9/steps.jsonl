@@ -1,0 +1,6 @@
+{"action":"type \"chrome://settings/appearance\\n\"","counted":true,"n":1,"ok":true,"t":1796049628.125117,"tool":"computer"}
+{"action":"press return","counted":true,"n":2,"ok":true,"t":1796049630.12244,"tool":"computer"}
+{"action":"click at (1070, 304)","counted":true,"n":3,"ok":true,"t":1796049633.842709,"tool":"computer"}
+{"action":"click at (1629, 276)","counted":true,"n":4,"ok":true,"t":1796049637.630984,"tool":"computer"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796049637.992857,"tool":"computer"}
+{"action":"type \"chrome://flags/#enable-force-dark\\n\"","counted":true,"n":6,"ok":true,"t":1796049639.016394,"tool":"computer"}

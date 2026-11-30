@@ -1,0 +1,23 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034877.386034,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Documents/Fundings/ecs/; ls; which pdftotext; f=$(ls *.pdf | head -1\"…","counted":true,"n":2,"ok":true,"t":1796034881.374899,"tool":"type_text"}
+{"action":"type \"clear; ls; ls ..; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -layout \\\"$f\\\" - | gr\"…","counted":true,"n":3,"ok":true,"t":1796034888.378545,"tool":"type_text"}
+{"action":"click at (828, 137)","counted":true,"n":4,"ok":true,"t":1796034893.186197,"tool":"click"}
+{"action":"type \"clear; ls; pdftotext -layout ecs21.pdf - | tr -s ' ' | grep -v '^ *$' | cut -c1-\"…","counted":true,"n":5,"ok":true,"t":1796034894.627964,"tool":"type_text"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -layout \\\"$f\\\" - | tr -s ' ' | a\"…","counted":true,"n":6,"ok":true,"t":1796034905.022244,"tool":"type_text"}
+{"action":"type \"clear; for f in *.pdf; do pdftotext -layout \\\"$f\\\" - | tr -s ' ' | awk '{s=$0; gsu\"…","counted":true,"n":7,"ok":true,"t":1796034916.099228,"tool":"type_text"}
+{"action":"focus window 0","counted":true,"n":8,"ok":false,"t":1796034917.00006,"tool":"focus_window"}
+{"action":"type \"clear; which xclip xsel wl-copy; python3 -c \\\"import openpyxl;print(1)\\\"\\n\"","counted":true,"n":9,"ok":true,"t":1796034923.402766,"tool":"type_text"}
+{"action":"type \"clear; for f in *.pdf; do pdftotext -layout \\\"$f\\\" - | tr -s ' ' | awk '{s=$0; gsu\"…","counted":true,"n":10,"ok":true,"t":1796034936.590411,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":11,"ok":true,"t":1796034949.354809,"tool":"focus_window"}
+{"action":"click at (142, 186)","counted":true,"n":12,"ok":true,"t":1796034950.325279,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":13,"ok":true,"t":1796034950.49556,"tool":"type_text"}
+{"action":"type \"=35/77\\t=11/25\\t=5/7\\t=27/59\\t=17/55\\t=24/77\\t=7/16\\t=25/62\\n=29/59\\t=10/26\\t=6/10\\t=22/58\\t\"…","counted":true,"n":14,"ok":true,"t":1796034957.094237,"tool":"type_text"}
+{"action":"click at (142, 186)","counted":true,"n":15,"ok":true,"t":1796034957.991739,"tool":"click"}
+{"action":"type \"B2:I10\\n\"","counted":true,"n":16,"ok":true,"t":1796034958.21052,"tool":"type_text"}
+{"action":"click at (457, 76)","counted":true,"n":17,"ok":true,"t":1796034959.069084,"tool":"click"}
+{"action":"click at (578, 330)","counted":true,"n":18,"ok":true,"t":1796034966.415225,"tool":"click"}
+{"action":"click at (806, 381)","counted":true,"n":19,"ok":true,"t":1796034968.624693,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796034968.946014,"tool":"press_key"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796034970.171614,"tool":"press_key"}
+{"action":"focus window 65011722","counted":true,"n":22,"ok":true,"t":1796034975.370447,"tool":"focus_window"}
+{"action":"type \"clear; ls -l --time-style=+%T ..; date +%T; python3 -c \\\"import openpyxl;w=openpy\"…","counted":true,"n":23,"ok":true,"t":1796034978.304014,"tool":"type_text"}

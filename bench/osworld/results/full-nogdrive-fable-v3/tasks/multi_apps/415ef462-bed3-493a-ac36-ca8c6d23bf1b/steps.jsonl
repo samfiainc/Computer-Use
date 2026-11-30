@@ -1,0 +1,7 @@
+{"action":"click at (195, 508)","counted":true,"n":1,"ok":true,"t":1796038820.0476,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796038820.361239,"tool":"launch_app"}
+{"action":"type \"cd ~; find . -path ./snap -prune -o \\\\( -iname '*receipt*' -o -iname '*tally*' -o\"…","counted":true,"n":3,"ok":true,"t":1796038825.288151,"tool":"type_text"}
+{"action":"type \"clear; B=$(find ~/.thunderbird -path '*Local Folders/Bills'); python3 -c \\\"\\nimpor\"…","counted":true,"n":4,"ok":true,"t":1796038840.227139,"tool":"type_text"}
+{"action":"type \"clear; mkdir -p /tmp/att; python3 -c \\\"\\nimport mailbox,sys\\nfor i,m in enumerate(m\"…","counted":true,"n":5,"ok":true,"t":1796038853.733761,"tool":"type_text"}
+{"action":"type \"clear; ls -la /tmp/att; for f in /tmp/att/*.pdf; do echo \\\"== $f\\\"; pdftotext \\\"$f\\\"\"…","counted":true,"n":6,"ok":true,"t":1796038860.796296,"tool":"type_text"}
+{"action":"type \"clear; cp /tmp/att/0_invoice0123456789.pdf ~/Documents/Finance/receipts/aws-invo\"…","counted":true,"n":7,"ok":true,"t":1796038875.922671,"tool":"type_text"}

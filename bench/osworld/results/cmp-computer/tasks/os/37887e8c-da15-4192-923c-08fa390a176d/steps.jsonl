@@ -1,0 +1,3 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796056206.852322,"tool":"computer"}
+{"action":"type \"cd /tmp/test_files && ls -laR --time-style=full-iso . | head -60; date\\n\"","counted":true,"n":2,"ok":true,"t":1796056208.465987,"tool":"computer"}
+{"action":"type \"clear; find /tmp/test_files -type f -mtime +29 ! -name '*.gz' -exec gzip {} \\\\; ;\"…","counted":true,"n":3,"ok":true,"t":1796056220.238116,"tool":"computer"}

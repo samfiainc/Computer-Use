@@ -1,0 +1,14 @@
+{"action":"click at (1482, 1014)","counted":true,"n":1,"ok":true,"t":1796010547.611187,"tool":"click"}
+{"action":"scroll","counted":true,"n":2,"ok":true,"t":1796010549.308825,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796010552.778316,"tool":"scroll"}
+{"action":"click at (602, 290)","counted":true,"n":4,"ok":true,"t":1796010556.131861,"tool":"click"}
+{"action":"click at (576, 351)","counted":true,"n":5,"ok":true,"t":1796010556.520708,"tool":"click"}
+{"action":"type \"Mumbai\"","counted":true,"n":6,"ok":true,"t":1796010556.784902,"tool":"type_text"}
+{"action":"click at (576, 300)","counted":true,"n":7,"ok":true,"t":1796010561.87921,"tool":"click"}
+{"action":"type \"Mumbai\"","counted":true,"n":8,"ok":true,"t":1796010562.209483,"tool":"type_text"}
+{"action":"click at (612, 362)","counted":true,"n":9,"ok":true,"t":1796010567.847464,"tool":"click"}
+{"action":"type \"Stockholm\"","counted":true,"n":10,"ok":true,"t":1796010569.169823,"tool":"type_text"}
+{"action":"click at (931, 362)","counted":true,"n":11,"ok":true,"t":1796010574.804188,"tool":"click"}
+{"action":"click at (798, 764)","counted":true,"n":12,"ok":true,"t":1796010577.211125,"tool":"click"}
+{"action":"click at (1506, 842)","counted":true,"n":13,"ok":true,"t":1796010577.504483,"tool":"click"}
+{"action":"click at (1429, 375)","counted":true,"n":14,"ok":true,"t":1796010581.791088,"tool":"click"}

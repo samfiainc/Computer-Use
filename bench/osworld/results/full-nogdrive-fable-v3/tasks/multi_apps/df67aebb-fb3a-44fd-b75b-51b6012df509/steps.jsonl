@@ -1,0 +1,14 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796041662.468902,"tool":"launch_app"}
+{"action":"type \"cd /tmp && for k in conf/emnlp/YuZYYWLMLYRZR18 conf/acl/YuZYTLLELPCJDPS19 conf/e\"…","counted":true,"n":2,"ok":true,"t":1796041671.408096,"tool":"type_text"}
+{"action":"type \"clear; wc -l out.bib; grep -nE '^@|^$' out.bib; grep -E '^ +(title|year|booktitl\"…","counted":true,"n":3,"ok":true,"t":1796041683.963066,"tool":"type_text"}
+{"action":"type \"clear; for h in dblp.uni-trier.de dblp.dagstuhl.de; do curl -sL -A 'bibfetch' ht\"…","counted":true,"n":4,"ok":true,"t":1796041691.60686,"tool":"type_text"}
+{"action":"open https://dblp.org/rec/conf/naacl/DevlinCLT19.bib","counted":true,"n":5,"ok":true,"t":1796041699.836595,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/emnlp/YuZYYWLMLYRZR18.bib","counted":true,"n":6,"ok":true,"t":1796041723.676789,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/acl/YuZYTLLELPCJDPS19.bib","counted":true,"n":7,"ok":true,"t":1796041727.710067,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/emnlp/YuZELXPLTSLJYSC19.bib","counted":true,"n":8,"ok":true,"t":1796041731.739266,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/nips/VaswaniSPUJGKP17.bib","counted":true,"n":9,"ok":true,"t":1796041735.786884,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/nips/BrownMRSKDNSSAA20.bib","counted":true,"n":10,"ok":true,"t":1796041739.819756,"tool":"open_url"}
+{"action":"activate pid 4190","counted":true,"n":11,"ok":true,"t":1796041744.941746,"tool":"activate_app"}
+{"action":"type \"clear; cd ~/Downloads && ls -la && grep -c '^@' *.bib; cat ~/Desktop/references.\"…","counted":true,"n":12,"ok":true,"t":1796041746.700751,"tool":"type_text"}
+{"action":"type \"clear; for f in YuZYYWLMLYRZR18 YuZYTLLELPCJDPS19 YuZELXPLTSLJYSC19 VaswaniSPUJG\"…","counted":true,"n":13,"ok":true,"t":1796041757.182011,"tool":"type_text"}
+{"action":"type \"clear; grep -nE '^@|^$|^ +title ' ~/Desktop/references.bib | head -8 | cut -c1-7\"…","counted":true,"n":14,"ok":true,"t":1796041762.927927,"tool":"type_text"}

@@ -1,0 +1,11 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796055543.542347,"tool":"computer"}
+{"action":"type \"mkdir -p /tmp/nb && cd /tmp/nb && wget -q \\\"https://drive.google.com/uc?export=do\"…","counted":true,"n":2,"ok":true,"t":1796055554.330243,"tool":"computer"}
+{"action":"press cmd","counted":true,"n":3,"ok":true,"t":1796055556.833582,"tool":"computer"}
+{"action":"type \"terminal\"","counted":true,"n":4,"ok":true,"t":1796055557.398566,"tool":"computer"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796055557.9803,"tool":"computer"}
+{"action":"click at (993, 184)","counted":true,"n":6,"ok":true,"t":1796055560.016979,"tool":"computer"}
+{"action":"click at (34, 814)","counted":true,"n":7,"ok":true,"t":1796055564.521291,"tool":"computer"}
+{"action":"type \"mkdir -p /tmp/nb && cd /tmp/nb && wget -q \\\"https://drive.google.com/uc?export=do\"…","counted":true,"n":8,"ok":true,"t":1796055577.498642,"tool":"computer"}
+{"action":"click at (1347, 45)","counted":true,"n":9,"ok":true,"t":1796055587.437415,"tool":"computer"}
+{"action":"press f5","counted":true,"n":10,"ok":true,"t":1796055587.865714,"tool":"computer"}
+{"action":"click at (1147, 255)","counted":true,"n":11,"ok":true,"t":1796055590.028001,"tool":"computer"}

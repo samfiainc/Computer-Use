@@ -1,0 +1,3 @@
+{"action":"click at (735, 612)","counted":true,"n":1,"ok":true,"t":1796044154.086647,"tool":"click"}
+{"action":"click at (822, 731)","counted":true,"n":2,"ok":true,"t":1796044156.945665,"tool":"click"}
+{"action":"type \"find . -name '*.php' -type f -print0 | xargs -0 cat | wc -l\\n\"","counted":true,"n":3,"ok":true,"t":1796044160.561303,"tool":"type_text"}

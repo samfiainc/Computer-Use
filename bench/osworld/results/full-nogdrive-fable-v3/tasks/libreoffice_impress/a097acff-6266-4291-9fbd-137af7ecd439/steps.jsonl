@@ -1,0 +1,3 @@
+{"action":"press ctrl+shift+s","counted":true,"n":1,"ok":true,"t":1796022034.786897,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/pre.pptx\\n\"","counted":true,"n":2,"ok":true,"t":1796022039.603026,"tool":"type_text"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796022041.237143,"tool":"press_key"}

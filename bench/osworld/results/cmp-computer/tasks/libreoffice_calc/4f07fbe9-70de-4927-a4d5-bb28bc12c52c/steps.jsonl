@@ -1,0 +1,5 @@
+{"action":"click at (453, 317)","counted":true,"n":1,"ok":true,"t":1796050876.932554,"tool":"computer"}
+{"action":"type \"=\\\"The price is \\\" &TEXT(C1;\\\"0.00\\\")& \\\" euros.\\\"\\n\"","counted":true,"n":2,"ok":true,"t":1796050880.584728,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":3,"ok":true,"t":1796050881.016514,"tool":"computer"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796050881.411003,"tool":"computer"}
+{"action":"click at (453, 317)","counted":true,"n":5,"ok":true,"t":1796050881.802539,"tool":"computer"}

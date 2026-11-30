@@ -1,0 +1,28 @@
+{"action":"click at (322, 1022)","counted":true,"n":1,"ok":true,"t":1796015043.088032,"tool":"click"}
+{"action":"press ctrl+end","counted":true,"n":2,"ok":true,"t":1796015043.267241,"tool":"press_key"}
+{"action":"click at (246, 1046)","counted":true,"n":3,"ok":true,"t":1796015044.560815,"tool":"click"}
+{"action":"press ctrl+end","counted":true,"n":4,"ok":true,"t":1796015044.737022,"tool":"press_key"}
+{"action":"click at (321, 1044)","counted":true,"n":5,"ok":true,"t":1796015047.294714,"tool":"click"}
+{"action":"press ctrl+end","counted":true,"n":6,"ok":true,"t":1796015047.456348,"tool":"press_key"}
+{"action":"click at (244, 1044)","counted":true,"n":7,"ok":true,"t":1796015053.95348,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":8,"ok":true,"t":1796015054.168782,"tool":"click"}
+{"action":"type \"G1\\nRevenue\\n=VLOOKUP(C2;$'Retail Price'.$A$1:$B$23;2;0)*E2*(1-F2)\\n\"","counted":true,"n":9,"ok":true,"t":1796015055.211105,"tool":"type_text"}
+{"action":"click at (147, 186)","counted":true,"n":10,"ok":true,"t":1796015055.418283,"tool":"click"}
+{"action":"type \"G2:G36\\n\"","counted":true,"n":11,"ok":true,"t":1796015055.617601,"tool":"type_text"}
+{"action":"press ctrl+d","counted":true,"n":12,"ok":true,"t":1796015055.769179,"tool":"press_key"}
+{"action":"click at (147, 186)","counted":true,"n":13,"ok":true,"t":1796015055.97159,"tool":"click"}
+{"action":"type \"A1:G36\\n\"","counted":true,"n":14,"ok":true,"t":1796015056.189422,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":15,"ok":true,"t":1796015056.415668,"tool":"click"}
+{"action":"click at (273, 152)","counted":true,"n":16,"ok":true,"t":1796015058.86884,"tool":"click"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796015059.047365,"tool":"press_key"}
+{"action":"drag","counted":true,"n":18,"ok":true,"t":1796015063.985671,"tool":"drag"}
+{"action":"drag","counted":true,"n":19,"ok":true,"t":1796015065.13433,"tool":"drag"}
+{"action":"click at (773, 748)","counted":true,"n":20,"ok":true,"t":1796015065.361594,"tool":"click"}
+{"action":"click at (1270, 1010)","counted":true,"n":21,"ok":true,"t":1796015068.45617,"tool":"click"}
+{"action":"click at (404, 76)","counted":true,"n":22,"ok":true,"t":1796015070.224104,"tool":"click"}
+{"action":"click at (462, 556)","counted":true,"n":23,"ok":true,"t":1796015072.858518,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":24,"ok":true,"t":1796015074.072071,"tool":"press_key"}
+{"action":"type \"Sheet2\\n\"","counted":true,"n":25,"ok":true,"t":1796015074.377127,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":26,"ok":true,"t":1796015074.64218,"tool":"press_key"}
+{"action":"press return","counted":true,"n":27,"ok":true,"t":1796015075.866856,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":28,"ok":true,"t":1796015080.964112,"tool":"press_key"}

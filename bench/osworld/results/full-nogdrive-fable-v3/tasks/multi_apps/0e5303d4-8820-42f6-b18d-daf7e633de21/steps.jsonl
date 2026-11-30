@@ -1,0 +1,4 @@
+{"action":"focus window 52428804","counted":true,"n":1,"ok":true,"t":1796041543.014571,"tool":"focus_window"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796041548.75301,"tool":"launch_app"}
+{"action":"type \"cd ~/lecture_slides && for i in 0 1 2 3 4 5 6 7 8 9; do curl -sL https://cs50.ha\"…","counted":true,"n":3,"ok":true,"t":1796041556.207658,"tool":"type_text"}
+{"action":"type \"clear; for i in 1 2 3 4 5 6 7 8 9; do curl -sfLO https://cdn.cs50.net/python/202\"…","counted":true,"n":4,"ok":true,"t":1796041569.39184,"tool":"type_text"}

@@ -1,0 +1,16 @@
+{"action":"click at (178, 76)","counted":true,"n":1,"ok":true,"t":1796036934.238628,"tool":"click"}
+{"action":"click at (206, 126)","counted":true,"n":2,"ok":true,"t":1796036937.93726,"tool":"click"}
+{"action":"click at (980, 612)","counted":true,"n":3,"ok":true,"t":1796036939.655032,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796036939.832896,"tool":"press_key"}
+{"action":"press ctrl+c","counted":true,"n":5,"ok":true,"t":1796036939.981358,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":6,"ok":true,"t":1796036942.996718,"tool":"launch_app"}
+{"action":"press ctrl+alt+shift+v","counted":true,"n":7,"ok":true,"t":1796036948.176107,"tool":"press_key"}
+{"action":"press ctrl+shift+s","counted":true,"n":8,"ok":true,"t":1796036949.890316,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":9,"ok":true,"t":1796036954.539948,"tool":"click"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796036957.327174,"tool":"scroll"}
+{"action":"click at (1347, 1048)","counted":true,"n":11,"ok":true,"t":1796036960.613799,"tool":"click"}
+{"action":"click at (1019, 69)","counted":true,"n":12,"ok":true,"t":1796036960.844652,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796036960.994413,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/script.docx\\n\"","counted":true,"n":14,"ok":true,"t":1796036961.562107,"tool":"type_text"}
+{"action":"press return","counted":true,"n":15,"ok":true,"t":1796036963.182195,"tool":"press_key"}
+{"action":"press ctrl+home","counted":true,"n":16,"ok":true,"t":1796036968.183324,"tool":"press_key"}

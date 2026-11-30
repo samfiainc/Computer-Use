@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037681.595613,"tool":"launch_app"}
+{"action":"type \"cd ~; ls -la; ls Desktop; which convert img2pdf soffice\\n\"","counted":true,"n":2,"ok":true,"t":1796037685.502464,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"from PIL import Image; Image.open('/home/user/OIP.jpg').conve\"…","counted":true,"n":3,"ok":true,"t":1796037696.152341,"tool":"type_text"}

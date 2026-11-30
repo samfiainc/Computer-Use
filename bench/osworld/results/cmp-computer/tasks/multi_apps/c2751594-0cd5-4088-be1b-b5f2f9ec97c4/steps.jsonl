@@ -1,0 +1,7 @@
+{"action":"click at (201, 404)","counted":true,"n":1,"ok":true,"t":1796055109.101218,"tool":"computer"}
+{"action":"click at (637, 180)","counted":true,"n":2,"ok":true,"t":1796055111.258728,"tool":"computer"}
+{"action":"click at (1865, 1041)","counted":true,"n":3,"ok":true,"t":1796055113.341151,"tool":"computer"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796055121.533178,"tool":"computer"}
+{"action":"press ctrl+alt+t","counted":true,"n":5,"ok":true,"t":1796055122.574354,"tool":"computer"}
+{"action":"type \"mkdir -p ~/docx_x && unzip -o -q ~/attached_file.docx -d ~/docx_x; ls -la ~/docx\"…","counted":true,"n":6,"ok":true,"t":1796055128.571486,"tool":"computer"}
+{"action":"type \"clear; cp ~/docx_x/word/media/image1.png ~/Pictures/image1.png && gsettings set \"…","counted":true,"n":7,"ok":true,"t":1796055138.359642,"tool":"computer"}

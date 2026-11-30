@@ -1,0 +1,5 @@
+{"action":"press ctrl+l","counted":true,"n":1,"ok":true,"t":1796010245.779222,"tool":"press_key"}
+{"action":"type \"discussions.flightaware.com/categories\\n\"","counted":true,"n":2,"ok":true,"t":1796010246.465977,"tool":"type_text"}
+{"action":"click at (636, 443)","counted":true,"n":3,"ok":true,"t":1796010256.762899,"tool":"click"}
+{"action":"click at (1336, 372)","counted":true,"n":4,"ok":true,"t":1796010259.882593,"tool":"click"}
+{"action":"click at (531, 424)","counted":true,"n":5,"ok":true,"t":1796010263.405188,"tool":"click"}

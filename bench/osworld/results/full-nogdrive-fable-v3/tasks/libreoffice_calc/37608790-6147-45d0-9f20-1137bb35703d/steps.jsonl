@@ -1,0 +1,14 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796016618.206985,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":2,"ok":true,"t":1796016618.419839,"tool":"type_text"}
+{"action":"type \"Benedict\\tCucumberbach\\tManager\\nBlake\\tDreary\\tCEO\\nBey\\tTwice\\tDirector\\nArnold\\tShawarm\"…","counted":true,"n":3,"ok":true,"t":1796016625.214798,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796016625.497136,"tool":"press_key"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796016625.718258,"tool":"press_key"}
+{"action":"click at (144, 186)","counted":true,"n":6,"ok":true,"t":1796016630.442098,"tool":"click"}
+{"action":"type \"C12\\n\"","counted":true,"n":7,"ok":true,"t":1796016630.660017,"tool":"type_text"}
+{"action":"type \"East\"","counted":true,"n":8,"ok":true,"t":1796016630.877324,"tool":"type_text"}
+{"action":"press forward_delete","counted":true,"n":9,"ok":true,"t":1796016631.012407,"tool":"press_key"}
+{"action":"press return","counted":true,"n":10,"ok":true,"t":1796016631.149047,"tool":"press_key"}
+{"action":"press up","counted":true,"n":11,"ok":true,"t":1796016631.300469,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796016631.477988,"tool":"press_key"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796016631.659526,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796016637.947528,"tool":"press_key"}

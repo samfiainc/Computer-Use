@@ -1,0 +1,2 @@
+{"action":"click at (612, 367)","counted":true,"n":1,"ok":true,"t":1796056292.619052,"tool":"computer"}
+{"action":"type \"mkdir -p fails; find . -path ./fails -prune -o -type f -name \\\"*failed.ipynb\\\" -pr\"…","counted":true,"n":2,"ok":true,"t":1796056295.495311,"tool":"computer"}

@@ -1,0 +1,10 @@
+{"action":"click at (1008, 210)","counted":true,"n":1,"ok":true,"t":1796044962.072668,"tool":"click"}
+{"action":"click at (1320, 432)","counted":true,"n":2,"ok":true,"t":1796044964.893972,"tool":"click"}
+{"action":"type \"Forward to Gmail\"","counted":true,"n":3,"ok":true,"t":1796044968.318993,"tool":"type_text"}
+{"action":"click at (1292, 510)","counted":true,"n":4,"ok":true,"t":1796044968.607887,"tool":"click"}
+{"action":"click at (648, 698)","counted":true,"n":5,"ok":true,"t":1796044968.91256,"tool":"click"}
+{"action":"click at (650, 354)","counted":true,"n":6,"ok":true,"t":1796044971.614997,"tool":"click"}
+{"action":"click at (1040, 698)","counted":true,"n":7,"ok":true,"t":1796044974.791479,"tool":"click"}
+{"action":"type \"anonym-x2024@gmail.com\"","counted":true,"n":8,"ok":true,"t":1796044975.197432,"tool":"type_text"}
+{"action":"click at (1389, 862)","counted":true,"n":9,"ok":true,"t":1796044975.493774,"tool":"click"}
+{"action":"click at (1376, 321)","counted":true,"n":10,"ok":true,"t":1796044977.745676,"tool":"click"}

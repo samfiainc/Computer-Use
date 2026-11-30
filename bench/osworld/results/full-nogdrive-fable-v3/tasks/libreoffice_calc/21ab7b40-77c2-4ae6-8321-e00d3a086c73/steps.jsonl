@@ -1,0 +1,21 @@
+{"action":"click at (147, 186)","counted":true,"n":1,"ok":true,"t":1796050098.348001,"tool":"click"}
+{"action":"type \"C1\\n\"","counted":true,"n":2,"ok":true,"t":1796050098.6187,"tool":"type_text"}
+{"action":"type \"Period Rate (%)\\n\"","counted":true,"n":3,"ok":true,"t":1796050098.995706,"tool":"type_text"}
+{"action":"click at (147, 186)","counted":true,"n":4,"ok":true,"t":1796050099.233885,"tool":"click"}
+{"action":"type \"C2:C25\\n\"","counted":true,"n":5,"ok":true,"t":1796050099.482897,"tool":"type_text"}
+{"action":"type \"=A2/B2\"","counted":true,"n":6,"ok":true,"t":1796050099.719597,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":7,"ok":true,"t":1796050099.901765,"tool":"press_key"}
+{"action":"click at (456, 76)","counted":true,"n":8,"ok":true,"t":1796050100.136758,"tool":"click"}
+{"action":"click at (492, 331)","counted":true,"n":9,"ok":true,"t":1796050102.392319,"tool":"click"}
+{"action":"click at (806, 381)","counted":true,"n":10,"ok":true,"t":1796050105.1769,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":11,"ok":true,"t":1796050105.414227,"tool":"click"}
+{"action":"type \"C20\\n\"","counted":true,"n":12,"ok":true,"t":1796050105.620733,"tool":"type_text"}
+{"action":"click at (567, 148)","counted":true,"n":13,"ok":true,"t":1796050105.834974,"tool":"click"}
+{"action":"click at (621, 492)","counted":true,"n":14,"ok":true,"t":1796050107.812583,"tool":"click"}
+{"action":"multi-click at (1237, 454)","counted":true,"n":15,"ok":true,"t":1796050111.895408,"tool":"click"}
+{"action":"type \"00ff00\\t\"","counted":true,"n":16,"ok":true,"t":1796050112.138862,"tool":"type_text"}
+{"action":"click at (1261, 823)","counted":true,"n":17,"ok":true,"t":1796050112.348874,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796050112.557219,"tool":"press_key"}
+{"action":"press return","counted":true,"n":19,"ok":true,"t":1796050113.785544,"tool":"press_key"}
+{"action":"click at (147, 186)","counted":true,"n":20,"ok":true,"t":1796050115.540551,"tool":"click"}
+{"action":"type \"C2\\n\"","counted":true,"n":21,"ok":true,"t":1796050115.746663,"tool":"type_text"}

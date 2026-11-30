@@ -1,0 +1,4 @@
+{"action":"click at (735, 735)","counted":true,"n":1,"ok":true,"t":1796047231.872593,"tool":"click"}
+{"action":"press ctrl+shift+x","counted":true,"n":2,"ok":true,"t":1796047232.27586,"tool":"press_key"}
+{"action":"type \"ms-python.python\"","counted":true,"n":3,"ok":true,"t":1796047234.509019,"tool":"type_text"}
+{"action":"click at (322, 219)","counted":true,"n":4,"ok":true,"t":1796047242.370167,"tool":"click"}

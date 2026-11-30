@@ -1,0 +1,8 @@
+{"action":"open https://example.com","counted":true,"n":1,"ok":true,"t":1796009175.678649,"tool":"open_url"}
+{"action":"focus window 54525956","counted":true,"n":2,"ok":true,"t":1796009178.470591,"tool":"focus_window"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796009179.083581,"tool":"press_key"}
+{"action":"type \"chrome://flags/#chrome-refresh-2023\\n\"","counted":true,"n":4,"ok":true,"t":1796009180.079578,"tool":"type_text"}
+{"action":"click at (882, 179)","counted":true,"n":5,"ok":true,"t":1796009185.729188,"tool":"click"}
+{"action":"type \"2023\"","counted":true,"n":6,"ok":true,"t":1796009185.96501,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796009192.343864,"tool":"press_key"}
+{"action":"type \"refresh\"","counted":true,"n":8,"ok":true,"t":1796009192.617661,"tool":"type_text"}

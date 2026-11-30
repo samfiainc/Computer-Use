@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796032137.630545,"tool":"launch_app"}
+{"action":"open https://colab.research.google.com/drive/1P7ivNLMosHyG7XOHmoh7CoqpXryKy3Qt?usp=sharing","counted":true,"n":2,"ok":true,"t":1796032138.09867,"tool":"open_url"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796032150.475386,"tool":"launch_app"}
+{"action":"type \"cd /home/user && git clone https://github.com/xlang-ai/instructor-embedding; cd \"…","counted":true,"n":4,"ok":true,"t":1796032153.502986,"tool":"type_text"}

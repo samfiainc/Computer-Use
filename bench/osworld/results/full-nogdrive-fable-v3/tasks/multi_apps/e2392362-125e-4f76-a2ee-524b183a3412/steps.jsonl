@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796035175.164755,"tool":"launch_app"}
+{"action":"type \"cd ~/Code/Website; ls -a | head -30; grep -nE \\\"^(name|title|repository|  name|  \"…","counted":true,"n":2,"ok":true,"t":1796035177.860566,"tool":"type_text"}
+{"action":"type \"clear; cd academicpages.github.io; ls -a | grep -i config; grep -nE \\\"^ *(name|em\"…","counted":true,"n":3,"ok":true,"t":1796035181.847829,"tool":"type_text"}
+{"action":"type \"clear; sed -i -e '13s/\\\"Your Name\\\"/\\\"Test Account\\\"/' -e '25s/\\\"Your Sidebar Name\\\"/\\\"\"…","counted":true,"n":4,"ok":true,"t":1796035189.415513,"tool":"type_text"}

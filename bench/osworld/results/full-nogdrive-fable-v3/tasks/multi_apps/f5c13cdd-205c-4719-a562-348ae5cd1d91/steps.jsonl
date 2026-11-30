@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796038430.518793,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Departments/finance && python3 -c \\\"import openpyxl;[print(*[c.val\"…","counted":true,"n":2,"ok":true,"t":1796038436.748975,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"import openpyxl;[print(ws.title, [repr(c.value) for c in r]) \"…","counted":true,"n":3,"ok":true,"t":1796038445.922843,"tool":"type_text"}
+{"action":"click at (1493, 354)","counted":true,"n":4,"ok":true,"t":1796038451.404345,"tool":"click"}
+{"action":"type \"fox@someuniversity.edu, iron@someuniversity.edu, nancy@someuniversity.edu, stell\"…","counted":true,"n":5,"ok":true,"t":1796038452.90646,"tool":"type_text"}

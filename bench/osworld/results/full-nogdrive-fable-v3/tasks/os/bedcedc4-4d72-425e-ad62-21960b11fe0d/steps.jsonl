@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042591.961348,"tool":"launch_app"}
+{"action":"type \"gsettings set org.gnome.settings-daemon.plugins.power idle-dim false; gsettings \"…","counted":true,"n":2,"ok":true,"t":1796042597.758982,"tool":"type_text"}

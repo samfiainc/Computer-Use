@@ -1,0 +1,11 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796033495.369648,"tool":"launch_app"}
+{"action":"type \"cd /tmp; for s in 0 2000 4000; do curl -sL \\\"https://arxiv.org/list/cs.CL/2023-10\"…","counted":true,"n":2,"ok":true,"t":1796033506.755767,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport re\\nt=open('l.html').read()\\nfor m in re.finditer(r'arX\"…","counted":true,"n":3,"ok":true,"t":1796033537.985219,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":4,"ok":true,"t":1796033544.62868,"tool":"type_text"}
+{"action":"click at (392, 359)","counted":true,"n":5,"ok":true,"t":1796033546.353436,"tool":"click"}
+{"action":"type \"Lemur: Harmonizing Natural Language and Code for Language Agents\\thttps://arxiv.o\"…","counted":true,"n":6,"ok":true,"t":1796033548.817309,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":7,"ok":true,"t":1796033548.972877,"tool":"press_key"}
+{"action":"press return","counted":true,"n":8,"ok":true,"t":1796033549.101257,"tool":"press_key"}
+{"action":"click at (942, 359)","counted":true,"n":9,"ok":true,"t":1796033551.347778,"tool":"click"}
+{"action":"click at (184, 186)","counted":true,"n":10,"ok":true,"t":1796033555.234013,"tool":"click"}
+{"action":"type \"B4\\n\"","counted":true,"n":11,"ok":true,"t":1796033555.411547,"tool":"type_text"}

@@ -1,0 +1,16 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796035718.331281,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796035721.532594,"tool":"press_key"}
+{"action":"type \"https://jimfan.me/\\n\"","counted":true,"n":3,"ok":true,"t":1796035721.916305,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":4,"ok":true,"t":1796035722.093679,"tool":"press_key"}
+{"action":"type \"https://ai.stanford.edu/~dahuang/\\n\"","counted":true,"n":5,"ok":true,"t":1796035722.743767,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":6,"ok":true,"t":1796035722.924625,"tool":"press_key"}
+{"action":"type \"https://www.cs.utexas.edu/~yukez/\\n\"","counted":true,"n":7,"ok":true,"t":1796035723.557987,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":8,"ok":true,"t":1796035723.7461,"tool":"press_key"}
+{"action":"type \"http://tensorlab.cms.caltech.edu/users/anima/\\n\"","counted":true,"n":9,"ok":true,"t":1796035724.578702,"tool":"type_text"}
+{"action":"press ctrl+shift+d","counted":true,"n":10,"ok":true,"t":1796035728.832207,"tool":"press_key"}
+{"action":"type \"Liked Authors\"","counted":true,"n":11,"ok":true,"t":1796035733.919021,"tool":"type_text"}
+{"action":"click at (774, 266)","counted":true,"n":12,"ok":true,"t":1796035734.133301,"tool":"click"}
+{"action":"click at (1269, 675)","counted":true,"n":13,"ok":true,"t":1796035734.341721,"tool":"click"}
+{"action":"press ctrl+t","counted":true,"n":14,"ok":true,"t":1796035735.503045,"tool":"press_key"}
+{"action":"type \"chrome://bookmarks\\n\"","counted":true,"n":15,"ok":true,"t":1796035735.935343,"tool":"type_text"}
+{"action":"multi-click at (742, 258)","counted":true,"n":16,"ok":true,"t":1796035740.178815,"tool":"click"}

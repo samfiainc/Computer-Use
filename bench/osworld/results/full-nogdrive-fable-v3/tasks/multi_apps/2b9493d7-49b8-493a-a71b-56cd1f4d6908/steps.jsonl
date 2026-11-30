@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030049.695063,"tool":"launch_app"}
+{"action":"focus window 56623442","counted":true,"n":2,"ok":true,"t":1796030052.601353,"tool":"focus_window"}
+{"action":"type \"pgrep -a soffice; killall -9 soffice.bin; sleep 2; pgrep -a soffice; echo remain\"…","counted":true,"n":3,"ok":true,"t":1796030054.107917,"tool":"type_text"}

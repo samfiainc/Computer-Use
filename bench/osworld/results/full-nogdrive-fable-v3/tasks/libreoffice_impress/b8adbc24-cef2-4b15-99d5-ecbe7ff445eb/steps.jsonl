@@ -1,0 +1,17 @@
+{"action":"click at (901, 358)","counted":true,"n":1,"ok":true,"t":1796024576.089903,"tool":"click"}
+{"action":"press escape","counted":true,"n":2,"ok":true,"t":1796024576.253706,"tool":"press_key"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796024576.422294,"tool":"press_key"}
+{"action":"click at (157, 351)","counted":true,"n":4,"ok":true,"t":1796024576.640224,"tool":"click"}
+{"action":"click at (901, 955)","counted":true,"n":5,"ok":true,"t":1796024576.844159,"tool":"click"}
+{"action":"press ctrl+v","counted":true,"n":6,"ok":true,"t":1796024577.030966,"tool":"press_key"}
+{"action":"press f2","counted":true,"n":7,"ok":true,"t":1796024577.968046,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796024578.124351,"tool":"press_key"}
+{"action":"type \"Online Shopping\"","counted":true,"n":9,"ok":true,"t":1796024578.445085,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":10,"ok":true,"t":1796024578.566191,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":11,"ok":true,"t":1796024582.600821,"tool":"press_key"}
+{"action":"click at (901, 992)","counted":true,"n":12,"ok":true,"t":1796024589.902181,"tool":"click"}
+{"action":"press tab","counted":true,"n":13,"ok":true,"t":1796024590.03119,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":14,"ok":true,"t":1796024592.621084,"tool":"press_key"}
+{"action":"click at (901, 992)","counted":true,"n":15,"ok":true,"t":1796024592.847216,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":16,"ok":true,"t":1796024595.351129,"tool":"press_key"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796024596.481088,"tool":"press_key"}

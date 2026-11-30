@@ -1,0 +1,39 @@
+{"action":"click at (506, 76)","counted":true,"n":1,"ok":true,"t":1796050591.793514,"tool":"computer"}
+{"action":"click at (535, 533)","counted":true,"n":2,"ok":true,"t":1796050593.993004,"tool":"computer"}
+{"action":"click at (901, 558)","counted":true,"n":3,"ok":true,"t":1796050596.622989,"tool":"computer"}
+{"action":"click at (1102, 490)","counted":true,"n":4,"ok":true,"t":1796050604.699165,"tool":"computer"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1796050605.144771,"tool":"computer"}
+{"action":"type \"Sub Main\\nd = ThisComponent\\nd.Sheets.insertNewByName(\\\"Sheet2\\\", 1)\\ns = d.Sheets.ge\"…","counted":true,"n":6,"ok":true,"t":1796050628.498038,"tool":"computer"}
+{"action":"press f5","counted":true,"n":7,"ok":true,"t":1796050628.935163,"tool":"computer"}
+{"action":"click at (34, 407)","counted":true,"n":8,"ok":true,"t":1796050632.149925,"tool":"computer"}
+{"action":"click at (1188, 819)","counted":true,"n":9,"ok":true,"t":1796050635.329243,"tool":"computer"}
+{"action":"click at (1102, 312)","counted":true,"n":10,"ok":true,"t":1796050635.743862,"tool":"computer"}
+{"action":"press f5","counted":true,"n":11,"ok":true,"t":1796050636.134082,"tool":"computer"}
+{"action":"press f5","counted":true,"n":12,"ok":true,"t":1796050640.798856,"tool":"computer"}
+{"action":"click at (506, 76)","counted":true,"n":13,"ok":true,"t":1796050641.452948,"tool":"computer"}
+{"action":"click at (535, 533)","counted":true,"n":14,"ok":true,"t":1796050642.001599,"tool":"computer"}
+{"action":"click at (898, 533)","counted":true,"n":15,"ok":true,"t":1796050642.428385,"tool":"computer"}
+{"action":"click at (738, 446)","counted":true,"n":16,"ok":true,"t":1796050645.954813,"tool":"computer"}
+{"action":"click at (819, 469)","counted":true,"n":17,"ok":true,"t":1796050648.065441,"tool":"computer"}
+{"action":"click at (1240, 791)","counted":true,"n":18,"ok":true,"t":1796050648.59828,"tool":"computer"}
+{"action":"click at (1240, 791)","counted":true,"n":19,"ok":true,"t":1796050650.701776,"tool":"computer"}
+{"action":"click at (307, 1046)","counted":true,"n":20,"ok":true,"t":1796050653.298121,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":21,"ok":true,"t":1796050656.056165,"tool":"computer"}
+{"action":"click at (1188, 819)","counted":true,"n":22,"ok":true,"t":1796050660.645593,"tool":"computer"}
+{"action":"click at (1102, 312)","counted":true,"n":23,"ok":true,"t":1796050663.979019,"tool":"computer"}
+{"action":"press ctrl+a","counted":true,"n":24,"ok":true,"t":1796050664.389449,"tool":"computer"}
+{"action":"type \"Sub Main\\nd = ThisComponent\\ns = d.Sheets.getByName(\\\"Sheet2\\\")\\ncur = d.Sheets.getBy\"…","counted":true,"n":25,"ok":true,"t":1796050682.6325,"tool":"computer"}
+{"action":"press f5","counted":true,"n":26,"ok":true,"t":1796050682.961952,"tool":"computer"}
+{"action":"click at (34, 407)","counted":true,"n":27,"ok":true,"t":1796050686.26429,"tool":"computer"}
+{"action":"click at (808, 490)","counted":true,"n":28,"ok":true,"t":1796050689.421494,"tool":"computer"}
+{"action":"click at (34, 816)","counted":true,"n":29,"ok":true,"t":1796050691.902628,"tool":"computer"}
+{"action":"click at (993, 612)","counted":true,"n":30,"ok":true,"t":1796050696.316109,"tool":"computer"}
+{"action":"press shift+f5","counted":true,"n":31,"ok":true,"t":1796050696.683246,"tool":"computer"}
+{"action":"click at (1347, 735)","counted":true,"n":32,"ok":true,"t":1796050697.282658,"tool":"computer"}
+{"action":"press ctrl+a","counted":true,"n":33,"ok":true,"t":1796050697.690564,"tool":"computer"}
+{"action":"type \"Sub Main\\nd = ThisComponent\\ns = d.Sheets.getByName(\\\"Sheet2\\\")\\ncur = d.Sheets.getBy\"…","counted":true,"n":34,"ok":true,"t":1796050718.457719,"tool":"computer"}
+{"action":"press f5","counted":true,"n":35,"ok":true,"t":1796050718.912791,"tool":"computer"}
+{"action":"click at (34, 407)","counted":true,"n":36,"ok":true,"t":1796050721.844076,"tool":"computer"}
+{"action":"click at (808, 490)","counted":true,"n":37,"ok":true,"t":1796050724.986094,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":38,"ok":true,"t":1796050725.28241,"tool":"computer"}
+{"action":"press return","counted":true,"n":39,"ok":true,"t":1796050725.792681,"tool":"computer"}

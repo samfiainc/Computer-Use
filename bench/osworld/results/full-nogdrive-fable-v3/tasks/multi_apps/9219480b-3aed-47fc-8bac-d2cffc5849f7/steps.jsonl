@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034762.436864,"tool":"launch_app"}
+{"action":"type \"cd $(dirname $(find ~ / -name tetris.py -not -path '*/proc/*' 2>/dev/null | head\"…","counted":true,"n":2,"ok":true,"t":1796034766.917861,"tool":"type_text"}
+{"action":"click at (776, 87)","counted":true,"n":3,"ok":true,"t":1796034771.404088,"tool":"click"}
+{"action":"type \"clear; head -57 tetris.py | pr -2 -t -w 190\\n\"","counted":true,"n":4,"ok":true,"t":1796034778.381659,"tool":"type_text"}
+{"action":"type \"clear; wc -l block.py; grep -n -A14 'def \\\\|class \\\\|^import\\\\|^from' block.py | ta\"…","counted":true,"n":5,"ok":true,"t":1796034781.027351,"tool":"type_text"}
+{"action":"type \"clear; sed -i '57s/.*/        old_rotation = self.block.rotation\\\\n        self.b\"…","counted":true,"n":6,"ok":true,"t":1796034789.209827,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport random\\nfrom tetris import Tetris\\nfor n in range(300):\"…","counted":true,"n":7,"ok":true,"t":1796034798.248465,"tool":"type_text"}

@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042806.764863,"tool":"launch_app"}
+{"action":"type \"gsettings set org.gnome.desktop.notifications show-banners false; gsettings get \"…","counted":true,"n":2,"ok":true,"t":1796042811.939356,"tool":"type_text"}

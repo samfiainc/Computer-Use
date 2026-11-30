@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796014157.752127,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop ~ ~/Pictures; which convert gimp python3; python3 -c \\\"import PI\"…","counted":true,"n":2,"ok":true,"t":1796014161.9145,"tool":"type_text"}
+{"action":"type \"clear; find / -xdev \\\\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -i\"…","counted":true,"n":3,"ok":true,"t":1796014172.606384,"tool":"type_text"}
+{"action":"type \"clear; find /home /tmp /mnt /media -xdev -type f \\\\( -iname '*.png' -o -iname '*.\"…","counted":true,"n":4,"ok":true,"t":1796014190.659688,"tool":"type_text"}

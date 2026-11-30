@@ -1,0 +1,11 @@
+{"action":"click at (159, 186)","counted":true,"n":1,"ok":true,"t":1796015246.99026,"tool":"click"}
+{"action":"type \"F2:F23\\n\"","counted":true,"n":2,"ok":true,"t":1796015247.245037,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":3,"ok":true,"t":1796015247.527802,"tool":"click"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796015255.705199,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796015256.011449,"tool":"launch_app"}
+{"action":"type \"libreoffice --version; ps aux | grep -o 'soffice.bin.*' | head -3; ls ~ ~/Deskto\"…","counted":true,"n":6,"ok":true,"t":1796015260.484895,"tool":"type_text"}
+{"action":"type \"clear; cat > /tmp/sp.py <<'EOF'\\nimport zipfile, shutil, sys\\np='/home/user/OrderI\"…","counted":true,"n":7,"ok":true,"t":1796015302.889614,"tool":"type_text"}
+{"action":"type \"clear; unzip -p /home/user/OrderId_Month_Chart.xlsx xl/worksheets/sheet1.xml | g\"…","counted":true,"n":8,"ok":true,"t":1796015318.817273,"tool":"type_text"}
+{"action":"click at (1224, 735)","counted":true,"n":9,"ok":true,"t":1796015323.43838,"tool":"click"}
+{"action":"click at (89, 76)","counted":true,"n":10,"ok":true,"t":1796015323.709273,"tool":"click"}
+{"action":"click at (121, 278)","counted":true,"n":11,"ok":true,"t":1796015326.709386,"tool":"click"}

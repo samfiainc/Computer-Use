@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796041055.106447,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && python3 -c \\\"\\nfrom PIL import Image\\nim=Image.open('tilearray.png'\"…","counted":true,"n":2,"ok":true,"t":1796041066.876055,"tool":"type_text"}
+{"action":"type \"eog tilearray.png &\\n\"","counted":true,"n":3,"ok":true,"t":1796041076.834623,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796041098.932247,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796041099.26323,"tool":"launch_app"}
+{"action":"type \"clear; python3 -c \\\"\\nfrom PIL import Image\\nimport colorsys\\nim=Image.open('tilearr\"…","counted":true,"n":6,"ok":true,"t":1796041108.423564,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop; python3 -c \\\"\\nfrom PIL import Image\\nimport colorsys\\nim=Image\"…","counted":true,"n":7,"ok":true,"t":1796041125.338541,"tool":"type_text"}

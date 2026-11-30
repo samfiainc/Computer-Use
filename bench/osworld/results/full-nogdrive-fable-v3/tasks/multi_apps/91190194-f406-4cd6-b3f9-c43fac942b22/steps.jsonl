@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796041195.761137,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && gimp cola.png -b '(let* ((img (car (gimp-file-load 1 \\\"cola.png\\\" \"…","counted":true,"n":2,"ok":true,"t":1796041208.476598,"tool":"type_text"}
+{"action":"focus window 0","counted":true,"n":3,"ok":false,"t":1796041223.641665,"tool":"focus_window"}
+{"action":"focus window 69209592","counted":true,"n":4,"ok":true,"t":1796041226.826911,"tool":"focus_window"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796041226.991134,"tool":"press_key"}
+{"action":"focus window 62914570","counted":true,"n":6,"ok":true,"t":1796041227.035633,"tool":"focus_window"}
+{"action":"type \"file ~/Desktop/c*.png; cat /tmp/g.log\\n\"","counted":true,"n":7,"ok":true,"t":1796041227.73478,"tool":"type_text"}

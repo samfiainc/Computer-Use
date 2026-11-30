@@ -1,0 +1,20 @@
+{"action":"open https://www.bing.com/search?q=深圳+福田区+出入境+24小时自助签注机+地址","counted":true,"n":1,"ok":true,"t":1796038946.290792,"tool":"open_url"}
+{"action":"focus window 71303212","counted":true,"n":2,"ok":true,"t":1796038949.195816,"tool":"focus_window"}
+{"action":"open https://www.baidu.com/s?wd=深圳福田区24小时自助签注机地址 本地宝","counted":true,"n":3,"ok":true,"t":1796038957.190147,"tool":"open_url"}
+{"action":"open https://cn.bing.com/search?q=深圳24小时自助签注点+福田区+地址+本地宝+港澳通行证&ensearch=0","counted":true,"n":4,"ok":true,"t":1796038964.78276,"tool":"open_url"}
+{"action":"open https://html.duckduckgo.com/html/?q=深圳 福田区 出入境 24小时自助签注 网点 地址","counted":true,"n":5,"ok":true,"t":1796038974.95139,"tool":"open_url"}
+{"action":"open https://www.sogou.com/web?query=深圳福田区24小时自助签注机地址","counted":true,"n":6,"ok":true,"t":1796038983.857811,"tool":"open_url"}
+{"action":"click at (415, 1029)","counted":true,"n":7,"ok":true,"t":1796038992.353778,"tool":"click"}
+{"action":"press ctrl+-","counted":true,"n":8,"ok":true,"t":1796039006.090555,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":9,"ok":true,"t":1796039006.318404,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":10,"ok":true,"t":1796039006.477383,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":11,"ok":true,"t":1796039006.638232,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":12,"ok":true,"t":1796039006.783813,"tool":"scroll"}
+{"action":"press ctrl+0","counted":true,"n":13,"ok":true,"t":1796039015.287408,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":14,"ok":true,"t":1796039016.145498,"tool":"focus_window"}
+{"action":"click at (980, 612)","counted":true,"n":15,"ok":true,"t":1796039017.174672,"tool":"click"}
+{"action":"type \"深圳市福田区福强路3028号金沙嘴大厦\\n深圳市福田区天安数码城昌泰公寓一楼\\n深圳市福田区滨河大道2033号\\n深圳市福田区竹子林五路12号\\n深圳市福田区八卦路38\"…","counted":true,"n":16,"ok":true,"t":1796039025.402777,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":17,"ok":true,"t":1796039026.397099,"tool":"press_key"}
+{"action":"press return","counted":true,"n":18,"ok":true,"t":1796039027.325174,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":19,"ok":true,"t":1796039030.534771,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796039031.706441,"tool":"press_key"}

@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043560.196661,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Desktop; ls -d photos cpjpg; find photos -name '*.jpg' -type f; find\"…","counted":true,"n":2,"ok":true,"t":1796043566.747895,"tool":"type_text"}
+{"action":"type \"clear; find photos -name '*.jpg' -type f -exec cp {} cpjpg/ \\\\; ; ls -la cpjpg\\n\"","counted":true,"n":3,"ok":true,"t":1796043571.306222,"tool":"type_text"}

@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796042733.630126,"tool":"launch_app"}
+{"action":"type \"clear; getent passwd | grep -i charles; ls /home\\n\"","counted":true,"n":2,"ok":true,"t":1796042738.848026,"tool":"type_text"}
+{"action":"type \"id Charles; id charles; getent passwd | wc -l\\n\"","counted":true,"n":3,"ok":true,"t":1796042744.838254,"tool":"type_text"}

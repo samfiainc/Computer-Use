@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796044066.145909,"tool":"launch_app"}
+{"action":"type \"cd /tmp/test_files && find . -printf '%p %y %TY-%Tm-%Td %TH:%TM\\\\n' | sort; date\\n\"","counted":true,"n":2,"ok":true,"t":1796044071.3978,"tool":"type_text"}
+{"action":"type \"clear; find /tmp/test_files -type f -mtime +29 ! -name '*.gz' -exec gzip {} \\\\; ;\"…","counted":true,"n":3,"ok":true,"t":1796044086.847608,"tool":"type_text"}

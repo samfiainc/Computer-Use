@@ -1,0 +1,7 @@
+{"action":"click at (201, 404)","counted":true,"n":1,"ok":true,"t":1796040141.541324,"tool":"click"}
+{"action":"click at (612, 180)","counted":true,"n":2,"ok":true,"t":1796040144.116557,"tool":"click"}
+{"action":"click at (1865, 1041)","counted":true,"n":3,"ok":true,"t":1796040146.569531,"tool":"click"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796040151.24864,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796040154.834916,"tool":"launch_app"}
+{"action":"type \"cd ~ && ls -la attached_file.docx && mkdir -p /tmp/dx && unzip -o -q attached_fi\"…","counted":true,"n":6,"ok":true,"t":1796040161.210257,"tool":"type_text"}
+{"action":"type \"clear; cp /tmp/dx/word/media/image1.png ~/Pictures/image1.png && gsettings set o\"…","counted":true,"n":7,"ok":true,"t":1796040170.654825,"tool":"type_text"}

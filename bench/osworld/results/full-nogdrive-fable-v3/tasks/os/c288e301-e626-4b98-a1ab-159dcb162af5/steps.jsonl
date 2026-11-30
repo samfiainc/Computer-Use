@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043781.136776,"tool":"launch_app"}
+{"action":"type \"ls /usr/bin/python* /usr/local/bin/python* ; update-alternatives --list python; \"…","counted":true,"n":2,"ok":true,"t":1796043786.011519,"tool":"type_text"}

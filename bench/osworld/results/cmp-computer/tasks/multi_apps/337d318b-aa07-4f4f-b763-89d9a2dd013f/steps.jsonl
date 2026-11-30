@@ -1,0 +1,7 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796054529.247202,"tool":"computer"}
+{"action":"type \"cd ~/Desktop; ls -la . ~ | head -60; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext \"…","counted":true,"n":2,"ok":true,"t":1796054531.996925,"tool":"computer"}
+{"action":"press ctrl+alt+t","counted":true,"n":3,"ok":true,"t":1796054534.717822,"tool":"computer"}
+{"action":"multi-click at (624, 78)","counted":true,"n":4,"ok":true,"t":1796054540.573626,"tool":"computer"}
+{"action":"type \"cd ~/Desktop; ls -a . ; find ~ -iname '*problematic*' 2>/dev/null; for f in *.pd\"…","counted":true,"n":5,"ok":true,"t":1796054544.090508,"tool":"computer"}
+{"action":"type \"clear; pdftotext -layout Bank-Statement.pdf - | grep -v '^\\\\s*$' | cut -c1-190 | \"…","counted":true,"n":6,"ok":true,"t":1796054552.789683,"tool":"computer"}
+{"action":"type \"clear; find / -iname '*problematic*' -not -path '/proc/*' 2>/dev/null; echo ---;\"…","counted":true,"n":7,"ok":true,"t":1796054562.637306,"tool":"computer"}

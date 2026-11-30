@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030482.521497,"tool":"launch_app"}
+{"action":"type \"cd ~; F=$(find ~ /tmp -name Dickinson_Slides.pptx 2>/dev/null | head -1); echo $\"…","counted":true,"n":2,"ok":true,"t":1796030497.08604,"tool":"type_text"}
+{"action":"click at (778, 87)","counted":true,"n":3,"ok":true,"t":1796030501.968722,"tool":"click"}
+{"action":"type \"clear; python3 -c \\\"import pptx,docx;print('ok')\\\"; python3 -c \\\"\\nimport re,glob\\nfo\"…","counted":true,"n":4,"ok":true,"t":1796030510.036572,"tool":"type_text"}
+{"action":"type \"clear; cd /tmp && printf 'This is opening slide.\\\\nCover slide option #1\\\\nCover s\"…","counted":true,"n":5,"ok":true,"t":1796030521.084574,"tool":"type_text"}

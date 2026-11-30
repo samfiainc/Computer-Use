@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796039363.677631,"tool":"launch_app"}
+{"action":"type \"cd ~/Music; ls; which kid3-cli kid3 picard id3v2 mid3v2 eyeD3 ffmpeg; python3 -c\"…","counted":true,"n":2,"ok":true,"t":1796039367.683625,"tool":"type_text"}
+{"action":"type \"clear; mkdir -p /tmp/tagfix; for f in *.mp3; do b=\\\"${f%.mp3}\\\"; a=\\\"${b%% - *}\\\"; t\"…","counted":true,"n":3,"ok":true,"t":1796039379.766968,"tool":"type_text"}
+{"action":"type \"clear; file Huang*; xxd Huang* | head -20; xxd Huang* | tail -5; ls /tmp/tagfix\\n\"","counted":true,"n":4,"ok":true,"t":1796039387.178884,"tool":"type_text"}
+{"action":"type \"clear; grep -o 'uc-download-link[^>]*>\\\\|action=\\\"[^\\\"]*\\\"\\\\|name=\\\"[^\\\"]*\\\" value=\\\"[^\\\"]\"…","counted":true,"n":5,"ok":true,"t":1796039397.672973,"tool":"type_text"}
+{"action":"type \"clear; mkdir -p /tmp/dl && curl -sL -o /tmp/dl/h.mp3 'https://drive.usercontent.\"…","counted":true,"n":6,"ok":true,"t":1796039409.867317,"tool":"type_text"}
+{"action":"type \"clear; f='Huang An - I Know Missing is Painful.mp3'; ffmpeg -nostdin -loglevel e\"…","counted":true,"n":7,"ok":true,"t":1796039435.690295,"tool":"type_text"}

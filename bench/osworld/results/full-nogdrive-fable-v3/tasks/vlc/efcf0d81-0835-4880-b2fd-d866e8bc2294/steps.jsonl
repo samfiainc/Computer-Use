@@ -1,0 +1,4 @@
+{"action":"click at (262, 73)","counted":true,"n":1,"ok":true,"t":1796046020.111193,"tool":"click"}
+{"action":"click at (313, 310)","counted":true,"n":2,"ok":true,"t":1796046024.582114,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796046026.395,"tool":"launch_app"}
+{"action":"type \"f=$(ls -t ~/Pictures/vlcsnap-*.png | head -1); gsettings set org.gnome.desktop.b\"…","counted":true,"n":4,"ok":true,"t":1796046032.988331,"tool":"type_text"}

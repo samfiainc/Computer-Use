@@ -1,0 +1,22 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796039827.984885,"tool":"launch_app"}
+{"action":"type \"clear; ps aux | grep -E 'vlc|soffice' | grep -v grep | cut -c1-400; find / -name\"…","counted":true,"n":2,"ok":true,"t":1796039834.213954,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop && ffmpeg -y -loglevel error -i planet.mp4 -vn -acodec pcm_s\"…","counted":true,"n":3,"ok":true,"t":1796039845.518498,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":4,"ok":true,"t":1796039855.990804,"tool":"focus_window"}
+{"action":"click at (154, 242)","counted":true,"n":5,"ok":true,"t":1796039856.322052,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":6,"ok":true,"t":1796039856.551185,"tool":"click"}
+{"action":"click at (403, 658)","counted":true,"n":7,"ok":true,"t":1796039860.473398,"tool":"click"}
+{"action":"click at (1784, 818)","counted":true,"n":8,"ok":true,"t":1796039863.118613,"tool":"click"}
+{"action":"click at (1751, 284)","counted":true,"n":9,"ok":true,"t":1796039866.057014,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":10,"ok":true,"t":1796039868.240212,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/planet.wav\\n\"","counted":true,"n":11,"ok":true,"t":1796039868.752768,"tool":"type_text"}
+{"action":"click at (1466, 69)","counted":true,"n":12,"ok":true,"t":1796039874.114802,"tool":"click"}
+{"action":"click at (1712, 853)","counted":true,"n":13,"ok":true,"t":1796039881.798982,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796039881.962506,"tool":"press_key"}
+{"action":"press return","counted":true,"n":15,"ok":true,"t":1796039884.08962,"tool":"press_key"}
+{"action":"press ctrl+z","counted":true,"n":16,"ok":true,"t":1796039893.634472,"tool":"press_key"}
+{"action":"click at (154, 242)","counted":true,"n":17,"ok":true,"t":1796039895.362028,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796039899.156314,"tool":"press_key"}
+{"action":"click at (89, 76)","counted":true,"n":19,"ok":true,"t":1796039906.403734,"tool":"click"}
+{"action":"click at (114, 329)","counted":true,"n":20,"ok":true,"t":1796039910.030762,"tool":"click"}
+{"action":"focus window 73400330","counted":true,"n":21,"ok":true,"t":1796039916.862965,"tool":"focus_window"}
+{"action":"type \"clear; ls -la --time-style=full-iso; date; unzip -l Minimalist_Business_Slides.p\"…","counted":true,"n":22,"ok":true,"t":1796039921.181249,"tool":"type_text"}

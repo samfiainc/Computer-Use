@@ -1,0 +1,26 @@
+{"action":"open https://www.macys.com/shop/mens-clothing/mens-shirts?id=20626","counted":true,"n":1,"ok":true,"t":1796011498.548455,"tool":"open_url"}
+{"action":"click at (857, 126)","counted":true,"n":2,"ok":true,"t":1796011501.324937,"tool":"click"}
+{"action":"type \"https://www.macys.com/shop/mens-clothing/mens-shirts?id=20626\\n\"","counted":true,"n":3,"ok":true,"t":1796011502.416867,"tool":"type_text"}
+{"action":"press ctrl+q","counted":true,"n":4,"ok":true,"t":1796011513.918025,"tool":"press_key"}
+{"action":"click at (857, 126)","counted":true,"n":5,"ok":true,"t":1796011516.174555,"tool":"click"}
+{"action":"type \"https://www.macys.com/shop/mens-clothing/mens-shirts?id=20626\\n\"","counted":true,"n":6,"ok":true,"t":1796011517.186537,"tool":"type_text"}
+{"action":"click at (1900, 45)","counted":true,"n":7,"ok":true,"t":1796011527.600178,"tool":"click"}
+{"action":"click at (857, 126)","counted":true,"n":8,"ok":true,"t":1796011532.253423,"tool":"click"}
+{"action":"type \"https://www.macys.com/shop/mens-clothing/mens-shirts?id=20626\\n\"","counted":true,"n":9,"ok":true,"t":1796011533.228741,"tool":"type_text"}
+{"action":"click at (312, 987)","counted":true,"n":10,"ok":true,"t":1796011544.204041,"tool":"click"}
+{"action":"click at (1668, 440)","counted":true,"n":11,"ok":true,"t":1796011547.140138,"tool":"click"}
+{"action":"click at (1479, 531)","counted":true,"n":12,"ok":true,"t":1796011549.503155,"tool":"click"}
+{"action":"click at (1660, 440)","counted":true,"n":13,"ok":true,"t":1796011552.252331,"tool":"click"}
+{"action":"click at (1660, 410)","counted":true,"n":14,"ok":true,"t":1796011555.737495,"tool":"click"}
+{"action":"click at (1592, 649)","counted":true,"n":15,"ok":true,"t":1796011560.775245,"tool":"click"}
+{"action":"click at (1607, 862)","counted":true,"n":16,"ok":true,"t":1796011564.861341,"tool":"click"}
+{"action":"click at (1653, 658)","counted":true,"n":17,"ok":true,"t":1796011570.690982,"tool":"click"}
+{"action":"scroll","counted":true,"n":18,"ok":true,"t":1796011570.842926,"tool":"scroll"}
+{"action":"click at (1521, 955)","counted":true,"n":19,"ok":true,"t":1796011574.359516,"tool":"click"}
+{"action":"scroll","counted":true,"n":20,"ok":true,"t":1796011576.041921,"tool":"scroll"}
+{"action":"click at (1653, 898)","counted":true,"n":21,"ok":true,"t":1796011579.776923,"tool":"click"}
+{"action":"scroll","counted":true,"n":22,"ok":true,"t":1796011581.463075,"tool":"scroll"}
+{"action":"click at (1479, 765)","counted":true,"n":23,"ok":true,"t":1796011584.57818,"tool":"click"}
+{"action":"click at (1773, 1038)","counted":true,"n":24,"ok":true,"t":1796011590.130861,"tool":"click"}
+{"action":"scroll","counted":true,"n":25,"ok":true,"t":1796011595.347037,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":26,"ok":true,"t":1796011600.4396,"tool":"scroll"}

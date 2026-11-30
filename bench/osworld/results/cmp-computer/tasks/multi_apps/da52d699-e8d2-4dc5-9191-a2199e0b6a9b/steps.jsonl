@@ -1,0 +1,13 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796055435.71178,"tool":"computer"}
+{"action":"type \"ls ~/Desktop; soffice --writer ~/Desktop/book_list_result.docx &\\n\"","counted":true,"n":2,"ok":true,"t":1796055437.250472,"tool":"computer"}
+{"action":"press ctrl+z","counted":true,"n":3,"ok":true,"t":1796055444.54038,"tool":"computer"}
+{"action":"press ctrl+o","counted":true,"n":4,"ok":true,"t":1796055445.002081,"tool":"computer"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796055448.652461,"tool":"computer"}
+{"action":"type \"/home/user/Desktop/book_list_result.docx\\n\"","counted":true,"n":6,"ok":true,"t":1796055449.722331,"tool":"computer"}
+{"action":"click at (1550, 69)","counted":true,"n":7,"ok":true,"t":1796055456.09827,"tool":"computer"}
+{"action":"click at (965, 367)","counted":true,"n":8,"ok":true,"t":1796055462.452109,"tool":"computer"}
+{"action":"type \"Out of the Silent Planet\"","counted":true,"n":9,"ok":true,"t":1796055463.169337,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796055463.406107,"tool":"computer"}
+{"action":"press return","counted":true,"n":11,"ok":true,"t":1796055463.836328,"tool":"computer"}
+{"action":"press delete","counted":true,"n":12,"ok":true,"t":1796055466.268543,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796055466.74603,"tool":"computer"}

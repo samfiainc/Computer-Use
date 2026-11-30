@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037493.726885,"tool":"launch_app"}
+{"action":"type \"ls\\n\"","counted":true,"n":2,"ok":true,"t":1796037499.245024,"tool":"type_text"}
+{"action":"press alt+f2","counted":true,"n":3,"ok":true,"t":1796037499.426853,"tool":"press_key"}
+{"action":"type \"gnome-screenshot -w -d 3 -f /home/user/Desktop/ls.png\\n\"","counted":true,"n":4,"ok":true,"t":1796037501.850307,"tool":"type_text"}
+{"action":"type \"file ~/Desktop/ls.png\\n\"","counted":true,"n":5,"ok":true,"t":1796037508.30603,"tool":"type_text"}

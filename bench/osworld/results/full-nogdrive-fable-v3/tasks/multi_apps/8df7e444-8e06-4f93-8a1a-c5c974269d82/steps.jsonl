@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796037297.747448,"tool":"launch_app"}
+{"action":"type \"cd ~; ls -la ~ ~/Desktop; python3 -c \\\"import docx;print('\\\\n'.join(p.text for p i\"…","counted":true,"n":2,"ok":true,"t":1796037304.681097,"tool":"type_text"}
+{"action":"type \"clear; ls ~/*.docx ~/*.pdf ~/*.zip; for f in ~/*.docx; do soffice -env:UserInsta\"…","counted":true,"n":3,"ok":true,"t":1796037312.656557,"tool":"type_text"}
+{"action":"type \"clear; cd ~ && zip essay_submission.zip Recruitment_and_retention_of_health_prof\"…","counted":true,"n":4,"ok":true,"t":1796037330.36863,"tool":"type_text"}

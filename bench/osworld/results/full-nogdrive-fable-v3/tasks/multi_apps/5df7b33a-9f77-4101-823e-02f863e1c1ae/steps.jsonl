@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796041833.375938,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop/book; ls -la; pdfinfo 1*.pdf | grep -E 'Pages|Producer|Title'; whic\"…","counted":true,"n":2,"ok":true,"t":1796041841.335106,"tool":"type_text"}
+{"action":"type \"clear; mkdir /tmp/pg; pdfseparate Spectral*.pdf /tmp/pg/%03d.pdf; mk(){ s=$1; e=\"…","counted":true,"n":3,"ok":true,"t":1796041858.246194,"tool":"type_text"}
+{"action":"type \"clear; ls -1; for f in [1-8]*.pdf; do pdftotext -l 1 \\\"$f\\\" - | grep -m1 -E '^[1-8\"…","counted":true,"n":4,"ok":true,"t":1796041869.783199,"tool":"type_text"}

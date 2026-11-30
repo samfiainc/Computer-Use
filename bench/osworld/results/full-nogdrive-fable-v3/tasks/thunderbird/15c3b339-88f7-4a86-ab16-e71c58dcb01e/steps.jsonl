@@ -1,0 +1,8 @@
+{"action":"focus window 54526009","counted":true,"n":1,"ok":true,"t":1796044448.620134,"tool":"focus_window"}
+{"action":"click at (342, 457)","counted":true,"n":2,"ok":true,"t":1796044455.18372,"tool":"click"}
+{"action":"type \"anonym-x2024@outlook.com\"","counted":true,"n":3,"ok":true,"t":1796044455.659637,"tool":"type_text"}
+{"action":"click at (210, 568)","counted":true,"n":4,"ok":true,"t":1796044456.010104,"tool":"click"}
+{"action":"type \"password\"","counted":true,"n":5,"ok":true,"t":1796044456.241039,"tool":"type_text"}
+{"action":"click at (136, 568)","counted":true,"n":6,"ok":true,"t":1796044459.376961,"tool":"click"}
+{"action":"click at (340, 533)","counted":true,"n":7,"ok":true,"t":1796044459.616971,"tool":"click"}
+{"action":"type \"password\"","counted":true,"n":8,"ok":true,"t":1796044459.843805,"tool":"type_text"}

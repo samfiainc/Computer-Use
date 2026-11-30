@@ -1,0 +1,16 @@
+{"action":"activate pid 3508","counted":true,"n":1,"ok":true,"t":1796045407.112959,"tool":"activate_app"}
+{"action":"click at (394, 627)","counted":true,"n":2,"ok":true,"t":1796045420.418437,"tool":"click"}
+{"action":"click at (490, 638)","counted":true,"n":3,"ok":true,"t":1796045423.578157,"tool":"click"}
+{"action":"click at (747, 692)","counted":true,"n":4,"ok":true,"t":1796045423.80438,"tool":"click"}
+{"action":"click at (1269, 84)","counted":true,"n":5,"ok":true,"t":1796045425.535918,"tool":"click"}
+{"action":"click at (1052, 349)","counted":true,"n":6,"ok":true,"t":1796045428.236496,"tool":"click"}
+{"action":"click at (1117, 318)","counted":true,"n":7,"ok":true,"t":1796045431.357465,"tool":"click"}
+{"action":"click at (780, 530)","counted":true,"n":8,"ok":true,"t":1796045434.884988,"tool":"click"}
+{"action":"type \"smtp-mail.outlook.com\"","counted":true,"n":9,"ok":true,"t":1796045435.298292,"tool":"type_text"}
+{"action":"click at (768, 749)","counted":true,"n":10,"ok":true,"t":1796045435.509712,"tool":"click"}
+{"action":"type \"anonym-x2024@outlook.com\"","counted":true,"n":11,"ok":true,"t":1796045435.943185,"tool":"type_text"}
+{"action":"click at (768, 665)","counted":true,"n":12,"ok":true,"t":1796045436.16772,"tool":"click"}
+{"action":"click at (681, 726)","counted":true,"n":13,"ok":true,"t":1796045438.482564,"tool":"click"}
+{"action":"click at (768, 709)","counted":true,"n":14,"ok":true,"t":1796045438.697971,"tool":"click"}
+{"action":"click at (708, 595)","counted":true,"n":15,"ok":true,"t":1796045441.567383,"tool":"click"}
+{"action":"click at (984, 787)","counted":true,"n":16,"ok":true,"t":1796045441.800232,"tool":"click"}

@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796034670.459339,"tool":"launch_app"}
+{"action":"type \"cd \\\"$(dirname \\\"$(find / -name snake.py -not -path '*/proc/*' 2>/dev/null | grep \"…","counted":true,"n":2,"ok":true,"t":1796034677.335047,"tool":"type_text"}
+{"action":"multi-click at (778, 87)","counted":true,"n":3,"ok":true,"t":1796034681.448632,"tool":"click"}
+{"action":"type \"clear; sed -i 's|^        self.position = (random.randint(0, WIDTH-SNAKE_SIZE), \"…","counted":true,"n":4,"ok":true,"t":1796034695.846025,"tool":"type_text"}

@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043017.835116,"tool":"launch_app"}
+{"action":"type \"find ~ / -name 'todo_list_Jan_*' -not -path '/proc/*' 2>/dev/null; mv ~/Desktop/\"…","counted":true,"n":2,"ok":true,"t":1796043023.960725,"tool":"type_text"}

@@ -1,0 +1,16 @@
+{"action":"press ctrl+alt+t","counted":true,"n":1,"ok":true,"t":1796055214.449217,"tool":"computer"}
+{"action":"type \"for u in leuchine taoyds ikekonglp; do echo == $u; curl -sL https://$u.github.io\"…","counted":true,"n":2,"ok":true,"t":1796055217.945145,"tool":"computer"}
+{"action":"press escape","counted":true,"n":3,"ok":true,"t":1796055220.612757,"tool":"computer"}
+{"action":"press ctrl+alt+t","counted":true,"n":4,"ok":true,"t":1796055221.220811,"tool":"computer"}
+{"action":"multi-click at (473, 86)","counted":true,"n":5,"ok":true,"t":1796055227.278806,"tool":"computer"}
+{"action":"type \"for u in leuchine taoyds ikekonglp; do echo == $u; curl -sL https://$u.github.io\"…","counted":true,"n":6,"ok":true,"t":1796055230.528993,"tool":"computer"}
+{"action":"type \"clear; for u in leuchine taoyds ikekonglp; do echo == $u; curl -sL https://$u.gi\"…","counted":true,"n":7,"ok":true,"t":1796055240.921184,"tool":"computer"}
+{"action":"type \"clear; curl -sL https://ikekonglp.github.io/ | grep -i -n -E 'lpk|e-?mail|contac\"…","counted":true,"n":8,"ok":true,"t":1796055250.513524,"tool":"computer"}
+{"action":"type \"clear; curl -sL https://ikekonglp.github.io/contact.html | sed 's/<[^>]*>/ /g' |\"…","counted":true,"n":9,"ok":true,"t":1796055258.000369,"tool":"computer"}
+{"action":"type \"exit\\n\"","counted":true,"n":10,"ok":true,"t":1796055266.640063,"tool":"computer"}
+{"action":"click at (1404, 470)","counted":true,"n":11,"ok":true,"t":1796055267.27891,"tool":"computer"}
+{"action":"press forward_delete","counted":true,"n":12,"ok":true,"t":1796055267.643281,"tool":"computer"}
+{"action":"click at (1256, 381)","counted":true,"n":13,"ok":true,"t":1796055268.193308,"tool":"computer"}
+{"action":"type \"liuqi@cs.hku.hk\\ntao.yu.nlp@gmail.com\\nlpk@cs.hku.hk\\n\"","counted":true,"n":14,"ok":true,"t":1796055269.675788,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":15,"ok":true,"t":1796055269.874472,"tool":"computer"}
+{"action":"press return","counted":true,"n":16,"ok":true,"t":1796055270.073422,"tool":"computer"}

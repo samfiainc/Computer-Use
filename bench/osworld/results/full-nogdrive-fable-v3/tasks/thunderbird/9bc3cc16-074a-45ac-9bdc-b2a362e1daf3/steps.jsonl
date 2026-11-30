@@ -1,0 +1,25 @@
+{"action":"click at (200, 196)","counted":true,"n":1,"ok":true,"t":1796044603.650626,"tool":"click"}
+{"action":"click at (980, 245)","counted":true,"n":2,"ok":true,"t":1796044605.860532,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796044606.030391,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796044606.221377,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796044611.555599,"tool":"press_key"}
+{"action":"type \"/home/user/emails.bak\\n\"","counted":true,"n":6,"ok":true,"t":1796044611.972178,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796044617.808304,"tool":"press_key"}
+{"action":"type \"/home/user/\\n\"","counted":true,"n":8,"ok":true,"t":1796044618.108696,"tool":"type_text"}
+{"action":"press ctrl+shift+n","counted":true,"n":9,"ok":true,"t":1796044619.861567,"tool":"press_key"}
+{"action":"type \"emails.bak\\n\"","counted":true,"n":10,"ok":true,"t":1796044621.121852,"tool":"type_text"}
+{"action":"click at (437, 69)","counted":true,"n":11,"ok":true,"t":1796044626.827813,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":12,"ok":true,"t":1796044627.140529,"tool":"launch_app"}
+{"action":"type \"mkdir -p ~/emails.bak; ls -la ~/emails.bak\\n\"","counted":true,"n":13,"ok":true,"t":1796044630.33677,"tool":"type_text"}
+{"action":"click at (1347, 735)","counted":true,"n":14,"ok":true,"t":1796044635.241512,"tool":"click"}
+{"action":"click at (955, 169)","counted":true,"n":15,"ok":true,"t":1796044635.508713,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796044635.697211,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":17,"ok":true,"t":1796044635.892182,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":18,"ok":true,"t":1796044638.105123,"tool":"press_key"}
+{"action":"type \"/home/user/emails.bak/\\n\"","counted":true,"n":19,"ok":true,"t":1796044638.552584,"tool":"type_text"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796044643.364994,"tool":"press_key"}
+{"action":"click at (451, 153)","counted":true,"n":21,"ok":true,"t":1796044646.390385,"tool":"click"}
+{"action":"multi-click at (624, 246)","counted":true,"n":22,"ok":true,"t":1796044649.454154,"tool":"click"}
+{"action":"click at (1550, 69)","counted":true,"n":23,"ok":true,"t":1796044650.708603,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":24,"ok":true,"t":1796044657.015215,"tool":"launch_app"}
+{"action":"type \"ls -la ~/emails.bak\\n\"","counted":true,"n":25,"ok":true,"t":1796044658.926699,"tool":"type_text"}

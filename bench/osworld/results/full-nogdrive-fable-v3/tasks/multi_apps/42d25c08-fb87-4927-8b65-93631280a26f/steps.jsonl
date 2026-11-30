@@ -1,0 +1,9 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796040426.320762,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Novels/Pass\\\\ Through && ls -la . .. ~ ~/Downloads; head -c 300 Ch\"…","counted":true,"n":2,"ok":true,"t":1796040433.585704,"tool":"type_text"}
+{"action":"type \"clear; cd /tmp && git clone -q https://github.com/kevinboone/txt2epub && cd txt2\"…","counted":true,"n":3,"ok":true,"t":1796040440.287171,"tool":"type_text"}
+{"action":"type \"clear; make 2>&1 | grep -m3 -i error; pip3 list 2>/dev/null | grep -i -E 'epub|p\"…","counted":true,"n":4,"ok":true,"t":1796040458.973232,"tool":"type_text"}
+{"action":"focus window 52428804","counted":true,"n":5,"ok":true,"t":1796040469.251216,"tool":"focus_window"}
+{"action":"launch terminal","counted":true,"n":6,"ok":true,"t":1796040473.322192,"tool":"launch_app"}
+{"action":"type \"clear; echo password | sudo -S apt-get install -y libpcre3-dev 2>&1 | tail -2; m\"…","counted":true,"n":7,"ok":true,"t":1796040477.043351,"tool":"type_text"}
+{"action":"type \"clear; cd /tmp/txt2epub && make 2>&1 | tail -3; ls; ./txt2epub --help | head -30\"…","counted":true,"n":8,"ok":true,"t":1796040520.874078,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Documents/Novels/Pass\\\\ Through && /tmp/txt2epub/txt2epub -t \\\"Pass Th\"…","counted":true,"n":9,"ok":true,"t":1796040542.28295,"tool":"type_text"}

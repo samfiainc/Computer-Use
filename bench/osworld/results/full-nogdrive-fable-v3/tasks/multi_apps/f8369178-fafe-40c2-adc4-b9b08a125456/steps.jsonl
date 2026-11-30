@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796039701.334275,"tool":"launch_app"}
+{"action":"type \"ls ~/Downloads ~/.themes /usr/share/themes; gsettings get org.gnome.desktop.inte\"…","counted":true,"n":2,"ok":true,"t":1796039707.698879,"tool":"type_text"}
+{"action":"type \"clear; mkdir -p ~/Downloads/orchis && cd ~/Downloads/orchis && curl -sL 'https:/\"…","counted":true,"n":3,"ok":true,"t":1796039720.304487,"tool":"type_text"}
+{"action":"type \"clear; U=$(grep -o '\\\"downloadlink10\\\":\\\"[^\\\"]*\\\"' meta.json | cut -d'\\\"' -f4 | sed 's\"…","counted":true,"n":4,"ok":true,"t":1796039733.782586,"tool":"type_text"}
+{"action":"type \"clear; mkdir -p ~/.themes && tar xf Orchis.tar.xz -C ~/.themes && gsettings set \"…","counted":true,"n":5,"ok":true,"t":1796039752.700421,"tool":"type_text"}

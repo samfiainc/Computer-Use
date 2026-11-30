@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796030389.739032,"tool":"launch_app"}
+{"action":"click at (490, 343)","counted":true,"n":2,"ok":true,"t":1796030391.935271,"tool":"click"}
+{"action":"type \"ls -d ~/Desktop/project; code ~/Desktop/project\\n\"","counted":true,"n":3,"ok":true,"t":1796030392.812383,"tool":"type_text"}

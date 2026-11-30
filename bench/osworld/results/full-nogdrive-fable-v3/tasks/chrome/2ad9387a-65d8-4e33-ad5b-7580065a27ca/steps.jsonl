@@ -1,0 +1,6 @@
+{"action":"press ctrl+shift+o","counted":true,"n":1,"ok":true,"t":1796008937.679064,"tool":"press_key"}
+{"action":"click at (197, 235)","counted":true,"n":2,"ok":true,"t":1796008940.589148,"tool":"click"}
+{"action":"click at (1888, 179)","counted":true,"n":3,"ok":true,"t":1796008940.936907,"tool":"click"}
+{"action":"click at (1824, 278)","counted":true,"n":4,"ok":true,"t":1796008943.531594,"tool":"click"}
+{"action":"type \"Favorites\"","counted":true,"n":5,"ok":true,"t":1796008944.58313,"tool":"type_text"}
+{"action":"click at (1202, 680)","counted":true,"n":6,"ok":true,"t":1796008947.000079,"tool":"click"}

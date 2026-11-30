@@ -1,0 +1,21 @@
+{"action":"click at (321, 1046)","counted":true,"n":1,"ok":true,"t":1796050956.609304,"tool":"computer"}
+{"action":"click at (242, 1046)","counted":true,"n":2,"ok":true,"t":1796050960.36405,"tool":"computer"}
+{"action":"multi-click at (141, 186)","counted":true,"n":3,"ok":true,"t":1796050961.077366,"tool":"computer"}
+{"action":"type \"G1\\nRevenue\\n\"","counted":true,"n":4,"ok":true,"t":1796050961.507734,"tool":"computer"}
+{"action":"multi-click at (141, 186)","counted":true,"n":5,"ok":true,"t":1796050962.172909,"tool":"computer"}
+{"action":"type \"G2:G36\\n=VLOOKUP(C2;$'Retail Price'.$A$2:$B$23;2;0)*E2*(1-F2)\"","counted":true,"n":6,"ok":true,"t":1796050963.672959,"tool":"computer"}
+{"action":"press alt+return","counted":true,"n":7,"ok":true,"t":1796050963.985453,"tool":"computer"}
+{"action":"multi-click at (141, 186)","counted":true,"n":8,"ok":true,"t":1796050964.472099,"tool":"computer"}
+{"action":"type \"A1:G36\\n\"","counted":true,"n":9,"ok":true,"t":1796050964.855483,"tool":"computer"}
+{"action":"click at (228, 76)","counted":true,"n":10,"ok":true,"t":1796050965.233671,"tool":"computer"}
+{"action":"click at (273, 152)","counted":true,"n":11,"ok":true,"t":1796050968.262297,"tool":"computer"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796050968.621817,"tool":"computer"}
+{"action":"click at (1093, 633)","counted":true,"n":13,"ok":true,"t":1796050970.96947,"tool":"computer"}
+{"action":"drag","counted":true,"n":14,"ok":true,"t":1796050974.154754,"tool":"computer"}
+{"action":"drag","counted":true,"n":15,"ok":true,"t":1796050974.932428,"tool":"computer"}
+{"action":"click at (1269, 785)","counted":true,"n":16,"ok":true,"t":1796050977.121576,"tool":"computer"}
+{"action":"click at (349, 1046)","counted":true,"n":17,"ok":true,"t":1796050980.360689,"tool":"computer"}
+{"action":"press ctrl+a","counted":true,"n":18,"ok":true,"t":1796050980.753923,"tool":"computer"}
+{"action":"type \"Sheet2\\n\"","counted":true,"n":19,"ok":true,"t":1796050981.197405,"tool":"computer"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796050981.609771,"tool":"computer"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796050982.07195,"tool":"computer"}

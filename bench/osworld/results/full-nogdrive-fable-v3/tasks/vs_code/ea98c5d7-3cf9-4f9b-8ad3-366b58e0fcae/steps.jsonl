@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796047645.434989,"tool":"launch_app"}
+{"action":"type \"cat ~/.config/Code/User/keybindings.json; ls ~/.config/Code/User/\\n\"","counted":true,"n":2,"ok":true,"t":1796047649.45666,"tool":"type_text"}
+{"action":"type \"printf '[\\\\n    {\\\\n        \\\"key\\\": \\\"ctrl+f\\\",\\\\n        \\\"command\\\": \\\"-list.find\\\",\\\\n  \"…","counted":true,"n":3,"ok":true,"t":1796047656.577257,"tool":"type_text"}

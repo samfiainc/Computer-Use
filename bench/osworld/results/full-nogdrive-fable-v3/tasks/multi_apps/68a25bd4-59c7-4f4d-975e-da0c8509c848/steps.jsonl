@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796032711.849819,"tool":"launch_app"}
+{"action":"type \"cd /home/user && wget -q -O paper01.pdf https://arxiv.org/pdf/1810.04805 ; print\"…","counted":true,"n":2,"ok":true,"t":1796032720.231293,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -l 1 paper01.pdf - | head -20; wget -S --spider https://arxiv.o\"…","counted":true,"n":3,"ok":true,"t":1796032745.915111,"tool":"type_text"}

@@ -1,0 +1,38 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796051404.099836,"tool":"launch_app"}
+{"action":"open https://www.imdb.com/chart/top/","counted":true,"n":2,"ok":true,"t":1796051404.317027,"tool":"open_url"}
+{"action":"focus window 77594634","counted":true,"n":3,"ok":true,"t":1796051409.386142,"tool":"focus_window"}
+{"action":"type \"python3 -c \\\"import openpyxl;ws=openpyxl.load_workbook('/home/user/Desktop/movies\"…","counted":true,"n":4,"ok":true,"t":1796051414.40309,"tool":"type_text"}
+{"action":"click at (1067, 808)","counted":true,"n":5,"ok":true,"t":1796051448.488904,"tool":"click"}
+{"action":"focus window 77594634","counted":true,"n":6,"ok":true,"t":1796051448.867287,"tool":"focus_window"}
+{"action":"type \"python3 -c \\\"import openpyxl;ws=openpyxl.load_workbook('/home/user/Desktop/movies\"…","counted":true,"n":7,"ok":true,"t":1796051454.271102,"tool":"type_text"}
+{"action":"activate pid 4953","counted":true,"n":8,"ok":true,"t":1796051466.51939,"tool":"activate_app"}
+{"action":"focus window 77594634","counted":true,"n":9,"ok":true,"t":1796051505.214923,"tool":"focus_window"}
+{"action":"type \"clear; cat > /tmp/m.py <<'EOF'\\nimport re,json,sys,urllib.request,openpyxl\\nreq=ur\"…","counted":true,"n":10,"ok":true,"t":1796051535.935426,"tool":"type_text"}
+{"action":"activate pid 4953","counted":true,"n":11,"ok":true,"t":1796051548.38803,"tool":"activate_app"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796051550.688216,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796051554.697879,"tool":"press_key"}
+{"action":"type \"/tmp/imdb.html\\n\"","counted":true,"n":14,"ok":true,"t":1796051555.941706,"tool":"type_text"}
+{"action":"focus window 77594634","counted":true,"n":15,"ok":true,"t":1796051567.592762,"tool":"focus_window"}
+{"action":"type \"clear; ls -la /tmp/imdb.html; sed -i \\\"3s|.*|h=open('/tmp/imdb.html',encoding='ut\"…","counted":true,"n":16,"ok":true,"t":1796051571.992227,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S sh -c 'cp /tmp/snap-private-tmp/snap.firefox/tmp/\"…","counted":true,"n":17,"ok":true,"t":1796051588.089572,"tool":"type_text"}
+{"action":"type \"clear; sudo find / -xdev \\\\( -name 'imdb*' -o -name 'IMDb*' \\\\) -mmin -15 2>/dev/n\"…","counted":true,"n":18,"ok":true,"t":1796051597.102482,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":19,"ok":true,"t":1796051635.039342,"tool":"press_key"}
+{"action":"type \"clear; ls -t ~/Downloads ~/snap/firefox/common/Downloads /tmp/snap-private-tmp/ \"…","counted":true,"n":20,"ok":true,"t":1796051637.774431,"tool":"type_text"}
+{"action":"activate pid 4953","counted":true,"n":21,"ok":true,"t":1796051645.077952,"tool":"activate_app"}
+{"action":"press ctrl+s","counted":true,"n":22,"ok":true,"t":1796051647.521765,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":23,"ok":true,"t":1796051654.935025,"tool":"press_key"}
+{"action":"type \"/home/user/Downloads/imdb.html\\n\"","counted":true,"n":24,"ok":true,"t":1796051656.298333,"tool":"type_text"}
+{"action":"focus window 77594634","counted":true,"n":25,"ok":true,"t":1796051664.597442,"tool":"focus_window"}
+{"action":"type \"clear; ls -la ~/Downloads | head; sed -i 's|/tmp/imdb.html|/home/user/Downloads/\"…","counted":true,"n":26,"ok":true,"t":1796051668.401232,"tool":"type_text"}
+{"action":"multi-click at (1102, 389)","counted":true,"n":27,"ok":true,"t":1796051678.960238,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":28,"ok":true,"t":1796051679.450227,"tool":"press_key"}
+{"action":"type \"/home/user/Downloads/imdb.html\\n\"","counted":true,"n":29,"ok":true,"t":1796051680.173227,"tool":"type_text"}
+{"action":"focus window 77594634","counted":true,"n":30,"ok":true,"t":1796051692.207127,"tool":"focus_window"}
+{"action":"type \"clear; ls ~/Downloads; python3 /tmp/m.py\\n\"","counted":true,"n":31,"ok":true,"t":1796051695.766829,"tool":"type_text"}
+{"action":"type \"clear; ls -la ~/Downloads; python3 /tmp/m.py\\n\"","counted":true,"n":32,"ok":true,"t":1796051736.117466,"tool":"type_text"}
+{"action":"type \"clear; python3 /tmp/m.py | head -11 | cut -c1-75; python3 -c \\\"import openpyxl,re\"…","counted":true,"n":33,"ok":true,"t":1796051762.782409,"tool":"type_text"}
+{"action":"type \"clear; sed -i \\\"s/R(r),pl/'%.1f'%r,pl/\\\" /tmp/m.py; python3 /tmp/m.py w | tail -1;\"…","counted":true,"n":34,"ok":true,"t":1796051778.632522,"tool":"type_text"}
+{"action":"type \"rm -rf ~/Downloads/imdb.html ~/Downloads/imdb_files /tmp/m.py; clear\\n\"","counted":true,"n":35,"ok":true,"t":1796051787.009987,"tool":"type_text"}
+{"action":"focus window 67109014","counted":true,"n":36,"ok":true,"t":1796051787.097666,"tool":"focus_window"}
+{"action":"click at (89, 76)","counted":true,"n":37,"ok":true,"t":1796051788.681552,"tool":"click"}
+{"action":"click at (121, 278)","counted":true,"n":38,"ok":true,"t":1796051793.047654,"tool":"click"}

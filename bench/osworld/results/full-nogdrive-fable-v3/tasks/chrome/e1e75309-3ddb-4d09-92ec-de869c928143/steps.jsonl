@@ -1,0 +1,11 @@
+{"action":"click at (980, 551)","counted":true,"n":1,"ok":true,"t":1796008755.441243,"tool":"click"}
+{"action":"press ctrl+p","counted":true,"n":2,"ok":true,"t":1796008755.641154,"tool":"press_key"}
+{"action":"click at (1427, 419)","counted":true,"n":3,"ok":true,"t":1796008762.714556,"tool":"click"}
+{"action":"click at (1502, 600)","counted":true,"n":4,"ok":true,"t":1796008765.380149,"tool":"click"}
+{"action":"click at (1434, 655)","counted":true,"n":5,"ok":true,"t":1796008768.590137,"tool":"click"}
+{"action":"click at (1566, 936)","counted":true,"n":6,"ok":true,"t":1796008773.609165,"tool":"click"}
+{"action":"click at (638, 475)","counted":true,"n":7,"ok":true,"t":1796008778.609301,"tool":"click"}
+{"action":"click at (1374, 389)","counted":true,"n":8,"ok":true,"t":1796008782.04458,"tool":"click"}
+{"action":"launch files","counted":true,"n":9,"ok":true,"t":1796008790.743648,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":10,"ok":true,"t":1796008793.543903,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop\\n\"","counted":true,"n":11,"ok":true,"t":1796008793.994465,"tool":"type_text"}

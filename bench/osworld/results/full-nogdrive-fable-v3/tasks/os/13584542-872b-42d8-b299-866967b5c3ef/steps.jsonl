@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796043480.71412,"tool":"launch_app"}
+{"action":"type \"P=$(gsettings get org.gnome.Terminal.ProfilesList default | tr -d \\\"'\\\"); S=org.gn\"…","counted":true,"n":2,"ok":true,"t":1796043489.525791,"tool":"type_text"}
