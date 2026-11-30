@@ -21,7 +21,7 @@ use windows::Win32::System::WinRT::IMemoryBufferByteAccess;
 use crate::geometry::{Mapper, PixelRect};
 use crate::scale::downscale;
 use crate::types::{OcrOptions, TextLine};
-use crate::winocr::{assemble, copy_bgra, plan_for_engine, RawLine, RawWord};
+use crate::winocr::{assemble, copy_bgra_padded, padded_size, plan_for_engine, RawLine, RawWord};
 
 fn win_err(context: &str, e: windows::core::Error) -> Error {
     Error::platform(e.code().0 as i64, format!("Windows.Media.Ocr {context}: {}", e.message()))
@@ -187,8 +187,10 @@ impl WinOcr {
 
     /// Copy `piece` of `frame` into a bitmap and run the engine on it.
     fn run(&self, engine: &OcrEngine, frame: &Frame, piece: PixelRect) -> Result<Vec<RawLine>> {
-        let bitmap = self.bitmap(piece.width, piece.height)?;
-        fill(&bitmap, frame, piece)?;
+        let (size, at) = padded_size(piece.width, piece.height);
+        let bitmap = self.bitmap(size.0, size.1)?;
+        fill(&bitmap, frame, piece, size, at)?;
+        let (dx, dy) = (at.0 as f32, at.1 as f32);
         let result =
             engine.RecognizeAsync(&bitmap).and_then(|op| op.join()).map_err(|e| win_err("recognition", e))?;
         self.give(bitmap);
@@ -200,7 +202,8 @@ impl WinOcr {
             if let Ok(ws) = line.Words() {
                 for w in &ws {
                     let (Ok(t), Ok(r)) = (w.Text(), w.BoundingRect()) else { continue };
-                    words.push(RawWord { text: t.to_string(), rect: [r.X, r.Y, r.Width, r.Height] });
+                    words
+                        .push(RawWord { text: t.to_string(), rect: [r.X - dx, r.Y - dy, r.Width, r.Height] });
                 }
             }
             out.push(RawLine { text, words });
@@ -209,8 +212,15 @@ impl WinOcr {
     }
 }
 
-/// Write `piece` of `frame` into `bitmap` (BGRA, same size) through its locked buffer.
-fn fill(bitmap: &SoftwareBitmap, frame: &Frame, piece: PixelRect) -> Result<()> {
+/// Write `piece` of `frame` into `bitmap` (BGRA, `size`) at `at` through its locked buffer,
+/// padding around it (see [`padded_size`]).
+fn fill(
+    bitmap: &SoftwareBitmap,
+    frame: &Frame,
+    piece: PixelRect,
+    size: (u32, u32),
+    at: (u32, u32),
+) -> Result<()> {
     let err = |e| win_err("bitmap buffer", e);
     let buffer = bitmap.LockBuffer(BitmapBufferAccessMode::Write).map_err(err)?;
     let plane = buffer.GetPlaneDescription(0).map_err(err)?;
@@ -225,7 +235,7 @@ fn fill(bitmap: &SoftwareBitmap, frame: &Frame, piece: PixelRect) -> Result<()> 
         // the write lock (`buffer`) and `reference` are alive; nothing else aliases it here.
         let all = unsafe { std::slice::from_raw_parts_mut(ptr, capacity as usize) };
         all.get_mut(plane.StartIndex as usize..)
-            .is_some_and(|dst| copy_bgra(frame, piece, dst, plane.Stride as usize))
+            .is_some_and(|dst| copy_bgra_padded(frame, piece, dst, plane.Stride as usize, size, at))
     };
     drop(access);
     let closed = reference.Close().and_then(|()| buffer.Close());

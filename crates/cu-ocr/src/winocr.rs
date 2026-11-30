@@ -76,6 +76,66 @@ pub(crate) fn copy_bgra(frame: &Frame, crop: PixelRect, dst: &mut [u8], dst_stri
     true
 }
 
+/// Smallest bitmap handed to the engine. `Windows.Media.Ocr` reads nothing in a tight crop
+/// around a single label (seen on CI: a 60x27 px crop of "Cancel" came back empty while a
+/// 300x100 px crop of the same text was read), so small crops are centred on a canvas of at
+/// least this size filled with the crop's background.
+pub(crate) const MIN_BITMAP: (u32, u32) = (256, 128);
+
+/// Margin (pixels) around a crop that has to be padded anyway.
+const PAD_MARGIN: u32 = 16;
+
+/// The bitmap size for a `width` x `height` crop and where the crop sits in it: the crop
+/// itself at (0, 0) when it is at least [`MIN_BITMAP`], else a padded canvas with the crop
+/// centred (and at least [`PAD_MARGIN`] from every edge).
+pub(crate) fn padded_size(width: u32, height: u32) -> ((u32, u32), (u32, u32)) {
+    if width >= MIN_BITMAP.0 && height >= MIN_BITMAP.1 {
+        return ((width, height), (0, 0));
+    }
+    let w = (width + 2 * PAD_MARGIN).max(MIN_BITMAP.0);
+    let h = (height + 2 * PAD_MARGIN).max(MIN_BITMAP.1);
+    ((w, h), ((w - width) / 2, (h - height) / 2))
+}
+
+/// Fill a `size` BGRA canvas (`dst`, rows `dst_stride` apart) with `crop` of `frame` placed at
+/// `at`, and everything around it with the crop's top-left pixel (opaque). `false`, with the
+/// canvas unspecified, under the same conditions as [`copy_bgra`] or if the crop does not fit.
+pub(crate) fn copy_bgra_padded(
+    frame: &Frame,
+    crop: PixelRect,
+    dst: &mut [u8],
+    dst_stride: usize,
+    size: (u32, u32),
+    at: (u32, u32),
+) -> bool {
+    if at == (0, 0) && size == (crop.width, crop.height) {
+        return copy_bgra(frame, crop, dst, dst_stride);
+    }
+    let row = size.0 as usize * 4;
+    let need = (size.1 as usize)
+        .checked_sub(1)
+        .and_then(|n| n.checked_mul(dst_stride))
+        .and_then(|n| n.checked_add(row));
+    if crop.is_empty()
+        || at.0 + crop.width > size.0
+        || at.1 + crop.height > size.1
+        || dst_stride < row
+        || need.is_none_or(|n| n > dst.len())
+        || crop.right() > frame.width
+        || crop.bottom() > frame.height
+    {
+        return false;
+    }
+    let [r, g, b, _] = frame.rgba(crop.x, crop.y);
+    for y in 0..size.1 as usize {
+        for px in dst[y * dst_stride..][..row].as_chunks_mut::<4>().0 {
+            *px = [b, g, r, 255];
+        }
+    }
+    let offset = at.1 as usize * dst_stride + at.0 as usize * 4;
+    copy_bgra(frame, crop, &mut dst[offset..], dst_stride)
+}
+
 /// A word as the engine reports it: text and box in pixels of the bitmap it was given.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RawWord {
@@ -270,6 +330,29 @@ mod tests {
         assert!(!copy_bgra(&b, PixelRect::new(2, 1, 2, 1), &mut dst, 8));
         assert!(!copy_bgra(&b, PixelRect::new(0, 0, 3, 2), &mut dst, 12));
         assert!(!copy_bgra(&b, PixelRect::new(0, 0, 2, 1), &mut dst, 4));
+    }
+
+    #[test]
+    fn small_crops_are_padded_onto_a_canvas() {
+        assert_eq!(padded_size(1920, 1080), ((1920, 1080), (0, 0)));
+        assert_eq!(padded_size(60, 27), ((256, 128), (98, 50)));
+        // Wide but short: only as wide as the crop plus margins.
+        assert_eq!(padded_size(600, 20), ((632, 128), (16, 54)));
+        // A 3x2 frame: background (0, 0) is grey, the crop is the right 2x1 of row 1.
+        let mut data = vec![100u8; 3 * 2 * 4];
+        data[(3 + 1) * 4..(3 + 3) * 4].copy_from_slice(&[1, 2, 3, 0, 4, 5, 6, 0]);
+        let f = Frame::new(3, 2, 12, PixelFormat::Bgra8, Rect::new(0.0, 0.0, 3.0, 2.0), data);
+        let mut dst = vec![0u8; 4 * 4 * 3];
+        assert!(copy_bgra_padded(&f, PixelRect::new(1, 1, 2, 1), &mut dst, 16, (4, 3), (1, 1)));
+        let px = |x: usize, y: usize| &dst[y * 16 + x * 4..][..4];
+        assert_eq!(px(1, 1), &[1, 2, 3, 0]);
+        assert_eq!(px(2, 1), &[4, 5, 6, 0]);
+        // Padding takes the crop's top-left colour, opaque.
+        assert_eq!(px(0, 0), &[1, 2, 3, 255]);
+        assert_eq!(px(3, 2), &[1, 2, 3, 255]);
+        // A crop that does not fit the canvas, or a canvas larger than the buffer.
+        assert!(!copy_bgra_padded(&f, PixelRect::new(1, 1, 2, 1), &mut dst, 16, (4, 3), (3, 1)));
+        assert!(!copy_bgra_padded(&f, PixelRect::new(1, 1, 2, 1), &mut dst, 16, (4, 4), (1, 1)));
     }
 
     #[test]
