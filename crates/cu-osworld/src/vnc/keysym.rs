@@ -74,6 +74,15 @@ pub fn modifier_keysyms(m: Modifiers) -> impl Iterator<Item = u32> {
         .filter_map(|(on, keysym)| on.then_some(keysym))
 }
 
+/// How many scancodes QEMU's keyboard queues for one press or release of `keysym`: two for
+/// the keys with an `e0` prefix (navigation block, Super, right-hand modifiers), else one.
+pub fn scancodes(keysym: u32) -> u32 {
+    match keysym {
+        0xff50..=0xff57 | 0xff63 | 0xffff | 0xffe4 | 0xffea | 0xffeb | 0xffec => 2,
+        _ => 1,
+    }
+}
+
 /// QEMU keeps Ctrl+Alt+1..9 for itself (console switching); such a chord never reaches the
 /// guest over VNC.
 pub fn swallowed_by_qemu(key: Key, modifiers: Modifiers) -> bool {
@@ -129,6 +138,8 @@ mod tests {
         let m = Modifiers { cmd: true, shift: true, alt: true, ctrl: true, function: true };
         assert_eq!(modifier_keysyms(m).collect::<Vec<_>>(), [CONTROL_L, ALT_L, SHIFT_L, SUPER_L]);
         assert_eq!(modifier_keysyms(Modifiers::NONE).count(), 0);
+        assert_eq!((scancodes(0x61), scancodes(SHIFT_L), scancodes(0xff0d)), (1, 1, 1));
+        assert_eq!((scancodes(0xff51), scancodes(0xffff), scancodes(SUPER_L)), (2, 2, 2));
         assert!(swallowed_by_qemu(Key::Char('3'), Modifiers::CTRL.union(Modifiers::ALT)));
         assert!(!swallowed_by_qemu(Key::Char('3'), Modifiers::CTRL));
         assert!(!swallowed_by_qemu(Key::Char('t'), Modifiers::CTRL.union(Modifiers::ALT)));

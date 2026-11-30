@@ -7,31 +7,45 @@
 //!
 //! # Pacing
 //!
-//! QEMU queues input for its USB HID devices in rings of 16 events (1024 for the keyboard)
-//! and the guest drains them one report per interrupt transfer. The numbers in [`Pacing`]
-//! are what a live Ubuntu 22.04 guest needed; see `docs/vnc.md` for the measurements.
+//! QEMU queues input for each emulated USB HID device in a ring of 16 events and drops what
+//! does not fit. A dropped key release is not just a lost character: QEMU believes the key
+//! is up, the guest never hears of it, and the key auto-repeats until it is pressed again.
+//! Every event therefore takes a token from a per-device bucket ([`Pacing::burst`] deep,
+//! refilled every [`Pacing::interval`]): a click or a chord goes out at once, a long text or
+//! a run of calls is slowed to a rate the guest drains. `docs/vnc.md` has the measurements.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cu_core::{Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Point, Result};
 
 use super::client::VncClient;
-use super::keysym::{char_stroke, key_stroke, modifier_keysyms, swallowed_by_qemu, Stroke, SHIFT_L};
+use super::keysym::{
+    char_stroke, key_stroke, modifier_keysyms, scancodes, swallowed_by_qemu, Stroke, SHIFT_L,
+};
 use super::proto::{self, button};
 use crate::guest::Guest;
 use crate::input::{notches, GuestInput};
 
-/// How fast events may be sent.
+/// How fast events may be sent. The defaults are measured; see the module documentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pacing {
-    /// After this many events without a pause, wait `gap`.
-    pub burst: usize,
-    /// The pause that lets the guest drain QEMU's HID queue.
-    pub gap: Duration,
-    /// Pause between the clicks of a double or triple click.
-    pub multi_click_gap: Duration,
+    /// Keyboard scancodes that may be sent back to back (a key press or release is one
+    /// scancode, two for the navigation keys and Super). QEMU's queue holds 16.
+    pub key_burst: u32,
+    /// After a burst, one more scancode is allowed per `key_interval`: the guest reads one
+    /// per poll of the USB keyboard, every 10 ms.
+    pub key_interval: Duration,
+    /// Pointer events that may be sent back to back. QEMU's queue holds 15 button changes;
+    /// moves between them are merged.
+    pub pointer_burst: u32,
+    /// After a burst, one more pointer event is allowed per `pointer_interval`.
+    pub pointer_interval: Duration,
+    /// Shortest time between releasing a mouse button and pressing it again. The guest's
+    /// libinput treats a release followed by a press within 25 ms as contact bounce and
+    /// swallows both, so the second click of a fast double click would vanish.
+    pub repress_gap: Duration,
     /// Dwell after pressing and before releasing in a drag, so the drag source and the drop
     /// target see the pointer rest.
     pub drag_hold: Duration,
@@ -44,13 +58,63 @@ pub struct Pacing {
 impl Default for Pacing {
     fn default() -> Self {
         Self {
-            burst: 8,
-            gap: Duration::from_millis(4),
-            multi_click_gap: Duration::from_millis(0),
+            key_burst: 8,
+            key_interval: Duration::from_millis(12),
+            pointer_burst: 8,
+            pointer_interval: Duration::from_millis(2),
+            repress_gap: Duration::from_millis(40),
             drag_hold: Duration::from_millis(60),
             drag_step: Duration::from_millis(8),
             drag_min: Duration::from_millis(200),
         }
+    }
+}
+
+/// A token bucket for one HID device: `capacity` tokens, one more every `interval`.
+#[derive(Debug, Default)]
+struct Bucket {
+    tokens: f64,
+    at: Option<Instant>,
+}
+
+impl Bucket {
+    fn refill(&mut self, capacity: u32, interval: Duration, now: Instant) {
+        let capacity = f64::from(capacity.max(1));
+        let interval = interval.as_secs_f64();
+        self.tokens = match self.at {
+            Some(at) if interval > 0.0 => {
+                (self.tokens + now.saturating_duration_since(at).as_secs_f64() / interval).min(capacity)
+            }
+            _ => capacity,
+        };
+        self.at = Some(self.at.map_or(now, |at| at.max(now)));
+    }
+
+    /// Take `cost` tokens. If they are not available, returns how long the caller must sleep
+    /// first (the tokens are taken either way, on the assumption that it does).
+    fn take(&mut self, capacity: u32, interval: Duration, cost: u32, now: Instant) -> Duration {
+        self.refill(capacity, interval, now);
+        let cost = f64::from(cost);
+        if self.tokens >= cost {
+            self.tokens -= cost;
+            return Duration::ZERO;
+        }
+        // Wait for a few tokens at once rather than sleeping before every event.
+        let target = (f64::from(capacity.max(1)) / 2.0).clamp(1.0, 4.0).max(cost);
+        let wait = Duration::from_secs_f64((target - self.tokens) * interval.as_secs_f64());
+        self.tokens = target - cost;
+        self.at = Some(now + wait);
+        wait
+    }
+
+    /// Upper bound on how long the guest still needs to read what has been sent.
+    fn backlog(&mut self, capacity: u32, interval: Duration, now: Instant) -> Duration {
+        self.refill(capacity, interval, now);
+        let pending = self.at.map_or(Duration::ZERO, |at| at.saturating_duration_since(now));
+        pending
+            + Duration::from_secs_f64(
+                (f64::from(capacity.max(1)) - self.tokens).max(0.0) * interval.as_secs_f64(),
+            )
     }
 }
 
@@ -75,6 +139,10 @@ struct State {
     mask: u8,
     /// Keysyms this driver has pressed and not released.
     held: Vec<u32>,
+    keyboard: Bucket,
+    pointer: Bucket,
+    /// When each of the three buttons was last released.
+    released: [Option<Instant>; 3],
 }
 
 /// Synthetic input into the guest through its VNC server.
@@ -186,14 +254,42 @@ impl VncInput {
     }
 
     /// Send events, tracking pointer and key state, paced so QEMU's HID queues do not overflow.
+    /// Whatever fits the buckets goes out in one write.
     fn play(&self, state: &mut State, events: &[Event]) -> Result<()> {
         // Mark the UI dirty before and after, as the HTTP driver does: an observation cached
         // while the events were in flight must not pass for the state after them.
         self.guest.touch();
+        let p = &self.pacing;
         let mut wire = Vec::with_capacity(events.len() * 8);
-        let mut in_burst = 0usize;
         let mut result = Ok(());
         for event in events {
+            let wait = match *event {
+                Event::Key(keysym, _) => {
+                    state.keyboard.take(p.key_burst, p.key_interval, scancodes(keysym), Instant::now())
+                }
+                Event::Pointer(mask, ..) => {
+                    let now = Instant::now();
+                    let pressed = mask & !state.mask;
+                    let debounce = (0..3)
+                        .filter(|bit| pressed & (1 << bit) != 0)
+                        .filter_map(|bit| state.released[bit])
+                        .map(|at| (at + p.repress_gap).saturating_duration_since(now))
+                        .max()
+                        .unwrap_or_default();
+                    state.pointer.take(p.pointer_burst, p.pointer_interval, 1, now).max(debounce)
+                }
+                Event::Sleep(d) => d,
+            };
+            if !wait.is_zero() {
+                if !wire.is_empty() {
+                    result = self.vnc.send(&wire);
+                    wire.clear();
+                }
+                if result.is_err() {
+                    break;
+                }
+                std::thread::sleep(wait);
+            }
             match *event {
                 Event::Key(keysym, down) => {
                     wire.extend_from_slice(&proto::key_event(keysym, down));
@@ -204,28 +300,13 @@ impl VncInput {
                 }
                 Event::Pointer(mask, x, y) => {
                     wire.extend_from_slice(&proto::pointer_event(mask, x, y));
+                    let now = Instant::now();
+                    for bit in (0..3).filter(|bit| state.mask & !mask & (1 << bit) != 0) {
+                        state.released[bit] = Some(now);
+                    }
                     (state.x, state.y, state.mask, state.known) = (x, y, mask, true);
                 }
-                Event::Sleep(d) => {
-                    result = self.vnc.send(&wire);
-                    wire.clear();
-                    in_burst = 0;
-                    std::thread::sleep(d);
-                    if result.is_err() {
-                        break;
-                    }
-                    continue;
-                }
-            }
-            in_burst += 1;
-            if in_burst >= self.pacing.burst.max(1) {
-                result = self.vnc.send(&wire);
-                wire.clear();
-                in_burst = 0;
-                if result.is_err() {
-                    break;
-                }
-                std::thread::sleep(self.pacing.gap);
+                Event::Sleep(_) => {}
             }
         }
         if result.is_ok() && !wire.is_empty() {
@@ -438,10 +519,7 @@ impl InputDriver for VncInput {
         let mut events = Vec::new();
         Self::modifiers_down(modifiers, &mut events);
         events.push(Event::Pointer(mask, x, y));
-        for n in 0..count.max(1) {
-            if n > 0 && !self.pacing.multi_click_gap.is_zero() {
-                events.push(Event::Sleep(self.pacing.multi_click_gap));
-            }
+        for _ in 0..count.max(1) {
             events.push(Event::Pointer(mask | bit, x, y));
             events.push(Event::Pointer(mask, x, y));
         }
@@ -492,6 +570,41 @@ impl InputDriver for VncInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bucket_allows_a_burst_then_the_refill_rate() {
+        let ms = Duration::from_millis;
+        let mut bucket = Bucket::default();
+        let start = Instant::now();
+        // A full bucket: eight events at once.
+        assert!((0..8).all(|_| bucket.take(8, ms(1), 1, start).is_zero()));
+        assert_eq!(bucket.backlog(8, ms(1), start), ms(8));
+        // Empty: wait for four tokens, three of which the next events use without waiting.
+        assert_eq!(bucket.take(8, ms(1), 1, start), ms(4));
+        let later = start + ms(4);
+        assert!((0..3).all(|_| bucket.take(8, ms(1), 1, later).is_zero()));
+        assert!(!bucket.take(8, ms(1), 1, later).is_zero());
+        // 600 events take about 600 intervals, whatever the chunking.
+        let mut bucket = Bucket::default();
+        let mut now = start;
+        for _ in 0..600 {
+            now += bucket.take(8, ms(1), 1, now);
+        }
+        let total = now - start;
+        assert!(total >= ms(588) && total <= ms(600), "{total:?}");
+        // After a pause the bucket is full again, never more than full.
+        let rested = now + Duration::from_secs(5);
+        assert_eq!(bucket.backlog(8, ms(1), rested), Duration::ZERO);
+        assert!((0..8).all(|_| bucket.take(8, ms(1), 1, rested).is_zero()));
+        assert!(!bucket.take(8, ms(1), 1, rested).is_zero());
+        // A two-scancode key costs two tokens.
+        let mut bucket = Bucket::default();
+        assert!((0..4).all(|_| bucket.take(8, ms(10), 2, start).is_zero()));
+        assert_eq!(bucket.take(8, ms(10), 2, start), ms(40));
+        // No interval: no pacing.
+        let mut bucket = Bucket::default();
+        assert!((0..1000).all(|_| bucket.take(8, Duration::ZERO, 1, start).is_zero()));
+    }
 
     fn key(c: char, down: bool) -> Event {
         Event::Key(c as u32, down)
