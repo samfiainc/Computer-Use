@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use cu_mcp::{Config, Server};
+use cu_osworld::linux_keys::LinuxKeyReader;
 use cu_osworld::StepGate;
 
 const INSTRUCTIONS: &str = "Tools for operating a remote Ubuntu (GNOME) desktop. Coordinates are \
@@ -55,7 +56,9 @@ fn run() -> Result<(), String> {
     config.title = Some("OSWorld guest".into());
     config.instructions.get_or_insert_with(|| INSTRUCTIONS.to_string());
     let server = Server::new(backend, config).with_gate(Arc::new(gate));
-    server.serve_stdio().map_err(|e| format!("stdio transport failed: {e}"))
+    // Key names arrive in PC spelling (`Delete` is forward delete); translate before parsing.
+    let stdin = LinuxKeyReader::new(std::io::stdin().lock());
+    server.serve_io(stdin, std::io::stdout()).map_err(|e| format!("stdio transport failed: {e}"))
 }
 
 fn main() -> ExitCode {

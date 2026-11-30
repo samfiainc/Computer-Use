@@ -9,8 +9,9 @@ __pycache__/
 *.log
 cache/
 logs/
-results/*/tasks/*/screenshots/
-results/*/tasks/*/transcript.jsonl
-results/*/tasks/*/*.png
+results/**/screenshots/
+results/**/transcript.jsonl
+results/**/*.png
+results/**/claude.stderr
 .uv-python/
 .uv-cache/

@@ -31,6 +31,7 @@ pub mod atspi;
 pub mod guest;
 pub mod input;
 pub mod keys;
+pub mod linux_keys;
 pub mod screen;
 pub mod steps;
 
