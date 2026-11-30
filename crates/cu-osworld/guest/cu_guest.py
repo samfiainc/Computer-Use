@@ -315,8 +315,31 @@ def op_launch(op):
     return {"pid": proc.pid, "window": 0, "entry": stem}
 
 
+def _running_browser():
+    """The launcher of a browser that has a window open, front-most first; None if there is none."""
+    from shutil import which
+    names = (("chromium", ("chromium", "chromium-browser")), ("chrome", ("google-chrome", "google-chrome-stable")),
+             ("firefox", ("firefox",)))
+    try:
+        windows = list_windows()
+    except Exception:
+        return None
+    for w in windows:
+        cls = ("%s %s" % (w.get("class", ""), w.get("instance", ""))).lower()
+        for key, commands in names:
+            if key in cls:
+                for cmd in commands:
+                    if which(cmd):
+                        return cmd
+    return None
+
+
 def op_open(op):
-    _spawn(["xdg-open", op["target"]])
+    target = op["target"]
+    # A web address goes to the browser the user already has open (as a new tab); xdg-open would
+    # start the system default, which may be a different browser.
+    browser = _running_browser() if target.lower().startswith(("http://", "https://")) else None
+    _spawn([browser, target] if browser else ["xdg-open", target])
     return None
 
 

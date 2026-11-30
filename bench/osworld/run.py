@@ -21,6 +21,7 @@ result.json, steps.jsonl (small, committed) plus transcript.jsonl and screenshot
 from __future__ import annotations
 
 import argparse
+import contextlib
 import base64
 import datetime as dt
 import json
@@ -35,13 +36,15 @@ import tempfile
 import time
 from pathlib import Path
 
+import requests
+
 HERE = Path(__file__).resolve().parent
 OSWORLD = HERE / "vendor" / "OSWorld"
 REPO = HERE.parent.parent
 MCP_BIN = REPO / "target" / "cu-osworld" / "release" / "cu-osworld-mcp"
 CLAUDE = shutil.which("claude") or "/opt/homebrew/bin/claude"
 EXAMPLES = OSWORLD / "evaluation_examples"
-PROFILES = {"default": "system_prompt.md", "fast": "system_prompt_fast.md",
+PROFILES = {"default": "system_prompt.md", "v4": "system_prompt_v4.md", "fast": "system_prompt_fast.md",
             # baseline: only the Anthropic-style screenshot-and-pixels `computer` tool
             "computer": "system_prompt_computer.md"}
 RECOMMENDED_CLAUDE_CONFIG = REPO / "bench" / "latency" / "recommended.json"
@@ -422,18 +425,19 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
         time.sleep(args.settle)                     # the standard wait before evaluation
         (task_dir / "final.png").write_bytes(env.controller.get_screenshot() or b"")
         t1 = time.time()
-        for attempt in (1, 2):
-            try:
-                result["score"] = float(env.evaluate())
-                break
-            except RuntimeError as e:
-                # OSWorld raises this when its pre-evaluation steps could not start (the guest's
-                # /terminal check timing out). Nothing has run yet, so one retry is safe.
-                if "Postconfig setup failed" not in str(e) or attempt == 2:
-                    raise
-                log.warning("evaluation could not start (%s); retrying once in 30 s", e)
-                result["evaluate_retried"] = True
-                time.sleep(30)
+        with fair_postconfig(env, result):
+            for attempt in (1, 2):
+                try:
+                    result["score"] = float(env.evaluate())
+                    break
+                except RuntimeError as e:
+                    # OSWorld raises this when its pre-evaluation steps could not start. Nothing
+                    # has run yet, so one retry is safe.
+                    if "Postconfig setup failed" not in str(e) or attempt == 2:
+                        raise
+                    log.warning("evaluation could not start (%s); retrying once in 30 s", e)
+                    result["evaluate_retried"] = True
+                    time.sleep(30)
         result["evaluate_seconds"] = round(time.time() - t1, 1)
         result["status"] = "completed"
     except Exception as e:  # noqa: BLE001
@@ -442,6 +446,58 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
     result["wall_seconds"] = round(time.time() - t0, 1)
     result["_guard"] = agent.get("rate_limit")
     return result
+
+
+
+@contextlib.contextmanager
+def fair_postconfig(env, result: dict):
+    """Run OSWorld's pre-evaluation steps without two artefacts of this setup.
+
+    1. Before any step, OSWorld probes the guest's `/terminal` endpoint, which walks every
+       application over AT-SPI. An application that has stopped answering AT-SPI (seen with
+       LibreOffice in Notes view and after pasting a chart) makes the probe fail for minutes and
+       the task goes unscored although the control server is fine. We probe ourselves; when the
+       probe stays dead but the server answers `/platform`, the steps run anyway and the result
+       is marked `probe_bypassed`.
+    2. Steps such as `killall gnome-terminal-server` return before their effect is on disk (bash
+       writes its history on SIGHUP); the checks that follow read it immediately. A short pause
+       after the steps removes the race.
+    """
+    ctrl = env.setup_controller
+    original = ctrl.setup
+
+    def probe(path: str, tries: int, timeout: float) -> bool:
+        for _ in range(tries):
+            try:
+                requests.get(ctrl.http_server + path, timeout=timeout).raise_for_status()
+                return True
+            except requests.exceptions.RequestException:
+                time.sleep(3)
+        return False
+
+    def setup(config, use_proxy=False):
+        if not config:
+            return original(config, use_proxy)
+        if probe("/terminal", 6, 20):
+            ok = original(config, use_proxy)
+        elif probe("/platform", 3, 10):
+            log.warning("guest /terminal is not answering; running the postconfig steps without it")
+            result["probe_bypassed"] = True
+            ctrl.use_proxy = use_proxy
+            for i, cfg in enumerate(config):
+                if getattr(ctrl, "_{:}_setup".format(cfg["type"]))(**cfg["parameters"]) is False:
+                    raise RuntimeError(f"postconfig step {i + 1} returned False")
+            ok = True
+        else:
+            return False
+        time.sleep(2.0)
+        return ok
+
+    ctrl.setup = setup
+    try:
+        yield
+    finally:
+        ctrl.setup = original
 
 
 def summarize(run_dir: Path, meta: dict) -> dict:

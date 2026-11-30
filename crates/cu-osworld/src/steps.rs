@@ -22,7 +22,13 @@ pub struct StepGate {
     max_steps: Option<u64>,
     count: AtomicU64,
     log: Option<Mutex<File>>,
+    /// The last counted key press of a `press_key` call and when it happened, to fold repeats.
+    last_key: Mutex<Option<(String, f64)>>,
 }
+
+/// Presses of the same key by `press_key` closer together than this belong to one call's
+/// `repeat` and count as one step. Separate calls are a model round trip (over a second) apart.
+const REPEAT_WINDOW_SECONDS: f64 = 1.0;
 
 /// Whether an intent is a step. Pure waits are not actions on the machine.
 pub fn counts(intent: &Intent) -> bool {
@@ -32,7 +38,7 @@ pub fn counts(intent: &Intent) -> bool {
 impl StepGate {
     /// `max_steps: None` counts without a limit.
     pub fn new(max_steps: Option<u64>) -> Self {
-        Self { max_steps, count: AtomicU64::new(0), log: None }
+        Self { max_steps, count: AtomicU64::new(0), log: None, last_key: Mutex::new(None) }
     }
 
     /// Append one JSON line per action to `path`:
@@ -45,6 +51,19 @@ impl StepGate {
     /// Actions performed so far.
     pub fn steps(&self) -> u64 {
         self.count.load(Ordering::Relaxed)
+    }
+
+    /// Whether this performed intent is a further press of a `press_key` call's `repeat`.
+    fn is_repeat(&self, tool: &str, intent: &Intent, at: f64) -> bool {
+        let mut last = self.last_key.lock().unwrap_or_else(|e| e.into_inner());
+        if tool != "press_key" || !matches!(intent, Intent::Input(Action::Key { .. })) {
+            *last = None;
+            return false;
+        }
+        let what = intent.describe();
+        let repeat = matches!(&*last, Some((key, t)) if *key == what && at - t < REPEAT_WINDOW_SECONDS);
+        *last = Some((what, at));
+        repeat
     }
 
     fn write(&self, line: serde_json::Value) {
@@ -79,17 +98,15 @@ impl ActionGate for StepGate {
                 GateOutcome::Failed(_) => (true, false),
                 GateOutcome::Denied(_) | GateOutcome::NotConfirmed(_) => (false, false),
             };
-            let n = if performed && counts(intent) {
-                self.count.fetch_add(1, Ordering::Relaxed) + 1
-            } else {
-                self.steps()
-            };
+            let at = now();
+            let counted = performed && counts(intent) && !self.is_repeat(request.tool, intent, at);
+            let n = if counted { self.count.fetch_add(1, Ordering::Relaxed) + 1 } else { self.steps() };
             self.write(json!({
                 "n": n,
-                "t": now(),
+                "t": at,
                 "tool": request.tool,
                 "action": intent.describe(),
-                "counted": performed && counts(intent),
+                "counted": counted,
                 "ok": ok,
             }));
         }
@@ -148,6 +165,23 @@ mod tests {
         assert_eq!(lines[2]["action"], "launch calc");
         assert_eq!((lines[3]["counted"].as_bool(), lines[3]["ok"].as_bool()), (Some(false), Some(false)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_repeated_key_counts_once() {
+        let gate = StepGate::new(None);
+        let key = || [Intent::Input(Action::key(cu_core::Key::Down))];
+        for _ in 0..5 {
+            let intents = key();
+            gate.audit(&GateRequest { tool: "press_key", intents: &intents }, &GateOutcome::Performed);
+        }
+        assert_eq!(gate.steps(), 1);
+        // The same key from another tool (a batch step) is its own step each time.
+        for _ in 0..2 {
+            let intents = key();
+            gate.audit(&GateRequest { tool: "batch", intents: &intents }, &GateOutcome::Performed);
+        }
+        assert_eq!(gate.steps(), 3);
     }
 
     #[test]
