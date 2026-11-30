@@ -1,0 +1,14 @@
+# Used by the Windows CI jobs (.github/workflows/ci.yml). Every test runs in its own process
+# with a deadline, so a hanging test is reported by name and killed.
+
+[profile.ci-windows]
+slow-timeout = { period = "60s", terminate-after = 3 }
+failure-output = "immediate-final"
+fail-fast = false
+
+[profile.ci-windows-live]
+# The live tests share one desktop, one cursor and one keyboard focus.
+test-threads = 1
+slow-timeout = { period = "60s", terminate-after = 4 }
+failure-output = "immediate-final"
+fail-fast = false

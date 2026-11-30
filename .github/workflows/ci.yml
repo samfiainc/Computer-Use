@@ -217,9 +217,19 @@ jobs:
             exit 1
           fi
       # HOSTED_SKIP names timing-sensitive tests; the runner VM is as slow and noisy here.
+      # nextest gives every test its own process and a deadline (.config/nextest.toml, profile
+      # ci-windows), so one hanging test is named and killed instead of eating the job timeout.
+      - name: Install cargo-nextest
+        if: always()
+        run: curl -LsSf https://get.nexte.st/latest/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
       - name: Test
         if: always()
-        run: cargo test --workspace --no-fail-fast -- $HOSTED_SKIP
+        run: |
+          filter="all()"; for t in $HOSTED_SKIP; do case $t in --skip) ;; *) filter="$filter & not test($t)";; esac; done
+          cargo nextest run --workspace --no-fail-fast --profile ci-windows -E "$filter"
+      - name: Doc tests
+        if: always()
+        run: cargo test --workspace --doc --no-fail-fast
 
   windows-live:
     # Advisory. The `#[ignore]`d live tests against the runner's real desktop: they capture
@@ -256,7 +266,8 @@ jobs:
             echo "::error::live tests run only on the throwaway Windows runner"
             exit 1
           fi
-          cargo test --workspace --no-fail-fast -- --ignored --test-threads=1
+          curl -LsSf https://get.nexte.st/latest/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          cargo nextest run --workspace --no-fail-fast --profile ci-windows-live --run-ignored ignored-only
 
   windows-cross:
     # A fast type-check of everything for Windows from Linux, with the target the agents use
