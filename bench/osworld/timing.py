@@ -146,6 +146,8 @@ def analyse_task(task_dir: Path) -> dict | None:
     model = tool = 0.0
     prev = start
     messages: set = set()
+    names: dict[str, str] = {}             # tool_use id -> tool name
+    by_tool: dict[str, float] = {}         # tool time attributed to the call whose result ended the gap
     waits = {"wait_ms": 0.0, "waits": 0, "screenshots": 0}
     calls = 0
     for t, e in stamped:
@@ -157,10 +159,15 @@ def analyse_task(task_dir: Path) -> dict | None:
             for block in tool_uses(e):
                 calls += 1
                 name = str(block.get("name", "")).removeprefix(TOOL_PREFIX)
+                names[block.get("id")] = name
                 for k, v in count_requests(name, block.get("input") or {}).items():
                     waits[k] += v
         else:
             tool += gap
+            content = (e.get("message") or {}).get("content")
+            ids = [b.get("tool_use_id") for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+            name = names.get(ids[0], "?") if ids else "?"
+            by_tool[name] = by_tool.get(name, 0.0) + gap
         prev = max(prev, t)
 
     steps = []
@@ -181,7 +188,8 @@ def analyse_task(task_dir: Path) -> dict | None:
         "session_s": round(session_s, 2),
         "turns": len(messages), "tool_calls": calls, "actions": len(steps),
         "screenshots": waits["screenshots"], "waits": waits["waits"],
-        "model_s": round(model, 2), "tool_s": round(tool, 2), "wait_s": round(waits["wait_ms"] / 1000, 2),
+        "model_s": round(model, 2), "tool_s": round(tool, 2),
+        "tool_s_by_tool": {k: round(v, 2) for k, v in sorted(by_tool.items(), key=lambda kv: -kv[1])}, "wait_s": round(waits["wait_ms"] / 1000, 2),
         "first_s": round(first_assistant - start, 2) if first_assistant is not None else None,
         "after_last_s": round(last_t - max(steps), 2) if steps else None,
         "before_first_s": round(min(steps) - start, 2) if steps else None,
@@ -221,6 +229,11 @@ def aggregate(rows: list[dict]) -> dict:
     agg["share"] = {k: round(agg[k]["sum"] / total, 3) if total else None
                     for k in ("cli_s", "model_s", "tool_s", "wait_s", "after_last_s")}
     agg["tool_minus_wait_s"] = round(agg["tool_s"]["sum"] - agg["wait_s"]["sum"], 1)
+    by_tool: dict[str, float] = {}
+    for r in rows:
+        for k, v in (r.get("tool_s_by_tool") or {}).items():
+            by_tool[k] = by_tool.get(k, 0.0) + v
+    agg["tool_s_by_tool"] = {k: round(v, 1) for k, v in sorted(by_tool.items(), key=lambda kv: -kv[1])}
     return agg
 
 
@@ -265,6 +278,10 @@ def where_time_goes(name: str, agg: dict) -> list[str]:
            f"(median {agg['agent_s']['median']:.1f} s):", ""]
     for i, (label, secs, detail) in enumerate(parts, 1):
         out.append(f"{i}. {label}: {secs / n:.1f} s per task, {secs / total:.0%} of agent time ({detail})")
+    if agg.get("tool_s_by_tool"):
+        top = list(agg["tool_s_by_tool"].items())[:5]
+        out.append("- tool time by tool (fixed waits included where they ran): "
+                   + ", ".join(f"`{k}` {v / n:.1f} s" for k, v in top) + " per task")
     if agg["after_last_s"]["mean"] is not None:
         out.append(f"- across those, time after the last action (verification and wrap-up): "
                    f"{agg['after_last_s']['mean']:.1f} s per task ({_pct(agg['share']['after_last_s'])}); "

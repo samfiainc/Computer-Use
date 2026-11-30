@@ -1,0 +1,2003 @@
+{
+ "pilot": {
+  "overall": {
+   "n": 29,
+   "score": 26.0,
+   "agent_s": {
+    "sum": 2057.4,
+    "mean": 70.94,
+    "median": 46.8
+   },
+   "cli_s": {
+    "sum": 22.8,
+    "mean": 0.79,
+    "median": 0.78
+   },
+   "model_s": {
+    "sum": 1222.4,
+    "mean": 42.15,
+    "median": 31.51
+   },
+   "tool_s": {
+    "sum": 812.2,
+    "mean": 28.01,
+    "median": 12.74
+   },
+   "wait_s": {
+    "sum": 294.4,
+    "mean": 10.15,
+    "median": 3.3
+   },
+   "after_last_s": {
+    "sum": 231.0,
+    "mean": 7.97,
+    "median": 8.37
+   },
+   "before_first_s": {
+    "sum": 182.6,
+    "mean": 6.3,
+    "median": 6.27
+   },
+   "turns": {
+    "sum": 319,
+    "mean": 11.0,
+    "median": 9
+   },
+   "tool_calls": {
+    "sum": 359,
+    "mean": 12.38,
+    "median": 9
+   },
+   "actions": {
+    "sum": 431,
+    "mean": 14.86,
+    "median": 10
+   },
+   "screenshots": {
+    "sum": 155,
+    "mean": 5.34,
+    "median": 5
+   },
+   "waits": {
+    "sum": 135,
+    "mean": 4.66,
+    "median": 2
+   },
+   "api_s": {
+    "sum": 1263.7,
+    "mean": 43.58,
+    "median": 32.95
+   },
+   "harness_s": {
+    "sum": 1724.3,
+    "mean": 59.46,
+    "median": 57.5
+   },
+   "first_s": {
+    "sum": 74.2,
+    "mean": 2.56,
+    "median": 2.42
+   },
+   "model_s_per_turn": 3.83,
+   "share": {
+    "cli_s": 0.011,
+    "model_s": 0.594,
+    "tool_s": 0.395,
+    "wait_s": 0.143,
+    "after_last_s": 0.112
+   },
+   "tool_minus_wait_s": 517.8,
+   "tool_s_by_tool": {
+    "batch": 298.5,
+    "click": 167.1,
+    "wait": 152.4,
+    "type_text": 117.3,
+    "find_elements": 27.3,
+    "launch_app": 12.7,
+    "screenshot": 12.1,
+    "press_key": 11.5,
+    "open_url": 4.3,
+    "drag": 3.0,
+    "get_ui_tree": 2.8,
+    "scroll": 1.0,
+    "focus_window": 1.0,
+    "move_mouse": 0.4,
+    "list_windows": 0.3,
+    "press_element": 0.1,
+    "list_apps": 0.1,
+    "wait_for": 0.0
+   }
+  },
+  "by_domain": {
+   "chrome": {
+    "n": 4,
+    "score": 3.0,
+    "agent_s": {
+     "sum": 157.5,
+     "mean": 39.38,
+     "median": 37.4
+    },
+    "cli_s": {
+     "sum": 3.3,
+     "mean": 0.84,
+     "median": 0.79
+    },
+    "model_s": {
+     "sum": 84.2,
+     "mean": 21.04,
+     "median": 20.16
+    },
+    "tool_s": {
+     "sum": 70.0,
+     "mean": 17.5,
+     "median": 16.48
+    },
+    "wait_s": {
+     "sum": 41.4,
+     "mean": 10.35,
+     "median": 8.5
+    },
+    "after_last_s": {
+     "sum": 42.8,
+     "mean": 10.71,
+     "median": 9.38
+    },
+    "before_first_s": {
+     "sum": 23.7,
+     "mean": 5.93,
+     "median": 5.94
+    },
+    "turns": {
+     "sum": 24,
+     "mean": 6.0,
+     "median": 5.5
+    },
+    "tool_calls": {
+     "sum": 21,
+     "mean": 5.25,
+     "median": 4.5
+    },
+    "actions": {
+     "sum": 34,
+     "mean": 8.5,
+     "median": 8.5
+    },
+    "screenshots": {
+     "sum": 8,
+     "mean": 2.0,
+     "median": 2.0
+    },
+    "waits": {
+     "sum": 22,
+     "mean": 5.5,
+     "median": 3.5
+    },
+    "api_s": {
+     "sum": 91.8,
+     "mean": 22.96,
+     "median": 22.7
+    },
+    "harness_s": {
+     "sum": 233.5,
+     "mean": 58.38,
+     "median": 58.05
+    },
+    "first_s": {
+     "sum": 9.2,
+     "mean": 2.31,
+     "median": 2.36
+    },
+    "model_s_per_turn": 3.51,
+    "share": {
+     "cli_s": 0.021,
+     "model_s": 0.535,
+     "tool_s": 0.444,
+     "wait_s": 0.263,
+     "after_last_s": 0.272
+    },
+    "tool_minus_wait_s": 28.6,
+    "tool_s_by_tool": {
+     "batch": 54.9,
+     "click": 8.2,
+     "wait": 5.2,
+     "press_key": 1.0,
+     "screenshot": 0.7
+    }
+   },
+   "gimp": {
+    "n": 2,
+    "score": 1.0,
+    "agent_s": {
+     "sum": 88.0,
+     "mean": 44.0,
+     "median": 44.0
+    },
+    "cli_s": {
+     "sum": 1.5,
+     "mean": 0.77,
+     "median": 0.77
+    },
+    "model_s": {
+     "sum": 62.4,
+     "mean": 31.2,
+     "median": 31.2
+    },
+    "tool_s": {
+     "sum": 24.1,
+     "mean": 12.03,
+     "median": 12.03
+    },
+    "wait_s": {
+     "sum": 4.5,
+     "mean": 2.25,
+     "median": 2.25
+    },
+    "after_last_s": {
+     "sum": 18.4,
+     "mean": 9.19,
+     "median": 9.19
+    },
+    "before_first_s": {
+     "sum": 9.2,
+     "mean": 4.58,
+     "median": 4.58
+    },
+    "turns": {
+     "sum": 23,
+     "mean": 11.5,
+     "median": 11.5
+    },
+    "tool_calls": {
+     "sum": 24,
+     "mean": 12.0,
+     "median": 12.0
+    },
+    "actions": {
+     "sum": 17,
+     "mean": 8.5,
+     "median": 8.5
+    },
+    "screenshots": {
+     "sum": 16,
+     "mean": 8.0,
+     "median": 8.0
+    },
+    "waits": {
+     "sum": 2,
+     "mean": 1.0,
+     "median": 1.0
+    },
+    "api_s": {
+     "sum": 64.7,
+     "mean": 32.34,
+     "median": 32.34
+    },
+    "harness_s": {
+     "sum": 133.3,
+     "mean": 66.65,
+     "median": 66.65
+    },
+    "first_s": {
+     "sum": 3.6,
+     "mean": 1.81,
+     "median": 1.81
+    },
+    "model_s_per_turn": 2.71,
+    "share": {
+     "cli_s": 0.017,
+     "model_s": 0.709,
+     "tool_s": 0.274,
+     "wait_s": 0.051,
+     "after_last_s": 0.209
+    },
+    "tool_minus_wait_s": 19.6,
+    "tool_s_by_tool": {
+     "click": 14.0,
+     "batch": 4.2,
+     "wait": 3.3,
+     "screenshot": 0.9,
+     "find_elements": 0.7,
+     "press_key": 0.6,
+     "move_mouse": 0.4,
+     "wait_for": 0.0
+    }
+   },
+   "libreoffice_calc": {
+    "n": 4,
+    "score": 4.0,
+    "agent_s": {
+     "sum": 442.6,
+     "mean": 110.65,
+     "median": 63.3
+    },
+    "cli_s": {
+     "sum": 3.1,
+     "mean": 0.78,
+     "median": 0.78
+    },
+    "model_s": {
+     "sum": 254.8,
+     "mean": 63.71,
+     "median": 47.62
+    },
+    "tool_s": {
+     "sum": 184.7,
+     "mean": 46.16,
+     "median": 14.9
+    },
+    "wait_s": {
+     "sum": 41.5,
+     "mean": 10.38,
+     "median": 3.15
+    },
+    "after_last_s": {
+     "sum": 31.3,
+     "mean": 7.84,
+     "median": 7.97
+    },
+    "before_first_s": {
+     "sum": 29.8,
+     "mean": 7.45,
+     "median": 7.36
+    },
+    "turns": {
+     "sum": 67,
+     "mean": 16.75,
+     "median": 13.5
+    },
+    "tool_calls": {
+     "sum": 77,
+     "mean": 19.25,
+     "median": 14.5
+    },
+    "actions": {
+     "sum": 98,
+     "mean": 24.5,
+     "median": 24.5
+    },
+    "screenshots": {
+     "sum": 36,
+     "mean": 9.0,
+     "median": 8.0
+    },
+    "waits": {
+     "sum": 26,
+     "mean": 6.5,
+     "median": 3.0
+    },
+    "api_s": {
+     "sum": 260.4,
+     "mean": 65.1,
+     "median": 49.14
+    },
+    "harness_s": {
+     "sum": 227.2,
+     "mean": 56.8,
+     "median": 56.85
+    },
+    "first_s": {
+     "sum": 8.5,
+     "mean": 2.12,
+     "median": 2.05
+    },
+    "model_s_per_turn": 3.8,
+    "share": {
+     "cli_s": 0.007,
+     "model_s": 0.576,
+     "tool_s": 0.417,
+     "wait_s": 0.094,
+     "after_last_s": 0.071
+    },
+    "tool_minus_wait_s": 143.2,
+    "tool_s_by_tool": {
+     "click": 68.5,
+     "batch": 40.4,
+     "wait": 32.1,
+     "type_text": 25.2,
+     "press_key": 6.2,
+     "drag": 3.0,
+     "screenshot": 2.9,
+     "launch_app": 2.8,
+     "open_url": 2.3,
+     "find_elements": 1.1,
+     "list_windows": 0.1,
+     "list_apps": 0.1
+    }
+   },
+   "libreoffice_impress": {
+    "n": 3,
+    "score": 2.0,
+    "agent_s": {
+     "sum": 436.2,
+     "mean": 145.4,
+     "median": 80.4
+    },
+    "cli_s": {
+     "sum": 2.4,
+     "mean": 0.78,
+     "median": 0.78
+    },
+    "model_s": {
+     "sum": 260.6,
+     "mean": 86.87,
+     "median": 64.12
+    },
+    "tool_s": {
+     "sum": 173.3,
+     "mean": 57.75,
+     "median": 15.54
+    },
+    "wait_s": {
+     "sum": 62.1,
+     "mean": 20.7,
+     "median": 4.8
+    },
+    "after_last_s": {
+     "sum": 24.3,
+     "mean": 8.1,
+     "median": 8.51
+    },
+    "before_first_s": {
+     "sum": 21.1,
+     "mean": 7.04,
+     "median": 7.83
+    },
+    "turns": {
+     "sum": 62,
+     "mean": 20.67,
+     "median": 14
+    },
+    "tool_calls": {
+     "sum": 82,
+     "mean": 27.33,
+     "median": 15
+    },
+    "actions": {
+     "sum": 107,
+     "mean": 35.67,
+     "median": 30
+    },
+    "screenshots": {
+     "sum": 26,
+     "mean": 8.67,
+     "median": 5
+    },
+    "waits": {
+     "sum": 37,
+     "mean": 12.33,
+     "median": 5
+    },
+    "api_s": {
+     "sum": 264.2,
+     "mean": 88.05,
+     "median": 65.31
+    },
+    "harness_s": {
+     "sum": 173.4,
+     "mean": 57.8,
+     "median": 57.5
+    },
+    "first_s": {
+     "sum": 8.9,
+     "mean": 2.98,
+     "median": 2.45
+    },
+    "model_s_per_turn": 4.2,
+    "share": {
+     "cli_s": 0.006,
+     "model_s": 0.597,
+     "tool_s": 0.397,
+     "wait_s": 0.142,
+     "after_last_s": 0.056
+    },
+    "tool_minus_wait_s": 111.2,
+    "tool_s_by_tool": {
+     "batch": 61.4,
+     "click": 48.7,
+     "wait": 26.7,
+     "find_elements": 23.0,
+     "type_text": 8.8,
+     "screenshot": 4.6,
+     "launch_app": 0.0
+    }
+   },
+   "libreoffice_writer": {
+    "n": 2,
+    "score": 2.0,
+    "agent_s": {
+     "sum": 203.4,
+     "mean": 101.7,
+     "median": 101.7
+    },
+    "cli_s": {
+     "sum": 1.6,
+     "mean": 0.79,
+     "median": 0.79
+    },
+    "model_s": {
+     "sum": 130.7,
+     "mean": 65.34,
+     "median": 65.34
+    },
+    "tool_s": {
+     "sum": 71.1,
+     "mean": 35.56,
+     "median": 35.56
+    },
+    "wait_s": {
+     "sum": 13.1,
+     "mean": 6.55,
+     "median": 6.55
+    },
+    "after_last_s": {
+     "sum": 14.7,
+     "mean": 7.37,
+     "median": 7.37
+    },
+    "before_first_s": {
+     "sum": 11.2,
+     "mean": 5.62,
+     "median": 5.62
+    },
+    "turns": {
+     "sum": 32,
+     "mean": 16.0,
+     "median": 16.0
+    },
+    "tool_calls": {
+     "sum": 32,
+     "mean": 16.0,
+     "median": 16.0
+    },
+    "actions": {
+     "sum": 55,
+     "mean": 27.5,
+     "median": 27.5
+    },
+    "screenshots": {
+     "sum": 12,
+     "mean": 6.0,
+     "median": 6.0
+    },
+    "waits": {
+     "sum": 10,
+     "mean": 5.0,
+     "median": 5.0
+    },
+    "api_s": {
+     "sum": 133.6,
+     "mean": 66.82,
+     "median": 66.82
+    },
+    "harness_s": {
+     "sum": 113.5,
+     "mean": 56.75,
+     "median": 56.75
+    },
+    "first_s": {
+     "sum": 5.1,
+     "mean": 2.54,
+     "median": 2.54
+    },
+    "model_s_per_turn": 4.08,
+    "share": {
+     "cli_s": 0.008,
+     "model_s": 0.643,
+     "tool_s": 0.35,
+     "wait_s": 0.064,
+     "after_last_s": 0.072
+    },
+    "tool_minus_wait_s": 58.0,
+    "tool_s_by_tool": {
+     "batch": 56.9,
+     "click": 10.8,
+     "open_url": 2.0,
+     "screenshot": 0.8,
+     "press_key": 0.4,
+     "find_elements": 0.2,
+     "list_apps": 0.1
+    }
+   },
+   "multi_apps": {
+    "n": 8,
+    "score": 8.0,
+    "agent_s": {
+     "sum": 527.1,
+     "mean": 65.89,
+     "median": 71.55
+    },
+    "cli_s": {
+     "sum": 6.5,
+     "mean": 0.81,
+     "median": 0.76
+    },
+    "model_s": {
+     "sum": 291.6,
+     "mean": 36.45,
+     "median": 36.11
+    },
+    "tool_s": {
+     "sum": 229.1,
+     "mean": 28.63,
+     "median": 26.7
+    },
+    "wait_s": {
+     "sum": 117.3,
+     "mean": 14.66,
+     "median": 8.9
+    },
+    "after_last_s": {
+     "sum": 63.1,
+     "mean": 7.89,
+     "median": 8.48
+    },
+    "before_first_s": {
+     "sum": 55.4,
+     "mean": 6.93,
+     "median": 6.28
+    },
+    "turns": {
+     "sum": 73,
+     "mean": 9.12,
+     "median": 9.5
+    },
+    "tool_calls": {
+     "sum": 85,
+     "mean": 10.62,
+     "median": 11.0
+    },
+    "actions": {
+     "sum": 79,
+     "mean": 9.88,
+     "median": 9.5
+    },
+    "screenshots": {
+     "sum": 36,
+     "mean": 4.5,
+     "median": 4.5
+    },
+    "waits": {
+     "sum": 28,
+     "mean": 3.5,
+     "median": 2.5
+    },
+    "api_s": {
+     "sum": 302.5,
+     "mean": 37.82,
+     "median": 37.67
+    },
+    "harness_s": {
+     "sum": 489.1,
+     "mean": 61.14,
+     "median": 60.15
+    },
+    "first_s": {
+     "sum": 20.9,
+     "mean": 2.61,
+     "median": 2.48
+    },
+    "model_s_per_turn": 3.99,
+    "share": {
+     "cli_s": 0.012,
+     "model_s": 0.553,
+     "tool_s": 0.435,
+     "wait_s": 0.223,
+     "after_last_s": 0.12
+    },
+    "tool_minus_wait_s": 111.8,
+    "tool_s_by_tool": {
+     "wait": 82.2,
+     "type_text": 63.1,
+     "batch": 62.3,
+     "launch_app": 6.8,
+     "click": 3.0,
+     "press_key": 2.8,
+     "get_ui_tree": 2.6,
+     "find_elements": 2.3,
+     "screenshot": 1.6,
+     "scroll": 1.0,
+     "focus_window": 1.0,
+     "list_windows": 0.3,
+     "press_element": 0.1
+    }
+   },
+   "os": {
+    "n": 2,
+    "score": 2.0,
+    "agent_s": {
+     "sum": 39.6,
+     "mean": 19.8,
+     "median": 19.8
+    },
+    "cli_s": {
+     "sum": 1.6,
+     "mean": 0.81,
+     "median": 0.81
+    },
+    "model_s": {
+     "sum": 24.1,
+     "mean": 12.04,
+     "median": 12.04
+    },
+    "tool_s": {
+     "sum": 13.9,
+     "mean": 6.95,
+     "median": 6.95
+    },
+    "wait_s": {
+     "sum": 1.5,
+     "mean": 0.75,
+     "median": 0.75
+    },
+    "after_last_s": {
+     "sum": 16.4,
+     "mean": 8.18,
+     "median": 8.18
+    },
+    "before_first_s": {
+     "sum": 7.3,
+     "mean": 3.67,
+     "median": 3.67
+    },
+    "turns": {
+     "sum": 7,
+     "mean": 3.5,
+     "median": 3.5
+    },
+    "tool_calls": {
+     "sum": 7,
+     "mean": 3.5,
+     "median": 3.5
+    },
+    "actions": {
+     "sum": 4,
+     "mean": 2.0,
+     "median": 2.0
+    },
+    "screenshots": {
+     "sum": 2,
+     "mean": 1.0,
+     "median": 1.0
+    },
+    "waits": {
+     "sum": 1,
+     "mean": 0.5,
+     "median": 0.5
+    },
+    "api_s": {
+     "sum": 26.6,
+     "mean": 13.32,
+     "median": 13.32
+    },
+    "harness_s": {
+     "sum": 118.7,
+     "mean": 59.35,
+     "median": 59.35
+    },
+    "first_s": {
+     "sum": 5.6,
+     "mean": 2.78,
+     "median": 2.78
+    },
+    "model_s_per_turn": 3.44,
+    "share": {
+     "cli_s": 0.04,
+     "model_s": 0.609,
+     "tool_s": 0.351,
+     "wait_s": 0.038,
+     "after_last_s": 0.414
+    },
+    "tool_minus_wait_s": 12.4,
+    "tool_s_by_tool": {
+     "type_text": 9.9,
+     "launch_app": 3.0,
+     "screenshot": 0.4,
+     "wait": 0.4,
+     "get_ui_tree": 0.2
+    }
+   },
+   "thunderbird": {
+    "n": 1,
+    "score": 1.0,
+    "agent_s": {
+     "sum": 33.6,
+     "mean": 33.6,
+     "median": 33.6
+    },
+    "cli_s": {
+     "sum": 0.9,
+     "mean": 0.91,
+     "median": 0.91
+    },
+    "model_s": {
+     "sum": 26.3,
+     "mean": 26.34,
+     "median": 26.34
+    },
+    "tool_s": {
+     "sum": 6.3,
+     "mean": 6.35,
+     "median": 6.35
+    },
+    "wait_s": {
+     "sum": 0.0,
+     "mean": 0.0,
+     "median": 0.0
+    },
+    "after_last_s": {
+     "sum": 3.5,
+     "mean": 3.48,
+     "median": 3.48
+    },
+    "before_first_s": {
+     "sum": 6.4,
+     "mean": 6.44,
+     "median": 6.44
+    },
+    "turns": {
+     "sum": 8,
+     "mean": 8.0,
+     "median": 8
+    },
+    "tool_calls": {
+     "sum": 9,
+     "mean": 9.0,
+     "median": 9
+    },
+    "actions": {
+     "sum": 8,
+     "mean": 8.0,
+     "median": 8
+    },
+    "screenshots": {
+     "sum": 6,
+     "mean": 6.0,
+     "median": 6
+    },
+    "waits": {
+     "sum": 0,
+     "mean": 0.0,
+     "median": 0
+    },
+    "api_s": {
+     "sum": 27.6,
+     "mean": 27.58,
+     "median": 27.58
+    },
+    "harness_s": {
+     "sum": 54.9,
+     "mean": 54.9,
+     "median": 54.9
+    },
+    "first_s": {
+     "sum": 3.5,
+     "mean": 3.48,
+     "median": 3.48
+    },
+    "model_s_per_turn": 3.29,
+    "share": {
+     "cli_s": 0.027,
+     "model_s": 0.783,
+     "tool_s": 0.188,
+     "wait_s": 0.0,
+     "after_last_s": 0.104
+    },
+    "tool_minus_wait_s": 6.3,
+    "tool_s_by_tool": {
+     "click": 5.1,
+     "type_text": 1.1,
+     "screenshot": 0.1
+    }
+   },
+   "vlc": {
+    "n": 1,
+    "score": 1.0,
+    "agent_s": {
+     "sum": 33.2,
+     "mean": 33.2,
+     "median": 33.2
+    },
+    "cli_s": {
+     "sum": 0.7,
+     "mean": 0.73,
+     "median": 0.73
+    },
+    "model_s": {
+     "sum": 28.3,
+     "mean": 28.32,
+     "median": 28.32
+    },
+    "tool_s": {
+     "sum": 4.1,
+     "mean": 4.14,
+     "median": 4.14
+    },
+    "wait_s": {
+     "sum": 1.5,
+     "mean": 1.5,
+     "median": 1.5
+    },
+    "after_last_s": {
+     "sum": 6.4,
+     "mean": 6.42,
+     "median": 6.42
+    },
+    "before_first_s": {
+     "sum": 7.3,
+     "mean": 7.29,
+     "median": 7.29
+    },
+    "turns": {
+     "sum": 7,
+     "mean": 7.0,
+     "median": 7
+    },
+    "tool_calls": {
+     "sum": 6,
+     "mean": 6.0,
+     "median": 6
+    },
+    "actions": {
+     "sum": 6,
+     "mean": 6.0,
+     "median": 6
+    },
+    "screenshots": {
+     "sum": 5,
+     "mean": 5.0,
+     "median": 5
+    },
+    "waits": {
+     "sum": 1,
+     "mean": 1.0,
+     "median": 1
+    },
+    "api_s": {
+     "sum": 29.8,
+     "mean": 29.83,
+     "median": 29.83
+    },
+    "harness_s": {
+     "sum": 59.2,
+     "mean": 59.2,
+     "median": 59.2
+    },
+    "first_s": {
+     "sum": 3.8,
+     "mean": 3.79,
+     "median": 3.79
+    },
+    "model_s_per_turn": 4.04,
+    "share": {
+     "cli_s": 0.021,
+     "model_s": 0.852,
+     "tool_s": 0.123,
+     "wait_s": 0.045,
+     "after_last_s": 0.193
+    },
+    "tool_minus_wait_s": 2.6,
+    "tool_s_by_tool": {
+     "batch": 2.2,
+     "click": 1.4,
+     "press_key": 0.5,
+     "screenshot": 0.1
+    }
+   },
+   "vs_code": {
+    "n": 2,
+    "score": 2.0,
+    "agent_s": {
+     "sum": 96.2,
+     "mean": 48.1,
+     "median": 48.1
+    },
+    "cli_s": {
+     "sum": 1.2,
+     "mean": 0.59,
+     "median": 0.59
+    },
+    "model_s": {
+     "sum": 59.3,
+     "mean": 29.66,
+     "median": 29.66
+    },
+    "tool_s": {
+     "sum": 35.7,
+     "mean": 17.84,
+     "median": 17.84
+    },
+    "wait_s": {
+     "sum": 11.5,
+     "mean": 5.75,
+     "median": 5.75
+    },
+    "after_last_s": {
+     "sum": 10.0,
+     "mean": 5.02,
+     "median": 5.02
+    },
+    "before_first_s": {
+     "sum": 11.1,
+     "mean": 5.53,
+     "median": 5.53
+    },
+    "turns": {
+     "sum": 16,
+     "mean": 8.0,
+     "median": 8.0
+    },
+    "tool_calls": {
+     "sum": 16,
+     "mean": 8.0,
+     "median": 8.0
+    },
+    "actions": {
+     "sum": 23,
+     "mean": 11.5,
+     "median": 11.5
+    },
+    "screenshots": {
+     "sum": 8,
+     "mean": 4.0,
+     "median": 4.0
+    },
+    "waits": {
+     "sum": 8,
+     "mean": 4.0,
+     "median": 4.0
+    },
+    "api_s": {
+     "sum": 62.4,
+     "mean": 31.2,
+     "median": 31.2
+    },
+    "harness_s": {
+     "sum": 121.5,
+     "mean": 60.75,
+     "median": 60.75
+    },
+    "first_s": {
+     "sum": 5.2,
+     "mean": 2.59,
+     "median": 2.59
+    },
+    "model_s_per_turn": 3.71,
+    "share": {
+     "cli_s": 0.012,
+     "model_s": 0.616,
+     "tool_s": 0.371,
+     "wait_s": 0.12,
+     "after_last_s": 0.104
+    },
+    "tool_minus_wait_s": 24.2,
+    "tool_s_by_tool": {
+     "batch": 16.3,
+     "type_text": 9.2,
+     "click": 7.3,
+     "wait": 2.5,
+     "launch_app": 0.2,
+     "screenshot": 0.1
+    }
+   }
+  },
+  "tasks": [
+   {
+    "domain": "chrome",
+    "id": "06fe7178-4491-4589-810f-2e2bc9502122",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 12.0,
+    "harness_s": 62.3,
+    "cli_s": 1.02,
+    "api_s": 9.27,
+    "session_s": 10.98,
+    "turns": 3,
+    "tool_calls": 3,
+    "actions": 2,
+    "screenshots": 2,
+    "waits": 0,
+    "model_s": 8.05,
+    "tool_s": 2.93,
+    "tool_s_by_tool": {
+     "click": 1.77,
+     "press_key": 1.0,
+     "screenshot": 0.16
+    },
+    "wait_s": 0.0,
+    "first_s": 2.19,
+    "after_last_s": 3.78,
+    "before_first_s": 5.14
+   },
+   {
+    "domain": "chrome",
+    "id": "6c4c23a1-42a4-43cc-9db1-2f86ff3738cc",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 70.7,
+    "harness_s": 59.3,
+    "cli_s": 0.82,
+    "api_s": 37.15,
+    "session_s": 69.88,
+    "turns": 10,
+    "tool_calls": 9,
+    "actions": 15,
+    "screenshots": 2,
+    "waits": 15,
+    "model_s": 35.78,
+    "tool_s": 34.1,
+    "tool_s_by_tool": {
+     "batch": 28.64,
+     "wait": 5.22,
+     "screenshot": 0.24
+    },
+    "wait_s": 24.4,
+    "first_s": 1.74,
+    "after_last_s": 20.29,
+    "before_first_s": 5.91
+   },
+   {
+    "domain": "chrome",
+    "id": "9f3f70fc-5afc-4958-a7b7-3bb4fcb01805",
+    "status": "completed",
+    "score": 0.0,
+    "marker": "FAIL",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 28.0,
+    "harness_s": 55.1,
+    "cli_s": 0.77,
+    "api_s": 19.59,
+    "session_s": 27.23,
+    "turns": 4,
+    "tool_calls": 3,
+    "actions": 4,
+    "screenshots": 1,
+    "waits": 2,
+    "model_s": 16.73,
+    "tool_s": 10.49,
+    "tool_s_by_tool": {
+     "batch": 10.4,
+     "screenshot": 0.09
+    },
+    "wait_s": 8.0,
+    "first_s": 2.53,
+    "after_last_s": 10.26,
+    "before_first_s": 5.96
+   },
+   {
+    "domain": "chrome",
+    "id": "f79439ad-3ee8-4f99-a518-0eb60e5652b0",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 46.8,
+    "harness_s": 56.8,
+    "cli_s": 0.74,
+    "api_s": 25.82,
+    "session_s": 46.06,
+    "turns": 7,
+    "tool_calls": 6,
+    "actions": 13,
+    "screenshots": 3,
+    "waits": 5,
+    "model_s": 23.59,
+    "tool_s": 22.46,
+    "tool_s_by_tool": {
+     "batch": 15.84,
+     "click": 6.45,
+     "screenshot": 0.17
+    },
+    "wait_s": 9.0,
+    "first_s": 2.78,
+    "after_last_s": 8.5,
+    "before_first_s": 6.69
+   },
+   {
+    "domain": "gimp",
+    "id": "06ca5602-62ca-47f6-ad4f-da151cde54cc",
+    "status": "completed",
+    "score": 0.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 52.3,
+    "harness_s": 67.0,
+    "cli_s": 0.8,
+    "api_s": 39.89,
+    "session_s": 51.49,
+    "turns": 14,
+    "tool_calls": 16,
+    "actions": 9,
+    "screenshots": 10,
+    "waits": 1,
+    "model_s": 38.76,
+    "tool_s": 12.74,
+    "tool_s_by_tool": {
+     "click": 7.57,
+     "wait": 3.31,
+     "press_key": 0.58,
+     "find_elements": 0.54,
+     "move_mouse": 0.42,
+     "screenshot": 0.28,
+     "wait_for": 0.04
+    },
+    "wait_s": 3.0,
+    "first_s": 1.72,
+    "after_last_s": 12.27,
+    "before_first_s": 3.98
+   },
+   {
+    "domain": "gimp",
+    "id": "554785e9-4523-4e7a-b8e1-8016f565f56a",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 35.7,
+    "harness_s": 66.3,
+    "cli_s": 0.73,
+    "api_s": 24.79,
+    "session_s": 34.97,
+    "turns": 9,
+    "tool_calls": 8,
+    "actions": 8,
+    "screenshots": 6,
+    "waits": 1,
+    "model_s": 23.65,
+    "tool_s": 11.32,
+    "tool_s_by_tool": {
+     "click": 6.39,
+     "batch": 4.2,
+     "screenshot": 0.6,
+     "find_elements": 0.13
+    },
+    "wait_s": 1.5,
+    "first_s": 1.9,
+    "after_last_s": 6.11,
+    "before_first_s": 5.19
+   },
+   {
+    "domain": "libreoffice_calc",
+    "id": "1954cced-e748-45c4-9c26-9855b97fbc5e",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 83.2,
+    "harness_s": 56.4,
+    "cli_s": 0.74,
+    "api_s": 64.66,
+    "session_s": 82.46,
+    "turns": 17,
+    "tool_calls": 20,
+    "actions": 22,
+    "screenshots": 11,
+    "waits": 0,
+    "model_s": 63.39,
+    "tool_s": 19.06,
+    "tool_s_by_tool": {
+     "click": 10.42,
+     "press_key": 3.0,
+     "drag": 2.96,
+     "batch": 2.45,
+     "screenshot": 0.18,
+     "list_windows": 0.04
+    },
+    "wait_s": 0.0,
+    "first_s": 2.16,
+    "after_last_s": 9.04,
+    "before_first_s": 7.35
+   },
+   {
+    "domain": "libreoffice_calc",
+    "id": "347ef137-7eeb-4c80-a3bb-0951f26a8aff",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 281.9,
+    "harness_s": 57.1,
+    "cli_s": 0.84,
+    "api_s": 137.39,
+    "session_s": 281.06,
+    "turns": 35,
+    "tool_calls": 44,
+    "actions": 39,
+    "screenshots": 18,
+    "waits": 20,
+    "model_s": 136.16,
+    "tool_s": 144.9,
+    "tool_s_by_tool": {
+     "click": 57.59,
+     "wait": 32.15,
+     "type_text": 25.16,
+     "batch": 21.46,
+     "launch_app": 2.77,
+     "open_url": 2.32,
+     "screenshot": 2.3,
+     "find_elements": 1.09,
+     "list_apps": 0.06
+    },
+    "wait_s": 35.2,
+    "first_s": 1.83,
+    "after_last_s": 12.02,
+    "before_first_s": 7.37
+   },
+   {
+    "domain": "libreoffice_calc",
+    "id": "4188d3a4-077d-46b7-9c86-23e1a036f6c1",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 43.4,
+    "harness_s": 56.8,
+    "cli_s": 0.81,
+    "api_s": 33.63,
+    "session_s": 42.59,
+    "turns": 10,
+    "tool_calls": 9,
+    "actions": 10,
+    "screenshots": 5,
+    "waits": 4,
+    "model_s": 31.84,
+    "tool_s": 10.75,
+    "tool_s_by_tool": {
+     "batch": 7.42,
+     "press_key": 2.48,
+     "click": 0.52,
+     "screenshot": 0.28,
+     "list_windows": 0.04
+    },
+    "wait_s": 3.3,
+    "first_s": 2.55,
+    "after_last_s": 3.38,
+    "before_first_s": 6.35
+   },
+   {
+    "domain": "libreoffice_calc",
+    "id": "f9584479-3d0d-4c79-affa-9ad7afdd8850",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 34.1,
+    "harness_s": 56.9,
+    "cli_s": 0.71,
+    "api_s": 24.74,
+    "session_s": 33.39,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 27,
+    "screenshots": 2,
+    "waits": 2,
+    "model_s": 23.45,
+    "tool_s": 9.95,
+    "tool_s_by_tool": {
+     "batch": 9.08,
+     "press_key": 0.77,
+     "screenshot": 0.1
+    },
+    "wait_s": 3.0,
+    "first_s": 1.94,
+    "after_last_s": 6.91,
+    "before_first_s": 8.72
+   },
+   {
+    "domain": "libreoffice_impress",
+    "id": "05dd4c1d-c489-4c85-8389-a7836c4f0567",
+    "status": "completed",
+    "score": 0.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 80.4,
+    "harness_s": 58.8,
+    "cli_s": 0.75,
+    "api_s": 65.31,
+    "session_s": 79.65,
+    "turns": 14,
+    "tool_calls": 15,
+    "actions": 30,
+    "screenshots": 3,
+    "waits": 2,
+    "model_s": 64.12,
+    "tool_s": 15.54,
+    "tool_s_by_tool": {
+     "batch": 12.26,
+     "click": 2.0,
+     "find_elements": 0.98,
+     "screenshot": 0.29
+    },
+    "wait_s": 3.5,
+    "first_s": 2.3,
+    "after_last_s": 8.51,
+    "before_first_s": 8.26
+   },
+   {
+    "domain": "libreoffice_impress",
+    "id": "15aece23-a215-4579-91b4-69eec72e18da",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 28.6,
+    "harness_s": 57.1,
+    "cli_s": 0.78,
+    "api_s": 20.49,
+    "session_s": 27.82,
+    "turns": 6,
+    "tool_calls": 5,
+    "actions": 10,
+    "screenshots": 5,
+    "waits": 5,
+    "model_s": 19.52,
+    "tool_s": 8.3,
+    "tool_s_by_tool": {
+     "batch": 7.62,
+     "click": 0.59,
+     "screenshot": 0.09
+    },
+    "wait_s": 4.8,
+    "first_s": 2.45,
+    "after_last_s": 6.55,
+    "before_first_s": 5.04
+   },
+   {
+    "domain": "libreoffice_impress",
+    "id": "3b27600c-3668-4abd-8f84-7bcdebbccbdb",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 327.2,
+    "harness_s": 57.5,
+    "cli_s": 0.82,
+    "api_s": 178.36,
+    "session_s": 326.38,
+    "turns": 42,
+    "tool_calls": 62,
+    "actions": 67,
+    "screenshots": 18,
+    "waits": 30,
+    "model_s": 176.96,
+    "tool_s": 149.42,
+    "tool_s_by_tool": {
+     "click": 46.11,
+     "batch": 41.52,
+     "wait": 26.73,
+     "find_elements": 21.99,
+     "type_text": 8.78,
+     "screenshot": 4.26,
+     "launch_app": 0.03
+    },
+    "wait_s": 53.8,
+    "first_s": 4.2,
+    "after_last_s": 9.24,
+    "before_first_s": 7.83
+   },
+   {
+    "domain": "libreoffice_writer",
+    "id": "0e763496-b6bb-4508-a427-fad0b6c3e195",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 19.6,
+    "harness_s": 56.8,
+    "cli_s": 0.79,
+    "api_s": 15.2,
+    "session_s": 18.81,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 7,
+    "screenshots": 1,
+    "waits": 2,
+    "model_s": 13.66,
+    "tool_s": 5.14,
+    "tool_s_by_tool": {
+     "batch": 5.04,
+     "screenshot": 0.1
+    },
+    "wait_s": 2.5,
+    "first_s": 2.26,
+    "after_last_s": 4.33,
+    "before_first_s": 4.96
+   },
+   {
+    "domain": "libreoffice_writer",
+    "id": "adf5e2c3-64c7-4644-b7b6-d2f0167927e7",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 183.8,
+    "harness_s": 56.7,
+    "cli_s": 0.79,
+    "api_s": 118.44,
+    "session_s": 183.01,
+    "turns": 27,
+    "tool_calls": 28,
+    "actions": 48,
+    "screenshots": 11,
+    "waits": 8,
+    "model_s": 117.03,
+    "tool_s": 65.98,
+    "tool_s_by_tool": {
+     "batch": 51.84,
+     "click": 10.77,
+     "open_url": 2.01,
+     "screenshot": 0.65,
+     "press_key": 0.42,
+     "find_elements": 0.23,
+     "list_apps": 0.06
+    },
+    "wait_s": 10.6,
+    "first_s": 2.83,
+    "after_last_s": 10.4,
+    "before_first_s": 6.27
+   },
+   {
+    "domain": "multi_apps",
+    "id": "20236825-b5df-46e7-89bf-62e1d640a897",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 22.1,
+    "harness_s": 58.2,
+    "cli_s": 0.75,
+    "api_s": 12.32,
+    "session_s": 21.35,
+    "turns": 3,
+    "tool_calls": 3,
+    "actions": 3,
+    "screenshots": 2,
+    "waits": 0,
+    "model_s": 11.23,
+    "tool_s": 10.12,
+    "tool_s_by_tool": {
+     "type_text": 8.77,
+     "launch_app": 1.36
+    },
+    "wait_s": 0.0,
+    "first_s": 1.68,
+    "after_last_s": 4.73,
+    "before_first_s": 2.91
+   },
+   {
+    "domain": "multi_apps",
+    "id": "26660ad1-6ebb-4f59-8cba-a8432dfe8d38",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 100.6,
+    "harness_s": 59.9,
+    "cli_s": 1.14,
+    "api_s": 38.27,
+    "session_s": 99.46,
+    "turns": 10,
+    "tool_calls": 11,
+    "actions": 5,
+    "screenshots": 5,
+    "waits": 3,
+    "model_s": 37.37,
+    "tool_s": 62.09,
+    "tool_s_by_tool": {
+     "wait": 49.04,
+     "batch": 5.15,
+     "type_text": 3.57,
+     "launch_app": 1.39,
+     "click": 1.18,
+     "find_elements": 1.16,
+     "screenshot": 0.61
+    },
+    "wait_s": 53.0,
+    "first_s": 3.8,
+    "after_last_s": 4.85,
+    "before_first_s": 8.23
+   },
+   {
+    "domain": "multi_apps",
+    "id": "510f64c8-9bcc-4be1-8d30-638705850618",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 17.7,
+    "harness_s": 73.7,
+    "cli_s": 0.77,
+    "api_s": 10.7,
+    "session_s": 16.93,
+    "turns": 3,
+    "tool_calls": 2,
+    "actions": 2,
+    "screenshots": 0,
+    "waits": 2,
+    "model_s": 9.33,
+    "tool_s": 7.61,
+    "tool_s_by_tool": {
+     "batch": 7.26,
+     "launch_app": 0.34
+    },
+    "wait_s": 6.5,
+    "first_s": 3.71,
+    "after_last_s": 8.59,
+    "before_first_s": 4.05
+   },
+   {
+    "domain": "multi_apps",
+    "id": "81c425f5-78f3-4771-afd6-3d2973825947",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 67.1,
+    "harness_s": 56.7,
+    "cli_s": 0.74,
+    "api_s": 44.86,
+    "session_s": 66.36,
+    "turns": 11,
+    "tool_calls": 11,
+    "actions": 15,
+    "screenshots": 4,
+    "waits": 7,
+    "model_s": 43.46,
+    "tool_s": 22.9,
+    "tool_s_by_tool": {
+     "batch": 20.23,
+     "click": 1.87,
+     "find_elements": 0.47,
+     "screenshot": 0.18,
+     "press_element": 0.15
+    },
+    "wait_s": 11.5,
+    "first_s": 3.07,
+    "after_last_s": 9.55,
+    "before_first_s": 9.62
+   },
+   {
+    "domain": "multi_apps",
+    "id": "8e116af7-7db7-4e35-a68b-b0939c066c78",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 101.6,
+    "harness_s": 61.2,
+    "cli_s": 0.74,
+    "api_s": 72.98,
+    "session_s": 100.86,
+    "turns": 16,
+    "tool_calls": 16,
+    "actions": 23,
+    "screenshots": 10,
+    "waits": 8,
+    "model_s": 71.71,
+    "tool_s": 29.14,
+    "tool_s_by_tool": {
+     "batch": 20.32,
+     "type_text": 3.75,
+     "wait": 2.36,
+     "scroll": 1.02,
+     "launch_app": 0.82,
+     "press_key": 0.73,
+     "screenshot": 0.1,
+     "list_windows": 0.05
+    },
+    "wait_s": 11.3,
+    "first_s": 1.72,
+    "after_last_s": 9.65,
+    "before_first_s": 6.4
+   },
+   {
+    "domain": "multi_apps",
+    "id": "aceb0368-56b8-4073-b70e-3dc9aee184e0",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 81.3,
+    "harness_s": 55.3,
+    "cli_s": 0.8,
+    "api_s": 53.37,
+    "session_s": 80.5,
+    "turns": 12,
+    "tool_calls": 12,
+    "actions": 12,
+    "screenshots": 7,
+    "waits": 2,
+    "model_s": 52.13,
+    "tool_s": 28.37,
+    "tool_s_by_tool": {
+     "type_text": 18.16,
+     "batch": 7.01,
+     "get_ui_tree": 1.2,
+     "focus_window": 0.73,
+     "find_elements": 0.68,
+     "launch_app": 0.46,
+     "screenshot": 0.09,
+     "list_windows": 0.05
+    },
+    "wait_s": 3.0,
+    "first_s": 2.91,
+    "after_last_s": 8.37,
+    "before_first_s": 12.16
+   },
+   {
+    "domain": "multi_apps",
+    "id": "b5062e3e-641c-4e3a-907b-ac864d2e7652",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 60.7,
+    "harness_s": 60.4,
+    "cli_s": 0.83,
+    "api_s": 37.08,
+    "session_s": 59.87,
+    "turns": 9,
+    "tool_calls": 9,
+    "actions": 8,
+    "screenshots": 5,
+    "waits": 1,
+    "model_s": 34.86,
+    "tool_s": 25.02,
+    "tool_s_by_tool": {
+     "type_text": 18.44,
+     "batch": 2.32,
+     "wait": 2.21,
+     "launch_app": 1.63,
+     "screenshot": 0.42
+    },
+    "wait_s": 2.0,
+    "first_s": 1.92,
+    "after_last_s": 10.87,
+    "before_first_s": 5.91
+   },
+   {
+    "domain": "multi_apps",
+    "id": "e135df7c-7687-4ac0-a5f0-76b74438b53e",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 76.0,
+    "harness_s": 63.7,
+    "cli_s": 0.68,
+    "api_s": 32.95,
+    "session_s": 75.32,
+    "turns": 9,
+    "tool_calls": 21,
+    "actions": 11,
+    "screenshots": 3,
+    "waits": 5,
+    "model_s": 31.51,
+    "tool_s": 43.81,
+    "tool_s_by_tool": {
+     "wait": 28.54,
+     "type_text": 10.42,
+     "press_key": 2.03,
+     "get_ui_tree": 1.36,
+     "launch_app": 0.78,
+     "focus_window": 0.29,
+     "screenshot": 0.23,
+     "list_windows": 0.17
+    },
+    "wait_s": 30.0,
+    "first_s": 2.04,
+    "after_last_s": 6.51,
+    "before_first_s": 6.16
+   },
+   {
+    "domain": "os",
+    "id": "13584542-872b-42d8-b299-866967b5c3ef",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 16.8,
+    "harness_s": 62.3,
+    "cli_s": 0.81,
+    "api_s": 10.96,
+    "session_s": 15.99,
+    "turns": 2,
+    "tool_calls": 3,
+    "actions": 2,
+    "screenshots": 1,
+    "waits": 1,
+    "model_s": 9.5,
+    "tool_s": 6.48,
+    "tool_s_by_tool": {
+     "type_text": 5.88,
+     "wait": 0.37,
+     "launch_app": 0.23
+    },
+    "wait_s": 1.5,
+    "first_s": 2.06,
+    "after_last_s": 6.35,
+    "before_first_s": 3.06
+   },
+   {
+    "domain": "os",
+    "id": "c288e301-e626-4b98-a1ab-159dcb162af5",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "FAIL",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 22.8,
+    "harness_s": 56.4,
+    "cli_s": 0.81,
+    "api_s": 15.68,
+    "session_s": 21.99,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 2,
+    "screenshots": 1,
+    "waits": 0,
+    "model_s": 14.58,
+    "tool_s": 7.41,
+    "tool_s_by_tool": {
+     "type_text": 3.99,
+     "launch_app": 2.76,
+     "screenshot": 0.42,
+     "get_ui_tree": 0.25
+    },
+    "wait_s": 0.0,
+    "first_s": 3.5,
+    "after_last_s": 10.0,
+    "before_first_s": 4.28
+   },
+   {
+    "domain": "thunderbird",
+    "id": "a10b69e1-6034-4a2b-93e1-571d45194f75",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 33.6,
+    "harness_s": 54.9,
+    "cli_s": 0.91,
+    "api_s": 27.58,
+    "session_s": 32.69,
+    "turns": 8,
+    "tool_calls": 9,
+    "actions": 8,
+    "screenshots": 6,
+    "waits": 0,
+    "model_s": 26.34,
+    "tool_s": 6.35,
+    "tool_s_by_tool": {
+     "click": 5.1,
+     "type_text": 1.14,
+     "screenshot": 0.11
+    },
+    "wait_s": 0.0,
+    "first_s": 3.48,
+    "after_last_s": 3.48,
+    "before_first_s": 6.44
+   },
+   {
+    "domain": "vlc",
+    "id": "386dbd0e-0241-4a0a-b6a2-6704fba26b1c",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 33.2,
+    "harness_s": 59.2,
+    "cli_s": 0.73,
+    "api_s": 29.83,
+    "session_s": 32.47,
+    "turns": 7,
+    "tool_calls": 6,
+    "actions": 6,
+    "screenshots": 5,
+    "waits": 1,
+    "model_s": 28.32,
+    "tool_s": 4.14,
+    "tool_s_by_tool": {
+     "batch": 2.16,
+     "click": 1.42,
+     "press_key": 0.47,
+     "screenshot": 0.1
+    },
+    "wait_s": 1.5,
+    "first_s": 3.79,
+    "after_last_s": 6.42,
+    "before_first_s": 7.29
+   },
+   {
+    "domain": "vs_code",
+    "id": "6ed0a554-cbee-4b44-84ea-fd6c042f4fe1",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 79.1,
+    "harness_s": 54.7,
+    "cli_s": 0.56,
+    "api_s": 50.7,
+    "session_s": 78.54,
+    "turns": 13,
+    "tool_calls": 13,
+    "actions": 20,
+    "screenshots": 6,
+    "waits": 8,
+    "model_s": 48.75,
+    "tool_s": 29.78,
+    "tool_s_by_tool": {
+     "batch": 16.32,
+     "click": 7.34,
+     "type_text": 3.52,
+     "wait": 2.51,
+     "screenshot": 0.1
+    },
+    "wait_s": 11.5,
+    "first_s": 2.77,
+    "after_last_s": 6.0,
+    "before_first_s": 7.44
+   },
+   {
+    "domain": "vs_code",
+    "id": "e2b5e914-ffe1-44d2-8e92-58f8c5d92bb2",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-opus-5-5",
+    "timed_out": false,
+    "agent_s": 17.1,
+    "harness_s": 66.8,
+    "cli_s": 0.62,
+    "api_s": 11.7,
+    "session_s": 16.48,
+    "turns": 3,
+    "tool_calls": 3,
+    "actions": 3,
+    "screenshots": 2,
+    "waits": 0,
+    "model_s": 10.58,
+    "tool_s": 5.9,
+    "tool_s_by_tool": {
+     "type_text": 5.73,
+     "launch_app": 0.16
+    },
+    "wait_s": 0.0,
+    "first_s": 2.42,
+    "after_last_s": 4.04,
+    "before_first_s": 3.61
+   }
+  ]
+ }
+}

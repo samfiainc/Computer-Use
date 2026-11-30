@@ -1,0 +1,538 @@
+{
+ "full-nogdrive-fable-v3": {
+  "overall": {
+   "n": 11,
+   "score": 11.0,
+   "agent_s": {
+    "sum": 237.2,
+    "mean": 21.56,
+    "median": 20.5
+   },
+   "cli_s": {
+    "sum": 14.0,
+    "mean": 1.27,
+    "median": 1.0
+   },
+   "model_s": {
+    "sum": 117.4,
+    "mean": 10.68,
+    "median": 9.99
+   },
+   "tool_s": {
+    "sum": 105.8,
+    "mean": 9.62,
+    "median": 8.16
+   },
+   "wait_s": {
+    "sum": 50.4,
+    "mean": 4.58,
+    "median": 3.6
+   },
+   "after_last_s": {
+    "sum": 36.0,
+    "mean": 3.28,
+    "median": 2.78
+   },
+   "before_first_s": {
+    "sum": 42.4,
+    "mean": 3.85,
+    "median": 3.58
+   },
+   "turns": {
+    "sum": 63,
+    "mean": 5.73,
+    "median": 6
+   },
+   "tool_calls": {
+    "sum": 56,
+    "mean": 5.09,
+    "median": 5
+   },
+   "actions": {
+    "sum": 69,
+    "mean": 6.27,
+    "median": 6
+   },
+   "screenshots": {
+    "sum": 23,
+    "mean": 2.09,
+    "median": 2
+   },
+   "waits": {
+    "sum": 26,
+    "mean": 2.36,
+    "median": 3
+   },
+   "api_s": {
+    "sum": 133.9,
+    "mean": 12.18,
+    "median": 12.57
+   },
+   "harness_s": {
+    "sum": 652.7,
+    "mean": 59.34,
+    "median": 59.1
+   },
+   "first_s": {
+    "sum": 14.2,
+    "mean": 1.29,
+    "median": 1.19
+   },
+   "model_s_per_turn": 1.86,
+   "share": {
+    "cli_s": 0.059,
+    "model_s": 0.495,
+    "tool_s": 0.446,
+    "wait_s": 0.212,
+    "after_last_s": 0.152
+   },
+   "tool_minus_wait_s": 55.4,
+   "tool_s_by_tool": {
+    "batch": 81.6,
+    "click": 16.5,
+    "press_key": 3.8,
+    "launch_app": 1.3,
+    "screenshot": 1.0,
+    "open_url": 0.9,
+    "get_ui_tree": 0.5,
+    "list_windows": 0.2,
+    "find_elements": 0.1
+   }
+  },
+  "by_domain": {
+   "chrome": {
+    "n": 11,
+    "score": 11.0,
+    "agent_s": {
+     "sum": 237.2,
+     "mean": 21.56,
+     "median": 20.5
+    },
+    "cli_s": {
+     "sum": 14.0,
+     "mean": 1.27,
+     "median": 1.0
+    },
+    "model_s": {
+     "sum": 117.4,
+     "mean": 10.68,
+     "median": 9.99
+    },
+    "tool_s": {
+     "sum": 105.8,
+     "mean": 9.62,
+     "median": 8.16
+    },
+    "wait_s": {
+     "sum": 50.4,
+     "mean": 4.58,
+     "median": 3.6
+    },
+    "after_last_s": {
+     "sum": 36.0,
+     "mean": 3.28,
+     "median": 2.78
+    },
+    "before_first_s": {
+     "sum": 42.4,
+     "mean": 3.85,
+     "median": 3.58
+    },
+    "turns": {
+     "sum": 63,
+     "mean": 5.73,
+     "median": 6
+    },
+    "tool_calls": {
+     "sum": 56,
+     "mean": 5.09,
+     "median": 5
+    },
+    "actions": {
+     "sum": 69,
+     "mean": 6.27,
+     "median": 6
+    },
+    "screenshots": {
+     "sum": 23,
+     "mean": 2.09,
+     "median": 2
+    },
+    "waits": {
+     "sum": 26,
+     "mean": 2.36,
+     "median": 3
+    },
+    "api_s": {
+     "sum": 133.9,
+     "mean": 12.18,
+     "median": 12.57
+    },
+    "harness_s": {
+     "sum": 652.7,
+     "mean": 59.34,
+     "median": 59.1
+    },
+    "first_s": {
+     "sum": 14.2,
+     "mean": 1.29,
+     "median": 1.19
+    },
+    "model_s_per_turn": 1.86,
+    "share": {
+     "cli_s": 0.059,
+     "model_s": 0.495,
+     "tool_s": 0.446,
+     "wait_s": 0.212,
+     "after_last_s": 0.152
+    },
+    "tool_minus_wait_s": 55.4,
+    "tool_s_by_tool": {
+     "batch": 81.6,
+     "click": 16.5,
+     "press_key": 3.8,
+     "launch_app": 1.3,
+     "screenshot": 1.0,
+     "open_url": 0.9,
+     "get_ui_tree": 0.5,
+     "list_windows": 0.2,
+     "find_elements": 0.1
+    }
+   }
+  },
+  "tasks": [
+   {
+    "domain": "chrome",
+    "id": "06fe7178-4491-4589-810f-2e2bc9502122",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 10.8,
+    "harness_s": 64.4,
+    "cli_s": 0.87,
+    "api_s": 5.06,
+    "session_s": 9.93,
+    "turns": 3,
+    "tool_calls": 2,
+    "actions": 2,
+    "screenshots": 1,
+    "waits": 1,
+    "model_s": 4.04,
+    "tool_s": 5.89,
+    "tool_s_by_tool": {
+     "batch": 5.58,
+     "screenshot": 0.31
+    },
+    "wait_s": 3.0,
+    "first_s": 1.19,
+    "after_last_s": 5.2,
+    "before_first_s": 4.37
+   },
+   {
+    "domain": "chrome",
+    "id": "2ad9387a-65d8-4e33-ad5b-7580065a27ca",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 16.4,
+    "harness_s": 59.2,
+    "cli_s": 0.77,
+    "api_s": 9.53,
+    "session_s": 15.63,
+    "turns": 6,
+    "tool_calls": 5,
+    "actions": 6,
+    "screenshots": 0,
+    "waits": 1,
+    "model_s": 8.51,
+    "tool_s": 7.12,
+    "tool_s_by_tool": {
+     "batch": 3.9,
+     "press_key": 1.37,
+     "click": 1.37,
+     "get_ui_tree": 0.48
+    },
+    "wait_s": 0.8,
+    "first_s": 1.03,
+    "after_last_s": 2.66,
+    "before_first_s": 3.65
+   },
+   {
+    "domain": "chrome",
+    "id": "2ae9ba84-3a0d-4d4c-8338-3a1478dc5fe3",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 27.8,
+    "harness_s": 59.6,
+    "cli_s": 0.94,
+    "api_s": 16.53,
+    "session_s": 26.86,
+    "turns": 6,
+    "tool_calls": 6,
+    "actions": 7,
+    "screenshots": 2,
+    "waits": 3,
+    "model_s": 15.22,
+    "tool_s": 11.64,
+    "tool_s_by_tool": {
+     "batch": 11.27,
+     "find_elements": 0.14,
+     "screenshot": 0.11,
+     "open_url": 0.07,
+     "list_windows": 0.05
+    },
+    "wait_s": 5.5,
+    "first_s": 1.61,
+    "after_last_s": 3.26,
+    "before_first_s": 6.51
+   },
+   {
+    "domain": "chrome",
+    "id": "35253b65-1c19-4304-8aa4-6884b8218fc0",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 15.4,
+    "harness_s": 57.8,
+    "cli_s": 1.08,
+    "api_s": 11.2,
+    "session_s": 14.32,
+    "turns": 6,
+    "tool_calls": 5,
+    "actions": 4,
+    "screenshots": 5,
+    "waits": 0,
+    "model_s": 9.96,
+    "tool_s": 4.36,
+    "tool_s_by_tool": {
+     "click": 4.15,
+     "screenshot": 0.22
+    },
+    "wait_s": 0.0,
+    "first_s": 1.17,
+    "after_last_s": 2.61,
+    "before_first_s": 3.58
+   },
+   {
+    "domain": "chrome",
+    "id": "3720f614-37fd-4d04-8a6b-76f54f8c222d",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "FAIL",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 24.2,
+    "harness_s": 57.4,
+    "cli_s": 2.79,
+    "api_s": 13.5,
+    "session_s": 21.41,
+    "turns": 6,
+    "tool_calls": 6,
+    "actions": 8,
+    "screenshots": 1,
+    "waits": 4,
+    "model_s": 11.55,
+    "tool_s": 9.85,
+    "tool_s_by_tool": {
+     "batch": 8.33,
+     "launch_app": 0.68,
+     "open_url": 0.55,
+     "click": 0.29
+    },
+    "wait_s": 5.0,
+    "first_s": 1.52,
+    "after_last_s": 1.85,
+    "before_first_s": 5.34
+   },
+   {
+    "domain": "chrome",
+    "id": "480bcfea-d68f-4aaa-a0a9-2589ef319381",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "FAIL",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 23.9,
+    "harness_s": 55.5,
+    "cli_s": 1.07,
+    "api_s": 14.23,
+    "session_s": 22.83,
+    "turns": 5,
+    "tool_calls": 5,
+    "actions": 8,
+    "screenshots": 0,
+    "waits": 3,
+    "model_s": 13.01,
+    "tool_s": 9.82,
+    "tool_s_by_tool": {
+     "batch": 9.63,
+     "list_windows": 0.15,
+     "open_url": 0.04
+    },
+    "wait_s": 5.5,
+    "first_s": 1.63,
+    "after_last_s": 4.14,
+    "before_first_s": 1.76
+   },
+   {
+    "domain": "chrome",
+    "id": "7a5a7856-f1b6-42a4-ade9-1ca81ca0f263",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 17.0,
+    "harness_s": 60.0,
+    "cli_s": 1.0,
+    "api_s": 9.35,
+    "session_s": 16.0,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 4,
+    "screenshots": 1,
+    "waits": 0,
+    "model_s": 8.26,
+    "tool_s": 7.74,
+    "tool_s_by_tool": {
+     "click": 5.28,
+     "press_key": 2.46
+    },
+    "wait_s": 0.0,
+    "first_s": 1.59,
+    "after_last_s": 2.78,
+    "before_first_s": 1.92
+   },
+   {
+    "domain": "chrome",
+    "id": "7b6c7e24-c58a-49fc-a5bb-d57b80e5b4c3",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 22.1,
+    "harness_s": 57.2,
+    "cli_s": 0.92,
+    "api_s": 12.87,
+    "session_s": 21.18,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 6,
+    "screenshots": 2,
+    "waits": 3,
+    "model_s": 11.91,
+    "tool_s": 9.27,
+    "tool_s_by_tool": {
+     "batch": 8.61,
+     "click": 0.53,
+     "screenshot": 0.13
+    },
+    "wait_s": 6.5,
+    "first_s": 1.26,
+    "after_last_s": 5.29,
+    "before_first_s": 5.85
+   },
+   {
+    "domain": "chrome",
+    "id": "af630914-714e-4a24-a7bb-f9af687d3b91",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 20.5,
+    "harness_s": 58.9,
+    "cli_s": 2.35,
+    "api_s": 12.57,
+    "session_s": 18.15,
+    "turns": 6,
+    "tool_calls": 6,
+    "actions": 9,
+    "screenshots": 5,
+    "waits": 3,
+    "model_s": 9.99,
+    "tool_s": 8.16,
+    "tool_s_by_tool": {
+     "batch": 6.66,
+     "click": 0.7,
+     "launch_app": 0.62,
+     "open_url": 0.19
+    },
+    "wait_s": 3.6,
+    "first_s": 1.17,
+    "after_last_s": 2.77,
+    "before_first_s": 3.05
+   },
+   {
+    "domain": "chrome",
+    "id": "bb5e4c0d-f964-439c-97b6-bdb9747de3f4",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 12.4,
+    "harness_s": 59.1,
+    "cli_s": 1.28,
+    "api_s": 8.99,
+    "session_s": 11.12,
+    "turns": 5,
+    "tool_calls": 4,
+    "actions": 4,
+    "screenshots": 3,
+    "waits": 1,
+    "model_s": 6.83,
+    "tool_s": 4.29,
+    "tool_s_by_tool": {
+     "batch": 3.17,
+     "click": 1.03,
+     "screenshot": 0.09
+    },
+    "wait_s": 2.0,
+    "first_s": 0.88,
+    "after_last_s": 1.47,
+    "before_first_s": 3.13
+   },
+   {
+    "domain": "chrome",
+    "id": "e1e75309-3ddb-4d09-92ec-de869c928143",
+    "status": "completed",
+    "score": 1.0,
+    "marker": "DONE",
+    "model": "claude-fable-5-2",
+    "timed_out": false,
+    "agent_s": 46.7,
+    "harness_s": 63.6,
+    "cli_s": 0.89,
+    "api_s": 20.12,
+    "session_s": 45.81,
+    "turns": 10,
+    "tool_calls": 9,
+    "actions": 11,
+    "screenshots": 3,
+    "waits": 7,
+    "model_s": 18.16,
+    "tool_s": 27.65,
+    "tool_s_by_tool": {
+     "batch": 24.43,
+     "click": 3.11,
+     "screenshot": 0.1
+    },
+    "wait_s": 18.5,
+    "first_s": 1.11,
+    "after_last_s": 4.02,
+    "before_first_s": 3.23
+   }
+  ]
+ }
+}
