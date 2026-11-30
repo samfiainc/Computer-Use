@@ -196,7 +196,7 @@ not committed. `summary.json` and `summary.md` aggregate the run.
 Runs resume: a task with a `result.json` is skipped (`--rerun` / `--retry-errors` override). When
 Claude Code reports a usage or rate limit the task is not recorded; the runner sleeps until the
 reported reset time and retries it. It stops on its own when the subscription's 7-day utilization
-passes `--max-weekly-utilization` (default 90%) or when usage starts being billed as overage
+— or a model-specific window — passes `--max-utilization` (default 90%) or when usage starts being billed as overage
 (unless `--allow-overage`).
 
 ```sh

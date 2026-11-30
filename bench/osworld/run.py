@@ -218,6 +218,13 @@ def run_agent(args, qemu_vm, task_dir: Path, instruction: str) -> dict:
                     out["api_error_status"] = event.get("api_error_status")
                 save_images(event, shots, counter)
                 transcript.write(json.dumps(event) + "\n")
+        except BaseException:
+            # Interrupted: the session is in its own process group and would outlive us.
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            raise
         finally:
             signal.alarm(0)
             try:
@@ -249,13 +256,41 @@ def read_steps(task_dir: Path) -> tuple[int, int]:
 
 
 def check_usage(args, agent: dict) -> None:
+    """Stop before the run costs the owner money or their week: any rate-limit window the session
+    reported (the all-model 7-day window, a model-specific one) at or over the guard, or overage."""
     rl = agent.get("rate_limit") or {}
     if rl.get("isUsingOverage") and not args.allow_overage:
         raise UsageGuard("the subscription is now billing overage; stopping (pass --allow-overage to continue)")
-    week = (rl.get("unifiedWindows") or {}).get("seven_day", {}).get("utilization")
-    if week is not None and week >= args.max_weekly_utilization:
-        raise UsageGuard(f"7-day utilization is {week:.0%}, at or over the --max-weekly-utilization "
-                         f"{args.max_weekly_utilization:.0%} guard; stopping")
+    for name, window in (rl.get("unifiedWindows") or {}).items():
+        used = window.get("utilization")
+        if used is not None and used >= args.max_utilization:
+            raise UsageGuard(f"rate-limit window {name!r} is at {used:.0%}, at or over the "
+                             f"--max-utilization guard of {args.max_utilization:.0%}; stopping")
+
+
+def probe_usage(args) -> dict:
+    """A one-word session with the run's model, to read the account's rate-limit windows."""
+    work = Path(tempfile.mkdtemp(prefix="cu-osworld-probe-"))
+    (work / "mcp.json").write_text('{"mcpServers":{}}')
+    cmd = [CLAUDE, "-p", "Reply with the single word: ok", "--system-prompt", "You answer in one word.",
+           "--model", args.model, "--tools", "", "--mcp-config", str(work / "mcp.json"), "--strict-mcp-config",
+           "--permission-mode", "dontAsk", "--setting-sources", "", "--disable-slash-commands",
+           "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+    info: dict = {}
+    try:
+        done = subprocess.run(cmd, cwd=work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        for line in done.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if event.get("type") == "system" and event.get("subtype") == "init":
+                info["model"] = event.get("model")
+            elif event.get("type") == "rate_limit_event":
+                info["rate_limit"] = event.get("rate_limit_info")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return info
 
 
 def wait_for_limit(agent: dict) -> None:
@@ -326,8 +361,7 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
         log.exception("evaluation of %s/%s raised", domain, task_id)
         result["error"] = f"evaluation raised {type(e).__name__}: {e}"
     result["wall_seconds"] = round(time.time() - t0, 1)
-    check_usage_after = agent
-    result["_guard"] = check_usage_after.get("rate_limit")
+    result["_guard"] = agent.get("rate_limit")
     return result
 
 
@@ -391,8 +425,8 @@ def main() -> int:
     ap.add_argument("--observe", default="diff", choices=["none", "tree", "diff", "screenshot"])
     ap.add_argument("--max-dimension", type=int, default=1568, help="longest screenshot edge shown to the model")
     ap.add_argument("--tree-tokens", type=int, default=6000)
-    ap.add_argument("--max-weekly-utilization", type=float, default=0.90,
-                    help="stop when the subscription's 7-day utilization reaches this fraction")
+    ap.add_argument("--max-utilization", type=float, default=0.90,
+                    help="stop when any of the subscription's rate-limit windows reaches this fraction")
     ap.add_argument("--allow-overage", action="store_true", help="keep going when usage is billed as overage")
     ap.add_argument("--rerun", action="store_true", help="run tasks again even if they have a result")
     ap.add_argument("--retry-errors", action="store_true", help="run tasks again whose result is an error")
@@ -422,6 +456,16 @@ def main() -> int:
             "ready_wait": args.ready_wait, "settle": args.settle, "timeout": args.timeout,
             "claude_code_version": subprocess.run([CLAUDE, "--version"], capture_output=True, text=True).stdout.strip(),
             "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080"}
+
+    probe = probe_usage(args)
+    meta["model"] = probe.get("model")
+    meta["rate_limit_at_start"] = probe.get("rate_limit")
+    log.info("model %s; rate-limit windows: %s", probe.get("model"),
+             {k: v.get("utilization") for k, v in ((probe.get("rate_limit") or {}).get("unifiedWindows") or {}).items()})
+    try:
+        check_usage(args, probe)
+    except UsageGuard as e:
+        sys.exit(f"not starting: {e}")
 
     env, qemu_vm = make_env(args)
     stopped = None
