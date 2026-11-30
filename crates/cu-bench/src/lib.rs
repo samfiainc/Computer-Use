@@ -6,7 +6,7 @@
 //! * [`runner`] — warm-up, sub-microsecond batching, interleaved rounds, time budgets;
 //! * [`stats`] — percentiles, bootstrap CIs, Mann-Whitney U, ratio of medians;
 //! * [`schema`] — the per-sample JSONL format and summaries;
-//! * [`env`] — machine metadata (model, OS, load, permissions) and the uptime clock;
+//! * [`env`](mod@env) — machine metadata (model, OS, load, permissions) and the uptime clock;
 //! * [`results`], [`report`], [`compare`] — result directories, Markdown / HTML reports and
 //!   CI-ready regression checks;
 //! * [`suite`], [`ops`], [`child`], [`cli`] — the non-live cases at every tier (in-process, C ABI,
