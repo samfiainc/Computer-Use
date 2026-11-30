@@ -8,15 +8,19 @@ Tools
 Environment
   STUB_RESULT    text (default) | image   what `click` returns
   STUB_IMAGE     path of the JPEG to return
-  STUB_LOG       if set, append one JSON line per call: {"name", "args", "t_in", "t_out"}
-                 (wall-clock seconds; t_out is taken after the response is flushed)
+  STUB_DELAY_MS  sleep this long inside every tools/call (default 0), to see whether the client
+                 overlaps or serialises calls
+  STUB_LOG       if set, append one JSON line per call: {"name", "args", "t_arr", "t_in", "t_out"}
+                 (wall-clock seconds: request read, handling started, response flushed)
 
 Speaks newline-delimited JSON-RPC 2.0 (MCP stdio transport), stdlib only.
 """
 import base64
 import json
 import os
+import queue
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -24,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 RESULT = os.environ.get("STUB_RESULT", "text")
 IMAGE_B64 = None
 LOG = os.environ.get("STUB_LOG")
+DELAY = float(os.environ.get("STUB_DELAY_MS", "0")) / 1000
 
 TOOLS = [
     {
@@ -52,6 +57,8 @@ def image_block() -> dict:
 
 
 def call(name: str, args: dict) -> dict:
+    if DELAY:
+        time.sleep(DELAY)
     if name == "click":
         if RESULT == "image":
             content = [{"type": "text", "text": f"clicked ({args.get('x')}, {args.get('y')})"}, image_block()]
@@ -63,12 +70,25 @@ def call(name: str, args: dict) -> dict:
     return {"content": [{"type": "text", "text": f"unknown tool {name}"}], "isError": True}
 
 
+def read_lines(q: "queue.Queue") -> None:
+    """Timestamp each request as it arrives, so overlapping calls show up even though they are
+    answered one at a time."""
+    for line in sys.stdin:
+        if line.strip():
+            q.put((time.time(), line))
+    q.put(None)
+
+
 def main() -> None:
     out = sys.stdout
     log = open(LOG, "a", buffering=1) if LOG else None
-    for line in sys.stdin:
-        if not line.strip():
-            continue
+    q: "queue.Queue" = queue.Queue()
+    threading.Thread(target=read_lines, args=(q,), daemon=True).start()
+    while True:
+        item = q.get()
+        if item is None:
+            break
+        t_arr, line = item
         msg = json.loads(line)
         mid = msg.get("id")
         method = msg.get("method")
@@ -98,7 +118,7 @@ def main() -> None:
         if log and method == "tools/call":
             p = msg.get("params", {})
             log.write(json.dumps({"name": p.get("name"), "args": p.get("arguments"),
-                                  "t_in": t_in, "t_out": time.time()}) + "\n")
+                                  "t_arr": t_arr, "t_in": t_in, "t_out": time.time()}) + "\n")
 
 
 if __name__ == "__main__":

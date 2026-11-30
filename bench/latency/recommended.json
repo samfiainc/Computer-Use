@@ -1,0 +1,32 @@
+{
+  "about": "Latency settings for the headless `claude -p` driver, measured in bench/latency (see README.md). Apply on top of the flags in bench/osworld/run.py claude_command; none of these change the model or its effort.",
+  "measured_with": "Claude Code 2.1.332, model fable (claude-fable-5-2), subscription login, 2026-11-30",
+  "args": [],
+  "env": {
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
+    "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING": "1",
+    "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS": "1",
+    "CLAUDE_CODE_DISABLE_CRON": "1",
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1"
+  },
+  "env_unset_prefixes": ["ANTHROPIC_", "CLAUDE", "AI_AGENT", "T3CODE_", "__CFBundle"],
+  "env_unset_note": "Strip what the launching Claude session leaks into the child (CLAUDECODE, CLAUDE_AGENT_SDK_VERSION, CLAUDE_EFFORT, CLAUDE_PID, AI_AGENT, T3CODE_*), in addition to run.py's ANTHROPIC_/CLAUDE_CODE_/CU_ strip, then apply `env`. The CLAUDE prefix also removes CLAUDE_CONFIG_DIR; keep that one if you rely on it.",
+  "prespawn": {
+    "args": ["--input-format", "stream-json"],
+    "note": "Drop the positional prompt, start the process (same flags + these args) as soon as the task's MCP config and system prompt are known, e.g. at the start of --ready-wait, and leave stdin open. When the agent should start, write one stdin line and flush; close stdin after the `result` event. Saves ~0.35 s to first tool call (1.78 -> 1.43 s median) and takes CLI start-up and MCP connect off the clock.",
+    "stdin_line": {"type": "user", "message": {"role": "user", "content": "<instruction>"}, "parent_tool_use_id": null, "session_id": ""}
+  },
+  "avoid": {
+    "--settings {\"fastMode\": true}": "Fast mode works in -p with this opt-in (usage.speed=fast) but was slower per turn here: 1.53 s vs 1.35 s text, 2.04 s vs 1.40 s with a screenshot. It costs 2.2-2.9x and is billed to usage credits, not to the subscription.",
+    "--bare / CLAUDE_CODE_SIMPLE=1": "Needs ANTHROPIC_API_KEY or an apiKeyHelper; it never reads the subscription login.",
+    "--effort low": "No measurable latency change on single-action turns (74 output tokens, 0 thinking tokens at every level). It may cost quality on hard steps."
+  }
+}

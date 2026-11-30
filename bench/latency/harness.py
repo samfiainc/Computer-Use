@@ -111,7 +111,7 @@ FAST = ["--settings", '{"fastMode": true}']
 
 # name -> cell config. Keys: model, args (extra CLI args), env, result (text|image), k,
 # pad (system prompt bytes), parallel, warm (tasks per warm stream-json process), prespawn (seconds
-# a warm process idles before its first task), clean_env, nopartial.
+# a warm process idles before its first task), clean_env, nopartial, delay_ms (stub tool time).
 CELLS: dict[str, dict] = {
     "baseline": {},
     "baseline_nopartial": {"nopartial": True},
@@ -119,13 +119,19 @@ CELLS: dict[str, dict] = {
     "effort_medium": {"args": ["--effort", "medium"]},
     "quiet_env": {"env": QUIET_ENV},
     "clean_env": {"clean_env": True},
-    "safe_mode": {"args": ["--safe-mode"]},
     "fast": {"args": FAST},
     "pad_4k": {"pad": 4600},
     "pad_20k": {"pad": 20000},
     "parallel": {"parallel": True},
     "warm": {"warm": 5},
     "prespawn": {"warm": 1, "prespawn": 5},
+    # The recommendation: clean env + quiet env + a pre-spawned stream-json process per task.
+    "best": {"warm": 1, "prespawn": 5, "clean_env": True, "env": QUIET_ENV},
+    "best_parallel": {"warm": 1, "prespawn": 5, "clean_env": True, "env": QUIET_ENV, "parallel": True},
+    # Undocumented (found in the binary): drops the server-side advisor tool from each request.
+    # Do parallel calls overlap when each tool takes 1 s? (GUI actions must not.)
+    "parallel_delay": {"parallel": True, "delay_ms": 1000},
+    "no_advisor": {"env": {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"}},
     "image": {"result": "image", "k": 5},
     "image_fast": {"result": "image", "k": 5, "args": FAST},
     "opus": {"model": "opus"},
@@ -191,6 +197,9 @@ def summarise(cell: str, rep: int, cfg: dict, t0: float, events, calls, stderr_t
     tool_events = [t for t, e in events if e.get("type") == "assistant"
                    and any(c.get("type") == "tool_use" for c in e["message"].get("content", []))]
     turns = [round(calls[i + 1]["t_in"] - calls[i]["t_out"], 3) for i in range(len(calls) - 1)]
+    # > 0: call i+1 was sent before call i's result came back (the client overlaps calls).
+    overlap = [round(calls[i]["t_out"] - calls[i + 1].get("t_arr", calls[i + 1]["t_in"]), 3)
+               for i in range(len(calls) - 1)]
     # Per turn: tool result flushed -> first streamed event (message_start), and -> first delta.
     streams = [(t, e["event"].get("type")) for t, e in events if e.get("type") == "stream_event"]
     turn_ttfe, turn_ttft = [], []
@@ -217,6 +226,7 @@ def summarise(cell: str, rep: int, cfg: dict, t0: float, events, calls, stderr_t
         # Last tool result -> result event: a turn whose answer is a ~5-token "DONE".
         "final_turn_s": round(t_res - calls[-1]["t_out"], 3) if calls and t_res else None,
         "turn_ttfe": turn_ttfe,
+        "overlap": overlap,
         "turn_ttft": turn_ttft,
         "n_calls": len(calls),
         "wall_s": round(t_res - t0, 3) if t_res else None,
@@ -258,7 +268,7 @@ def run_cell(cell: str, cfg: dict, rep: int) -> list[dict]:
     mcp.write_text(json.dumps({"mcpServers": {"stub": {
         "command": sys.executable, "args": ["-I", str(HERE / "stub_mcp.py")],
         "env": {"STUB_RESULT": cfg.get("result", "text"), "STUB_LOG": str(stub_log),
-                "STUB_IMAGE": str(HERE / "screenshot.jpg")},
+                "STUB_IMAGE": str(HERE / "screenshot.jpg"), "STUB_DELAY_MS": str(cfg.get("delay_ms", 0))},
     }}}))
     args = [CLAUDE, "-p"]
     if not warm:
