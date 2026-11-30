@@ -521,7 +521,7 @@ impl CompiledPolicy {
             keys.deny_chords.iter().map(|c| DeniedChord::new(*c, None)).collect();
         let launchers = keys.deny_launchers.unwrap_or(!policy.apps.allow.is_empty());
         let builtin =
-            [(keys.deny_system_shortcuts, KeyRules::SYSTEM_SHORTCUTS), (launchers, KeyRules::LAUNCHERS)];
+            [(keys.deny_system_shortcuts, KeyRules::system_shortcuts()), (launchers, KeyRules::launchers())];
         for (_, list) in builtin.iter().filter(|(on, _)| *on) {
             for (text, what) in list.iter() {
                 let chord: KeyChord = text.parse()?;
@@ -1063,6 +1063,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))] // the macOS defaults; Windows has its own table below
     fn key_chords_table() {
         let default = compiled(|_| {});
         let raw_ok = compiled(|p| p.keys.allow_raw_keycodes = true);
@@ -1097,6 +1098,32 @@ mod tests {
         assert_eq!(d.reason(), Some("key chord shift+cmd+q (log out) is denied"));
         let d = default.check_static(&Op::Key { chord: chord("cmd+alt+q") });
         assert_eq!(d.reason(), Some("key chord alt+cmd+q is denied (matches cmd+q)"));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_key_chords_table() {
+        let default = compiled(|_| {});
+        let cases: &[(&str, Want)] = &[
+            ("alt+f4", Want::Deny),
+            ("alt+shift+f4", Want::Deny),
+            ("f4", Want::Allow),
+            ("ctrl+f4", Want::Allow),
+            ("cmd+q", Want::Deny),
+            ("ctrl+q", Want::Deny),
+            ("ctrl+shift+delete", Want::Deny),
+            ("ctrl+alt+delete", Want::Deny),
+            ("ctrl+shift+escape", Want::Deny),
+            ("cmd+alt+escape", Want::Allow),
+            ("cmd+shift+3", Want::Allow),
+            ("cmd+c", Want::Allow),
+            ("ctrl+tab", Want::Allow),
+            ("raw:12", Want::Deny),
+        ];
+        for (text, want) in cases {
+            let d = default.check_static(&Op::Key { chord: chord(text) });
+            assert_eq!(outcome(&d), *want, "{text}: {d:?}");
+        }
     }
 
     #[test]

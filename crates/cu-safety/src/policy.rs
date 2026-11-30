@@ -108,6 +108,8 @@ pub struct KeyRules {
     /// Chords that are never sent. A chord is refused when its key matches and it holds *at
     /// least* the listed modifiers, so `cmd+q` also covers `cmd+shift+q` (log out) and
     /// `ctrl+cmd+q` (lock screen). Modifiers held through separate key-down actions count.
+    /// On Windows `cmd` is Ctrl, and the rules treat the two as one modifier; the default
+    /// there adds `alt+f4` (close the app, or the shut-down dialog on the desktop).
     pub deny_chords: Vec<KeyChord>,
     /// Raw virtual keycodes (`raw:NN`) can reach keys with no name (power, eject), so they are
     /// refused unless this is set. Even when allowed, raw codes of US-ANSI keys are matched
@@ -116,12 +118,14 @@ pub struct KeyRules {
     /// Also refuse the built-in list of system shortcuts no agent needs and that bypass other
     /// rules: lock screen, log out, the force-quit dialog, emptying the trash, and the
     /// screenshot shortcuts (which copy unredacted pixels to a file or the clipboard). See
-    /// [`KeyRules::SYSTEM_SHORTCUTS`].
+    /// [`KeyRules::SYSTEM_SHORTCUTS`] (on Windows [`KeyRules::WINDOWS_SYSTEM_SHORTCUTS`]:
+    /// the security screen and Task Manager).
     pub deny_system_shortcuts: bool,
     /// Refuse shortcuts that open system-wide launchers and switchers, which reach any app
     /// regardless of the app rules: Spotlight, the app switcher, Mission Control and Spaces,
     /// keyboard focus on the Dock / menu bar, and the Globe-key shortcuts. See
-    /// [`KeyRules::LAUNCHERS`]. Unset (the default) means "on when `apps.allow` is non-empty".
+    /// [`KeyRules::LAUNCHERS`] (on Windows [`KeyRules::WINDOWS_LAUNCHERS`]: Alt+Tab, the
+    /// Start menu). Unset (the default) means "on when `apps.allow` is non-empty".
     pub deny_launchers: Option<bool>,
     /// Refuse `cmd` / `ctrl` chords whose key is a non-ASCII character. macOS matches
     /// shortcuts by key position on non-Latin layouts, so `cmd+й` is `cmd+q` on a Russian
@@ -149,6 +153,47 @@ impl KeyRules {
         ("cmd+shift+6", "screenshot"),
     ];
 
+    /// [`SYSTEM_SHORTCUTS`](Self::SYSTEM_SHORTCUTS) on Windows. The Windows-key shortcuts
+    /// (`Win+L`, `Win+R`, ...) are not listed: the Windows key is only reachable as a raw
+    /// keycode, which [`allow_raw_keycodes`](Self::allow_raw_keycodes) refuses by default.
+    /// Allowing raw keycodes on Windows allows the Windows key and everything it opens.
+    pub const WINDOWS_SYSTEM_SHORTCUTS: &'static [(&'static str, &'static str)] =
+        &[("ctrl+alt+delete", "security screen"), ("ctrl+shift+escape", "Task Manager")];
+
+    /// [`LAUNCHERS`](Self::LAUNCHERS) on Windows.
+    pub const WINDOWS_LAUNCHERS: &'static [(&'static str, &'static str)] = &[
+        ("alt+tab", "app switcher"),
+        ("ctrl+alt+tab", "app switcher"),
+        ("alt+escape", "cycle windows across apps"),
+        ("ctrl+escape", "Start menu"),
+    ];
+
+    /// The system shortcuts of the platform this is built for: [`WINDOWS_SYSTEM_SHORTCUTS`]
+    /// on Windows, [`SYSTEM_SHORTCUTS`] elsewhere.
+    ///
+    /// [`WINDOWS_SYSTEM_SHORTCUTS`]: Self::WINDOWS_SYSTEM_SHORTCUTS
+    /// [`SYSTEM_SHORTCUTS`]: Self::SYSTEM_SHORTCUTS
+    pub fn system_shortcuts() -> &'static [(&'static str, &'static str)] {
+        if cfg!(windows) {
+            Self::WINDOWS_SYSTEM_SHORTCUTS
+        } else {
+            Self::SYSTEM_SHORTCUTS
+        }
+    }
+
+    /// The launchers of the platform this is built for: [`WINDOWS_LAUNCHERS`] on Windows,
+    /// [`LAUNCHERS`] elsewhere.
+    ///
+    /// [`WINDOWS_LAUNCHERS`]: Self::WINDOWS_LAUNCHERS
+    /// [`LAUNCHERS`]: Self::LAUNCHERS
+    pub fn launchers() -> &'static [(&'static str, &'static str)] {
+        if cfg!(windows) {
+            Self::WINDOWS_LAUNCHERS
+        } else {
+            Self::LAUNCHERS
+        }
+    }
+
     /// Refused when [`deny_launchers`](Self::deny_launchers) is in effect.
     pub const LAUNCHERS: &'static [(&'static str, &'static str)] = &[
         ("cmd+space", "Spotlight"),
@@ -172,8 +217,11 @@ impl KeyRules {
 impl Default for KeyRules {
     fn default() -> Self {
         // Quit / log out / lock, force quit, and empty trash.
-        let deny_chords =
-            ["cmd+q", "cmd+alt+escape", "cmd+shift+delete"].iter().filter_map(|s| s.parse().ok()).collect();
+        let mac: &[&str] = &["cmd+q", "cmd+alt+escape", "cmd+shift+delete"];
+        // Ctrl+Q quits many apps there too; Alt+F4 closes the app or opens the shut-down dialog.
+        let windows: &[&str] = &["alt+f4", "cmd+q", "cmd+shift+delete"];
+        let deny_chords = if cfg!(windows) { windows } else { mac };
+        let deny_chords = deny_chords.iter().filter_map(|s| s.parse().ok()).collect();
         Self {
             deny_chords,
             allow_raw_keycodes: false,
@@ -283,6 +331,20 @@ impl UrlRules {
         "sftp",
         "vscode",
         "vscode-insiders",
+        // Windows protocol handlers that run tools, install packages or change settings.
+        "ms-settings",
+        "ms-msdt",
+        "ms-officecmd",
+        "ms-appinstaller",
+        "ms-cxh",
+        "ms-cxh-full",
+        "search-ms",
+        "search",
+        "shell",
+        "mk",
+        "its",
+        "ms-its",
+        "res",
     ];
 
     /// The default [`deny_file_types`](Self::deny_file_types).
@@ -327,6 +389,54 @@ impl UrlRules {
         "inetloc",
         "url",
         "shortcut",
+        // Windows: executables, scripts, installers, shortcuts and other files the shell runs.
+        "exe",
+        "com",
+        "scr",
+        "pif",
+        "cpl",
+        "msc",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "psd1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "msi",
+        "msp",
+        "mst",
+        "msix",
+        "msixbundle",
+        "appx",
+        "appxbundle",
+        "appinstaller",
+        "application",
+        "appref-ms",
+        "lnk",
+        "reg",
+        "inf",
+        "gadget",
+        "jnlp",
+        "diagcab",
+        "settingcontent-ms",
+        "library-ms",
+        "search-ms",
+        "searchconnector-ms",
+        "chm",
+        "dll",
+        "sys",
+        "ocx",
+        "xll",
+        "iso",
+        "img",
+        "vhd",
+        "vhdx",
     ];
 }
 
@@ -582,6 +692,25 @@ impl Default for TerminalRules {
             "Terminal",
             "iTerm*",
             "Script Editor",
+            // Windows: names as listed (FileDescription or package name) and image paths.
+            "Windows Command Processor",
+            "Command Prompt",
+            "Windows PowerShell*",
+            "PowerShell*",
+            "Windows Terminal",
+            "Microsoft.WindowsTerminal*",
+            "*\\cmd.exe",
+            "*\\powershell.exe",
+            "*\\powershell_ise.exe",
+            "*\\pwsh.exe",
+            "*\\WindowsTerminal.exe",
+            "*\\wt.exe",
+            "*\\wsl.exe",
+            "*\\bash.exe",
+            "*\\mintty.exe",
+            "cmd.exe",
+            "powershell.exe",
+            "pwsh.exe",
         ];
         Self { apps: apps.iter().map(|s| s.to_string()).collect(), mode: SensitiveMode::Confirm }
     }
@@ -612,6 +741,10 @@ impl Default for ElementRules {
             "Lock Screen",
             "Empty Trash*",
             "Erase*",
+            // Windows Start-menu power and account items.
+            "Sign out*",
+            "Lock",
+            "Switch user*",
         ];
         Self { deny_titles: titles.iter().map(|s| s.to_string()).collect() }
     }
@@ -897,7 +1030,10 @@ mod tests {
         let p = Policy::from_toml_str(&readme[start..end]).unwrap();
         let d = Policy::default();
         assert_eq!(p.actions, d.actions);
-        assert_eq!(p.keys, d.keys);
+        // The README shows the macOS chord defaults (the Windows ones are in a comment).
+        if !cfg!(windows) {
+            assert_eq!(p.keys, d.keys);
+        }
         assert_eq!(p.limits, d.limits);
         assert_eq!(p.urls, d.urls);
         assert_eq!(p.sensitive, d.sensitive);

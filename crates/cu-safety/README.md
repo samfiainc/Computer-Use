@@ -75,9 +75,13 @@ height = 30.0                 # e.g. keep off the menu bar
 
 [keys]
 deny_chords = ["cmd+q", "cmd+alt+escape", "cmd+shift+delete"]
-allow_raw_keycodes = false    # raw:NN reaches power / eject; matched as keys even when on
+                              # Windows default: ["alt+f4", "cmd+q", "cmd+shift+delete"];
+                              # there cmd is Ctrl and the rules treat the two as one
+allow_raw_keycodes = false    # raw:NN reaches power / eject (and the Windows key)
 deny_system_shortcuts = true  # lock, log out, force quit, empty trash, screenshot shortcuts
+                              # (Windows: ctrl+alt+delete, ctrl+shift+escape)
 # deny_launchers = true       # Spotlight, cmd+tab, Mission Control, Dock focus ...
+                              # (Windows: alt+tab, alt+escape, ctrl+escape)
                               # unset = on whenever apps.allow is non-empty
 deny_non_ascii_shortcuts = true   # cmd+й is cmd+q on a Russian layout
 allow_text_control_chars = false  # escape / backspace / bidi overrides in typed text
@@ -100,7 +104,8 @@ deny_domains = []
 deny_idn = true               # international / punycode hosts need allow_domains
 deny_risky_schemes = true     # javascript:, file:, smb:, x-apple.systempreferences: ...
 allow_executable_files = false
-# deny_file_types = ["app", "command", "terminal", "workflow", "sh", "py", "pkg", ...]
+# deny_file_types = ["app", "command", "terminal", "workflow", "sh", "py", "pkg", ...,
+#                    "exe", "bat", "cmd", "ps1", "vbs", "msi", "lnk", "reg", ...]
 
 [sensitive]                   # password fields, password managers, privacy panes, banking
 mode = "confirm"              # "allow" | "confirm" | "deny"
@@ -109,11 +114,12 @@ secure_text_fields = true
 
 [terminals]                   # typing into these is code execution
 mode = "confirm"              # literal apps.allow entries are exempt
-# apps = ["com.apple.Terminal", "com.googlecode.iterm2", ...]
+# apps = ["com.apple.Terminal", "com.googlecode.iterm2", ..., "Windows PowerShell*", "*\\cmd.exe", ...]
 
 [elements]                    # AX presses and menu clicks on these labels are refused
 deny_titles = ["Quit", "Quit *", "Force Quit*", "Log Out*", "Shut Down*", "Restart*",
-               "Sleep", "Lock Screen", "Empty Trash*", "Erase*"]
+               "Sleep", "Lock Screen", "Empty Trash*", "Erase*", "Sign out*", "Lock",
+               "Switch user*"]
 
 [reads]                       # accessibility tree, elements, window captures, OCR
 sensitive = true              # sensitive-context rules apply to targeted reads

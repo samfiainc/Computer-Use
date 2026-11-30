@@ -1,13 +1,21 @@
 //! Kill-switch watcher: trips an [`AbortHandle`] when the *user* presses Escape (or another
-//! chosen key) or grabs the mouse. Behind the `watch` feature; macOS only.
+//! chosen key) or grabs the mouse. Behind the `watch` feature; macOS and Windows.
 //!
 //! Two ways of watching, neither of which can alter or delay the user's input:
 //!
-//! * [`WatchMode::Poll`] samples the hardware key and "time since last mouse event" state a
-//!   few dozen times a second. It needs no permission.
-//! * [`WatchMode::EventTap`] installs a *listen-only* `CGEventTap`. It reacts within the event
-//!   itself and tells hardware events from synthetic ones exactly (by the posting process id),
-//!   but needs the Input Monitoring permission.
+//! * [`WatchMode::Poll`] samples the hardware key and mouse state a few dozen times a second.
+//!   It needs no permission. On macOS it reads the HID key table and "time since last mouse
+//!   event"; on Windows `GetAsyncKeyState` and the cursor position and button state (so
+//!   scrolling alone is not seen in poll mode on Windows).
+//! * [`WatchMode::EventTap`] reacts within the event itself and tells hardware events from
+//!   synthetic ones exactly. On macOS it is a *listen-only* `CGEventTap` (synthetic events
+//!   carry the posting process id) and needs the Input Monitoring permission. On Windows it is
+//!   a pair of low-level hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) that always pass the event on
+//!   (synthetic events carry the `INJECTED` flag); they need no permission.
+//!
+//! Key codes are the platform's own: macOS virtual keycodes there ([`KEYCODE_ESCAPE`]),
+//! Windows virtual-key codes on Windows ([`VK_ESCAPE`]). [`WatchConfig::escape`] always means
+//! the Escape key of the platform.
 //!
 //! The agent's own input must not trip the switch. The guard stamps the handle whenever it
 //! injects input ([`AbortHandle::mark_synthetic_input`]); poll mode ignores mouse activity and
@@ -15,7 +23,7 @@
 //! carries a posting process id.
 
 // The detection logic is exercised by tests everywhere but only driven by the macOS backend.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -39,12 +47,16 @@ pub enum WatchMode {
 /// macOS virtual keycode of the Escape key.
 pub const KEYCODE_ESCAPE: u16 = 53;
 
+/// Windows virtual-key code of the Escape key (`VK_ESCAPE`).
+pub const VK_ESCAPE: u16 = 0x1B;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchConfig {
     pub mode: WatchMode,
     /// Trip when the user presses Escape. On by default.
     pub escape: bool,
-    /// Further macOS virtual keycodes that trip the switch. The watcher cannot tell the agent's
+    /// Further key codes that trip the switch: macOS virtual keycodes on macOS, Windows
+    /// virtual-key codes (`VK_*`) on Windows. The watcher cannot tell the agent's
     /// own presses of these from the user's in poll mode, so pick keys the agent never sends.
     pub extra_keycodes: Vec<u16>,
     /// Trip when the user moves, clicks or scrolls the mouse. Off by default.
@@ -152,17 +164,19 @@ impl std::fmt::Debug for KillSwitchWatcher {
 }
 
 impl KillSwitchWatcher {
-    /// Whether this process may listen to input events (the Input Monitoring permission),
-    /// checked without prompting. Always `false` off macOS.
+    /// Whether this process may listen to input events (the Input Monitoring permission on
+    /// macOS), checked without prompting. Always `true` on Windows, where low-level hooks need
+    /// no permission, and `false` elsewhere.
     pub fn listen_access_granted() -> bool {
         platform::listen_access_granted()
     }
 
     /// Start watching and trip `abort` when the user intervenes.
     ///
-    /// Errors: `Unsupported` off macOS; `InvalidArgument` if the configuration watches
-    /// nothing; in event-tap mode, `PermissionDenied(InputMonitoring)` when the permission is
-    /// missing (the watcher never asks for it) or a platform error if the tap cannot be made.
+    /// Errors: `Unsupported` on operating systems other than macOS and Windows;
+    /// `InvalidArgument` if the configuration watches nothing; in event-tap mode on macOS,
+    /// `PermissionDenied(InputMonitoring)` when the permission is missing (the watcher never
+    /// asks for it); a platform error if the tap or hooks cannot be installed.
     pub fn spawn(abort: AbortHandle, config: WatchConfig) -> Result<Self> {
         if config.keycodes().is_empty() && !config.user_mouse {
             return Err(Error::InvalidArgument("watch configuration has no trigger enabled".into()));
@@ -199,7 +213,7 @@ impl Drop for KillSwitchWatcher {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod platform {
     use super::*;
 
@@ -208,7 +222,277 @@ mod platform {
     }
 
     pub(super) fn spawn(_: AbortHandle, _: WatchConfig, _: Arc<AtomicBool>) -> Result<JoinHandle<()>> {
-        Err(Error::Unsupported("the kill-switch watcher is only available on macOS".into()))
+        Err(Error::Unsupported("the kill-switch watcher is only available on macOS and Windows".into()))
+    }
+}
+
+/// Counts hardware mouse events in one-second windows: "the user took the mouse" once
+/// `threshold` of them land within a second (a single bump of the desk should not).
+#[cfg(any(windows, test))]
+#[derive(Debug, Default)]
+struct MouseBurst {
+    window_start: Option<std::time::Instant>,
+    count: u32,
+}
+
+#[cfg(any(windows, test))]
+impl MouseBurst {
+    /// Record one event at `now`; true when the burst reaches `threshold`.
+    fn hit(&mut self, now: std::time::Instant, threshold: u32) -> bool {
+        match self.window_start {
+            Some(start) if now.saturating_duration_since(start) <= Duration::from_secs(1) => {}
+            _ => {
+                self.window_start = Some(now);
+                self.count = 0;
+            }
+        }
+        self.count += 1;
+        self.count >= threshold.max(1)
+    }
+}
+
+/// Windows: `GetAsyncKeyState` / cursor polling, and low-level hooks.
+#[cfg(windows)]
+mod platform {
+    use std::cell::RefCell;
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, GetCursorPos, MsgWaitForMultipleObjects, PeekMessageW,
+        SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+        LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_REMOVE, QS_ALLINPUT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+        WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+        WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+    };
+
+    use super::*;
+
+    pub(super) fn listen_access_granted() -> bool {
+        true
+    }
+
+    /// The Windows key codes to watch: Escape (when on) plus the extra virtual-key codes.
+    fn keys(config: &WatchConfig) -> (bool, Vec<u16>) {
+        (config.escape, config.extra_keycodes.iter().copied().filter(|&k| k != VK_ESCAPE).collect())
+    }
+
+    fn key_down(vk: u16) -> bool {
+        // SAFETY: plain value argument; reads the asynchronous key-state table. The high bit
+        // means "down now".
+        (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16) & 0x8000 != 0
+    }
+
+    /// Cursor position and pressed buttons: a change between samples is mouse activity.
+    fn mouse_state() -> Option<(i32, i32, bool, bool, bool)> {
+        let mut p = POINT::default();
+        // SAFETY: `p` is a valid out pointer. Fails (and is skipped) on a secure desktop.
+        unsafe { GetCursorPos(&mut p) }.ok()?;
+        let button = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| key_down(vk.0);
+        Some((p.x, p.y, button(VK_LBUTTON), button(VK_RBUTTON), button(VK_MBUTTON)))
+    }
+
+    pub(super) fn spawn(
+        abort: AbortHandle,
+        config: WatchConfig,
+        stop: Arc<AtomicBool>,
+    ) -> Result<JoinHandle<()>> {
+        abort.set_watched(true);
+        let builder = std::thread::Builder::new().name("cu-safety-watch".into());
+        match config.mode {
+            WatchMode::Poll => Ok(builder.spawn(move || poll(abort, config, stop))?),
+            WatchMode::EventTap => {
+                let (ready, created) = mpsc::channel();
+                let thread = builder.spawn(move || hooks(abort, config, stop, ready))?;
+                match created.recv() {
+                    Ok(Ok(())) => Ok(thread),
+                    Ok(Err(error)) => {
+                        let _ = thread.join();
+                        Err(error)
+                    }
+                    Err(_) => Err(Error::other("kill-switch watcher thread exited before starting")),
+                }
+            }
+        }
+    }
+
+    fn poll(abort: AbortHandle, config: WatchConfig, stop: Arc<AtomicBool>) {
+        let started = Instant::now();
+        let (escape, others) = keys(&config);
+        let interval = config.poll_interval;
+        let watch_mouse = config.user_mouse;
+        let mut detector = Detector::new(config);
+        let mut last_mouse = watch_mouse.then(mouse_state).flatten();
+        let mut moved_at: Option<Instant> = None;
+        while !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(interval);
+            let now = Instant::now();
+            if watch_mouse {
+                let mouse = mouse_state();
+                if mouse.is_some() && mouse != last_mouse {
+                    if last_mouse.is_some() {
+                        moved_at = Some(now);
+                    }
+                    last_mouse = mouse;
+                }
+            }
+            let sample = Sample {
+                elapsed: started.elapsed(),
+                escape_down: escape && key_down(VK_ESCAPE),
+                other_key_down: others.iter().any(|&vk| key_down(vk)),
+                mouse_idle: moved_at.map(|at| now.duration_since(at)),
+                since_synthetic_input: abort.since_synthetic_input(),
+                since_synthetic_escape: abort.since_synthetic_escape(),
+            };
+            if let Some(reason) = detector.observe(sample) {
+                abort.abort(reason);
+            }
+        }
+    }
+
+    const TRIP_KEY: u8 = 1;
+    const TRIP_MOUSE: u8 = 2;
+
+    /// What the hook procedures need. Low-level hooks are called on the thread that installed
+    /// them, inside its message loop, so the context lives in that thread's local storage.
+    struct HookContext {
+        keys: Vec<u16>,
+        user_mouse: bool,
+        mouse_events: u32,
+        arm_at: Instant,
+        burst: MouseBurst,
+        tripped: u8,
+    }
+
+    thread_local! {
+        static CONTEXT: RefCell<Option<HookContext>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let message = wparam.0 as u32;
+        if code >= 0 && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) {
+            // SAFETY: for WH_KEYBOARD_LL with code >= 0, lparam points at a KBDLLHOOKSTRUCT
+            // valid for the duration of the call.
+            let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+            if !info.flags.contains(LLKHF_INJECTED) {
+                CONTEXT.with_borrow_mut(|context| {
+                    if let Some(c) = context {
+                        if Instant::now() >= c.arm_at && c.keys.iter().any(|&k| u32::from(k) == info.vkCode) {
+                            c.tripped = TRIP_KEY;
+                        }
+                    }
+                });
+            }
+        }
+        // SAFETY: passes the event on unchanged; the hook never swallows input.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    unsafe extern "system" fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        let message = wparam.0 as u32;
+        let watched = [
+            WM_MOUSEMOVE,
+            WM_LBUTTONDOWN,
+            WM_RBUTTONDOWN,
+            WM_MBUTTONDOWN,
+            WM_XBUTTONDOWN,
+            WM_MOUSEWHEEL,
+            WM_MOUSEHWHEEL,
+        ];
+        if code >= 0 && watched.contains(&message) {
+            // SAFETY: for WH_MOUSE_LL with code >= 0, lparam points at an MSLLHOOKSTRUCT valid
+            // for the duration of the call.
+            let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+            if info.flags & LLMHF_INJECTED == 0 {
+                CONTEXT.with_borrow_mut(|context| {
+                    if let Some(c) = context {
+                        let now = Instant::now();
+                        if c.user_mouse && now >= c.arm_at && c.burst.hit(now, c.mouse_events) {
+                            c.tripped = TRIP_MOUSE;
+                        }
+                    }
+                });
+            }
+        }
+        // SAFETY: as in `on_key`.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    fn hooks(
+        abort: AbortHandle,
+        config: WatchConfig,
+        stop: Arc<AtomicBool>,
+        ready: mpsc::Sender<Result<()>>,
+    ) {
+        let (escape, mut keys) = keys(&config);
+        if escape {
+            keys.push(VK_ESCAPE);
+        }
+        let want_keys = !keys.is_empty();
+        let want_mouse = config.user_mouse;
+        CONTEXT.set(Some(HookContext {
+            keys,
+            user_mouse: config.user_mouse,
+            mouse_events: config.mouse_events,
+            arm_at: Instant::now() + config.arm_delay,
+            burst: MouseBurst::default(),
+            tripped: 0,
+        }));
+        let install = |kind, proc_: unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT| {
+            // SAFETY: a low-level hook needs no module handle; `proc_` has the HOOKPROC
+            // signature and runs on this thread, which owns CONTEXT.
+            unsafe { SetWindowsHookExW(kind, Some(proc_), None, 0) }
+                .map_err(|e| Error::platform(i64::from(e.code().0), format!("SetWindowsHookExW: {e}")))
+        };
+        let mut installed: Vec<HHOOK> = Vec::new();
+        let result = (|| {
+            if want_keys {
+                installed.push(install(WH_KEYBOARD_LL, on_key)?);
+            }
+            if want_mouse {
+                installed.push(install(WH_MOUSE_LL, on_mouse)?);
+            }
+            Ok(())
+        })();
+        let unhook = |hooks: &[HHOOK]| {
+            for &hook in hooks {
+                // SAFETY: each hook was installed above by this thread and is removed once.
+                let _ = unsafe { UnhookWindowsHookEx(hook) };
+            }
+        };
+        if let Err(error) = result {
+            unhook(&installed);
+            CONTEXT.set(None);
+            let _ = ready.send(Err(error));
+            return;
+        }
+        let _ = ready.send(Ok(()));
+
+        let mut msg = MSG::default();
+        while !stop.load(Ordering::SeqCst) {
+            // SAFETY: waits up to 50 ms for input or messages for this thread; the hooks are
+            // called from inside the message retrieval below.
+            unsafe { MsgWaitForMultipleObjects(None, false, 50, QS_ALLINPUT) };
+            // SAFETY: `msg` is a valid MSG; messages for this thread are drained and dispatched.
+            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                // SAFETY: as above.
+                unsafe {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            let tripped =
+                CONTEXT.with_borrow_mut(|c| c.as_mut().map_or(0, |c| std::mem::take(&mut c.tripped)));
+            match tripped {
+                TRIP_KEY => drop(abort.abort(KEY_REASON)),
+                TRIP_MOUSE => drop(abort.abort(MOUSE_REASON)),
+                _ => {}
+            }
+        }
+        unhook(&installed);
+        CONTEXT.set(None);
     }
 }
 
@@ -578,7 +862,26 @@ mod tests {
         assert_eq!(WatchConfig { escape: false, extra_keycodes: vec![105], ..config }.keycodes(), [105]);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn mouse_bursts_count_within_one_second() {
+        let start = std::time::Instant::now();
+        let mut burst = MouseBurst::default();
+        assert!(!burst.hit(start, 3));
+        assert!(!burst.hit(start + 100 * MS, 3));
+        assert!(burst.hit(start + 200 * MS, 3));
+        // A new second starts a new count.
+        assert!(!burst.hit(start + 1500 * MS, 3));
+        assert!(burst.hit(start + 1500 * MS, 1));
+        assert!(MouseBurst::default().hit(start, 0), "a zero threshold means one event");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_needs_no_listen_permission() {
+        assert!(KillSwitchWatcher::listen_access_granted());
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
     fn unsupported_off_macos() {
         assert!(!KillSwitchWatcher::listen_access_granted());
@@ -614,5 +917,26 @@ mod tests {
         let watcher = KillSwitchWatcher::spawn(abort, tap).expect("event tap with Input Monitoring granted");
         std::thread::sleep(60 * MS);
         drop(watcher);
+    }
+
+    /// Windows: starts and stops the poll watcher and the low-level hooks. Nothing is injected
+    /// and the hooks pass every event on.
+    #[cfg(windows)]
+    #[test]
+    fn watchers_start_and_stop_on_windows() {
+        let abort = AbortHandle::new();
+        let fast = WatchConfig { poll_interval: 5 * MS, arm_delay: Duration::ZERO, ..WatchConfig::default() };
+        let watcher = KillSwitchWatcher::spawn(abort.clone(), fast.clone()).expect("poll mode");
+        std::thread::sleep(30 * MS);
+        watcher.stop();
+        let hooks = WatchConfig { mode: WatchMode::EventTap, user_mouse: true, ..fast };
+        match KillSwitchWatcher::spawn(abort, hooks) {
+            Ok(watcher) => {
+                std::thread::sleep(60 * MS);
+                drop(watcher);
+            }
+            // A service session without a desktop cannot hook input.
+            Err(e) => eprintln!("skipping hook watcher: {e}"),
+        }
     }
 }

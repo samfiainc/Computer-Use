@@ -235,6 +235,7 @@ fn temp_dir(label: &str) -> std::path::PathBuf {
 
 /// K1–K3: shifted symbols, upper case, raw keycodes and control characters are the same keys.
 #[test]
+#[cfg(not(windows))] // macOS shortcuts; the Windows set is tested below
 fn denied_chords_in_other_spellings() {
     let mock = world();
     let (_g, backend) = guarded(&mock, |p| p.keys.deny_chords.push(chord("cmd+shift+/")));
@@ -314,6 +315,7 @@ fn non_ascii_shortcuts() {
 
 /// K7: system shortcuts stay denied when a policy replaces `deny_chords`.
 #[test]
+#[cfg(not(windows))] // macOS shortcuts; the Windows set is tested below
 fn system_shortcuts_are_denied_regardless_of_the_chord_list() {
     let mock = world();
     let (_g, backend) = guarded(&mock, |p| p.keys.deny_chords = vec![chord("cmd+w")]);
@@ -340,6 +342,7 @@ fn system_shortcuts_are_denied_regardless_of_the_chord_list() {
 
 /// K8: launchers and switchers reach any app; denied whenever an allow list is in force.
 #[test]
+#[cfg(not(windows))] // macOS shortcuts; the Windows set is tested below
 fn launchers_are_denied_under_an_allow_list() {
     let mock = world();
     let (_g, backend) = guarded(&mock, |p| p.apps.allow = vec!["com.example.MockApp".into()]);
@@ -368,6 +371,39 @@ fn launchers_are_denied_under_an_allow_list() {
     backend.perform(&key("cmd+space")).unwrap();
     let (_g, backend) = guarded(&mock, |p| p.keys.deny_launchers = Some(true));
     blocked(backend.perform(&key("cmd+space")));
+}
+
+/// K7/K8 on Windows: `cmd` is Ctrl, the system shortcuts are the security screen and Task
+/// Manager, the launchers Alt+Tab and the Start menu, and Alt+F4 is denied by default.
+#[test]
+#[cfg(windows)]
+fn windows_shortcuts() {
+    let mock = world();
+    let (_g, backend) = guarded(&mock, |_| {});
+    for (attempt, what) in [
+        ("alt+f4", "alt+f4"),
+        ("cmd+q", "cmd+q"),
+        ("ctrl+q", "q"),
+        ("ctrl+alt+delete", "security screen"),
+        ("ctrl+shift+escape", "Task Manager"),
+        ("cmd+shift+escape", "Task Manager"),
+    ] {
+        let reason = blocked(backend.perform(&key(attempt)));
+        assert!(reason.contains(what), "{attempt}: {reason}");
+    }
+    backend.perform(&key("alt+tab")).unwrap();
+    backend.perform(&key("ctrl+c")).unwrap();
+    let (_g, backend) = guarded(&mock, |p| p.apps.allow = vec!["com.example.MockApp".into()]);
+    for (attempt, what) in [
+        ("alt+tab", "app switcher"),
+        ("alt+shift+tab", "app switcher"),
+        ("ctrl+escape", "Start menu"),
+        ("cmd+escape", "Start menu"),
+        ("alt+escape", "cycle windows"),
+    ] {
+        let reason = blocked(backend.perform(&key(attempt)));
+        assert!(reason.contains(what), "{attempt}: {reason}");
+    }
 }
 
 /// K9: media and function keys pass: they change volume or brightness, not who is in control.
@@ -440,6 +476,7 @@ fn files_that_run_when_opened() {
     std::fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
     let plain = dir.join("notes.txt");
     std::fs::write(&plain, "hello").unwrap();
+    #[cfg_attr(not(unix), allow(unused_variables))]
     let disguised = dir.join("innocent.txt");
     let bare = dir.join("run-me");
     std::fs::write(&bare, "#!/bin/sh\n").unwrap();
@@ -801,6 +838,7 @@ fn typing_into_a_terminal_is_code_execution() {
 /// C2: pasting is allowed by default (documented residual risk); a policy can deny the chord,
 /// and the Paste menu item through `elements.deny_titles`.
 #[test]
+#[cfg(not(windows))] // macOS shortcuts; the Windows set is tested below
 fn clipboard_paths() {
     let mock = menu_world();
     let (_g, backend) = guarded(&mock, |_| {});
@@ -1175,6 +1213,7 @@ fn read_only_preset() {
 }
 
 #[test]
+#[cfg(not(windows))] // macOS shortcuts; the Windows set is tested below
 fn single_app_preset() {
     let mock = world();
     let backend = preset(&mock, Policy::single_app("com.example.MockApp"));

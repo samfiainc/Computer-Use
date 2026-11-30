@@ -10,15 +10,23 @@ repository.workspace = true
 default = ["toml"]
 # Load policies from TOML (`Policy::from_toml_str`, `Policy::load` on `.toml` files).
 toml = ["dep:toml"]
-# macOS kill-switch watcher: trips an `AbortHandle` when the user presses Escape or moves the
-# mouse. Compiles everywhere; returns `Error::Unsupported` off macOS.
-watch = []
+# Kill-switch watcher (macOS and Windows): trips an `AbortHandle` when the user presses Escape
+# or moves the mouse. Compiles everywhere; returns `Error::Unsupported` on other systems.
+watch = ["dep:windows"]
 
 [dependencies]
 cu-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = { version = "0.8", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+# Only for the `watch` feature: key state, cursor and low-level hooks.
+windows = { version = "0.62", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 cu-wait = { path = "../cu-wait" }

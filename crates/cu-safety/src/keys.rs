@@ -69,14 +69,30 @@ fn unshift(c: char) -> Option<char> {
 /// shift held. The second slot repeats the first when there is no shifted form.
 pub(crate) fn chord_forms(chord: KeyChord) -> [KeyChord; 2] {
     let key = canonical_key(chord.key);
-    let canonical = KeyChord::new(lower(key), chord.modifiers);
+    let modifiers = platform_modifiers(chord.modifiers);
+    let canonical = KeyChord::new(lower(key), modifiers);
     let shifted = match key {
         Key::Char(c) => {
-            unshift(c).map(|base| KeyChord::new(Key::Char(base), chord.modifiers.union(Modifiers::SHIFT)))
+            unshift(c).map(|base| KeyChord::new(Key::Char(base), modifiers.union(Modifiers::SHIFT)))
         }
         _ => None,
     };
     [canonical, shifted.unwrap_or(canonical)]
+}
+
+/// The modifiers as the platform's input driver presses them. On Windows `cmd` *is* Ctrl
+/// (`cmd+s` saves there too), so `cmd` folds into `ctrl` and `cmd+q`, `ctrl+q` and
+/// `cmd+ctrl+q` are one chord to the rules.
+pub(crate) fn platform_modifiers(m: Modifiers) -> Modifiers {
+    fold_cmd_into_ctrl(m, cfg!(windows))
+}
+
+fn fold_cmd_into_ctrl(m: Modifiers, fold: bool) -> Modifiers {
+    if fold && m.cmd {
+        Modifiers { cmd: false, ctrl: true, ..m }
+    } else {
+        m
+    }
 }
 
 /// Letters compare case-insensitively once the shifted form has been taken.
@@ -299,6 +315,19 @@ mod tests {
             let typed = KeyChord::new(Key::Char(c), Modifiers::CMD);
             assert!(DeniedChord::new(chord(d), None).matches(&chord_forms(typed)), "{d} vs {c:?}");
         }
+    }
+
+    #[test]
+    fn cmd_is_ctrl_on_windows() {
+        let cmd_shift = Modifiers { cmd: true, shift: true, ..Modifiers::NONE };
+        let ctrl_shift = Modifiers { ctrl: true, shift: true, ..Modifiers::NONE };
+        assert_eq!(fold_cmd_into_ctrl(cmd_shift, true), ctrl_shift);
+        assert_eq!(fold_cmd_into_ctrl(cmd_shift.union(Modifiers::CTRL), true), ctrl_shift);
+        assert_eq!(fold_cmd_into_ctrl(cmd_shift, false), cmd_shift);
+        // Through the matcher, on whichever platform this runs.
+        assert_eq!(denied("cmd+q", "ctrl+q"), cfg!(windows));
+        assert_eq!(denied("ctrl+q", "cmd+q"), cfg!(windows));
+        assert!(denied("cmd+q", "cmd+ctrl+q"));
     }
 
     #[test]
