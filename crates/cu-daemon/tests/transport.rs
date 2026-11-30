@@ -40,7 +40,11 @@ fn frames_travel_through_shared_memory() {
     let view = client.capture_view(&opts()).unwrap();
     assert!(view.is_shared() && view.is_current());
     let FrameData::Shm(shm) = &view.info.data else { panic!("expected shm, got {:?}", view.info.data) };
+    #[cfg(unix)]
     assert!(shm.name.starts_with("/cu-") && shm.name.len() <= 31);
+    // Windows: a named section in this logon session's namespace.
+    #[cfg(windows)]
+    assert!(shm.name.starts_with("Local\\cu-"), "{}", shm.name);
     assert_eq!(shm.len as usize, expected.data.len());
     // Zero-copy access sees exactly the captured pixels.
     assert!(view.with_bytes(|bytes| bytes == &expected.data[..]).unwrap());

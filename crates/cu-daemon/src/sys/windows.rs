@@ -209,7 +209,9 @@ pub(crate) fn peer_gone(raw: Raw) -> bool {
 /// the next read, so a client checks this before reusing an idle connection. Unread data
 /// waiting on the socket counts as alive.
 pub(crate) fn peer_closed(raw: Raw) -> bool {
-    let mut fd = [PollFd::new(Some(raw), POLLIN)];
+    // Asking for writability too makes the poll report at once; WSAPoll flags a peer's close
+    // (or shutdown) with POLLHUP and does not report end of stream as readable.
+    let mut fd = [PollFd::new(Some(raw), POLLIN | POLLOUT)];
     match poll(&mut fd, 0) {
         Ok(0) => return false,
         Ok(_) => {}
@@ -217,6 +219,9 @@ pub(crate) fn peer_closed(raw: Raw) -> bool {
     }
     if fd[0].revents & (POLLHUP | POLLERR) != 0 && fd[0].revents & POLLIN == 0 {
         return true;
+    }
+    if fd[0].revents & POLLIN == 0 {
+        return false;
     }
     let mut byte = [0u8; 1];
     // SAFETY: `byte` is a valid 1-byte buffer; the socket is readable, so this returns at once.
@@ -233,14 +238,34 @@ pub(crate) fn probe(raw: Raw) -> String {
     let mut fd = [PollFd::new(Some(raw), POLLIN | POLLOUT)];
     let polled = poll(&mut fd, 0).map(|n| (n, fd[0].revents));
     let mut byte = [0u8; 1];
-    let peek = if fd[0].revents & POLLIN != 0 {
-        // SAFETY: valid 1-byte buffer; the socket is readable.
-        let rc = unsafe { ws::recv(sock(raw), &mut byte, ws::MSG_PEEK) };
-        format!("{rc} {}", if rc < 0 { last_wsa_error().to_string() } else { String::new() })
-    } else {
-        "not readable".into()
+    let _ = set_socket_nonblocking(raw, true);
+    // SAFETY: valid 1-byte buffer; the socket is non-blocking for this call.
+    let rc = unsafe { ws::recv(sock(raw), &mut byte, ws::MSG_PEEK) };
+    let peek = format!("{rc} {}", if rc < 0 { last_wsa_error().to_string() } else { String::new() });
+    let _ = set_socket_nonblocking(raw, false);
+    let mut addr = ws::SOCKADDR_UN { sun_family: ws::ADDRESS_FAMILY(0), sun_path: [0; 108] };
+    let mut len = std::mem::size_of::<ws::SOCKADDR_UN>() as i32;
+    // SAFETY: `addr` is a writable SOCKADDR_UN of `len` bytes.
+    let rc = unsafe { ws::getpeername(sock(raw), (&mut addr as *mut ws::SOCKADDR_UN).cast(), &mut len) };
+    let peername = format!("{rc} {}", if rc < 0 { last_wsa_error().to_string() } else { String::new() });
+    let pid = peer_user(raw).map(|_| ()).map_err(|e| e.to_string());
+    let mut err = [0u8; 4];
+    let mut elen = 4i32;
+    // SAFETY: a 4-byte out-buffer for SO_ERROR.
+    let rc = unsafe {
+        ws::getsockopt(
+            sock(raw),
+            ws::SOL_SOCKET,
+            ws::SO_ERROR,
+            windows::core::PSTR(err.as_mut_ptr()),
+            &mut elen,
+        )
     };
-    format!("zero-send {zero} {zero_err}; poll {polled:?}; peek {peek}")
+    format!(
+        "zero-send {zero} {zero_err}; poll {polled:?}; peek {peek}; getpeername {peername}; peer_user {pid:?}; \
+         SO_ERROR {rc} {}",
+        i32::from_le_bytes(err)
+    )
 }
 
 /// Make a read blocked on `raw` in another thread return (with an error). Blocking Winsock
