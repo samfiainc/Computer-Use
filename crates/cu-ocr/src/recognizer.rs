@@ -15,19 +15,31 @@ use crate::types::{ComputeDevice, OcrOptions, OcrResult, ReadingOrder, Recogniti
 /// Padding (points) added around dirty rectangles before re-recognising them.
 const DIRTY_PAD: f64 = 4.0;
 
-/// On-device OCR backed by Apple's Vision framework.
+/// On-device OCR: Apple's Vision framework on macOS, `Windows.Media.Ocr` on Windows.
 ///
 /// * Cheap to share: `Send + Sync`, callable from any thread (Vision does not need the main
 ///   thread). Concurrent calls each use their own pooled `VNRecognizeTextRequest`.
 /// * Caches recent results keyed by `Frame::sequence` (or a pixel hash when the sequence is 0)
 ///   plus the options, so asking twice about the same frame — e.g. `recognize` then several
 ///   `find_text` calls — runs Vision once.
-/// * On non-macOS targets every recognition call returns [`Error::Unsupported`].
+/// * On Windows, recognition runs the on-device `Windows.Media.Ocr` engine, with these
+///   differences: there is one recognition path, so `level` is ignored and `hybrid` runs a
+///   single pass; the engine reports no confidence, so every line gets
+///   [`WINDOWS_OCR_CONFIDENCE`](crate::WINDOWS_OCR_CONFIDENCE); word boxes are always
+///   measured; `languages` picks the engine (the first installed tag wins, else the user's
+///   profile languages, else en-US) and `auto_detect_language`, `language_correction`,
+///   `custom_words`, `compute` and `revision` have no effect; `rotated` is never set. Crops
+///   larger than `OcrEngine.MaxImageDimension` are downscaled (too wide) and banded (too
+///   tall) automatically. With no OCR language pack installed, recognition returns
+///   [`Error::Unsupported`] explaining how to add one.
+/// * On other targets every recognition call returns [`Error::Unsupported`].
 pub struct VisionOcr {
     options: OcrOptions,
     cache: Mutex<ResultCache>,
     #[cfg(target_os = "macos")]
     pool: crate::vision::RequestPool,
+    #[cfg(windows)]
+    win: crate::winrt_ocr::WinOcr,
 }
 
 impl std::fmt::Debug for VisionOcr {
@@ -58,6 +70,8 @@ impl VisionOcr {
             cache: Mutex::new(ResultCache::new(Self::DEFAULT_CACHE)),
             #[cfg(target_os = "macos")]
             pool: crate::vision::RequestPool::new(),
+            #[cfg(windows)]
+            win: crate::winrt_ocr::WinOcr::new(),
         }
     }
 
@@ -72,19 +86,29 @@ impl VisionOcr {
         &self.options
     }
 
-    /// Whether Vision is available on this platform.
+    /// Whether this platform has an OCR engine (Vision on macOS, `Windows.Media.Ocr` on
+    /// Windows). On Windows recognition still needs an OCR language pack; see
+    /// [`supported_languages`](Self::supported_languages).
     pub fn is_supported() -> bool {
-        cfg!(target_os = "macos")
+        cfg!(any(target_os = "macos", windows))
     }
 
-    /// Language codes Vision can recognise at `level`, best first. Vision silently ignores
+    /// Language codes the engine can recognise at `level`, best first. Vision silently ignores
     /// codes outside this list, so validate user-supplied languages against it.
+    ///
+    /// On Windows: the installed OCR languages (`OcrEngine.AvailableRecognizerLanguages`,
+    /// `level` is ignored), or [`Error::Unsupported`] when no OCR language pack is installed.
     pub fn supported_languages(level: crate::RecognitionLevel) -> Result<Vec<String>> {
         #[cfg(target_os = "macos")]
         {
             crate::vision::supported_languages(level)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let _ = level;
+            crate::winrt_ocr::supported_languages()
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = level;
             Err(unsupported())
@@ -105,13 +129,19 @@ impl VisionOcr {
     }
 
     /// The processors each compute stage of text recognition can be pinned to at `level`, as
-    /// `(stage, devices)` pairs, for [`OcrOptions::compute`]. Empty before macOS 14.
+    /// `(stage, devices)` pairs, for [`OcrOptions::compute`]. Empty before macOS 14, and
+    /// always empty on Windows (its engine cannot be pinned).
     pub fn supported_compute_devices(level: RecognitionLevel) -> Result<Vec<(String, Vec<ComputeDevice>)>> {
         #[cfg(target_os = "macos")]
         {
             Ok(crate::vision::supported_compute_devices(level))
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            let _ = level;
+            Ok(Vec::new())
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = level;
             Err(unsupported())
@@ -380,15 +410,22 @@ impl VisionOcr {
     /// Boxes (global points) where Vision sees text, without reading it
     /// (`VNDetectTextRectanglesRequest`). Much cheaper than recognition; useful to decide
     /// whether a changed region needs OCR at all.
+    ///
+    /// Windows has no detection-only call: this runs recognition with this recogniser's
+    /// languages and returns the line boxes, so it costs as much as recognising the area.
     pub fn detect_text_boxes(&self, frame: &Frame, region: Option<Rect>) -> Result<Vec<Rect>> {
         let Some(area) = Self::area(frame, region) else { return Ok(Vec::new()) };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
+            #[cfg(target_os = "macos")]
             let mut boxes = crate::vision::detect_text_boxes(frame, area)?;
+            #[cfg(windows)]
+            let mut boxes: Vec<Rect> =
+                self.win.recognize(frame, area, &self.options)?.into_iter().map(|l| l.bounds).collect();
             boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
             Ok(boxes)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = area;
             Err(unsupported())
@@ -401,7 +438,7 @@ impl VisionOcr {
     /// `min_size` is the smallest rectangle as a fraction of the shorter image side (Vision's
     /// `minimumSize`). Vision is built for photographed documents: on flat UI it reliably finds
     /// high-contrast bordered boxes and misses borderless controls, so prefer the
-    /// accessibility tree when it is available.
+    /// accessibility tree when it is available. Not available on Windows ([`Error::Unsupported`]).
     pub fn detect_rectangles(
         &self,
         frame: &Frame,
@@ -503,7 +540,8 @@ impl VisionOcr {
         if crop.width < MIN_CROP_PX || crop.height < MIN_CROP_PX {
             return Ok(Vec::new());
         }
-        if !opts.hybrid {
+        // Windows has a single recognition path: a hybrid pass would read the same pixels twice.
+        if !opts.hybrid || cfg!(windows) {
             return self.run_level(frame, crop, opts);
         }
         let (fast, accurate) = hybrid_levels(opts);
@@ -520,7 +558,11 @@ impl VisionOcr {
         {
             self.pool.recognize(frame, crop, opts, opts.fingerprint())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        {
+            self.win.recognize(frame, crop, opts)
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
         {
             let _ = (frame, crop, opts);
             Err(unsupported())
@@ -529,7 +571,12 @@ impl VisionOcr {
 
     /// Recognise each crop as a region of interest of one shared image in one Vision call.
     /// Aligned with `crops`; crops too small for Vision yield no lines.
+    /// On Windows, whose engine takes no region of interest, each crop is recognised on its
+    /// own (in parallel), which is what the shared image would cost anyway.
     fn run_batch(&self, frame: &Frame, crops: &[PixelRect], opts: &OcrOptions) -> Result<Vec<Vec<TextLine>>> {
+        if cfg!(windows) {
+            return self.run_each(frame, crops, opts);
+        }
         let mut out: Vec<Vec<TextLine>> = vec![Vec::new(); crops.len()];
         let live: Vec<usize> = (0..crops.len())
             .filter(|&i| crops[i].width >= MIN_CROP_PX && crops[i].height >= MIN_CROP_PX)
@@ -693,7 +740,11 @@ fn grow_for_cut_lines(frame: &Frame, region: Rect, lines: &[TextLine], scope: Re
 
 #[cfg(not(target_os = "macos"))]
 fn unsupported() -> Error {
-    Error::Unsupported("Vision text recognition is only available on macOS".into())
+    Error::Unsupported(if cfg!(windows) {
+        "this Vision feature has no Windows.Media.Ocr counterpart".into()
+    } else {
+        "text recognition is only available on macOS (Vision) and Windows (Windows.Media.Ocr)".into()
+    })
 }
 
 impl TextRecognizer for VisionOcr {
@@ -809,7 +860,7 @@ mod tests {
         assert_eq!(texts, ["Revenue", "General", "Appearance", "Bluetooth"]);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
     fn unsupported_off_macos() {
         let f = cu_core::mock::MockComputer::test_pattern(8, 8, Rect::new(0.0, 0.0, 8.0, 8.0));

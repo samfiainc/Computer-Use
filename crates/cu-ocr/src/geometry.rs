@@ -134,6 +134,18 @@ impl Mapper {
         cu_core::Point::new(self.bounds.x + px / self.scale_x, self.bounds.y + py / self.scale_y)
     }
 
+    /// A rect in pixels of the crop (top-left origin, relative to the crop's own top-left, as
+    /// engines that take a cropped bitmap report them) → global points.
+    #[inline]
+    pub fn crop_pixels_to_points(&self, x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect::new(
+            self.bounds.x + (self.crop.x as f64 + x) / self.scale_x,
+            self.bounds.y + (self.crop.y as f64 + y) / self.scale_y,
+            w / self.scale_x,
+            h / self.scale_y,
+        )
+    }
+
     /// A text height in points → Vision's `minimumTextHeight`, a fraction of the crop height
     /// in `0.0..=1.0` (0, Vision's "no minimum", for a NaN height or an empty crop).
     pub fn min_text_height_fraction(&self, points: f64) -> f32 {
@@ -265,6 +277,20 @@ mod tests {
             PixelRect::new(50, 50, u32::MAX, u32::MAX).clamped_to(outer),
             PixelRect::new(50, 50, 60, 60)
         );
+    }
+
+    #[test]
+    fn crop_pixels_map_like_normalized() {
+        // 2x frame at (50, 10); crop at (200, 100) px sized 1000x500 px.
+        let m = Mapper::new(
+            Rect::new(50.0, 10.0, 1000.0, 600.0),
+            2000,
+            1200,
+            PixelRect::new(200, 100, 1000, 500),
+        );
+        // The same box as `retina_crop_and_anisotropic_scale`, given in crop pixels.
+        approx(m.crop_pixels_to_points(100.0, 0.0, 200.0, 100.0), Rect::new(200.0, 60.0, 100.0, 50.0));
+        approx(m.crop_pixels_to_points(100.0, 0.0, 200.0, 100.0), m.normalized_to_points(0.1, 0.8, 0.2, 0.2));
     }
 
     #[test]

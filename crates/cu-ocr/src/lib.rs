@@ -60,6 +60,10 @@ mod tracker;
 mod types;
 #[cfg(target_os = "macos")]
 mod vision;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod winocr;
+#[cfg(windows)]
+mod winrt_ocr;
 
 pub use cache::content_hash;
 pub use geometry::{Mapper, PixelRect};
@@ -74,3 +78,4 @@ pub use types::{
     Candidate, ComputeDevice, OcrOptions, OcrResult, Quad, ReadingOrder, RecognitionLevel, TextBlock,
     TextLine, TextWord, Tiling,
 };
+pub use winocr::WINDOWS_OCR_CONFIDENCE;

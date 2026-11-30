@@ -1,6 +1,6 @@
 [package]
 name = "cu-ocr"
-description = "On-device text recognition via the Vision framework"
+description = "On-device text recognition via the Vision framework (macOS) and Windows.Media.Ocr (Windows)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -42,6 +42,17 @@ objc2-vision = { version = "0.3", default-features = false, features = [
     "VNRequest",
     "VNRequestHandler",
     "VNTypes",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "std",
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Win32_System_WinRT",
 ] }
 
 [dev-dependencies]
