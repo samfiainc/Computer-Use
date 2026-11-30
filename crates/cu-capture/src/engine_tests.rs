@@ -755,14 +755,14 @@ fn an_idle_stream_is_stopped_without_any_sample_arriving_and_restarts_on_demand(
 
 #[test]
 fn captures_keep_a_stream_from_idling_out() {
-    // Gaps of 30 ms against a 100 ms idle limit (hosted runners oversleep by tens of ms), and
-    // 300 ms in all, so without the captures the stream would have idled out three times over.
-    let config = CaptureConfig { idle_stop: Some(Duration::from_millis(100)), ..CaptureConfig::default() };
+    // Gaps of 30 ms against a 300 ms idle limit (hosted runners have stalled threads for over
+    // 100 ms), and 450 ms in all, so without the captures the stream would have idled out.
+    let config = CaptureConfig { idle_stop: Some(Duration::from_millis(300)), ..CaptureConfig::default() };
     let (engine, state) = engine_with(config);
     let options = cached(CaptureTarget::MainDisplay);
     engine.capture(&options).unwrap();
     let stream = only_stream(&state);
-    for _ in 0..10 {
+    for _ in 0..15 {
         std::thread::sleep(Duration::from_millis(30));
         engine.capture(&options).unwrap(); // fast path
         assert!(!stream.idle_expired(Instant::now()));
@@ -1138,9 +1138,10 @@ fn cached_capture_is_far_below_a_millisecond() {
 fn an_untrusted_stream_that_never_confirms_an_unchanged_screen_is_not_waited_on_for_long() {
     // If the platform only calls back when pixels change, waiting out `fresh_wait` on every
     // fresh capture of a still screen is wasted: a changed frame would have arrived within a
-    // couple of frame intervals.
+    // couple of frame intervals. At 10 fps that short wait is 202 ms: long enough that the
+    // producer below wins it even on a runner that oversleeps, still well under `fresh_wait`.
     let config =
-        CaptureConfig { fresh_wait: Duration::from_millis(400), max_fps: 100, ..CaptureConfig::default() };
+        CaptureConfig { fresh_wait: Duration::from_millis(400), max_fps: 10, ..CaptureConfig::default() };
     let (engine, state) = engine_with(config);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
     // Its silence cannot be trusted either (the latest sample did not vouch for the screen),
@@ -1296,6 +1297,7 @@ fn window_streaming() -> (Engine<Fake>, Arc<FakeState>) {
     engine_with(CaptureConfig {
         window_streams: true,
         fresh_wait: Duration::from_secs(10),
+        max_fps: PATIENT_FPS,
         ..CaptureConfig::default()
     })
 }

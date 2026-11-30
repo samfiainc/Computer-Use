@@ -174,8 +174,9 @@ fn speed_step_pause_and_cancel() {
     let fast = start.elapsed();
     assert!(real >= Duration::from_millis(190), "{real:?}");
     // Relative to the real-time run, not an absolute bound: a loaded hosted runner oversleeps
-    // both the recording gaps and the replay waits.
-    assert!(fast < real / 3, "{fast:?} at 10x vs {real:?} at 1x");
+    // every wait (10 ms ones by up to ~80 ms on macOS CI), so the ratio is not 10. Running at
+    // 10x must still save at least half of the ~200 ms of recorded gaps.
+    assert!(real.saturating_sub(fast) >= Duration::from_millis(100), "{fast:?} at 10x vs {real:?} at 1x");
 
     // Manual stepping.
     let target = MockComputer::new();
