@@ -159,7 +159,8 @@ pub unsafe extern "C" fn cu_observation_text(
         unsafe { init_out(out, "out") }?;
         let observation = unsafe { borrow(observation) }?;
         let mut options = RenderOptions::new(self::format(format)?);
-        options.token_budget = (token_budget != 0).then_some(token_budget);
+        // cu-observe scales the budget internally; keep the arithmetic far from overflow.
+        options.token_budget = (token_budget != 0).then_some(token_budget.min(u32::MAX as usize));
         if with_coordinates {
             options.coords = Coords::Point;
         }
@@ -186,17 +187,12 @@ pub unsafe extern "C" fn cu_observation_render_json(
         unsafe { init_out(out, "out") }?;
         let observation = unsafe { borrow(observation) }?;
         let json = unsafe { opt_str_arg(options_json, "options_json") }?;
-        // The per-format defaults depend on the format, so pick that up before merging.
-        let format = match json.filter(|j| !j.trim().is_empty()) {
-            Some(j) => serde_json::from_str::<serde_json::Value>(j)
-                .ok()
-                .and_then(|v| v.get("format").cloned())
-                .map(|f| serde_json::from_value::<Format>(f).map_err(|e| invalid(format!("`format`: {e}"))))
-                .transpose()?
-                .unwrap_or_default(),
-            None => Format::default(),
+        let value = match json.filter(|j| !j.trim().is_empty()) {
+            Some(j) => crate::memory::parse_json(j, "options_json")?,
+            None => serde_json::Value::Null,
         };
-        let options = merge_options(RenderOptions::new(format), json, "options_json")?;
+        // Per-format defaults, strict keys and a bounded token budget, as in every binding.
+        let options = cu_bridge::render_options(&value)?;
         unsafe { json_out(out, &observation.render(&options)) }
     })
 }

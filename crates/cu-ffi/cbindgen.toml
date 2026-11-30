@@ -21,8 +21,9 @@ header = """
  *   Status      Every fallible function returns cu_status_t: CU_OK (0) or a CU_ERR_* value.
  *               Results come back through out-parameters. After a failure,
  *               cu_last_error_code() / cu_last_error_message() describe it (per thread).
- *   Handles     cu_computer_t, cu_frame_t, cu_tree_t, cu_matches_t, cu_observation_t and
- *               cu_text_regions_t are opaque; release each with its *_destroy function.
+ *   Handles     cu_computer_t, cu_frame_t, cu_tree_t, cu_matches_t, cu_observation_t,
+ *               cu_text_regions_t, cu_cancel_t, cu_observer_t and cu_events_t are opaque;
+ *               release each with its *_destroy function.
  *               Destroy functions accept NULL. Destroying a handle twice, or using it after
  *               destroying it, is undefined behaviour.
  *   Strings     NUL-terminated UTF-8. Strings you pass are borrowed for the call. Strings
@@ -33,7 +34,13 @@ header = """
  *   Threads     Every handle may be used from any thread, and from several at once. Only
  *               destruction must be exclusive.
  *   Panics      Internal failures never unwind into your code; they return CU_ERR_PANIC
- *               (or abort the process when the library was built with panic=abort).
+ *               and leave the handle usable. A library built with panic=abort (a plain
+ *               `cargo build --release`; scripts/install.sh builds with unwinding) ends
+ *               the process instead: cu_panic_aborts() says which one you loaded.
+ *   Cancelling  Blocking calls take an optional cu_cancel_t; cu_cancel_fire() from another
+ *               thread makes them return CU_ERR_CANCELLED promptly.
+ *   Numbers     Coordinates and sizes must be finite; NaN and infinities are
+ *               CU_ERR_INVALID_ARGUMENT before any input is sent.
  *   Coordinates Global logical points, origin top-left of the main display, y down.
  *               Pixels only appear inside frames.
  */"""
@@ -47,6 +54,9 @@ include = [
   "cu_matches_t",
   "cu_observation_t",
   "cu_text_regions_t",
+  "cu_cancel_t",
+  "cu_observer_t",
+  "cu_events_t",
 ]
 
 [const]

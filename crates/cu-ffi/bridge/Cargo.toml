@@ -3,7 +3,7 @@ name = "cu-bridge"
 description = "JSON-in / JSON-out glue shared by the C, Python and Node bindings of the computer-use toolkit"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.88"
 repository = "https://github.com/samfiainc/Computer-Use"
 license = "MIT OR Apache-2.0"
 

@@ -93,6 +93,25 @@ pub(crate) fn modifiers(m: cu_modifiers_t) -> Result<Modifiers> {
     })
 }
 
+/// A point whose coordinates are finite. NaN or an infinity handed to an input driver is at
+/// best a wild click, so it is refused before anything is sent.
+pub(crate) fn finite_point(x: f64, y: f64) -> Result<Point> {
+    if x.is_finite() && y.is_finite() {
+        Ok(Point::new(x, y))
+    } else {
+        Err(invalid(format!("coordinates must be finite, got ({x}, {y})")))
+    }
+}
+
+/// A rectangle with finite coordinates and a non-negative size.
+pub(crate) fn finite_rect(r: cu_rect_t, name: &str) -> Result<Rect> {
+    if [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) && r.width >= 0.0 && r.height >= 0.0 {
+        Ok(r.into())
+    } else {
+        Err(invalid(format!("`{name}` must have finite coordinates and a non-negative size")))
+    }
+}
+
 pub(crate) fn click_count(count: u32) -> Result<u8> {
     u8::try_from(count)
         .ok()
@@ -179,7 +198,7 @@ impl cu_capture_options_t {
             CU_CAPTURE_MAIN_DISPLAY => CaptureTarget::MainDisplay,
             CU_CAPTURE_DISPLAY => CaptureTarget::Display(DisplayId(self.id)),
             CU_CAPTURE_WINDOW => CaptureTarget::Window(WindowId(self.id)),
-            CU_CAPTURE_REGION => CaptureTarget::Region(self.region.into()),
+            CU_CAPTURE_REGION => CaptureTarget::Region(finite_rect(self.region, "region")?),
             other => return Err(invalid(format!("unknown capture target {other}"))),
         };
         Ok(CaptureOptions {
@@ -292,5 +311,19 @@ mod tests {
         assert!(pixel_format(2).is_err());
         assert!(cu_capture_options_t { target: 9, ..cu_capture_options_t::DEFAULT }.to_core().is_err());
         assert!(cu_tree_options_t { target: 9, ..cu_tree_options_t::DEFAULT }.to_core().is_err());
+    }
+
+    #[test]
+    fn non_finite_geometry_is_rejected() {
+        assert!(finite_point(1.0, 2.0).is_ok());
+        assert!(finite_point(f64::NAN, 2.0).is_err() && finite_point(1.0, f64::INFINITY).is_err());
+        let bad = cu_rect_t { x: 0.0, y: 0.0, width: f64::NAN, height: 1.0 };
+        assert!(finite_rect(bad, "r").is_err());
+        assert!(finite_rect(cu_rect_t { x: 0.0, y: 0.0, width: -1.0, height: 1.0 }, "r").is_err());
+        let region =
+            cu_capture_options_t { target: CU_CAPTURE_REGION, region: bad, ..cu_capture_options_t::DEFAULT };
+        assert!(region.to_core().is_err());
+        // The region is only read for region captures.
+        assert!(cu_capture_options_t { region: bad, ..cu_capture_options_t::DEFAULT }.to_core().is_ok());
     }
 }

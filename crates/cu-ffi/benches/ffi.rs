@@ -42,7 +42,7 @@ fn bench(c: &mut Criterion) {
             unsafe {
                 let status = cu_click(black_box(computer), 10.0, 20.0, CU_BUTTON_LEFT, 1, CU_MOD_NONE);
                 n += 1;
-                if n % DRAIN_EVERY == 0 {
+                if n.is_multiple_of(DRAIN_EVERY) {
                     cu_mock_clear_events(computer);
                 }
                 status
@@ -58,7 +58,7 @@ fn bench(c: &mut Criterion) {
             let result =
                 input.click(black_box(Point::new(10.0, 20.0)), MouseButton::Left, 1, Modifiers::NONE);
             n += 1;
-            if n % DRAIN_EVERY == 0 {
+            if n.is_multiple_of(DRAIN_EVERY) {
                 mock.take_events();
             }
             result
@@ -73,7 +73,7 @@ fn bench(c: &mut Criterion) {
             unsafe {
                 let status = cu_perform(black_box(computer), action.as_ptr());
                 n += 1;
-                if n % DRAIN_EVERY == 0 {
+                if n.is_multiple_of(DRAIN_EVERY) {
                     cu_mock_clear_events(computer);
                 }
                 status

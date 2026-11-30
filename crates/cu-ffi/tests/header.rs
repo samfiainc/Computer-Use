@@ -18,6 +18,7 @@ const SOURCES: &[&str] = &[
     "observe.rs",
     "apps.rs",
     "ocr.rs",
+    "flow.rs",
 ];
 
 fn crate_dir() -> PathBuf {

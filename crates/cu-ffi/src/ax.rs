@@ -243,7 +243,8 @@ pub unsafe extern "C" fn cu_tree_find(
         let description = unsafe { str_arg(description, "description") }?;
         let mut options = FuzzyOptions::default();
         if limit != 0 {
-            options.limit = limit;
+            // More results than elements is meaningless; the cap keeps any pre-sizing sane.
+            options.limit = limit.min(100_000);
         }
         let matches: Vec<MatchData> = cu_query::find_best_with(tree, description, &options)
             .iter()

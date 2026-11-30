@@ -262,7 +262,9 @@ fn modifiers_json(m: Modifiers) -> Value {
     serde_json::to_value(m).unwrap_or(Value::Null)
 }
 
-/// `InputEvent` has no serde impl in `cu-core`; this is the JSON shape the mock helpers expose.
+/// The flat JSON shape `cu_mock_take_events_json` has always produced. `InputEvent` now
+/// derives `Serialize`, but as `{"event":..,"data":..}`, which is not this published shape, so
+/// the conversion stays; `cu_mock_events_json` exposes the serde form.
 pub(crate) fn event_json(event: &InputEvent) -> Value {
     match event {
         InputEvent::MouseMove(p) => json!({"type": "mouse_move", "x": p.x, "y": p.y}),
@@ -338,7 +340,47 @@ pub unsafe extern "C" fn cu_mock_take_events_json(
 pub unsafe extern "C" fn cu_mock_clear_events(computer: *const cu_computer_t) -> cu_status_t {
     guard(|| {
         // SAFETY: the caller passes a live handle.
-        unsafe { self::computer(computer) }?.mock()?.take_events();
+        unsafe { self::computer(computer) }?.mock()?.clear_events();
+        Ok(())
+    })
+}
+
+/// Mock only: the recorded input events in their canonical shape — exactly the serde form of
+/// `cu_core::mock::InputEvent`, which the Python and Node bindings also expose and the
+/// conformance vectors compare: `[{"event":"mouse_move","data":{"x":10.0,"y":20.0}},
+/// {"event":"mouse_down","data":{"at":{"x":10.0,"y":20.0},"button":"left","click_count":1,
+/// "modifiers":{}}},{"event":"type_text","data":"hi"}]`. With `take` true the events are
+/// removed as well. (`cu_mock_take_events_json` keeps its older flat shape.)
+///
+/// Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
+#[no_mangle]
+pub unsafe extern "C" fn cu_mock_events_json(
+    computer: *const cu_computer_t,
+    take: bool,
+    out: *mut *mut c_char,
+) -> cu_status_t {
+    guard(|| {
+        // SAFETY: the caller passes NULL or storage for one pointer, and a live handle.
+        unsafe { init_out(out, "out") }?;
+        let mock = unsafe { self::computer(computer) }?.mock()?;
+        let events = if take { mock.take_events() } else { mock.events() };
+        unsafe { json_out(out, &cu_bridge::canonical_events(&events)) }
+    })
+}
+
+/// Mock only: how many times `cu_release_all` (or a `release_all` from any other path) has
+/// run on this computer, written to `*out`. Kept apart from the event log so exact
+/// event-sequence checks are not disturbed by cleanup calls. Thread-safe.
+#[no_mangle]
+pub unsafe extern "C" fn cu_mock_release_all_count(
+    computer: *const cu_computer_t,
+    out: *mut u64,
+) -> cu_status_t {
+    guard(|| {
+        check_out(out, "out")?;
+        // SAFETY: the caller passes a live handle and writable storage.
+        let count = unsafe { self::computer(computer) }?.mock()?.release_all_count();
+        unsafe { out.write(count) };
         Ok(())
     })
 }

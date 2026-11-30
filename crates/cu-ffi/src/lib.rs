@@ -10,7 +10,8 @@
 //!   `CU_ERR_*` value. Results come back through out-parameters. After a failure,
 //!   [`cu_last_error_code`] and [`cu_last_error_message`] describe it for the calling thread.
 //! * **Handles.** `cu_computer_t`, `cu_frame_t`, `cu_tree_t`, `cu_matches_t`,
-//!   `cu_observation_t` and `cu_text_regions_t` are opaque. Each has `create`-style functions
+//!   `cu_observation_t`, `cu_text_regions_t`, `cu_cancel_t`, `cu_observer_t` and
+//!   `cu_events_t` are opaque. Each has `create`-style functions
 //!   and one `*_destroy`. Destroy functions accept NULL. A handle of the wrong type is
 //!   reported as `CU_ERR_INVALID_ARGUMENT`. Using a handle after destroying it, or destroying
 //!   it twice, is undefined behaviour.
@@ -21,8 +22,15 @@
 //! * **Thread-safety.** Every handle may be used from any thread, and from several threads
 //!   at once; only destruction must be exclusive. The last error is per thread.
 //! * **Panics** never unwind into the caller: they are caught and reported as
-//!   `CU_ERR_PANIC`. (A library built with `panic = "abort"`, as this workspace's release
-//!   profile is, aborts the process instead.)
+//!   `CU_ERR_PANIC`, and the handle that was in use stays valid. That needs a library built
+//!   with unwinding, which is what `scripts/install.sh` produces. The workspace's own release
+//!   profile is `panic = "abort"`: a plain `cargo build --release -p cu-ffi` gives a library
+//!   in which a panic ends the host process. `cu_panic_aborts()` says which one is loaded.
+//! * **Blocking calls** (`cu_settle`, `cu_act_and_settle`, `cu_wait_for`, `cu_step`,
+//!   `cu_events_next`) take an optional `cu_cancel_t`; firing it from another thread makes
+//!   them return `CU_ERR_CANCELLED` promptly.
+//! * **Numbers.** Coordinates and sizes must be finite; NaN and infinities are
+//!   `CU_ERR_INVALID_ARGUMENT` before any input is sent.
 //! * **Coordinates** are global logical points, origin top-left of the main display, y down.
 //!   Pixels only appear inside frames.
 //!
@@ -42,6 +50,7 @@ mod apps;
 mod ax;
 mod computer;
 mod error;
+mod flow;
 mod input;
 mod memory;
 mod observe;
@@ -53,6 +62,7 @@ pub use apps::*;
 pub use ax::*;
 pub use computer::*;
 pub use error::*;
+pub use flow::*;
 pub use input::*;
 pub use memory::{cu_buffer_free, cu_buffer_t, cu_string_free};
 pub use observe::*;

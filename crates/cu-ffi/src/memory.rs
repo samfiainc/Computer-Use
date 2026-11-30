@@ -191,29 +191,15 @@ pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(json: &str, name: &str)
 }
 
 /// Parse optional JSON options on top of `T`'s defaults: the caller sends only the fields it
-/// wants to change, at any nesting depth.
+/// wants to change, at any nesting depth. Unknown keys are rejected (shared with the other
+/// bindings through `cu-bridge`), so a misspelt option is an error instead of a silent no-op.
 pub(crate) fn merge_options<T>(defaults: T, json: Option<&str>, name: &str) -> Result<T>
 where
     T: Serialize + serde::de::DeserializeOwned,
 {
-    fn merge(base: &mut serde_json::Value, patch: serde_json::Value) {
-        match (base, patch) {
-            (serde_json::Value::Object(base), serde_json::Value::Object(patch)) => {
-                for (key, value) in patch {
-                    merge(base.entry(key).or_insert(serde_json::Value::Null), value);
-                }
-            }
-            (base, patch) => *base = patch,
-        }
-    }
     let Some(json) = json.filter(|j| !j.trim().is_empty()) else { return Ok(defaults) };
     let patch: serde_json::Value = parse_json(json, name)?;
-    if !patch.is_object() {
-        return Err(invalid(format!("`{name}` must be a JSON object")));
-    }
-    let mut base = serde_json::to_value(&defaults).map_err(|e| cu_core::Error::other(e.to_string()))?;
-    merge(&mut base, patch);
-    serde_json::from_value(base).map_err(|e| invalid(format!("`{name}`: {e}")))
+    cu_bridge::merge_options(defaults, &patch, name)
 }
 
 /// Move bytes into a caller-owned buffer without copying them.
@@ -302,5 +288,6 @@ mod tests {
         assert_eq!(merge_options(TreeOptions::default(), None, "o").unwrap(), TreeOptions::default());
         assert!(merge_options(TreeOptions::default(), Some("[1]"), "o").is_err());
         assert!(merge_options(TreeOptions::default(), Some(r#"{"max_depth":"x"}"#), "o").is_err());
+        assert!(merge_options(TreeOptions::default(), Some(r#"{"max_dept":3}"#), "o").is_err());
     }
 }

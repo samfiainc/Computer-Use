@@ -186,7 +186,9 @@ pub unsafe extern "C" fn cu_frame_create(
         }
         // SAFETY: the caller provides `len` readable bytes at `pixels`.
         let data = unsafe { slice_arg(pixels, len, "pixels") }?;
-        let frame = Frame::new(width, height, stride, format, bounds.into(), data.to_vec());
+        let bounds = crate::types::finite_rect(bounds, "bounds")?;
+        // Only the bytes the image uses are kept, however long the caller's buffer is.
+        let frame = Frame::new(width, height, stride, format, bounds, data[..needed].to_vec());
         // SAFETY: `out` was checked above.
         unsafe { handle_out(out, frame) }
     })

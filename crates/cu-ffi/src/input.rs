@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::computer::{computer, cu_computer_t, Computer};
 use crate::error::{classify, cu_status_t, fail, guard, CU_OK};
 use crate::memory::{check_out, json_out, parse_json, slice_arg, str_arg};
-use crate::types::{button, click_count, cu_button_t, cu_modifiers_t, cu_point_t, modifiers};
+use crate::types::{button, click_count, cu_button_t, cu_modifiers_t, cu_point_t, finite_point, modifiers};
 
 /// Current cursor location in global points, written to `*out`. Thread-safe.
 #[no_mangle]
@@ -33,7 +33,11 @@ pub unsafe extern "C" fn cu_cursor_position(
 #[no_mangle]
 pub unsafe extern "C" fn cu_mouse_move(computer: *const cu_computer_t, x: f64, y: f64) -> cu_status_t {
     // SAFETY: the caller passes a live handle.
-    guard(|| unsafe { self::computer(computer) }?.backend.input.mouse_move(Point::new(x, y)))
+    guard(|| {
+        let to = finite_point(x, y)?;
+        // SAFETY: the caller passes a live handle.
+        unsafe { self::computer(computer) }?.backend.input.mouse_move(to)
+    })
 }
 
 /// Move to (`x`, `y`) and click there: `count` is 1 (single), 2 (double) or 3 (triple);
@@ -50,8 +54,9 @@ pub unsafe extern "C" fn cu_click(
     guard(|| {
         let (button, count, modifiers) =
             (self::button(button)?, click_count(count)?, self::modifiers(modifiers)?);
+        let at = finite_point(x, y)?;
         // SAFETY: the caller passes a live handle.
-        unsafe { self::computer(computer) }?.backend.input.click(Point::new(x, y), button, count, modifiers)
+        unsafe { self::computer(computer) }?.backend.input.click(at, button, count, modifiers)
     })
 }
 
@@ -71,7 +76,7 @@ pub unsafe extern "C" fn cu_mouse_down(
             (self::button(button)?, self::click_count(click_count)?, self::modifiers(modifiers)?);
         // SAFETY: the caller passes a live handle.
         let c = unsafe { self::computer(computer) }?;
-        c.backend.input.mouse_down(Point::new(x, y), button, count, modifiers)
+        c.backend.input.mouse_down(finite_point(x, y)?, button, count, modifiers)
     })
 }
 
@@ -90,7 +95,7 @@ pub unsafe extern "C" fn cu_mouse_up(
             (self::button(button)?, self::click_count(click_count)?, self::modifiers(modifiers)?);
         // SAFETY: the caller passes a live handle.
         let c = unsafe { self::computer(computer) }?;
-        c.backend.input.mouse_up(Point::new(x, y), button, count, modifiers)
+        c.backend.input.mouse_up(finite_point(x, y)?, button, count, modifiers)
     })
 }
 
@@ -103,9 +108,9 @@ pub unsafe extern "C" fn cu_mouse_drag_to(
     button: cu_button_t,
 ) -> cu_status_t {
     guard(|| {
-        let button = self::button(button)?;
+        let (button, to) = (self::button(button)?, finite_point(x, y)?);
         // SAFETY: the caller passes a live handle.
-        unsafe { self::computer(computer) }?.backend.input.mouse_drag_to(Point::new(x, y), button)
+        unsafe { self::computer(computer) }?.backend.input.mouse_drag_to(to, button)
     })
 }
 
@@ -127,7 +132,10 @@ pub unsafe extern "C" fn cu_drag(
         let button = self::button(button)?;
         // SAFETY: the caller passes a live handle and `count` readable points.
         let c = unsafe { self::computer(computer) }?;
-        let path: Vec<Point> = unsafe { slice_arg(path, count, "path") }?.iter().map(|&p| p.into()).collect();
+        let path = unsafe { slice_arg(path, count, "path") }?
+            .iter()
+            .map(|p| finite_point(p.x, p.y))
+            .collect::<cu_core::Result<Vec<Point>>>()?;
         c.backend.input.drag(&path, button, Duration::from_millis(u64::from(duration_ms)))
     })
 }
@@ -146,7 +154,10 @@ pub unsafe extern "C" fn cu_scroll(
     guard(|| {
         // SAFETY: the caller passes a live handle, and NULL or a readable point.
         let c = unsafe { self::computer(computer) }?;
-        let at = unsafe { at.as_ref() }.map(|&p| Point::from(p));
+        let at = unsafe { at.as_ref() }.map(|p| finite_point(p.x, p.y)).transpose()?;
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(crate::error::invalid(format!("scroll deltas must be finite, got ({dx}, {dy})")));
+        }
         c.backend.input.scroll(at, dx, dy)
     })
 }

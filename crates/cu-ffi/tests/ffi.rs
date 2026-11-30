@@ -414,7 +414,7 @@ fn small_frame() -> *mut cu_frame_t {
     // 3x2 RGBA with 4 bytes of row padding.
     let (width, height, stride) = (3u32, 2u32, 16usize);
     let mut pixels = vec![0u8; stride * height as usize];
-    for (i, px) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         px.copy_from_slice(&[i as u8 * 30, 255 - i as u8 * 30, 7, 255]);
     }
     let bounds = cu_rect_t { x: 0.0, y: 0.0, width: 3.0, height: 2.0 };
