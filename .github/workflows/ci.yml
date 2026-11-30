@@ -429,17 +429,26 @@ jobs:
         run: cargo test -p cu-ffi --locked --test examples
 
   python:
-    name: python binding (${{ matrix.python }})
-    runs-on: macos-26
+    name: python binding (${{ matrix.python }}${{ matrix.os != 'macos-26' && format(', {0}', matrix.os) || '' }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # The Windows wheel is new and advisory until its suite has been green for a while.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
+        os: [macos-26]
         # 3.11 is the floor the abi3 wheel declares; 3.13 is a current release.
         python: ["3.11", "3.13"]
+        include:
+          # The same wheel built and tested on Windows (mock computer, mock-backed daemon over
+          # AF_UNIX).
+          - os: windows-latest
+            python: "3.13"
     defaults:
       run:
         working-directory: bindings/python
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -454,7 +463,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: bindings/python -> target
-          key: py${{ matrix.python }}
+          key: py${{ matrix.python }}-${{ matrix.os }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Live tests must stay off
         run: |
@@ -479,12 +488,19 @@ jobs:
         run: git diff --exit-code -- Cargo.lock
 
   node:
-    name: node binding
-    runs-on: macos-26
+    name: node binding${{ matrix.os != 'macos-26' && format(' ({0})', matrix.os) || '' }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # The Windows addon is new and advisory until its suite has been green for a while.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest]
     defaults:
       run:
         working-directory: bindings/node
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
