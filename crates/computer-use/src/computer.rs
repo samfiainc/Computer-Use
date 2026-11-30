@@ -1552,9 +1552,16 @@ impl Computer {
 
     /// An executor that runs model tool calls (Anthropic, OpenAI, Gemini schemas) against
     /// this computer and produces the provider-shaped results.
+    ///
+    /// With the `wait` feature its settles and waits run on this computer's
+    /// [`waiter`](Self::waiter): on the real machine they sleep on frame and accessibility
+    /// notifications instead of polling the screen.
     #[cfg(feature = "agent")]
     pub fn executor(&self, config: cu_agent::ExecutorConfig) -> cu_agent::Executor {
-        cu_agent::Executor::new(self.inner.backend.clone(), config)
+        let executor = cu_agent::Executor::new(self.inner.backend.clone(), config);
+        #[cfg(feature = "wait")]
+        let executor = executor.with_waiter(self.waiter().clone());
+        executor
     }
 
     /// An agent loop driving this computer with a model client, with default executor
@@ -1562,5 +1569,40 @@ impl Computer {
     #[cfg(feature = "agent")]
     pub fn agent<C: cu_agent::ModelClient>(&self, client: C) -> cu_agent::Agent<C> {
         cu_agent::Agent::new(client, self.executor(cu_agent::ExecutorConfig::default()))
+    }
+
+    /// The fastest loop this toolkit has, on Anthropic's Messages API over any
+    /// [`cu_agent::Transport`]: screenshots sized for `config.model`, the accessibility-first
+    /// fast tools next to the computer tool so one model turn can carry a whole scripted
+    /// flow, and (with [`cu_agent::anthropic::AnthropicConfig::fast`]) a streamed reply whose
+    /// tool calls run as they arrive. See [`cu_agent::fast::anthropic_agent`], and
+    /// `crates/cu-agent/docs/latency.md` for what each part buys.
+    ///
+    /// ```
+    /// use computer_use::agent::anthropic::AnthropicConfig;
+    /// use computer_use::agent::scripted::{self, ScriptedTransport};
+    /// use computer_use::Computer;
+    ///
+    /// // Offline: a scripted transport stands in for the API.
+    /// let transport = ScriptedTransport::new();
+    /// transport.push_stream(scripted::sse_events(&scripted::message(
+    ///     "msg_1",
+    ///     serde_json::json!([{"type": "text", "text": "Nothing to do."}]),
+    ///     "end_turn",
+    /// )));
+    /// let computer = Computer::mock();
+    /// let mut agent = computer.anthropic_agent(AnthropicConfig::fast("no-key", "claude-opus-5-5"), transport);
+    /// assert_eq!(agent.run("Say hello.")?.final_text, "Nothing to do.");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[cfg(feature = "agent")]
+    pub fn anthropic_agent<T: cu_agent::Transport>(
+        &self,
+        config: cu_agent::anthropic::AnthropicConfig,
+        transport: T,
+    ) -> cu_agent::Agent<cu_agent::anthropic::AnthropicClient<T>> {
+        let policy = cu_agent::anthropic::scale_policy_for_model(&config.model);
+        let executor = self.executor(cu_agent::ExecutorConfig::with_policy(policy));
+        cu_agent::fast::anthropic_agent(config, transport, executor)
     }
 }

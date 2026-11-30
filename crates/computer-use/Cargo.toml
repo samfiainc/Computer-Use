@@ -44,7 +44,9 @@ cu-safety = { path = "../cu-safety", version = "0.1.0", optional = true }
 cu-record = { path = "../cu-record", version = "0.1.0", optional = true }
 cu-daemon = { path = "../cu-daemon", version = "0.1.0", optional = true }
 cu-mcp = { path = "../cu-mcp", version = "0.1.0", optional = true }
-cu-agent = { path = "../cu-agent", version = "0.1.0", optional = true }
+# `observe`: the agent's fast tools read the UI through cu-observe, which this crate already
+# depends on.
+cu-agent = { path = "../cu-agent", version = "0.1.0", optional = true, features = ["observe"] }
 
 [dev-dependencies]
 serde_json.workspace = true
