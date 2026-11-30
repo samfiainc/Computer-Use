@@ -75,7 +75,9 @@ pub fn running_apps(include_background: bool) -> Result<Vec<AppInfo>> {
             app_info(pid, &mine, front)
         })
         .collect();
-    super::monitor::Monitor::get().absorb_apps(&apps);
+    if !include_background {
+        super::monitor::Monitor::get().absorb_apps(&apps);
+    }
     Ok(apps)
 }
 

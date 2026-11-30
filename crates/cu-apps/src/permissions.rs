@@ -732,6 +732,28 @@ mod tests {
     }
 
     #[test]
+    fn windows_caveats_and_limits() {
+        for p in [Permission::ScreenRecording, Permission::Accessibility, Permission::Automation] {
+            let c = windows_caveats(p);
+            assert!(c.iter().any(|c| c.contains("User Interface Privilege Isolation")));
+            assert!(c.iter().all(|c| !c.contains("  ")), "{c:?}");
+        }
+        assert_eq!(
+            windows_caveats(Permission::Automation).len(),
+            windows_caveats(Permission::Accessibility).len() + 1
+        );
+        let l = Limits {
+            integrity: Some(IntegrityLevel::High),
+            elevated: true,
+            ui_access: false,
+            secure_desktop: None,
+        };
+        let json = serde_json::to_value(l).unwrap();
+        assert_eq!(json, serde_json::json!({"integrity": "high", "elevated": true, "ui_access": false}));
+        assert!(!help().is_empty());
+    }
+
+    #[test]
     fn serializes_snake_case() {
         assert_eq!(serde_json::to_string(&PermissionState::NotDetermined).unwrap(), "\"not_determined\"");
     }

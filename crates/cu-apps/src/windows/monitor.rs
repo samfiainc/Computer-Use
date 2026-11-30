@@ -322,6 +322,20 @@ impl Monitor {
                 }
             }
             st.apps_seeded = true;
+            // Apps we could not attach an exit wait to (e.g. protected processes) are noticed
+            // here instead: gone from the list and no longer running.
+            let unwatched_gone: Vec<Pid> = st
+                .apps
+                .keys()
+                .copied()
+                .filter(|p| !st.waits.contains_key(p) && !apps.iter().any(|a| a.pid == *p))
+                .collect();
+            for pid in unwatched_gone {
+                if !procs::is_alive(pid) {
+                    st.apps.remove(&pid);
+                    out.push(Change::AppTerminated { pid });
+                }
+            }
         }
         for pid in new {
             let _ = self.watch_exit(pid);
