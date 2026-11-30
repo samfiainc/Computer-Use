@@ -193,6 +193,9 @@ jobs:
     defaults:
       run:
         shell: bash
+    # No --locked in the Windows jobs: they exist to test the Windows code, and the lock file
+    # trails the manifests for a while whenever a crate gains a Windows dependency. Its
+    # freshness is enforced by the macOS jobs (--locked) and the binding jobs (git diff).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,7 +208,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked --keep-going -- -D warnings $MSRV_LINTS
+        run: cargo clippy --workspace --all-targets --keep-going -- -D warnings $MSRV_LINTS
       - name: Live tests must stay off
         if: always()
         run: |
@@ -216,7 +219,7 @@ jobs:
       # HOSTED_SKIP names timing-sensitive tests; the runner VM is as slow and noisy here.
       - name: Test
         if: always()
-        run: cargo test --workspace --locked --no-fail-fast -- $HOSTED_SKIP
+        run: cargo test --workspace --no-fail-fast -- $HOSTED_SKIP
 
   windows-live:
     # Advisory. The `#[ignore]`d live tests against the runner's real desktop: they capture
@@ -242,7 +245,7 @@ jobs:
           save-if: false
       - name: "Advisory: what this runner is permitted to do"
         continue-on-error: true
-        run: cargo run --quiet --locked -p cu-cli -- permissions
+        run: cargo run --quiet -p cu-cli -- permissions
       # --test-threads=1: the tests share one desktop, one cursor and one keyboard focus.
       - name: "Advisory: live tests against the runner's desktop"
         if: always()
@@ -253,7 +256,7 @@ jobs:
             echo "::error::live tests run only on the throwaway Windows runner"
             exit 1
           fi
-          cargo test --workspace --locked --no-fail-fast -- --ignored --test-threads=1
+          cargo test --workspace --no-fail-fast -- --ignored --test-threads=1
 
   windows-cross:
     # A fast type-check of everything for Windows from Linux, with the target the agents use
@@ -275,7 +278,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --workspace --all-targets --locked --keep-going --target x86_64-pc-windows-gnu -- -D warnings $MSRV_LINTS
+      # Not --locked, for the reason given on the windows job.
+      - run: cargo clippy --workspace --all-targets --keep-going --target x86_64-pc-windows-gnu -- -D warnings $MSRV_LINTS
 
   docs:
     name: rustdoc
