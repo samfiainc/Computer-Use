@@ -555,5 +555,7 @@ fn keyboard_events() {
     // What QEMU's keyboard cannot express goes to the HTTP driver (unreachable in this test).
     assert!(input.type_text("é").unwrap_err().to_string().contains("unreachable"));
     assert!(input.key_chord(Key::VolumeUp.into()).is_err());
+    // So does a text long enough that the helper's typing beats the keyboard's 10 ms poll.
+    assert!(input.type_text(&"a".repeat(200)).unwrap_err().to_string().contains("unreachable"));
     assert!(server.inputs().is_empty(), "nothing was sent over VNC for them");
 }

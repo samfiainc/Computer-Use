@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Event recorder for the VNC measurements (examples/vnc_live.rs). Runs inside the guest.
 
-A maximized GTK window: a text view on top (its text is mirrored to /tmp/cu_rec.txt) and an
+A maximized GTK window: a scrollable text view on top (its text is mirrored to /tmp/cu_rec.txt) and an
 event area below. Every key, button, scroll and motion event is appended to /tmp/cu_rec.log as
 one JSON object per line, with the guest's clock.
 """
@@ -25,7 +25,6 @@ def log(**kw):
 win = Gtk.Window(title="cu-recorder")
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 text = Gtk.TextView()
-text.set_size_request(-1, 300)
 text.set_wrap_mode(Gtk.WrapMode.CHAR)
 buf = text.get_buffer()
 
@@ -73,7 +72,10 @@ def key(_w, ev):
 area.connect("key-press-event", key)
 area.connect("key-release-event",
              lambda _w, ev: log(kind="keyup", name=Gdk.keyval_name(ev.keyval), state=int(ev.state)))
-box.pack_start(text, False, False, 0)
+scroller = Gtk.ScrolledWindow()
+scroller.set_size_request(-1, 300)
+scroller.add(text)
+box.pack_start(scroller, False, False, 0)
 box.pack_start(area, True, True, 0)
 win.add(box)
 win.connect("destroy", Gtk.main_quit)

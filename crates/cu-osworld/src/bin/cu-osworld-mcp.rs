@@ -9,6 +9,7 @@
 //! | Variable | Meaning |
 //! |---|---|
 //! | `CU_OSWORLD_URL` | Control server URL when `--url` is not given |
+//! | `CU_OSWORLD_VNC` | `HOST:PORT` of the VM's VNC server: screenshots and input go through it instead of the control server (see `cu_osworld::vnc`). Unset: HTTP only |
 //! | `CU_OSWORLD_MAX_STEPS` | Refuse further actions after this many (a `batch` of N counts N) |
 //! | `CU_OSWORLD_STEP_LOG` | Append one JSON line per action to this file |
 //! | `CU_MCP_*` | The usual cu-mcp settings (profile, observe mode, screenshot size, ...) |
@@ -38,7 +39,14 @@ fn run() -> Result<(), String> {
         }
     }
     let url = url.ok_or("no guest URL: pass --url or set CU_OSWORLD_URL")?;
-    let backend = cu_osworld::connect(&url).map_err(|e| format!("cannot reach the guest at {url}: {e}"))?;
+    // Opt-in: screen and input through QEMU's VNC server; everything else stays on HTTP.
+    let vnc = std::env::var("CU_OSWORLD_VNC").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let backend = match vnc {
+        Some(addr) => cu_osworld::connect_vnc(&url, &addr)
+            .map(|(backend, _client)| backend)
+            .map_err(|e| format!("cannot reach the guest at {url} with VNC at {addr}: {e}"))?,
+        None => cu_osworld::connect(&url).map_err(|e| format!("cannot reach the guest at {url}: {e}"))?,
+    };
 
     let max_steps = match std::env::var("CU_OSWORLD_MAX_STEPS") {
         Ok(v) => {

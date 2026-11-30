@@ -507,6 +507,263 @@ fn pointer(live: &Live) -> Res<()> {
     Ok(())
 }
 
+/// Time `f`, then how long until the screen first changed and until it went quiet for 100 ms,
+/// all counted from just before `f`.
+fn act(live: &Live, f: impl FnOnce() -> cu_core::Result<()>) -> Res<(Duration, Option<Duration>, Duration)> {
+    live.vnc.wait_stable(Duration::from_millis(150), Duration::from_secs(3));
+    let before = live.vnc.sequence();
+    let t = Instant::now();
+    f()?;
+    let call = t.elapsed();
+    let first = live.vnc.wait_change(before, Duration::from_secs(3)).map(|_| t.elapsed());
+    let settle = live.vnc.wait_stable(Duration::from_millis(100), Duration::from_secs(5));
+    let _ = settle;
+    Ok((call, first, t.elapsed().saturating_sub(Duration::from_millis(100))))
+}
+
+fn row(name: &str, samples: &[(Duration, Option<Duration>, Duration)]) {
+    let median = |mut v: Vec<Duration>| {
+        v.sort();
+        v.get(v.len() / 2).map_or("     -".to_string(), |d| format!("{:6.0}", ms(*d)))
+    };
+    println!(
+        "{name:<44} call {} ms   first damage {} ms   quiet (last change) {} ms   (n={})",
+        median(samples.iter().map(|s| s.0).collect()),
+        median(samples.iter().filter_map(|s| s.1).collect()),
+        median(samples.iter().map(|s| s.2).collect()),
+        samples.len()
+    );
+}
+
+fn latency(live: &Live) -> Res<()> {
+    println!("## latency: the same action over VNC and over HTTP, both observed through VNC damage");
+    println!(
+        "(\"quiet\" is when the screen last changed: the wait_stable return minus its 100 ms quiet period)"
+    );
+    let (text, area) = live.recorder()?;
+    let vnc = live.input(Pacing::default());
+    let http = &live.http.input;
+    let c = area.center();
+    let n = 12;
+
+    // A click that repaints a large area.
+    let mut a = Vec::new();
+    let mut b = Vec::new();
+    for i in 0..n {
+        let p = Point::new(c.x + f64::from(i), c.y);
+        a.push(act(live, || vnc.click(p, MouseButton::Left, 1, Modifiers::NONE))?);
+        b.push(act(live, || http.click(p, MouseButton::Left, 1, Modifiers::NONE))?);
+    }
+    row("click (repaints the window)        VNC", &a);
+    row("                                   HTTP", &b);
+
+    // A key press that changes the text view.
+    vnc.click(text.center(), MouseButton::Left, 1, Modifiers::NONE)?;
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for _ in 0..n {
+        a.push(act(live, || vnc.key_chord(Key::Char('x').into()))?);
+        b.push(act(live, || http.key_chord(Key::Char('x').into()))?);
+    }
+    row("key press (one character)          VNC", &a);
+    row("                                   HTTP", &b);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for _ in 0..n {
+        a.push(act(live, || vnc.key_chord(KeyChord::new(Key::Char('a'), Modifiers::CTRL)))?);
+        b.push(act(live, || http.key_chord(KeyChord::new(Key::Char('a'), Modifiers::CTRL)))?);
+        vnc.key_chord(Key::Right.into())?;
+    }
+    row("chord ctrl+a (select all)          VNC", &a);
+    row("                                   HTTP", &b);
+
+    // Typing: time until the last character is on screen.
+    for chars in [5usize, 12, 25, 50, 100] {
+        let sample: String = "hello, world; this is typed text. ".chars().cycle().take(chars).collect();
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for _ in 0..4 {
+            live.clear_text(&vnc, text)?;
+            a.push(act(live, || vnc.type_text(&sample))?);
+            let ok_a = live.typed()? == sample;
+            live.clear_text(&vnc, text)?;
+            b.push(act(live, || http.type_text(&sample))?);
+            let ok_b = live.typed()? == sample;
+            if !(ok_a && ok_b) {
+                println!("  !! {chars} chars: VNC exact {ok_a}, HTTP exact {ok_b}");
+            }
+        }
+        row(&format!("type {chars:3} chars                     VNC"), &a);
+        row("                                   HTTP", &b);
+    }
+
+    // Scrolling in the recorder does not repaint; use the wheel over the text view instead.
+    live.clear_text(&vnc, text)?;
+    vnc.type_text(&"line\n".repeat(40))?;
+    live.vnc.wait_stable(Duration::from_millis(300), Duration::from_secs(20));
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let dy = if i % 2 == 0 { -120.0 } else { 120.0 };
+        a.push(act(live, || vnc.scroll(Some(text.center()), 0.0, dy))?);
+        b.push(act(live, || http.scroll(Some(text.center()), 0.0, dy))?);
+    }
+    row("scroll 3 notches                   VNC", &a);
+    row("                                   HTTP", &b);
+
+    // Whole steps as an agent takes them: act, wait for the result, look.
+    println!("\n## one agent step: click, wait until the screen is quiet, take a screenshot");
+    let options = CaptureOptions::default();
+    let (mut fast, mut slow, mut slow_blind) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..8 {
+        let p = Point::new(c.x + f64::from(i), c.y + 40.0);
+        live.vnc.wait_stable(Duration::from_millis(150), Duration::from_secs(3));
+        let t = Instant::now();
+        vnc.click(p, MouseButton::Left, 1, Modifiers::NONE)?;
+        live.vnc.wait_stable(Duration::from_millis(100), Duration::from_secs(5));
+        std::hint::black_box(live.fast.screen.capture(&options)?);
+        fast.push(t.elapsed());
+
+        // HTTP as cu-mcp settles today: act, then screenshots until two in a row are equal.
+        live.vnc.wait_stable(Duration::from_millis(150), Duration::from_secs(3));
+        let t = Instant::now();
+        http.click(p, MouseButton::Left, 1, Modifiers::NONE)?;
+        let mut last = live.http.screen.capture(&options)?;
+        loop {
+            let next = live.http.screen.capture(&options)?;
+            let same = next.data == last.data;
+            last = next;
+            if same || t.elapsed() > Duration::from_secs(10) {
+                break;
+            }
+        }
+        slow.push(t.elapsed());
+
+        // HTTP with no settling at all: act, one screenshot.
+        live.vnc.wait_stable(Duration::from_millis(150), Duration::from_secs(3));
+        let t = Instant::now();
+        http.click(p, MouseButton::Left, 1, Modifiers::NONE)?;
+        std::hint::black_box(live.http.screen.capture(&options)?);
+        slow_blind.push(t.elapsed());
+    }
+    println!("VNC  click + wait_stable(100 ms) + capture:            {}", stats(fast));
+    println!("HTTP click + screenshots until two agree:              {}", stats(slow));
+    println!("HTTP click + one screenshot (no settling):             {}", stats(slow_blind));
+
+    // A few real UI operations, VNC input, timed by damage.
+    println!("\n## click -> settled for desktop operations (VNC input; quiet period 200 ms, subtracted)");
+    live.sh("kill $(cat /tmp/cu_rec.pid 2>/dev/null) 2>/dev/null; true")?;
+    std::thread::sleep(Duration::from_millis(800));
+    let settle = |name: &str, f: &dyn Fn() -> cu_core::Result<()>| -> Res<()> {
+        let mut first = Vec::new();
+        let mut done = Vec::new();
+        for _ in 0..5 {
+            live.vnc.wait_stable(Duration::from_millis(300), Duration::from_secs(5));
+            let before = live.vnc.sequence();
+            let t = Instant::now();
+            f()?;
+            if live.vnc.wait_change(before, Duration::from_secs(3)).is_some() {
+                first.push(t.elapsed());
+            }
+            let s = live.vnc.wait_stable(Duration::from_millis(200), Duration::from_secs(8));
+            done.push(t.elapsed().saturating_sub(Duration::from_millis(200)));
+            let _ = s;
+        }
+        println!("{name:<40} first damage: {}", stats(first));
+        println!("{:<40} settled:      {}", "", stats(done));
+        Ok(())
+    };
+    settle("toggle the Activities overview (Super)", &|| vnc.key_chord(Key::Command.into()))?;
+    live.vnc.wait_stable(Duration::from_millis(300), Duration::from_secs(5));
+    // Make sure the overview is closed (five toggles leave it open).
+    vnc.key_chord(Key::Command.into())?;
+    settle("open / close the system menu (click)", &|| {
+        vnc.click(Point::new(1865.0, 12.0), MouseButton::Left, 1, Modifiers::NONE)
+    })?;
+    vnc.click(Point::new(1865.0, 12.0), MouseButton::Left, 1, Modifiers::NONE)?;
+    vnc.key_chord(Key::Escape.into())?;
+    settle("desktop context menu (right click) + Esc", &|| {
+        vnc.click(Point::new(900.0, 500.0), MouseButton::Right, 1, Modifiers::NONE)?;
+        std::thread::sleep(Duration::from_millis(400));
+        vnc.key_chord(Key::Escape.into())
+    })?;
+    vnc.release_all()?;
+    Ok(())
+}
+
+fn a11y(live: &Live) -> Res<()> {
+    println!("## accessibility tree (HTTP helper; VNC does not change this path)");
+    let ax = cu_osworld::GuestAccessibility::new(live.guest.clone()).with_ttl(Duration::ZERO);
+    let time = |f: &dyn Fn() -> Res<String>| -> Res<(Vec<Duration>, String)> {
+        let mut samples = Vec::new();
+        let mut note = String::new();
+        for _ in 0..4 {
+            let t = Instant::now();
+            note = f()?;
+            samples.push(t.elapsed());
+        }
+        Ok((samples, note))
+    };
+    let (ping, _) = time(&|| {
+        live.guest.call_one(serde_json::json!({ "op": "ping" }))?;
+        Ok(String::new())
+    })?;
+    println!("helper round trip with nothing to do (ping):   {}", stats(ping));
+    let (exec, _) = time(&|| Ok(live.sh("true")?))?;
+    println!("POST /execute running `true`:                   {}", stats(exec));
+    println!("in-guest imports: {}", live.sh(
+        "python3 -c 'import time; t=time.time(); import json, os, subprocess, sys; a=time.time(); import pyatspi; b=time.time(); import lxml.etree; c=time.time(); import Xlib.display; d=time.time(); print(\"python start+stdlib %.0f ms (wall, from interpreter start not included), pyatspi %.0f ms, lxml %.0f ms, Xlib %.0f ms\" % ((a-t)*1e3, (b-a)*1e3, (c-b)*1e3, (d-c)*1e3))'; \
+         /usr/bin/time -f 'bare python3 -c pass: %e s wall' python3 -c pass 2>&1")?.trim());
+
+    for (app, wait) in [("chromium", 12u64), ("calc", 12), ("writer", 10)] {
+        let pid = live.fast.apps.launch(app)?;
+        std::thread::sleep(Duration::from_secs(wait));
+        let options = TreeOptions::default();
+        let (samples, note) = time(&|| {
+            let tree = cu_core::Accessibility::tree(&ax, &options)?;
+            Ok(format!("{} elements", tree.root.iter().count()))
+        })?;
+        println!("{app:<9} (pid {pid}) tree, visible only:       {}  [{note}]", stats(samples));
+        let all = TreeOptions { visible_only: false, ..TreeOptions::default() };
+        let (samples, note) = time(&|| {
+            let tree = cu_core::Accessibility::tree(&ax, &all)?;
+            Ok(format!("{} elements", tree.root.iter().count()))
+        })?;
+        println!("{app:<9} tree, everything:                    {}  [{note}]", stats(samples));
+        // Where the helper spends its time, from inside the guest.
+        let profile = live.sh(
+            "f=$(ls -t /tmp/cu_guest_*.py | head -1); python3 - \"$f\" <<'PY'\n\
+import cProfile, importlib.util, io, pstats, sys, time\n\
+t0 = time.time()\n\
+spec = importlib.util.spec_from_file_location('cu_guest', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)\n\
+import pyatspi, lxml.etree\n\
+t1 = time.time()\n\
+app, pid = m._target_app('active')\n\
+t2 = time.time()\n\
+pr = cProfile.Profile(); pr.enable()\n\
+xml = m.op_tree({'op': 'tree', 'target': 'active', 'visible_only': True})\n\
+pr.disable()\n\
+t3 = time.time()\n\
+print('imports %.0f ms; find active app %.0f ms; op_tree %.0f ms; %d nodes; %d bytes of XML' % ((t1-t0)*1e3, (t2-t1)*1e3, (t3-t2)*1e3, xml.count('<') // 2 + 1, len(xml)))\n\
+s = io.StringIO(); pstats.Stats(pr, stream=s).sort_stats('tottime').print_stats(8)\n\
+print('\\n'.join(l for l in s.getvalue().splitlines() if l.strip())[:2400])\n\
+PY",
+        )?;
+        println!("  in-guest profile of one read:\n    {}", profile.trim().replace('\n', "\n    "));
+        let t = Instant::now();
+        let official = live.sh(&format!(
+            "curl -s -o /dev/null -w '%{{size_download}} bytes' http://127.0.0.1:5000/accessibility"
+        ))?;
+        println!(
+            "{app:<9} official GET /accessibility:          {:.0} ms ({})",
+            ms(t.elapsed()),
+            official.trim()
+        );
+        let _ = live.fast.apps.quit(pid);
+        std::thread::sleep(Duration::from_secs(2));
+        let input = live.input(Pacing::default());
+        // LibreOffice may ask about saving; nothing was changed, but dismiss any dialog.
+        let _ = input.key_chord(Key::Escape.into());
+    }
+    Ok(())
+}
+
 fn main() -> Res<()> {
     let url = std::env::var("CU_OSWORLD_URL").map_err(|_| "set CU_OSWORLD_URL")?;
     let addr = std::env::var("CU_OSWORLD_VNC").map_err(|_| "set CU_OSWORLD_VNC")?;
@@ -520,6 +777,44 @@ fn main() -> Res<()> {
         "idle" => idle(&live, args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20))?,
         "keys" => keys(&live)?,
         "pointer" => pointer(&live)?,
+        "latency" => latency(&live)?,
+        "a11y" => a11y(&live)?,
+        "all" => {
+            capture(&live)?;
+            keys(&live)?;
+            pointer(&live)?;
+            latency(&live)?;
+            a11y(&live)?;
+        }
+        "wheel" => {
+            // Scratch experiment: when does a wheel notch arrive, relative to a move sent with it?
+            let (_text, area) = live.recorder()?;
+            let input = live.input(Pacing::default());
+            let c = area.center();
+            input.mouse_move(c)?;
+            std::thread::sleep(Duration::from_millis(500));
+            for notches in [1.0, 1.0, 3.0, 1.0] {
+                let mark = live.log()?.len();
+                input.mouse_move(Point::new(c.x + 10.0, c.y))?;
+                input.scroll(None, 0.0, 40.0 * notches)?;
+                input.mouse_move(Point::new(c.x + 20.0, c.y))?;
+                std::thread::sleep(Duration::from_millis(1500));
+                let log = live.log()?;
+                let t0 = log[mark..].first().and_then(|e| e["t"].as_f64()).unwrap_or(0.0);
+                let line: Vec<String> = log[mark..]
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{}@{:.0}ms(dy={})",
+                            e["kind"].as_str().unwrap_or("?"),
+                            (e["t"].as_f64().unwrap_or(0.0) - t0) * 1000.0,
+                            e["dy"]
+                        )
+                    })
+                    .collect();
+                println!("{notches} notch(es): {line:?}");
+            }
+        }
         "escape" => {
             let input = live.input(Pacing::default());
             for _ in 0..2 {
@@ -593,6 +888,5 @@ fn main() -> Res<()> {
         }
         other => return Err(format!("unknown command {other:?}").into()),
     }
-    let _ = TreeOptions::default();
     Ok(())
 }

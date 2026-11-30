@@ -46,6 +46,11 @@ pub struct Pacing {
     /// libinput treats a release followed by a press within 25 ms as contact bounce and
     /// swallows both, so the second click of a fast double click would vanish.
     pub repress_gap: Duration,
+    /// What typing through the HTTP helper costs before its first character and per
+    /// character; [`VncInput::type_text`](cu_core::InputDriver::type_text) uses it to pick
+    /// the faster route for a text.
+    pub http_type_start: Duration,
+    pub http_type_per_char: Duration,
     /// Dwell after pressing and before releasing in a drag, so the drag source and the drop
     /// target see the pointer rest.
     pub drag_hold: Duration,
@@ -63,6 +68,8 @@ impl Default for Pacing {
             pointer_burst: 8,
             pointer_interval: Duration::from_millis(2),
             repress_gap: Duration::from_millis(40),
+            http_type_start: Duration::from_millis(160),
+            http_type_per_char: Duration::from_micros(14_300),
             drag_hold: Duration::from_millis(60),
             drag_step: Duration::from_millis(8),
             drag_min: Duration::from_millis(200),
@@ -175,52 +182,22 @@ fn stroke_events(stroke: Stroke, shift_held: &mut bool, out: &mut Vec<Event>) {
     out.push(Event::Key(stroke.keysym, false));
 }
 
-/// Text split into runs the VNC keyboard can type (as events) and runs it cannot (as text).
-#[derive(Debug, PartialEq)]
-enum TextRun {
-    Keys(Vec<Event>),
-    Other(String),
-}
-
-fn text_runs(text: &str) -> Vec<TextRun> {
-    let mut runs = Vec::new();
-    let mut keys = Vec::new();
-    let mut other = String::new();
+/// The key events that type `text`, or `None` if it contains a character the VNC keyboard
+/// cannot produce. Shift is held across consecutive shifted characters.
+fn text_events(text: &str) -> Option<Vec<Event>> {
+    let mut keys = Vec::with_capacity(text.len() * 2 + 2);
     let mut shift = false;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\r' && chars.peek() == Some(&'\n') {
             continue;
         }
-        match char_stroke(c) {
-            Some(stroke) => {
-                if !other.is_empty() {
-                    runs.push(TextRun::Other(std::mem::take(&mut other)));
-                }
-                stroke_events(stroke, &mut shift, &mut keys);
-            }
-            None => {
-                if !keys.is_empty() {
-                    if shift {
-                        keys.push(Event::Key(SHIFT_L, false));
-                        shift = false;
-                    }
-                    runs.push(TextRun::Keys(std::mem::take(&mut keys)));
-                }
-                other.push(c);
-            }
-        }
+        stroke_events(char_stroke(c)?, &mut shift, &mut keys);
     }
     if shift {
         keys.push(Event::Key(SHIFT_L, false));
     }
-    if !keys.is_empty() {
-        runs.push(TextRun::Keys(keys));
-    }
-    if !other.is_empty() {
-        runs.push(TextRun::Other(other));
-    }
-    runs
+    Some(keys)
 }
 
 impl VncInput {
@@ -321,6 +298,16 @@ impl VncInput {
         // pyautogui may move the pointer; ask the guest the next time the position matters.
         state.known = false;
         run(&self.fallback)
+    }
+
+    /// [`fall_back`](Self::fall_back) for keyboard input: first let the guest read the keys
+    /// already sent over VNC, so the two streams cannot overtake each other. The helper
+    /// itself needs over 100 ms before its first key, which covers a short backlog.
+    fn keys_over_http<T>(&self, state: &mut State, run: impl FnOnce(&GuestInput) -> Result<T>) -> Result<T> {
+        let p = &self.pacing;
+        let backlog = state.keyboard.backlog(p.key_burst, p.key_interval, Instant::now());
+        std::thread::sleep(backlog.saturating_sub(Duration::from_millis(100)));
+        self.fall_back(state, run)
     }
 
     fn modifiers_down(m: Modifiers, out: &mut Vec<Event>) {
@@ -459,7 +446,7 @@ impl InputDriver for VncInput {
                 Self::key_events(stroke, modifiers, true, false, &mut events);
                 self.play(&mut state, &events)
             }
-            None => self.fall_back(&mut state, |http| http.key_down(key, modifiers)),
+            None => self.keys_over_http(&mut state, |http| http.key_down(key, modifiers)),
         }
     }
 
@@ -471,21 +458,25 @@ impl InputDriver for VncInput {
                 Self::key_events(stroke, modifiers, false, true, &mut events);
                 self.play(&mut state, &events)
             }
-            None => self.fall_back(&mut state, |http| http.key_up(key, modifiers)),
+            None => self.keys_over_http(&mut state, |http| http.key_up(key, modifiers)),
         }
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
         let mut state = self.state();
-        for run in text_runs(text) {
-            match run {
-                TextRun::Keys(events) => self.play(&mut state, &events)?,
-                // The helper needs well over 100 ms to start, far longer than the guest takes
-                // to drain the keys sent before it, so the order of the text is kept.
-                TextRun::Other(text) => self.fall_back(&mut state, |http| http.type_text(&text))?,
+        let p = &self.pacing;
+        // The guest reads one scancode per keyboard poll, so text over VNC arrives at about
+        // 45 characters a second however fast it is sent. The HTTP helper types faster once
+        // it runs; use whichever gets the last character there first.
+        let http = p.http_type_start + p.http_type_per_char * text.chars().count() as u32;
+        if let Some(events) = text_events(text) {
+            let scancodes: u32 =
+                events.iter().map(|e| if let Event::Key(k, _) = e { scancodes(*k) } else { 0 }).sum();
+            if p.key_interval * scancodes <= http {
+                return self.play(&mut state, &events);
             }
         }
-        Ok(())
+        self.keys_over_http(&mut state, |http| http.type_text(text))
     }
 
     fn release_all(&self) -> Result<()> {
@@ -535,7 +526,7 @@ impl InputDriver for VncInput {
                 Self::key_events(stroke, chord.modifiers, true, true, &mut events);
                 self.play(&mut state, &events)
             }
-            None => self.fall_back(&mut state, |http| http.key_chord(chord)),
+            None => self.keys_over_http(&mut state, |http| http.key_chord(chord)),
         }
     }
 
@@ -612,7 +603,6 @@ mod tests {
 
     #[test]
     fn text_holds_shift_across_a_run_and_releases_it() {
-        let runs = text_runs("aBC d!");
         let expected = vec![
             key('a', true),
             key('a', false),
@@ -631,34 +621,19 @@ mod tests {
             key('!', false),
             Event::Key(SHIFT_L, false),
         ];
-        assert_eq!(runs, vec![TextRun::Keys(expected)]);
+        assert_eq!(text_events("aBC d!"), Some(expected));
+        // CR LF is one Return.
+        assert_eq!(
+            text_events("x\r\n"),
+            Some(vec![key('x', true), key('x', false), Event::Key(0xff0d, true), Event::Key(0xff0d, false)])
+        );
+        assert_eq!(text_events(""), Some(vec![]));
     }
 
     #[test]
-    fn text_the_keyboard_cannot_type_is_split_out_in_order() {
-        let runs = text_runs("Zé€x\r\n");
-        assert_eq!(runs.len(), 3);
-        assert_eq!(
-            runs[0],
-            TextRun::Keys(vec![
-                Event::Key(SHIFT_L, true),
-                key('Z', true),
-                key('Z', false),
-                Event::Key(SHIFT_L, false)
-            ])
-        );
-        assert_eq!(runs[1], TextRun::Other("é€".into()));
-        assert_eq!(
-            runs[2],
-            TextRun::Keys(vec![
-                key('x', true),
-                key('x', false),
-                Event::Key(0xff0d, true),
-                Event::Key(0xff0d, false)
-            ])
-        );
-        assert!(text_runs("").is_empty());
-        assert_eq!(text_runs("日本"), vec![TextRun::Other("日本".into())]);
+    fn text_the_keyboard_cannot_type_is_not_split() {
+        assert_eq!(text_events("Zé€x"), None);
+        assert_eq!(text_events("日本"), None);
     }
 
     #[test]
