@@ -115,7 +115,7 @@ impl EventStream {
     }
 
     /// Stop the stream. A blocked [`EventStream::next`] returns `Ok(None)` within
-    /// [`EventStream::SLICE`]; the daemon-side subscription ends when it does. Idempotent.
+    /// one 50 ms poll slice; the daemon-side subscription ends when it does. Idempotent.
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         // Drop the connection now if nobody is reading; otherwise the reader drops it.

@@ -525,7 +525,7 @@ pub fn editor() -> Scenario {
     )
 }
 
-/// An Electron chat client with a *good* Chromium tree (compare [`electron`](super::electron),
+/// An Electron chat client with a *good* Chromium tree (compare [`electron`],
 /// whose tree is poor): landmarks, a channel tree with a selected row, a message list scrolled
 /// to the bottom whose messages are groups of inline runs, reaction buttons, a hover toolbar
 /// collapsed to zero size, and a content-editable composer.

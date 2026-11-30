@@ -34,7 +34,7 @@ const IDENTIFIER_MISMATCH: f32 = 0.15;
 /// Candidates considered per strategy, to bound work on huge trees.
 const MAX_PER_STRATEGY: usize = 64;
 
-/// A durable description of one element; see the [module docs](self).
+/// A durable description of one element; see the module docs.
 ///
 /// Serializes to JSON (the selector as text), so it can be stored in scripts and recordings.
 ///
