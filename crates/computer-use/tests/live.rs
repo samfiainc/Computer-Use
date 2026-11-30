@@ -2,14 +2,15 @@
 //!
 //! Nothing here injects input, launches or focuses anything, or prompts for a permission, and
 //! no screenshot leaves memory. Each test skips (passes with a note) when the permission it
-//! needs is not granted to the process running the tests, and everything skips off macOS.
+//! needs is not granted to the process running the tests. They run on macOS and Windows (where
+//! nothing needs granting) and are compiled out elsewhere.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", windows))]
 
 use computer_use::{Computer, Error, Mode, PermissionScope};
 
 fn real() -> Computer {
-    Computer::new().expect("the system backend constructs on macOS")
+    Computer::new().expect("the system backend constructs on macOS and Windows")
 }
 
 fn skip(what: &str, why: &dyn std::fmt::Display) {
@@ -202,4 +203,44 @@ fn a_window_scope_resolves_a_real_window_or_refuses() {
     assert_eq!(scope.window().id, window.id);
     assert!(scope.delivers_events());
     assert_eq!(scope.refresh().unwrap().pid, window.pid);
+}
+
+/// Windows: nothing to grant, and the UIPI / secure-desktop limits are reported.
+#[cfg(windows)]
+#[test]
+fn windows_reports_limits_instead_of_grants() {
+    let report = real().permissions();
+    assert!(report.all_granted() && report.help().is_none());
+    assert!(report.elevated.is_some(), "elevation is always known on Windows");
+    eprintln!("{report}\nlimits: {:?}", report.limits());
+    let help = computer_use::explain(&Error::PermissionDenied(computer_use::core::Permission::Accessibility));
+    assert!(help.contains("UIPI") && !help.contains("System Settings"), "{help}");
+}
+
+/// Windows: frames carry their display's scale, and a full-display screenshot covers that
+/// display's logical bounds (points = physical pixels / scale).
+#[cfg(windows)]
+#[test]
+fn windows_frames_follow_the_coordinate_model() {
+    let computer = real();
+    let displays = computer.displays().unwrap();
+    let Some(main) = displays.iter().find(|d| d.is_main) else {
+        return skip("coordinate model", &"no main display");
+    };
+    assert_eq!((main.bounds.x, main.bounds.y), (0.0, 0.0), "the primary monitor is the origin");
+    let frame = match computer.capture(&computer_use::core::CaptureOptions::default()) {
+        Ok(frame) => frame,
+        Err(e) => return skip("capture", &e),
+    };
+    eprintln!(
+        "main {:?} scale {}; frame {}x{} bounds {:?}",
+        main.bounds, main.scale, frame.width, frame.height, frame.bounds
+    );
+    assert!(
+        (frame.scale_x() - main.scale).abs() < 0.02,
+        "frame scale {} vs display {}",
+        frame.scale_x(),
+        main.scale
+    );
+    assert!((frame.bounds.width - main.bounds.width).abs() < 1.0);
 }
