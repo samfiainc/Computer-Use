@@ -200,10 +200,12 @@ pub(crate) fn peer_gone(_raw: Raw) -> bool {
     true
 }
 
-/// True when the connection on `raw` has certainly ended: the peer closed or reset it. Unlike
-/// Unix, Windows lets a write to a closed `AF_UNIX` peer succeed and reports the loss only on
-/// the next read, so a client checks this before reusing an idle connection. Unread data
-/// waiting on the socket counts as alive.
+/// True when the connection on `raw` has ended or is ending: the peer closed, reset or shut
+/// it down. Unlike Unix, Windows lets a write to a closed `AF_UNIX` peer succeed and reports
+/// the loss only on the next read, so a client checks this before reusing an idle connection.
+/// The daemon never shuts down its side of a live connection, and anything it sent before
+/// going (a goodbye) is of no use to a request about to be written, so `POLLHUP` decides even
+/// with unread data waiting.
 pub(crate) fn peer_closed(raw: Raw) -> bool {
     // Asking for writability too makes the poll report at once; WSAPoll flags a peer's close
     // (or shutdown) with POLLHUP and does not report end of stream as readable.
@@ -213,7 +215,7 @@ pub(crate) fn peer_closed(raw: Raw) -> bool {
         Ok(_) => {}
         Err(_) => return true,
     }
-    if fd[0].revents & (POLLHUP | POLLERR) != 0 && fd[0].revents & POLLIN == 0 {
+    if fd[0].revents & (POLLHUP | POLLERR) != 0 {
         return true;
     }
     if fd[0].revents & POLLIN == 0 {
