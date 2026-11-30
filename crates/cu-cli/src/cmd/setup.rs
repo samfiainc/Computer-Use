@@ -267,7 +267,10 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
                     } else {
                         "permissions"
                     };
-                    text.push_str(&format!("\nmacOS attributes {own} to: {who}"));
+                    // Windows has no responsible-process attribution (and nothing to grant).
+                    if cfg!(target_os = "macos") {
+                        text.push_str(&format!("\nmacOS attributes {own} to: {who}"));
+                    }
                     value["attribution"] = attribution;
                 }
             }
