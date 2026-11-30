@@ -33,6 +33,7 @@ use windows::Win32::Storage::FileSystem::CreateDirectoryW;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::System::IO::CancelIoEx;
 
 use super::{PeerUser, PollFd};
 
@@ -190,6 +191,15 @@ pub(crate) fn peer_gone(raw: Raw) -> bool {
                 | io::ErrorKind::ConnectionAborted
                 | io::ErrorKind::NotConnected
         )
+}
+
+/// Make a read blocked on `raw` in another thread return (with an error). Blocking Winsock
+/// calls on an overlapped socket are I/O requests on its handle, which `CancelIoEx` cancels;
+/// `shutdown(SD_RECEIVE)` alone leaves them waiting.
+pub(crate) fn cancel_blocking_io(raw: Raw) {
+    // SAFETY: cancelling I/O on a socket handle the caller owns; no OVERLAPPED is named, so
+    // every pending request on the handle is cancelled. Failure (nothing pending) is fine.
+    let _ = unsafe { CancelIoEx(HANDLE(raw as usize as *mut core::ffi::c_void), None) };
 }
 
 /// Fill `buf` with bytes from the system CSPRNG.

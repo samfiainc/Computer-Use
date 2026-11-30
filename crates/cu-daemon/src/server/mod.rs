@@ -736,8 +736,11 @@ impl Server {
                 };
                 let _ = conn.send(conn.encoding(), &bye, None);
             }
-            // Wake the reader with EOF; a request already running still gets to answer.
+            // Wake the reader with EOF; a request already running still gets to answer. A
+            // connection waiting for its client or for events is nudged too (Windows' WSAPoll
+            // does not report a local read shutdown).
             conn.stream.shutdown(Shutdown::Read);
+            conn.poke();
         }
         let deadline = Instant::now() + shared.config.shutdown_grace;
         while threads.iter().any(|t| !t.is_finished()) && Instant::now() < deadline {

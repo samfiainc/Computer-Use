@@ -266,11 +266,18 @@ impl Stream {
         }
     }
 
+    /// Shut down one or both directions. Unix also wakes a thread blocked reading this
+    /// socket (it sees end of stream); Winsock does not, so on Windows the blocked read is
+    /// cancelled as well (it fails instead of seeing end of stream, with the same effect).
     pub(crate) fn shutdown(&self, how: Shutdown) {
         let _ = match self {
             Stream::Unix(s) => s.shutdown(how),
             Stream::Tcp(s) => s.shutdown(how),
         };
+        #[cfg(windows)]
+        if how != Shutdown::Write {
+            crate::sys::cancel_blocking_io(self.fd());
+        }
     }
 
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

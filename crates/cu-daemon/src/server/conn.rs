@@ -177,7 +177,8 @@ impl Conn {
         true
     }
 
-    fn poke(&self) {
+    /// Wake the connection thread if it waits in `poll` (only once it has subscribed).
+    pub(super) fn poke(&self) {
         if let Some(wake) = self.wake.get() {
             wake.poke();
         }
