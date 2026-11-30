@@ -7,6 +7,12 @@
 # Environment:
 #   CARGO_FLAGS   extra flags for cargo, e.g. "--no-default-features" for a library without
 #                 the real macOS backend (mock and daemon client only).
+#   CU_FFI_PANIC  "unwind" (default) or "abort". The workspace release profile is
+#                 panic=abort, which is right for the toolkit's own binaries but wrong for a
+#                 library loaded into somebody else's process: a Rust panic would kill the
+#                 host. This script therefore builds with unwinding, so a panic is caught at
+#                 the boundary and returned as CU_ERR_PANIC. Set "abort" only if you prefer
+#                 a smaller library and a crash (cu_panic_aborts() then returns 1).
 #
 # Layout:
 #   PREFIX/lib/libcu_ffi.{dylib,so}  PREFIX/lib/libcu_ffi.a
@@ -23,6 +29,12 @@ cd "$crate"
 # macOS, libm/libdl/pthread elsewhere) while building every crate type.
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
+case "${CU_FFI_PANIC:-unwind}" in
+  unwind | abort) ;;
+  *) echo "CU_FFI_PANIC must be unwind or abort" >&2; exit 2 ;;
+esac
+# Overrides `panic` of the workspace's [profile.release] for this build only.
+export CARGO_PROFILE_RELEASE_PANIC="${CU_FFI_PANIC:-unwind}"
 # shellcheck disable=SC2086
 cargo rustc -p cu-ffi --release ${CARGO_FLAGS:-} -- --print native-static-libs 2>&1 | tee "$log"
 static_libs=$(sed -n 's/^note: native-static-libs: //p' "$log" | tail -n 1)

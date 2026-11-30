@@ -100,6 +100,30 @@ fn c_example_builds_and_runs() {
     assert!(stdout.contains("12 input events recorded"), "{stdout}");
 }
 
+/// The panic self-test and the step / annotate / cancel flow, as strict C11 against the
+/// library built alongside this test (test profiles unwind, like an installed library).
+#[test]
+#[cfg(unix)]
+fn c_selftest_contains_a_panic_and_runs_a_step() {
+    let binary = out_dir("c").join("selftest");
+    run(Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+        .arg("-I")
+        .arg(include_dir())
+        .arg(crate_dir().join("examples/c/selftest.c"))
+        .arg("-L")
+        .arg(library_dir())
+        .arg("-lcu_ffi")
+        .arg(rpath_flag())
+        .arg("-o")
+        .arg(&binary));
+    // The library prints the panic message to stderr (Rust's default hook); only stdout is checked.
+    let stdout = run_example(&binary);
+    assert!(stdout.contains("panic strategy: unwind"), "{stdout}");
+    assert!(stdout.contains("contained: internal panic: cu_selftest_panic"), "{stdout}");
+    assert!(stdout.contains("with marks"), "{stdout}");
+}
+
 #[test]
 #[cfg(unix)]
 fn header_is_valid_cxx() {
