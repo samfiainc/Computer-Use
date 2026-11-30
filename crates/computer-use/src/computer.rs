@@ -25,7 +25,7 @@ use crate::target::{AppRef, Found, IntoChord, Located, Target, TextHit};
 /// Where a [`Computer`]'s backend lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// In-process macOS backends.
+    /// In-process operating-system backends (macOS or Windows).
     System,
     /// An in-memory [`MockComputer`].
     Mock,
@@ -90,7 +90,7 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// ```
 /// use computer_use::Computer;
 ///
-/// // `Computer::new()` drives the real Mac; the mock runs anywhere and touches nothing.
+/// // `Computer::new()` drives the real machine; the mock runs anywhere and touches nothing.
 /// let computer = Computer::mock();
 /// let shot = computer.screenshot()?;                    // frame + PNG bytes
 /// println!("{}x{} {}", shot.width(), shot.height(), shot.mime());
@@ -136,7 +136,7 @@ impl Computer {
 
     /// The real machine with default configuration. Cheap: nothing is captured, no other app
     /// is contacted and no permission dialog appears until a method needs the OS. Returns
-    /// [`Error::Unsupported`] off macOS.
+    /// [`Error::Unsupported`] on operating systems other than macOS and Windows.
     ///
     /// ```no_run
     /// let computer = computer_use::Computer::new()?;
@@ -208,7 +208,8 @@ impl Computer {
 impl Computer {
     /// What this computer is allowed to do. Never prompts.
     ///
-    /// For the real machine these are macOS's answers for this process. A mock grants
+    /// For the real machine these are the OS's answers for this process (on Windows: all
+    /// granted, plus elevation and session-lock limits). A mock grants
     /// everything (minus Accessibility if it was told to revoke it). For a daemon or custom
     /// backend the Accessibility answer is the backend's, Screen Recording is whatever its
     /// capturer reports ([`can_capture`](Self::can_capture)), and the rest is
@@ -241,9 +242,11 @@ impl Computer {
     /// dialog** (at most once per process, and only if the user has never decided), so call it
     /// in response to a user action, never in a loop. A new grant usually applies only after
     /// the responsible app restarts. Returns the state right after asking; in every mode but
-    /// [`Mode::System`] nothing is asked and the current state is returned.
+    /// [`Mode::System`] nothing is asked and the current state is returned. On Windows there
+    /// is nothing to ask for: the current state (granted) is returned and nothing is shown.
     pub fn request_permission(&self, permission: Permission) -> PermissionState {
-        if self.inner.mode != Mode::System {
+        // Windows has nothing to ask for: report the current state, as for the other modes.
+        if self.inner.mode != Mode::System || cfg!(windows) {
             let report = self.permissions();
             return match permission {
                 Permission::ScreenRecording => report.screen_recording,

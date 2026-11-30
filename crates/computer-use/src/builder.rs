@@ -372,8 +372,12 @@ impl ComputerBuilder {
     ///   application" prompt, once, and the grant usually applies after the responsible app
     ///   restarts.
     ///
+    /// On Windows neither mode needs a permission: poll mode reads `GetAsyncKeyState` and
+    /// `GetLastInputInfo`, and `EventTap` installs low-level keyboard and mouse hooks that tell
+    /// injected input from the user's by its `INJECTED` flag.
+    ///
     /// Neither mode can alter or delay the user's input. `build` fails with
-    /// [`cu_core::Error::Unsupported`] off macOS.
+    /// [`cu_core::Error::Unsupported`] on operating systems other than macOS and Windows.
     #[cfg(feature = "kill-switch")]
     pub fn watch_for_user(mut self, config: cu_safety::WatchConfig) -> Self {
         self.watch = Some(config);
@@ -419,7 +423,8 @@ impl ComputerBuilder {
 
     /// Build the computer. Cheap: no capture stream starts and no permission dialog appears.
     ///
-    /// Fails with [`cu_core::Error::Unsupported`] for the real machine off macOS, with the
+    /// Fails with [`cu_core::Error::Unsupported`] for the real machine on operating systems
+    /// other than macOS and Windows, with the
     /// connection error when a daemon is not reachable, and with the I/O error when a
     /// recording or audit file cannot be opened.
     pub fn build(self) -> Result<Computer> {

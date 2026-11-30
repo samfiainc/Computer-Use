@@ -1,4 +1,4 @@
-//! See and control a Mac from Rust in a few lines.
+//! See and control a Mac or a Windows PC from Rust in a few lines.
 //!
 //! This crate is the front door of the toolkit: [`Computer`] wires screen capture, synthetic
 //! input, accessibility, app control and OCR together, and layers observations, selectors,
@@ -17,7 +17,7 @@
 //!     computer.click_mark(3)?;                            // act on a mark by number...
 //!     computer.click(r#"button[title="Save"]"#)?;         // ...or on a selector
 //!     computer.type_text("hello")?;
-//!     computer.key("cmd+s")?;
+//!     computer.key("cmd+s")?;                            // cmd is Ctrl on Windows
 //!     Ok(())
 //! }
 //! ```
@@ -75,7 +75,10 @@
 //! # Permissions
 //!
 //! macOS grants Screen Recording and Accessibility to the *responsible* app, usually the
-//! terminal or IDE that launched your binary. Nothing in this crate prompts on its own:
+//! terminal or IDE that launched your binary. Windows has nothing to grant; there
+//! [`Permissions::limits`] reports what does restrict a process — a locked session, and
+//! windows of elevated apps, which a process that is not elevated cannot drive (UIPI). Nothing
+//! in this crate prompts on its own:
 //! missing permissions come back as [`core::Error::PermissionDenied`], [`Computer::observe`]
 //! degrades to a partial observation with notes, and [`Computer::request_permission`] is the
 //! one call that may show the system dialog.
@@ -90,6 +93,7 @@ mod settle;
 mod step;
 mod system;
 mod target;
+mod win;
 
 /// Platform-free types and backend traits (`cu-core`).
 pub use cu_core as core;

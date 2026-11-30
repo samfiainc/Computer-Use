@@ -1,4 +1,10 @@
 //! What this process is allowed to do, and what to tell the user when it is not.
+//!
+//! On macOS the answers are the privacy (TCC) permissions. Windows has nothing to grant: any
+//! process in the interactive session may capture the screen, read UI Automation and send
+//! input. What limits it instead is reported alongside — whether the process runs elevated
+//! (User Interface Privilege Isolation keeps a normal process away from administrator
+//! windows) and whether the session is locked.
 
 use std::fmt;
 
@@ -11,7 +17,8 @@ pub use cu_apps::PermissionState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionScope {
-    /// This process: the answers are macOS's own (TCC).
+    /// This process: on macOS the answers are the system's own (TCC); on Windows there is
+    /// nothing to grant and every permission is granted.
     Process,
     /// An in-memory mock: everything is granted unless the mock says otherwise.
     Mock,
@@ -40,13 +47,40 @@ pub struct Permissions {
     pub input_monitoring: PermissionState,
     /// Whose permissions these are.
     pub scope: PermissionScope,
+    /// Windows only (`None` elsewhere, and for a mock or daemon): whether this process runs
+    /// elevated. A process that is not elevated cannot send input to, or read the UI of,
+    /// windows of elevated processes — User Interface Privilege Isolation (UIPI) blocks it and
+    /// those calls fail with [`Error::PermissionDenied`]. Everything else works either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elevated: Option<bool>,
+    /// Windows only (`None` elsewhere or when it cannot be told): whether the interactive
+    /// session is locked or not attached to the console. While it is, the desktop cannot be
+    /// captured and input goes nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_locked: Option<bool>,
 }
 
 impl Permissions {
-    /// The permissions of this process, straight from macOS. Costs about one TCC round trip
-    /// (~10 ms) cold and microseconds warm; never shows a dialog. Off macOS everything is
-    /// [`PermissionState::Unknown`].
+    /// The permissions of this process. On macOS they come straight from the system: about
+    /// one TCC round trip (~10 ms) cold and microseconds warm, never a dialog. On Windows
+    /// every permission is [`Granted`](PermissionState::Granted) and
+    /// [`elevated`](Self::elevated) and [`session_locked`](Self::session_locked) are filled
+    /// in (two cheap system calls). Elsewhere everything is [`PermissionState::Unknown`].
     pub fn of_this_process() -> Self {
+        if cfg!(windows) {
+            let granted = PermissionState::Granted;
+            return Self {
+                screen_recording: granted,
+                accessibility: granted,
+                post_events: granted,
+                input_monitoring: granted,
+                scope: PermissionScope::Process,
+                elevated: crate::win::is_elevated(),
+                session_locked: cu_apps::system::session()
+                    .ok()
+                    .and_then(|s| s.screen_locked.map(|locked| locked || !s.on_console)),
+            };
+        }
         let status = cu_apps::permissions::status();
         Self {
             screen_recording: status.screen_recording,
@@ -54,6 +88,8 @@ impl Permissions {
             post_events: status.post_events,
             input_monitoring: status.input_monitoring,
             scope: PermissionScope::Process,
+            elevated: None,
+            session_locked: None,
         }
     }
 
@@ -61,7 +97,15 @@ impl Permissions {
         let rest =
             if scope == PermissionScope::Mock { PermissionState::Granted } else { PermissionState::Unknown };
         let accessibility = if trusted { PermissionState::Granted } else { PermissionState::Denied };
-        Self { screen_recording: rest, accessibility, post_events: rest, input_monitoring: rest, scope }
+        Self {
+            screen_recording: rest,
+            accessibility,
+            post_events: rest,
+            input_monitoring: rest,
+            scope,
+            elevated: None,
+            session_locked: None,
+        }
     }
 
     /// Screenshots and OCR will work.
@@ -106,6 +150,26 @@ impl Permissions {
         }
     }
 
+    /// What limits computer use although nothing is missing: on Windows, a locked session and
+    /// a process that is not elevated (UIPI). One sentence each, for a person or a model; empty
+    /// when there is nothing to say.
+    pub fn limits(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.session_locked == Some(true) {
+            out.push(
+                "The Windows session is locked (or disconnected from the console): screenshots and \
+                 input fail until someone signs in again.",
+            );
+        }
+        if self.elevated == Some(false) {
+            out.push(
+                "This process is not elevated: Windows (UIPI) blocks its input to, and UI Automation \
+                 of, windows run as administrator. Run it elevated to drive those.",
+            );
+        }
+        out
+    }
+
     /// Step-by-step instructions for granting whatever is missing, or `None` when nothing is.
     pub fn help(&self) -> Option<String> {
         let missing = self.missing();
@@ -136,6 +200,15 @@ impl fmt::Display for Permissions {
         writeln!(f, "Accessibility:    {}", word(self.accessibility))?;
         writeln!(f, "Post events:      {}", word(self.post_events))?;
         write!(f, "Input Monitoring: {}", word(self.input_monitoring))?;
+        if let Some(elevated) = self.elevated {
+            write!(f, "\nElevated:         {}", if elevated { "yes" } else { "no" })?;
+        }
+        if let Some(locked) = self.session_locked {
+            write!(f, "\nSession locked:   {}", if locked { "yes" } else { "no" })?;
+        }
+        for limit in self.limits() {
+            write!(f, "\n\n{limit}")?;
+        }
         if let Some(help) = self.help() {
             write!(f, "\n\n{help}")?;
         }
@@ -149,8 +222,37 @@ pub fn permissions() -> Permissions {
     Permissions::of_this_process()
 }
 
-/// What a missing permission blocks and how to grant it, as text for a person.
+/// What a missing permission blocks and how to grant it, as text for a person. On Windows,
+/// where nothing is granted, it says what denies access instead (an elevated target window, a
+/// locked session, a window that excludes itself from capture).
 pub fn permission_help(permission: Permission) -> String {
+    if cfg!(windows) {
+        windows_help(permission)
+    } else {
+        macos_help(permission)
+    }
+}
+
+fn windows_help(permission: Permission) -> String {
+    let what = match permission {
+        Permission::ScreenRecording => {
+            "Windows refused the screen capture. Windows has no capture permission to grant: this \
+             happens while the session is locked, while a UAC prompt or another secure-desktop \
+             screen is up, or for a window that excludes itself from capture. Unlock the session \
+             or dismiss the prompt and try again."
+        }
+        Permission::Accessibility | Permission::InputMonitoring | Permission::Automation => {
+            "Windows refused access to the target window. Windows has no permission to grant for \
+             this: User Interface Privilege Isolation (UIPI) blocks input and UI Automation from a \
+             process into windows of a more privileged one, usually an app running as \
+             administrator. Run this process elevated (as administrator) to drive elevated \
+             windows, or leave those windows alone."
+        }
+    };
+    format!("{permission} access was denied. {what}")
+}
+
+fn macos_help(permission: Permission) -> String {
     let unlocks = match permission {
         Permission::ScreenRecording => "screenshots, OCR and the titles of other apps' windows",
         Permission::Accessibility => {
@@ -179,7 +281,8 @@ pub fn permission_help(permission: Permission) -> String {
 /// ```
 /// use computer_use::core::{Error, Permission};
 /// let text = computer_use::explain(&Error::PermissionDenied(Permission::ScreenRecording));
-/// assert!(text.contains("System Settings > Privacy & Security > Screen Recording"));
+/// // The grant steps on macOS; on Windows, what refuses capture there.
+/// assert!(text.contains("Screen Recording"));
 /// ```
 pub fn explain(error: &Error) -> String {
     match error {
@@ -198,8 +301,10 @@ pub fn explain(error: &Error) -> String {
         Error::Timeout(..) => {
             format!("{error}. The condition never became true; check the target or raise the timeout.")
         }
-        Error::Unsupported(_) if !cfg!(target_os = "macos") => {
-            format!("{error}. Real backends need macOS; use Computer::mock() or connect to a daemon.")
+        Error::Unsupported(_) if !crate::system::SUPPORTED => {
+            format!(
+                "{error}. Real backends need macOS or Windows; use Computer::mock() or connect to a daemon."
+            )
         }
         other => other.to_string(),
     }
@@ -216,6 +321,8 @@ mod tests {
             post_events: post,
             input_monitoring: PermissionState::Denied,
             scope: PermissionScope::Process,
+            elevated: None,
+            session_locked: None,
         }
     }
 
@@ -241,6 +348,37 @@ mod tests {
     }
 
     #[test]
+    fn windows_limits_and_help() {
+        use PermissionState::*;
+        let mut r = report(Granted, Granted, Granted);
+        assert!(r.limits().is_empty());
+        r.elevated = Some(false);
+        r.session_locked = Some(true);
+        assert_eq!(r.limits().len(), 2);
+        assert!(r.all_granted(), "limits are not missing permissions");
+        let shown = r.to_string();
+        assert!(shown.contains("Elevated:         no") && shown.contains("UIPI"), "{shown}");
+        assert!(shown.contains("Session locked:   yes"), "{shown}");
+        r.elevated = Some(true);
+        r.session_locked = Some(false);
+        assert!(r.limits().is_empty());
+        // Older reports without the Windows fields still deserialize.
+        let json = serde_json::json!({
+            "screen_recording": "granted", "accessibility": "granted", "post_events": "granted",
+            "input_monitoring": "denied", "scope": "process"
+        });
+        let old: Permissions = serde_json::from_value(json).unwrap();
+        assert_eq!((old.elevated, old.session_locked), (None, None));
+        assert!(!serde_json::to_string(&old).unwrap().contains("elevated"));
+
+        let help = windows_help(Permission::Accessibility);
+        assert!(help.contains("UIPI") && help.contains("administrator"), "{help}");
+        assert!(!help.contains("System Settings"));
+        assert!(windows_help(Permission::ScreenRecording).contains("locked"));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
     fn help_is_actionable() {
         use PermissionState::*;
         let help = report(Denied, Granted, Granted).help().unwrap();

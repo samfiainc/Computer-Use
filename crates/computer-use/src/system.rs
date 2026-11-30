@@ -1,8 +1,14 @@
-//! The in-process macOS backends, with their concrete types kept reachable.
+//! The in-process operating-system backends (macOS and Windows), with their concrete types kept
+//! reachable.
 
 use std::sync::Arc;
 
 use cu_core::{Backend, Error, Result};
+
+/// Whether this build has real backends: macOS and Windows.
+pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
+
+pub(crate) const UNSUPPORTED_OS: &str = "the system backend is only available on macOS and Windows";
 
 /// Configuration for the in-process backends. Every field defaults to its crate's defaults.
 #[derive(Debug, Clone, Default)]
@@ -41,15 +47,17 @@ impl SystemConfig {
 /// recording that a [`Computer`](crate::Computer) wraps around its [`Backend`].
 #[derive(Clone)]
 pub struct System {
-    /// Screen capture (ScreenCaptureKit). No stream runs until the first capture.
+    /// Screen capture (ScreenCaptureKit on macOS, DXGI Desktop Duplication on Windows). No
+    /// stream runs until the first capture.
     pub capture: Arc<cu_capture::ScreenCapturer>,
-    /// Synthetic mouse and keyboard input (CGEvent).
+    /// Synthetic mouse and keyboard input (CGEvent on macOS, SendInput on Windows).
     pub input: Arc<cu_input::SystemInput>,
-    /// Accessibility tree snapshots and element actions (AXUIElement).
+    /// Accessibility tree snapshots and element actions (AXUIElement on macOS, UI Automation
+    /// on Windows).
     pub ax: Arc<cu_ax::AxBackend>,
     /// Apps, windows and displays.
     pub apps: Arc<cu_apps::Apps>,
-    /// Text recognition (Vision), unless switched off.
+    /// Text recognition (Vision on macOS, Windows.Media.Ocr on Windows), unless switched off.
     #[cfg(feature = "ocr")]
     pub ocr: Option<Arc<cu_ocr::VisionOcr>>,
 }
@@ -62,10 +70,10 @@ impl System {
 
     /// Construct every backend. Cheap, and free of side effects: no capture stream is started,
     /// no other application is contacted and no permission dialog is shown. Returns
-    /// [`Error::Unsupported`] off macOS.
+    /// [`Error::Unsupported`] on operating systems other than macOS and Windows.
     pub fn with_config(config: SystemConfig) -> Result<Self> {
-        if !cfg!(target_os = "macos") {
-            return Err(Error::Unsupported("the system backend is only available on macOS".into()));
+        if !SUPPORTED {
+            return Err(Error::Unsupported(UNSUPPORTED_OS.into()));
         }
         Ok(Self {
             capture: Arc::new(cu_capture::ScreenCapturer::with_config(config.capture)),
@@ -99,7 +107,8 @@ impl std::fmt::Debug for System {
 }
 
 /// A [`Backend`] wired to the real operating system: screen capture, synthetic input,
-/// accessibility, app control and OCR. Returns [`Error::Unsupported`] off macOS.
+/// accessibility, app control and OCR. Returns [`Error::Unsupported`] on operating systems
+/// other than macOS and Windows.
 ///
 /// Construction is cheap: no capture stream is started, nothing is read from other
 /// applications and no permission dialog is ever shown. Missing permissions surface later as
@@ -124,9 +133,12 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(target_os = "macos", feature = "ocr"))]
+    #[cfg(all(any(target_os = "macos", windows), feature = "ocr"))]
     fn ocr_can_be_switched_off() {
-        let system = System::with_config(SystemConfig { ocr: None, ..SystemConfig::new() }).unwrap();
-        assert!(system.backend().ocr.is_none());
+        match System::with_config(SystemConfig { ocr: None, ..SystemConfig::new() }) {
+            Ok(system) => assert!(system.backend().ocr.is_none()),
+            // A platform crate without its backend in this build.
+            Err(e) => assert!(matches!(e, Error::Unsupported(_)), "{e}"),
+        }
     }
 }

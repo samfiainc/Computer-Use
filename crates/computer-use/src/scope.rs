@@ -185,7 +185,7 @@ struct Shared {
     /// The scope's own stack for events: the window driver under the computer's policy.
     backend: Option<Backend>,
     /// The real driver, re-aimed when the window moves.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     system_input: Option<Arc<cu_input::SystemInput>>,
     /// Kept so its held-input release runs when the scope goes away.
     #[cfg(feature = "safety")]
@@ -287,17 +287,17 @@ impl Computer {
         let info = self.resolve_window(window.into())?;
         let inner = &self.inner;
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         let mut system_input = None;
         let driver: Option<Arc<dyn InputDriver>> = match inner.mode {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Mode::System => {
                 let target = cu_input::WindowTarget::from_info(&info);
                 let driver = Arc::new(cu_input::SystemInput::for_window(target, inner.background_input)?);
                 system_input = Some(driver.clone());
                 Some(driver)
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", windows)))]
             Mode::System => None,
             Mode::Mock => Some(inner.base.input.clone()),
             Mode::Daemon | Mode::Custom => None,
@@ -346,7 +346,7 @@ impl Computer {
                 window: Mutex::new(info),
                 input,
                 backend,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", windows))]
                 system_input,
                 #[cfg(feature = "safety")]
                 _guard: guard,
@@ -424,7 +424,7 @@ impl WindowScope {
                 *lock(&input.bounds) = fresh.bounds;
             }
             // Releases whatever is held before aiming at the new frame.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             if let Some(driver) = &self.shared.system_input {
                 driver.retarget(Some(cu_input::WindowTarget::from_info(&fresh)))?;
             }
