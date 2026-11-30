@@ -7,12 +7,14 @@
 //!
 //! # Pacing
 //!
-//! QEMU queues input for each emulated USB HID device in a ring of 16 events and drops what
-//! does not fit. A dropped key release is not just a lost character: QEMU believes the key
-//! is up, the guest never hears of it, and the key auto-repeats until it is pressed again.
-//! Every event therefore takes a token from a per-device bucket ([`Pacing::burst`] deep,
-//! refilled every [`Pacing::interval`]): a click or a chord goes out at once, a long text or
-//! a run of calls is slowed to a rate the guest drains. `docs/vnc.md` has the measurements.
+//! The guest reads QEMU's USB keyboard once per 10 ms poll, one scancode per read. Events
+//! sent faster pile up in QEMU, and past a few hundred they are dropped without notice. A
+//! dropped key release is not just a lost character: QEMU believes the key is up, the guest
+//! never hears of it, and the key auto-repeats until it is pressed again. Every event
+//! therefore takes a token from a per-device bucket ([`Pacing`]): a click or a chord goes
+//! out at once, a text or a run of calls is slowed to the rate the guest reads. The guest's
+//! libinput adds one rule of its own for mouse buttons ([`Pacing::repress_gap`]).
+//! `docs/vnc.md` in this crate has the measurements behind the defaults.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,10 +34,10 @@ use crate::input::{notches, GuestInput};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pacing {
     /// Keyboard scancodes that may be sent back to back (a key press or release is one
-    /// scancode, two for the navigation keys and Super). QEMU's queue holds 16.
+    /// scancode, two for the navigation keys and Super).
     pub key_burst: u32,
     /// After a burst, one more scancode is allowed per `key_interval`: the guest reads one
-    /// per poll of the USB keyboard, every 10 ms.
+    /// per poll of the USB keyboard, measured at 10.9 ms.
     pub key_interval: Duration,
     /// Pointer events that may be sent back to back. QEMU's queue holds 15 button changes;
     /// moves between them are merged.
@@ -46,10 +48,11 @@ pub struct Pacing {
     /// libinput treats a release followed by a press within 25 ms as contact bounce and
     /// swallows both, so the second click of a fast double click would vanish.
     pub repress_gap: Duration,
-    /// What typing through the HTTP helper costs before its first character and per
-    /// character; [`VncInput::type_text`](cu_core::InputDriver::type_text) uses it to pick
-    /// the faster route for a text.
+    /// What typing through the HTTP helper costs before its first character. With
+    /// `http_type_per_char` this is how `type_text` decides which route gets a text there
+    /// first; a huge value keeps all typable text on the VNC keyboard.
     pub http_type_start: Duration,
+    /// What the HTTP helper needs per typed character.
     pub http_type_per_char: Duration,
     /// Dwell after pressing and before releasing in a drag, so the drag source and the drop
     /// target see the pointer rest.
@@ -236,6 +239,8 @@ impl VncInput {
         // Mark the UI dirty before and after, as the HTTP driver does: an observation cached
         // while the events were in flight must not pass for the state after them.
         self.guest.touch();
+        // The VM may just have been restored: give the connection a chance to come back.
+        self.vnc.wait_connected(VncClient::RECONNECT_PATIENCE);
         let p = &self.pacing;
         let mut wire = Vec::with_capacity(events.len() * 8);
         let mut result = Ok(());

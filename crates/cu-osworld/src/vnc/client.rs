@@ -43,8 +43,9 @@ pub const HOT_WINDOW: Duration = Duration::from_millis(100);
 const PROBE_SPACING: Duration = Duration::from_millis(8);
 /// How long `frame` waits for a probe to be answered before serving what it has.
 const SYNC_TIMEOUT: Duration = Duration::from_millis(400);
-/// How long `frame` waits for a connection (the VM may be restarting) before failing.
-const CONNECT_WAIT: Duration = Duration::from_secs(5);
+/// How long `frame` and input wait for a connection before failing: restoring the VM from
+/// its snapshot takes 3 to 11 s.
+const CONNECT_WAIT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const RECONNECT_DELAY: Duration = Duration::from_millis(200);
 /// Probes cycle through this many pixels along the bottom row, one 16-pixel tile apart, so the
@@ -441,6 +442,23 @@ impl VncClient {
     pub fn addr(&self) -> &str {
         &self.shared.addr
     }
+
+    /// Wait until a connection is up (it may be mid-reconnect). Returns whether one is.
+    pub fn wait_connected(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = lock(&self.shared.state);
+        while !state.connected {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = wait(&self.shared.changed, state, deadline - now);
+        }
+        true
+    }
+
+    /// How long callers should be prepared to wait for a reconnect.
+    pub const RECONNECT_PATIENCE: Duration = CONNECT_WAIT;
 
     /// Whether a connection is currently up.
     pub fn is_connected(&self) -> bool {
