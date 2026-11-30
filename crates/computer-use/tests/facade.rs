@@ -346,7 +346,13 @@ fn selector_errors_are_actionable() {
     let report = computer.permissions();
     assert_eq!(report.accessibility, PermissionState::Denied);
     assert_eq!(report.missing(), [Permission::Accessibility]);
-    assert!(report.help().unwrap().contains("Privacy & Security > Accessibility"));
+    let help = report.help().unwrap();
+    if cfg!(windows) {
+        // Windows has nothing to grant; the help names what refuses access (UIPI) instead.
+        assert!(help.contains("UIPI"), "{help}");
+    } else {
+        assert!(help.contains("Privacy & Security > Accessibility"), "{help}");
+    }
 }
 
 // ---------------------------------------------------------------- observation
