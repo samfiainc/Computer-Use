@@ -55,8 +55,8 @@ period only when a probe sent after its end has been answered, which adds up to 
 
 Only Raw. A whole 1920x1080 screen is 8.3 MB; over loopback, including the comparison with
 the old contents and the copy into a new frame, that takes 2.3 ms (`cargo bench -p cu-osworld
---bench vnc`, in-process server) and 29–42 ms against QEMU on connect, most of which is QEMU's
-refresh tick. Incremental updates are a few 16-pixel tiles. Hextile or ZRLE would move the cost
+--bench vnc`, in-process server); connecting to QEMU and receiving the first frame takes
+29–42 ms in all. Incremental updates are a few 16-pixel tiles. Hextile or ZRLE would move the cost
 into QEMU's encoder for no gain on loopback, so none is implemented.
 
 ### The pointer is not in the picture
@@ -151,7 +151,8 @@ full-screen Raw change to a new frame 2.3 ms.
 | Ctrl+A | 0 / 31–61 / 64–113 ms | 210–232 ms call |
 | Scroll, 3 notches | 0 / 32 / 55 ms | 148 / 149 / 170 ms |
 
-A key takes one to two 10 ms keyboard polls per scancode to arrive, which is the 64 ms.
+A key press shows later than a click (64 ms against 36 ms); the keyboard's 10 ms poll is the
+likely reason, but that was not isolated.
 
 ### One agent step: click, wait for the screen, look
 
