@@ -1,0 +1,39 @@
+{"action":"click at (1251, 586)","counted":true,"n":1,"ok":true,"t":1795997919.56627,"tool":"click"}
+{"action":"click at (857, 126)","counted":true,"n":2,"ok":true,"t":1795997931.722572,"tool":"click"}
+{"action":"type \"https://www.delta.com/\\n\"","counted":true,"n":3,"ok":true,"t":1795997932.176963,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":4,"ok":true,"t":1795997944.312315,"tool":"press_key"}
+{"action":"type \"https://www.delta.com/flight-search/book-a-flight\\n\"","counted":true,"n":5,"ok":true,"t":1795997945.117777,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":6,"ok":true,"t":1795997959.77988,"tool":"launch_app"}
+{"action":"type \"pkill -f chromium; sleep 2; ps aux | grep -i chrom | head -3; df -h /dev/shm; fr\"…","counted":true,"n":7,"ok":false,"t":1795997961.980691,"tool":"type_text"}
+{"action":"type \"which chromium chromium-browser google-chrome; (chromium-browser --disable-gpu -\"…","counted":true,"n":8,"ok":true,"t":1795997972.468058,"tool":"type_text"}
+{"action":"type \"(chromium --disable-gpu --disable-dev-shm-usage --remote-debugging-port=1337 htt\"…","counted":true,"n":9,"ok":true,"t":1795997993.532315,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":10,"ok":true,"t":1795998015.203253,"tool":"press_key"}
+{"action":"type \"https://www.google.com/\\n\"","counted":true,"n":11,"ok":true,"t":1795998015.700921,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":12,"ok":true,"t":1795998026.134739,"tool":"press_key"}
+{"action":"type \"https://www.delta.com/us/en\\n\"","counted":true,"n":13,"ok":true,"t":1795998026.619928,"tool":"type_text"}
+{"action":"click at (34, 814)","counted":true,"n":14,"ok":true,"t":1795998046.367074,"tool":"click"}
+{"action":"type \"clear; grep -v -i 'dbus\\\\|gcm\\\\|fontconfig' /tmp/chr.log | tail -15\\n\"","counted":true,"n":15,"ok":true,"t":1795998048.488081,"tool":"type_text"}
+{"action":"type \"clear; pkill -f chromium; sleep 3; (chromium --disable-gpu --no-sandbox --js-fla\"…","counted":true,"n":16,"ok":false,"t":1795998057.145896,"tool":"type_text"}
+{"action":"click at (34, 814)","counted":true,"n":17,"ok":true,"t":1795998078.406235,"tool":"click"}
+{"action":"type \"clear; ls /usr/bin | grep -i -E 'firefox|chrome|brave|opera|epiphany'; snap list\"…","counted":true,"n":18,"ok":true,"t":1795998081.806571,"tool":"type_text"}
+{"action":"type \"(firefox https://www.delta.com/ >/dev/null 2>&1 &)\\n\"","counted":true,"n":19,"ok":true,"t":1795998090.355851,"tool":"type_text"}
+{"action":"click at (689, 1021)","counted":true,"n":20,"ok":true,"t":1795998116.04204,"tool":"click"}
+{"action":"click at (486, 381)","counted":true,"n":21,"ok":true,"t":1795998116.324659,"tool":"click"}
+{"action":"type \"Seattle\"","counted":true,"n":22,"ok":true,"t":1795998123.203713,"tool":"type_text"}
+{"action":"click at (557, 616)","counted":true,"n":23,"ok":true,"t":1795998130.581349,"tool":"click"}
+{"action":"click at (643, 381)","counted":true,"n":24,"ok":true,"t":1795998132.31524,"tool":"click"}
+{"action":"type \"New York\"","counted":true,"n":25,"ok":true,"t":1795998134.068179,"tool":"type_text"}
+{"action":"click at (637, 666)","counted":true,"n":26,"ok":true,"t":1795998140.935151,"tool":"click"}
+{"action":"click at (857, 381)","counted":true,"n":27,"ok":true,"t":1795998142.668564,"tool":"click"}
+{"action":"click at (801, 519)","counted":true,"n":28,"ok":true,"t":1795998148.646978,"tool":"click"}
+{"action":"click at (1139, 381)","counted":true,"n":29,"ok":true,"t":1795998149.870334,"tool":"click"}
+{"action":"click at (1396, 589)","counted":true,"n":30,"ok":true,"t":1795998157.339128,"tool":"click"}
+{"action":"click at (1404, 793)","counted":true,"n":31,"ok":true,"t":1795998157.55858,"tool":"click"}
+{"action":"click at (431, 454)","counted":true,"n":32,"ok":true,"t":1795998158.784861,"tool":"click"}
+{"action":"click at (605, 454)","counted":true,"n":33,"ok":true,"t":1795998166.259149,"tool":"click"}
+{"action":"click at (1495, 381)","counted":true,"n":34,"ok":true,"t":1795998175.348831,"tool":"click"}
+{"action":"press f5","counted":true,"n":35,"ok":true,"t":1795998196.168859,"tool":"press_key"}
+{"action":"click at (93, 127)","counted":true,"n":36,"ok":true,"t":1795998213.097761,"tool":"click"}
+{"action":"mouse move","counted":true,"n":37,"ok":true,"t":1795998226.094048,"tool":"move_mouse"}
+{"action":"click at (1494, 381)","counted":true,"n":38,"ok":true,"t":1795998228.317817,"tool":"click"}
+{"action":"click at (93, 127)","counted":true,"n":39,"ok":true,"t":1795998249.243541,"tool":"click"}

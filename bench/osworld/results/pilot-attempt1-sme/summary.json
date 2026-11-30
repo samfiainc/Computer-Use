@@ -1,0 +1,89 @@
+{
+ "run_id": "pilot",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "opus",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 1500.0,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "model": "claude-opus-5-5",
+ "tasks_completed": 3,
+ "tasks_errored": 0,
+ "score_sum": 0.0,
+ "success_rate": 0.0,
+ "by_domain": {
+  "chrome": {
+   "n": 3,
+   "score": 0.0
+  }
+ },
+ "mean_steps": 16.7,
+ "mean_agent_seconds": 136.2,
+ "mean_wall_seconds": 195.7,
+ "total_cost_usd_list_price": 0.93,
+ "tokens": {
+  "input_tokens": 80,
+  "cache_creation_input_tokens": 70260,
+  "cache_read_input_tokens": 1088763,
+  "output_tokens": 7250
+ },
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "tasks": [
+  {
+   "domain": "chrome",
+   "id": "06fe7178-4491-4589-810f-2e2bc9502122",
+   "score": 0.0,
+   "marker": "DONE",
+   "steps": 2,
+   "tool_calls": 3,
+   "turns": 4,
+   "agent_seconds": 12.0,
+   "wall_seconds": 77.3,
+   "cost_usd": 0.0468123,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  },
+  {
+   "domain": "chrome",
+   "id": "6c4c23a1-42a4-43cc-9db1-2f86ff3738cc",
+   "score": 0.0,
+   "marker": "FAIL",
+   "steps": 39,
+   "tool_calls": 35,
+   "turns": 57,
+   "agent_seconds": 345.8,
+   "wall_seconds": 401.7,
+   "cost_usd": 0.7407644999999998,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  },
+  {
+   "domain": "chrome",
+   "id": "9f3f70fc-5afc-4958-a7b7-3bb4fcb01805",
+   "score": 0.0,
+   "marker": "FAIL",
+   "steps": 9,
+   "tool_calls": 6,
+   "turns": 13,
+   "agent_seconds": 50.9,
+   "wall_seconds": 108.1,
+   "cost_usd": 0.13796150000000001,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+{"action":"click at (1251, 587)","counted":true,"n":1,"ok":true,"t":1795998322.560237,"tool":"click"}
+{"action":"click at (735, 126)","counted":true,"n":2,"ok":true,"t":1795998334.081815,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1795998334.287035,"tool":"press_key"}
+{"action":"type \"store.nba.com\\n\"","counted":true,"n":4,"ok":true,"t":1795998334.585591,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1795998344.105688,"tool":"press_key"}
+{"action":"type \"https://www.nba.com/\\n\"","counted":true,"n":6,"ok":true,"t":1795998344.525747,"tool":"type_text"}
+{"action":"click at (735, 126)","counted":true,"n":7,"ok":true,"t":1795998355.659276,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1795998355.832911,"tool":"press_key"}
+{"action":"type \"https://store.nba.com/womens/jerseys/o-1465+t-36806580+d-0712+z-9-1134479498\\n\"","counted":true,"n":9,"ok":true,"t":1795998356.965975,"tool":"type_text"}

@@ -302,16 +302,50 @@ xrandr | head -3
 """
 
 
+# Apple's M4/M5 cores have SME, and the guest kernel advertises it to user space, but SME
+# instructions executed in an HVF guest raise SIGILL: Chromium's renderer dies ("Aw, Snap!
+# Error code: 4") on pages that reach its SME code paths. QEMU's `host` CPU has no switch for
+# it under HVF, so the guest kernel is told not to expose it. This only changes the kernel
+# command line; VMware Fusion and x86 hosts never show the guest SME in the first place.
+HIDE_SME = r"""
+set -e
+grep -q arm64.nosme /etc/default/grub || echo password | sudo -S sed -i \
+  's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 arm64.nosme"/' /etc/default/grub
+echo password | sudo -S update-grub 2>&1 | tail -1
+grep CMDLINE_LINUX_DEFAULT /etc/default/grub
+"""
+
+
+def reboot_guest(timeout: float = 300.0) -> float:
+    """Reboot the guest OS inside the running VM and wait for the control server to return."""
+    t0 = time.time()
+    try:
+        guest_sh("(sleep 1; echo password | sudo -S systemctl reboot) >/dev/null 2>&1 &", timeout=20)
+    except (urllib.error.URLError, OSError, TimeoutError):
+        pass
+    time.sleep(10)
+    while server_ready(3) and time.time() - t0 < 60:
+        time.sleep(1)
+    wait_ready(timeout)
+    return time.time() - t0
+
+
 def prepare() -> dict:
     """First boot from the pristine disk, configure, and save the `init_state` snapshot."""
     stop()
     boot = start(fresh=True, use_snapshot=False)
+    features = guest_sh("grep -m1 Features /proc/cpuinfo")["output"]
+    sme = None
+    if " sme" in features:
+        sme = {"grub": guest_sh(HIDE_SME)["output"].strip(), "reboot_seconds": round(reboot_guest(), 1)}
+        sme["still_advertised"] = " sme" in guest_sh("grep -m1 Features /proc/cpuinfo")["output"]
     time.sleep(75)  # let the desktop session and boot-time services go quiet before the snapshot
     result = guest_sh(PREPARE)
     time.sleep(10)
     sync_clock()
     took = save()
-    return {"boot_seconds": round(boot, 1), "savevm_seconds": round(took, 1), "prepare_output": result}
+    return {"boot_seconds": round(boot, 1), "savevm_seconds": round(took, 1), "hide_sme": sme,
+            "prepare_output": result}
 
 
 # --- OSWorld provider interface -----------------------------------------------------------------
