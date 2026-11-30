@@ -267,7 +267,8 @@ fn hit_test_and_focus_queries() {
 }
 
 /// `focused_element` in a loop: every failure must be a legitimate "nothing is focused" (the
-/// focused application says so) or the application not answering in time — never a raw
+/// focused application says so, or no application is frontmost at all, as on a hosted CI
+/// runner between jobs) or the application not answering in time — never a raw
 /// platform error, and never a failure of the system-wide element leaking through.
 #[test]
 fn focused_element_failures_are_legitimate() {
@@ -280,7 +281,7 @@ fn focused_element_failures_are_legitimate() {
                 ok += 1;
             }
             Err(Error::NotFound(why)) => {
-                assert!(why.contains("focused application"), "{why}");
+                assert!(why.contains("focused application") || why == "no frontmost application", "{why}");
                 none += 1;
             }
             Err(Error::Timeout(..)) => slow += 1,
