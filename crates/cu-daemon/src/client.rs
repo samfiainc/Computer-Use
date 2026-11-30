@@ -1234,3 +1234,35 @@ impl Subscription {
 pub fn connect() -> Result<Backend> {
     Ok(Client::connect_default()?.into_backend())
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::{Server, ServerConfig};
+    use cu_core::mock::MockComputer;
+
+    /// An idle connection whose daemon restarted is noticed before the next request is written
+    /// (Windows reports the loss only on the read after a write).
+    #[test]
+    fn an_idle_connection_to_a_stopped_daemon_is_replaced_before_writing() {
+        let dir = std::env::temp_dir().join(format!("cu-daemon-idle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("d.sock");
+        let start = || Server::bind(MockComputer::new().backend(), ServerConfig::at(&path)).unwrap().spawn();
+        let server = start();
+        let client = Client::connect(&path).unwrap();
+        client.type_text("before").unwrap();
+        server.stop().unwrap();
+        let (closed, seen) = {
+            let state = lock(&client.state);
+            let stream = &state.conn.as_ref().unwrap().stream;
+            (stream.closed_by_peer(), sys::probe(stream.fd()))
+        };
+        assert!(closed, "{seen}");
+        let server = start();
+        client.type_text("after").unwrap();
+        server.stop().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
