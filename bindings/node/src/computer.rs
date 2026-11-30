@@ -381,7 +381,7 @@ pub struct NativeComputer {
     kind: Kind,
     mock: Option<MockComputer>,
     /// The daemon connection behind `backend`, kept for subscriptions.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) client: Option<Arc<cu_daemon::Client>>,
 }
 
@@ -393,12 +393,12 @@ impl NativeComputer {
             backend,
             kind,
             mock,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             client: None,
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn daemon(client: cu_daemon::Client) -> Self {
         let client = Arc::new(client);
         Self { backend: client.backend(), kind: Kind::Daemon, mock: None, client: Some(client) }
@@ -488,7 +488,7 @@ impl NativeComputer {
     /// Connect to a running daemon over its Unix socket (default path when omitted).
     #[napi(catch_unwind, factory)]
     pub fn connect(socket_path: Option<String>) -> napi::Result<Self> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let client = match socket_path {
                 Some(path) => cu_daemon::Client::connect(path),
@@ -496,22 +496,24 @@ impl NativeComputer {
             };
             Ok(Self::daemon(client.map_err(to_napi)?))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = socket_path;
-            Err(to_napi(Error::Unsupported("the daemon client needs Unix sockets".into())))
+            Err(to_napi(Error::Unsupported(
+                "the daemon client needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+            )))
         }
     }
 
     /// Connect to a daemon's token-protected TCP listener, e.g. `127.0.0.1:7878`.
     #[napi(catch_unwind, factory)]
     pub fn connect_tcp(address: String, token: String) -> napi::Result<Self> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let addr = address.parse().map_err(|_| invalid(format!("invalid socket address {address:?}")))?;
             Ok(Self::daemon(cu_daemon::Client::connect_tcp(addr, token).map_err(to_napi)?))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (address, token);
             Err(to_napi(Error::Unsupported("the daemon client is Unix-only".into())))
@@ -950,13 +952,13 @@ impl NativeComputer {
 /// A daemon hosted by this process.
 #[napi]
 pub struct NativeDaemon {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     server: std::sync::Mutex<Option<cu_daemon::RunningServer>>,
     socket_path: String,
 }
 
 impl NativeDaemon {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn start(backend: Backend, socket_path: Option<String>) -> napi::Result<Self> {
         let config = match socket_path {
             Some(path) => cu_daemon::ServerConfig::at(path),
@@ -967,9 +969,11 @@ impl NativeDaemon {
         Ok(Self { server: std::sync::Mutex::new(Some(server.spawn())), socket_path })
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     fn start(_backend: Backend, _socket_path: Option<String>) -> napi::Result<Self> {
-        Err(to_napi(Error::Unsupported("the daemon needs Unix sockets".into())))
+        Err(to_napi(Error::Unsupported(
+            "the daemon needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+        )))
     }
 }
 
@@ -986,11 +990,11 @@ impl NativeDaemon {
     /// Does nothing once the daemon has stopped.
     #[napi(catch_unwind)]
     pub fn set_kill_switch(&self, engaged: bool, reason: Option<String>) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Some(server) = self.server.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             server.handle().set_kill_switch(engaged, reason.as_deref());
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let _ = (engaged, reason);
     }
 
@@ -998,7 +1002,7 @@ impl NativeDaemon {
     /// their next poll. Does nothing once the daemon has stopped.
     #[napi(catch_unwind)]
     pub fn notify(&self, topic: String) -> napi::Result<()> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let change = match topic.as_str() {
                 "frames" => cu_daemon::Change::Frame,
@@ -1011,7 +1015,7 @@ impl NativeDaemon {
             }
             Ok(())
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = topic;
             Ok(())
@@ -1021,12 +1025,12 @@ impl NativeDaemon {
     /// Shut down gracefully; resolves once the daemon has stopped. Safe to call twice.
     #[napi(catch_unwind, ts_return_type = "Promise<void>")]
     pub fn stop(&self) -> Task<()> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let server = self.server.lock().unwrap_or_else(|e| e.into_inner()).take();
             Job::spawn(move || server.map_or(Ok(()), |s| s.stop()).map_err(to_napi))
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         Job::spawn(|| Ok(()))
     }
 }
@@ -1034,12 +1038,14 @@ impl NativeDaemon {
 /// Where a daemon listens when no socket path is given.
 #[napi(catch_unwind)]
 pub fn default_socket_path() -> napi::Result<String> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         Ok(cu_daemon::default_socket_path().to_string_lossy().into_owned())
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
-        Err(to_napi(Error::Unsupported("the daemon needs Unix sockets".into())))
+        Err(to_napi(Error::Unsupported(
+            "the daemon needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+        )))
     }
 }

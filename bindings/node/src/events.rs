@@ -22,7 +22,7 @@ use napi_derive::napi;
 use crate::computer::NativeComputer;
 use crate::frame::NativeFrame;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod imp {
     use std::collections::VecDeque;
     use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -194,9 +194,9 @@ impl NativeEvent {
 /// A daemon subscription read on its own thread. See the module docs for the protocol.
 #[napi]
 pub struct NativeSubscription {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     shared: std::sync::Arc<imp::Shared>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     demand: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
@@ -206,12 +206,12 @@ impl NativeSubscription {
     /// Returns false when the subscription is closed (no answer will come).
     #[napi(catch_unwind)]
     pub fn request(&self) -> bool {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let demand = self.demand.lock().unwrap_or_else(|e| e.into_inner());
             demand.as_ref().is_some_and(|sender| sender.send(()).is_ok())
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         false
     }
 
@@ -219,7 +219,7 @@ impl NativeSubscription {
     /// null), or — thrown — the error that ended the stream. Null when nothing is waiting.
     #[napi(catch_unwind)]
     pub fn take(&self) -> napi::Result<Option<NativeEvent>> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             Ok(match self.shared.take() {
                 None => None,
@@ -228,14 +228,14 @@ impl NativeSubscription {
                 Some(imp::Delivery::Failed(reason)) => return Err(napi::Error::from_reason(reason)),
             })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         Ok(None)
     }
 
     /// End the subscription: the daemon connection closes and the thread exits. Idempotent.
     #[napi(catch_unwind)]
     pub fn close(&self) {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             self.shared.close();
             self.demand.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -243,7 +243,7 @@ impl NativeSubscription {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Drop for NativeSubscription {
     // Runs when the garbage collector finalizes an abandoned subscription, inside an N-API
     // finalizer: nothing may unwind out of it.
@@ -266,7 +266,7 @@ impl NativeComputer {
         request: String,
         wake: napi::bindgen_prelude::Function<'_, (), ()>,
     ) -> napi::Result<NativeSubscription> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             use crate::error::{invalid, to_napi};
             let Some(client) = self.client.clone() else {
@@ -281,11 +281,11 @@ impl NativeComputer {
                 .map_err(|e| invalid(format!("cannot start the subscription thread: {e}")))?;
             Ok(NativeSubscription { shared, demand: std::sync::Mutex::new(Some(sender)) })
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (request, wake);
             Err(crate::error::to_napi(cu_core::Error::Unsupported(
-                "the daemon client needs Unix sockets".into(),
+                "the daemon client needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
             )))
         }
     }
