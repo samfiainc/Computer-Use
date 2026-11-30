@@ -146,6 +146,8 @@ pub(crate) struct Surface {
     pub content: PixelRect,
     /// Counts copies into the staging texture; 0 = it holds nothing yet.
     pub frame_no: u64,
+    /// Unique per surface, so a scaled copy is never mistaken for one of another surface.
+    id: u64,
     /// Upright copy of a rotated surface, reused between reads.
     rotated: Vec<u8>,
 }
@@ -160,6 +162,10 @@ impl Surface {
             rotation,
             content: PixelRect { x: 0, y: 0, width: size.0, height: size.1 },
             frame_no: 0,
+            id: {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            },
             rotated: Vec::new(),
         }
     }
@@ -238,7 +244,7 @@ impl Surface {
         changed: Option<&[PixelRect]>,
     ) -> Result<()> {
         let image = self.image_size();
-        let key = (image, out);
+        let key = (self.id, image, out);
         let stride = out.0 as usize * 4;
         let same_layout = scaler.key == key && scaler.buffer.len() == stride * out.1 as usize;
         if same_layout && scaler.frame_no == self.frame_no && scaler.frame_no != 0 {
@@ -304,8 +310,8 @@ pub(crate) struct Scaler {
     buffer: Vec<u8>,
     /// The surface frame `buffer` shows; 0 = nothing yet.
     frame_no: u64,
-    /// (image size, output size) `buffer` was made for.
-    key: ((u32, u32), (u32, u32)),
+    /// (surface id, image size, output size) `buffer` was made for.
+    key: (u64, (u32, u32), (u32, u32)),
 }
 
 /// The pointer to draw into a frame: its shape and top-left corner in image pixels.

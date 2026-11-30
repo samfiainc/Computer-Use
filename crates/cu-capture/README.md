@@ -1,8 +1,9 @@
 # cu-capture
 
-Low-latency macOS screen capture for the computer-use toolkit. `ScreenCapturer` implements
-`cu_core::ScreenCapture` on top of persistent ScreenCaptureKit streams, so a screenshot is "take
-the frame the stream already holds" rather than "ask the window server for one".
+Low-latency screen capture for the computer-use toolkit. `ScreenCapturer` implements
+`cu_core::ScreenCapture` on top of persistent ScreenCaptureKit streams on macOS and DXGI Desktop
+Duplication on Windows (see [Windows](#windows)), so a screenshot is "take the frame the stream
+already holds" rather than "ask the window server for one".
 
 ```rust
 use cu_core::{CaptureOptions, ScreenCapture};
@@ -83,6 +84,43 @@ Everything is plain `std` (closures, a condvar-backed handle); there are no sibl
 | 15 – 26 | Everything. The CoreGraphics capture functions are deprecated but still present (checked on 26.6) and only used when ScreenCaptureKit fails. The system may periodically ask the user to re-confirm screen recording; a stream the user or system stops is reported and restarted on the next capture. |
 
 Newer APIs are behind `available!` checks; nothing newer than macOS 14 is called.
+
+## Windows
+
+The same public API and engine (routing, freshness, caching, regions, change signals, idle
+stop, stats) run on a Windows backend in `src/windows/`:
+
+| Request | Served by |
+| --- | --- |
+| Display | a Desktop Duplication thread per display, shared by every stream and capturer of the process |
+| Display, `max_dimension` | the same thread; each stream keeps a scaled copy and resamples only the dirty rectangles (box filter, CPU) |
+| Region | crop of the native display stream, as on macOS |
+| Window | Windows.Graphics.Capture one-shot (or a persistent session with `window_streams`), `PrintWindow` fallback |
+| `streaming: false`, duplication unavailable (RDP, some virtual GPUs), fresh fallbacks | GDI `BitBlt` of the monitor |
+
+* The duplication thread copies only moved and dirty rectangles into a staging texture; those
+  rectangles are the `FrameChange` dirty rectangles. `AcquireNextFrame` timing out confirms the
+  held frame (so `max_age_ms == 0` costs at most about one frame interval on a still screen).
+* Rotated displays are turned upright on the CPU (mapping as in Microsoft's DesktopDuplication
+  sample); the pointer is drawn from the shape DXGI reports (colour, masked colour, monochrome).
+* `DXGI_ERROR_ACCESS_LOST` re-creates the duplication; while a secure desktop (UAC, lock screen)
+  shows, captures report `PermissionDenied`; a display that changed resolution, position or
+  rotation ends its streams and the next capture restarts them.
+* `CopyMode::OnDemand` keeps the staging texture and maps it only when a capture asks;
+  `with_frame` lends the mapped texture when no scaling, rotation or pointer is involved.
+* No permission exists: `has_permission()` and `request_permission()` are true.
+  `exclude_own_windows` and `color_space` have no effect.
+* Geometry follows the toolkit's Windows convention: Per-Monitor-DPI-Aware-V2, a monitor's
+  physical rectangle divided by dpi / 96 is its rectangle in points; display ids are the `n` of
+  `\\.\DISPLAYn`; window ids are window handles; window bounds are DWM's extended frame
+  bounds.
+
+Verification: compiled and clippy-clean for `x86_64-pc-windows-gnu` here, and the pure parts
+(rotation, rectangle mapping, pointer blending, incremental resampling, border cropping,
+coordinate mapping, id parsing) are unit-tested on every platform. The OS paths are exercised
+only by the `#[ignore]`d live tests in `tests/windows.rs`, which the advisory `windows-live` CI
+job runs on a throwaway runner (they draw a window of their own and capture it as a display,
+region and window, and wait for the change signal after repainting it).
 
 ## Verification status
 
