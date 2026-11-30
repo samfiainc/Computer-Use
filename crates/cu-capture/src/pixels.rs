@@ -123,47 +123,17 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
         return frame.clone();
     }
     let (width, height) = (width.max(1), height.max(1));
-    if width >= frame.width && height >= frame.height {
-        return enlarge(frame, width, height);
-    }
     let stride = width as usize * BPP;
     let mut data = zeroed(stride * height as usize);
     let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
-
-    // Source column span for every output column, computed once.
-    let span = |i: u32, dst: u32, src: u32| -> (usize, usize) {
-        let lo = (u64::from(i) * u64::from(src) / u64::from(dst)) as usize;
-        let hi = (u64::from(i + 1) * u64::from(src)).div_ceil(u64::from(dst)) as usize;
-        (lo.min(src as usize - 1), hi.clamp(lo + 1, src as usize))
-    };
-    let columns: Vec<(usize, usize)> = (0..width).map(|x| span(x, width, frame.width)).collect();
-    // Two passes per output row: add the covered source rows into `sums` (a plain widening add
-    // the compiler vectorises), then reduce each output pixel's column span.
-    let row_bytes = frame.width as usize * BPP;
-    let mut sums = vec![0u32; row_bytes];
-
-    for (y, dst_row) in out.chunks_exact_mut(stride).enumerate() {
-        let (y0, y1) = span(y as u32, height, frame.height);
-        sums.fill(0);
-        for src_y in y0..y1 {
-            let line = &frame.data[src_y * frame.stride..][..row_bytes];
-            for (sum, &byte) in sums.iter_mut().zip(line) {
-                *sum += u32::from(byte);
-            }
-        }
-        for (dst, &(x0, x1)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&columns) {
-            let mut total = [0u32; BPP];
-            for px in sums[x0 * BPP..x1 * BPP].as_chunks::<BPP>().0 {
-                for c in 0..BPP {
-                    total[c] += px[c];
-                }
-            }
-            let count = ((x1 - x0) * (y1 - y0)) as u32;
-            for c in 0..BPP {
-                dst[c] = ((total[c] + count / 2) / count) as u8;
-            }
-        }
-    }
+    Resampler::default().resample(
+        &frame.data,
+        frame.stride,
+        (frame.width, frame.height),
+        out,
+        stride,
+        (width, height),
+    );
     Frame {
         width,
         height,
@@ -176,39 +146,152 @@ pub fn downscale(frame: &Frame, width: u32, height: u32) -> Frame {
     }
 }
 
-/// Enlarge `frame` to `width` × `height` by repeating pixels (nearest neighbour). Each source
-/// row is expanded once and then copied to the further output rows it covers.
-fn enlarge(frame: &Frame, width: u32, height: u32) -> Frame {
-    let stride = width as usize * BPP;
-    let mut data = zeroed(stride * height as usize);
-    let out = Arc::get_mut(&mut data).expect("fresh buffer is unique");
-    let source = |i: u32, dst: u32, src: u32| (u64::from(i) * u64::from(src) / u64::from(dst)) as usize;
-    let columns: Vec<usize> = (0..width).map(|x| source(x, width, frame.width) * BPP).collect();
-    let mut expanded: Option<(usize, usize)> = None; // (source row, output row holding it)
-    for y in 0..height as usize {
-        let src_y = source(y as u32, height, frame.height);
-        match expanded {
-            Some((row, at)) if row == src_y => out.copy_within(at * stride..(at + 1) * stride, y * stride),
-            _ => {
-                let line = &frame.data[src_y * frame.stride..][..frame.width as usize * BPP];
-                let dst_row = &mut out[y * stride..(y + 1) * stride];
-                for (dst, &x) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&columns) {
-                    dst.copy_from_slice(&line[x..x + BPP]);
+/// Resampling between buffers that keeps its lookup tables and scratch row between calls, so a
+/// stream scaling every frame to the same size allocates nothing after the first one.
+///
+/// Shrinking uses a box filter (each output pixel is the mean of the source pixels it covers);
+/// enlarging in both dimensions repeats pixels (nearest neighbour); the same size is a copy.
+#[derive(Debug, Default)]
+pub struct Resampler {
+    /// Source sizes and output sizes the tables below were built for.
+    built: Option<((u32, u32), (u32, u32))>,
+    /// Source column span of every output column (box filter) or source byte offset of every
+    /// output column (enlarging, in `.0`).
+    columns: Vec<(usize, usize)>,
+    sums: Vec<u32>,
+}
+
+impl Resampler {
+    /// Resample `src` (`from` = width × height pixels, `src_stride` bytes per row) into `dst`
+    /// (`to` pixels, `dst_stride` bytes per row). Channels are kept as they are.
+    ///
+    /// # Panics
+    /// If either buffer is too short for its size and stride, or a stride is smaller than a row.
+    pub fn resample(
+        &mut self,
+        src: &[u8],
+        src_stride: usize,
+        from: (u32, u32),
+        dst: &mut [u8],
+        dst_stride: usize,
+        to: (u32, u32),
+    ) {
+        let ((sw, sh), (dw, dh)) = (from, to);
+        if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+            return;
+        }
+        if from == to {
+            copy_rows(src, src_stride, dst, dst_stride, sw, sh, false);
+            return;
+        }
+        assert!(
+            src_stride >= sw as usize * BPP && dst_stride >= dw as usize * BPP,
+            "stride smaller than a row"
+        );
+        assert!(
+            src.len() >= required_len(src_stride, sw, sh) && dst.len() >= required_len(dst_stride, dw, dh),
+            "pixel buffer too short"
+        );
+        let enlarging = dw >= sw && dh >= sh;
+        if self.built != Some((from, to)) {
+            self.columns.clear();
+            if enlarging {
+                self.columns.extend((0..dw).map(|x| (nearest(x, dw, sw) * BPP, 0)));
+            } else {
+                self.columns.extend((0..dw).map(|x| span(x, dw, sw)));
+                self.sums.clear();
+                self.sums.resize(sw as usize * BPP, 0);
+            }
+            self.built = Some((from, to));
+        }
+        if enlarging {
+            self.enlarge(src, src_stride, from, dst, dst_stride, to);
+        } else {
+            self.shrink(src, src_stride, from, dst, dst_stride, to);
+        }
+    }
+
+    /// Two passes per output row: add the covered source rows into `sums` (a plain widening add
+    /// the compiler vectorises), then reduce each output pixel's column span.
+    fn shrink(
+        &mut self,
+        src: &[u8],
+        src_stride: usize,
+        (sw, sh): (u32, u32),
+        dst: &mut [u8],
+        dst_stride: usize,
+        (dw, dh): (u32, u32),
+    ) {
+        let row_bytes = sw as usize * BPP;
+        let out_row = dw as usize * BPP;
+        for y in 0..dh as usize {
+            let dst_row = &mut dst[y * dst_stride..][..out_row];
+            let (y0, y1) = span(y as u32, dh, sh);
+            self.sums.fill(0);
+            for src_y in y0..y1 {
+                let line = &src[src_y * src_stride..][..row_bytes];
+                for (sum, &byte) in self.sums.iter_mut().zip(line) {
+                    *sum += u32::from(byte);
                 }
-                expanded = Some((src_y, y));
+            }
+            for (out, &(x0, x1)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&self.columns) {
+                let mut total = [0u32; BPP];
+                for px in self.sums[x0 * BPP..x1 * BPP].as_chunks::<BPP>().0 {
+                    for c in 0..BPP {
+                        total[c] += px[c];
+                    }
+                }
+                let count = ((x1 - x0) * (y1 - y0)) as u32;
+                for c in 0..BPP {
+                    out[c] = ((total[c] + count / 2) / count) as u8;
+                }
             }
         }
     }
-    Frame {
-        width,
-        height,
-        stride,
-        format: frame.format,
-        bounds: frame.bounds,
-        data,
-        captured_at: frame.captured_at,
-        sequence: frame.sequence,
+
+    /// Each source row is expanded once and then copied to the further output rows it covers.
+    fn enlarge(
+        &self,
+        src: &[u8],
+        src_stride: usize,
+        (sw, sh): (u32, u32),
+        dst: &mut [u8],
+        dst_stride: usize,
+        (dw, dh): (u32, u32),
+    ) {
+        let out_row = dw as usize * BPP;
+        let mut expanded: Option<(usize, usize)> = None; // (source row, output row holding it)
+        for y in 0..dh as usize {
+            let src_y = nearest(y as u32, dh, sh);
+            match expanded {
+                Some((row, at)) if row == src_y => {
+                    dst.copy_within(at * dst_stride..at * dst_stride + out_row, y * dst_stride)
+                }
+                _ => {
+                    let line = &src[src_y * src_stride..][..sw as usize * BPP];
+                    let dst_row = &mut dst[y * dst_stride..][..out_row];
+                    for (out, &(x, _)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&self.columns) {
+                        out.copy_from_slice(&line[x..x + BPP]);
+                    }
+                    expanded = Some((src_y, y));
+                }
+            }
+        }
     }
+}
+
+/// The source span `[lo, hi)` output index `i` of `dst` covers in a source of `src` pixels.
+#[inline]
+fn span(i: u32, dst: u32, src: u32) -> (usize, usize) {
+    let lo = (u64::from(i) * u64::from(src) / u64::from(dst)) as usize;
+    let hi = (u64::from(i + 1) * u64::from(src)).div_ceil(u64::from(dst)) as usize;
+    (lo.min(src as usize - 1), hi.clamp(lo + 1, src as usize))
+}
+
+/// The source index output index `i` of `dst` repeats when enlarging from `src`.
+#[inline]
+fn nearest(i: u32, dst: u32, src: u32) -> usize {
+    (u64::from(i) * u64::from(src) / u64::from(dst)) as usize
 }
 
 /// Assemble frames of adjacent areas (parts of a region on different displays) into one frame
@@ -428,6 +511,30 @@ mod tests {
         let mixed = downscale(&gradient(4, 2, 0), 2, 4);
         assert_eq!((mixed.width, mixed.height), (2, 4));
         assert_eq!(mixed.rgba(0, 0)[2], 1, "mean of x = 0 and 1, rounded up");
+    }
+
+    #[test]
+    fn resampler_reuses_tables_and_honours_strides() {
+        let src = gradient(7, 5, 4);
+        let expected = downscale(&src, 3, 2);
+        let mut resampler = Resampler::default();
+        let mut out = vec![0xAAu8; 20 * 2];
+        for _ in 0..2 {
+            resampler.resample(&src.data, src.stride, (7, 5), &mut out, 20, (3, 2));
+            for y in 0..2usize {
+                assert_eq!(&out[y * 20..][..12], expected.row(y as u32));
+                assert!(out[y * 20 + 12..][..8].iter().all(|&b| b == 0xAA), "padding untouched");
+            }
+        }
+        // A new size rebuilds the tables.
+        let bigger = downscale(&src, 14, 10);
+        let mut out = vec![0u8; 14 * 10 * 4];
+        resampler.resample(&src.data, src.stride, (7, 5), &mut out, 56, (14, 10));
+        assert_eq!(&out[..], &bigger.data[..]);
+        // The same size is a plain copy.
+        let mut same = vec![0u8; 7 * 5 * 4];
+        resampler.resample(&src.data, src.stride, (7, 5), &mut same, 28, (7, 5));
+        assert_eq!(&same[28..56], src.row(1));
     }
 
     #[test]
