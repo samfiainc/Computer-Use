@@ -33,8 +33,9 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetAncestor, GetDesktopWindow,
     MsgWaitForMultipleObjectsEx, PeekMessageW, PostThreadMessageW, RegisterClassW, TranslateMessage,
-    GA_PARENT, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
+    GA_PARENT, MSG, MWMO_INPUTAVAILABLE, PEEK_MESSAGE_REMOVE_TYPE, PM_REMOVE, QS_ALLINPUT, WINDOW_EX_STYLE,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
 };
 
 use super::{dpi, procs, wide, wins, OwnedHandle};
@@ -393,21 +394,25 @@ impl Monitor {
 
     fn run(&self) {
         dpi::ensure();
-        // SAFETY: plain query.
-        self.thread_id.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
         let _display_window = create_display_window();
         let mut base = Hooks::default();
         base.add(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
         base.add(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
         self.live.store(!base.0.is_empty(), Ordering::Release);
+        // Publish the thread id only now that the thread has a message queue (created by the
+        // user32 calls above), so a wake-up posted by `set_interest` is never lost.
+        let mut msg = MSG::default();
+        // SAFETY: forces the queue into existence (no-op if it exists); removes nothing.
+        let _ = unsafe { PeekMessageW(&mut msg, None, 0, 0, PEEK_MESSAGE_REMOVE_TYPE(0)) };
+        // SAFETY: plain query.
+        self.thread_id.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
         // Learn the current front app and apps up front so their exits are reported at once.
         self.lock().front = wins::front_pid();
         let _ = super::control::running_apps(false);
 
         let mut object_hooks = Hooks::default();
         let mut next_poll: Option<Instant> = None;
-        let mut last_rescan = Instant::now() - MIN_RESCAN;
-        let mut msg = MSG::default();
+        let mut last_rescan = Instant::now().checked_sub(MIN_RESCAN).unwrap_or_else(Instant::now);
         loop {
             let interest = self.interest();
             let wants_objects = interest.intersects(ChangeMask::WINDOWS | ChangeMask::APPS);
