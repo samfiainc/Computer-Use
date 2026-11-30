@@ -57,7 +57,10 @@ test('the event loop keeps turning while native work is in flight', async () => 
   const elapsed = performance.now() - started;
   clearInterval(timer);
   assert.ok(elapsed >= 95, `waited ${elapsed} ms`);
-  assert.ok(ticks >= 20, `only ${ticks} timer ticks during a 100 ms native call`);
+  // A blocked loop would tick at most once. Windows timers fire every ~15.6 ms at best, so a
+  // 1 ms interval manages only about 6 ticks in 100 ms there.
+  const enough = process.platform === 'win32' ? 4 : 20;
+  assert.ok(ticks >= enough, `only ${ticks} timer ticks during a 100 ms native call`);
 });
 
 test('concurrent encodes of one screenshot agree', async () => {

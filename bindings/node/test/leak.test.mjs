@@ -161,7 +161,10 @@ test('10,000 x (observer turn + step + annotate + diff + hash) does not grow mem
 });
 
 test('1,000 subscriptions opened, read and closed leave no threads, listeners or memory behind', async () => {
-  const threadCount = () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
+  // `ps -M` lists a process's threads on macOS; Windows has no `ps`, so ask PowerShell.
+  const threadCount = process.platform === 'win32'
+    ? () => Number(execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid}).Threads.Count`]).toString().trim())
+    : () => execFileSync('ps', ['-M', '-p', String(process.pid)]).toString().trim().split('\n').length - 1;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const daemon = Computer.mock().serve(path.join(os.tmpdir(), `cu-node-leak-${process.pid}.sock`));
   try {
