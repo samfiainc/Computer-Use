@@ -59,6 +59,7 @@ pub mod error;
 pub mod id;
 pub mod patch;
 pub mod registry;
+pub mod uia;
 pub mod value;
 pub mod walk;
 
