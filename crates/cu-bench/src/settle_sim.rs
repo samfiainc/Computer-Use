@@ -769,9 +769,8 @@ impl SimReport {
                 };
                 let _ = writeln!(
                     s,
-                    "| {}{} | {} | {} | {:.1}% [{}] | {ttco}{missing} | {ttco99} | {} | {:.1} | {} |",
-                    if c.strategy == reference { "**" } else { "" },
-                    c.strategy,
+                    "| {} | {} | {} | {:.1}% [{}] | {ttco}{missing} | {ttco99} | {} | {:.1} | {} |",
+                    if c.strategy == reference { format!("**{}**", c.strategy) } else { c.strategy.clone() },
                     ms(c.return_ms.p50),
                     ms(c.return_ms.p99),
                     c.stale_rate * 100.0,
@@ -968,6 +967,10 @@ mod tests {
         let md = a.to_markdown();
         assert!(md.contains("simulation") && md.contains("`400ms`") && md.contains("sleep 2 s"));
         assert!(md.contains("Anthropic reference demo"));
+        assert!(
+            md.contains("| **cu-wait settle (quiet 100 ms, reaction 250 ms)** |"),
+            "reference row bold and closed"
+        );
         let c = a.cell("400ms", "sleep 150 ms").unwrap();
         assert!(c.stale_rate > 0.9);
         assert!(c.stale_ci.unwrap().contains(c.stale_rate));
