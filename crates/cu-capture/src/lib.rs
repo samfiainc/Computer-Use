@@ -89,9 +89,14 @@ mod change;
 mod config;
 mod engine;
 pub mod layout;
+// Platform-free helpers of the Windows backend, unit-tested everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod monitor_map;
 pub mod pixels;
 mod slot;
 mod stats;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod transform;
 
 #[cfg(target_os = "macos")]
 mod macos;
