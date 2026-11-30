@@ -1,10 +1,11 @@
-//! Synthetic mouse and keyboard input for macOS via Quartz Event Services (`CGEvent`).
+//! Synthetic mouse and keyboard input for macOS via Quartz Event Services (`CGEvent`), and for
+//! Windows via `SendInput` / posted window messages (see [Windows](#windows)).
 //!
 //! [`SystemInput`] implements [`cu_core::InputDriver`]:
 //!
 //! ```no_run
 //! use cu_core::{InputDriver, Point};
-//! let input = cu_input::SystemInput::new()?; // fails cleanly off macOS
+//! let input = cu_input::SystemInput::new()?; // fails cleanly off macOS and Windows
 //! input.click(Point::new(200.0, 150.0), Default::default(), 2, Default::default())?;
 //! input.key_chord("cmd+shift+t".parse()?)?;
 //! input.type_text("hello 👋\n")?;
@@ -48,6 +49,30 @@
 //! * **Speed**: zero delays by default except a 2 ms gap between text events; no allocation on
 //!   the per-event path; a single reusable event source.
 
+//!
+//! # Windows
+//!
+//! The same [`Driver`] plans the same events; on Windows the sink (still named [`CgSink`], so
+//! `SystemInput` is one type everywhere) translates them with [`win::translate`]:
+//!
+//! * **Coordinates**: global logical points, converted per monitor DPI to physical pixels and
+//!   then to `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` coordinates ([`win::coords`]).
+//!   The process is made per-monitor DPI aware (V2) on first use.
+//! * **Keys**: virtual key + scan code + extended flag ([`win::keys`]). **`cmd` is Ctrl**, so
+//!   `"cmd+s"` saves on both systems; `alt`/`option` is Alt; `ctrl` is Ctrl; the Windows key
+//!   is [`win::keys::windows_key`] (`keycode::parse_key("win_key")`). Native virtual keys pass
+//!   through as [`win::keys::win_vk_key`].
+//! * **Text**: `KEYEVENTF_UNICODE` records, one `SendInput` batch per chunk of up to 20 UTF-16
+//!   units, CR/LF as Enter and Tab as Tab; paste uses the clipboard (`CF_UNICODETEXT`, saved
+//!   and restored, hidden from clipboard history) with Ctrl+V.
+//! * **Scroll**: `MOUSEEVENTF_WHEEL` / `HWHEEL`, 120 units per 100 points by default.
+//! * **Background** delivery ([`SystemInput::for_window`], window id = `HWND`) posts window
+//!   messages instead ([`win::post`]); the cursor and focus stay put.
+//! * **Blocked input** is reported, not swallowed: a locked or secure desktop is
+//!   [`cu_core::Error::Blocked`]; an elevated foreground app while this process is not
+//!   (UIPI) is [`cu_core::Error::PermissionDenied`]. `user_input_state()` (Windows only) reads the user's
+//!   real cursor, modifiers and buttons.
+
 pub mod background;
 pub mod config;
 pub mod confirm;
@@ -65,8 +90,11 @@ pub mod win;
 
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 mod unsupported;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod winsys;
 
 pub use background::{DeliveryRoute, PidRoute, WindowTarget};
 pub use config::{
@@ -89,9 +117,15 @@ pub use macos::{
     check_access, has_post_access, macos_major_version, request_access, CgSink, SystemPasteboard,
     FIELD_WINDOW_NUMBER, SYNTHETIC_USER_DATA,
 };
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use unsupported::{
     check_access, has_post_access, macos_major_version, request_access, CgSink, SystemPasteboard,
+};
+#[cfg(windows)]
+pub use winsys::{
+    check_access, ensure_dpi_awareness, has_post_access, input_desktop_is_default, logical_to_physical,
+    macos_major_version, physical_to_logical, process_integrity, request_access, screen_map,
+    user_input_state, CgSink, SystemPasteboard, UserInputState, SYNTHETIC_USER_DATA,
 };
 #[cfg(target_os = "macos")]
 pub use {objc2_core_foundation, objc2_core_graphics};
@@ -101,8 +135,9 @@ pub type SystemInput = Driver<CgSink>;
 
 impl Driver<CgSink> {
     /// Real input with default options: HID-level posting, HID system event source, default
-    /// timing, instant motion. Returns [`cu_core::Error::Unsupported`] off macOS. Permission
-    /// is checked per operation, not here.
+    /// timing, instant motion. Returns [`cu_core::Error::Unsupported`] off macOS and Windows.
+    /// Permission (macOS) / desktop and UIPI access (Windows) is checked per operation, not
+    /// here.
     pub fn new() -> cu_core::Result<Self> {
         Self::with_options(PostOptions::default(), InputConfig::default())
     }
