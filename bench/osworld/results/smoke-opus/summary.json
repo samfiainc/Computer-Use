@@ -1,0 +1,118 @@
+{
+ "run_id": "smoke-opus",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "opus",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 2400,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "model": "claude-opus-5-5",
+ "stopped": null,
+ "tasks_completed": 4,
+ "tasks_errored": 0,
+ "score_sum": 4.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "chrome": {
+   "n": 1,
+   "score": 1.0
+  },
+  "libreoffice_writer": {
+   "n": 1,
+   "score": 1.0
+  },
+  "os": {
+   "n": 1,
+   "score": 1.0
+  },
+  "vs_code": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 9.0,
+ "mean_agent_seconds": 32.9,
+ "mean_wall_seconds": 90.3,
+ "total_cost_usd_list_price": 0.47,
+ "tokens": {
+  "input_tokens": 56,
+  "cache_creation_input_tokens": 41190,
+  "cache_read_input_tokens": 329990,
+  "output_tokens": 3799
+ },
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "tasks": [
+  {
+   "domain": "chrome",
+   "id": "bb5e4c0d-f964-439c-97b6-bdb9747de3f4",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 4,
+   "tool_calls": 5,
+   "turns": 7,
+   "agent_seconds": 21.7,
+   "wall_seconds": 79.4,
+   "cost_usd": 0.08185830000000001,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  },
+  {
+   "domain": "libreoffice_writer",
+   "id": "0810415c-bde4-4443-9047-d5f70165a697",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 15,
+   "tool_calls": 13,
+   "turns": 23,
+   "agent_seconds": 65.5,
+   "wall_seconds": 123.1,
+   "cost_usd": 0.19954720000000004,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  },
+  {
+   "domain": "os",
+   "id": "5ea617a3-0e86-4ba6-aab2-dac9aa2e8d57",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 6,
+   "tool_calls": 4,
+   "turns": 7,
+   "agent_seconds": 26.1,
+   "wall_seconds": 84.3,
+   "cost_usd": 0.1309229,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  },
+  {
+   "domain": "vs_code",
+   "id": "0ed39f63-6049-43d4-ba4d-5fa2fe04a951",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 11,
+   "tool_calls": 4,
+   "turns": 7,
+   "agent_seconds": 18.3,
+   "wall_seconds": 74.3,
+   "cost_usd": 0.05991110000000001,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}

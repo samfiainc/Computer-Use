@@ -1,0 +1,57 @@
+{
+ "run_id": "smoke",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "fable",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 2400,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "stopped": "interrupted",
+ "tasks_completed": 1,
+ "tasks_errored": 0,
+ "score_sum": 1.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "os": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 5.0,
+ "mean_agent_seconds": 15.8,
+ "mean_wall_seconds": 76.0,
+ "total_cost_usd_list_price": 0.25,
+ "tokens": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 13938,
+  "cache_read_input_tokens": 29606,
+  "output_tokens": 415
+ },
+ "models": [
+  "claude-fable-5-2"
+ ],
+ "tasks": [
+  {
+   "domain": "os",
+   "id": "5ea617a3-0e86-4ba6-aab2-dac9aa2e8d57",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 5,
+   "tool_calls": 3,
+   "turns": 5,
+   "agent_seconds": 15.8,
+   "wall_seconds": 76.0,
+   "cost_usd": 0.2457241,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}

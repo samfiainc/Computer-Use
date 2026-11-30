@@ -339,7 +339,7 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
         "terminal_reason": agent["terminal_reason"], "agent_error": agent["is_error"],
         "tool_errors": agent["tool_errors"], "permission_denials": agent["denials"],
         "usage": agent["usage"], "cost_usd": agent["cost_usd"], "agent_tools": agent["tools"],
-        "final_text": (agent["final_text"] or "")[-2000:], "rate_limit": agent["rate_limit"],
+        "final_text": (agent["final_text"] or "")[-2000:],
     })
     # The session must have had our tools and nothing else.
     foreign = [t for t in agent["tools"] if not t.startswith("mcp__guest__")]
@@ -459,7 +459,6 @@ def main() -> int:
 
     probe = probe_usage(args)
     meta["model"] = probe.get("model")
-    meta["rate_limit_at_start"] = probe.get("rate_limit")
     log.info("model %s; rate-limit windows: %s", probe.get("model"),
              {k: v.get("utilization") for k, v in ((probe.get("rate_limit") or {}).get("unifiedWindows") or {}).items()})
     try:

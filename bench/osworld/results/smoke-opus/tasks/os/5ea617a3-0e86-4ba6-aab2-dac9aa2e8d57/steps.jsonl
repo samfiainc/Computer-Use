@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1795997455.561578,"tool":"launch_app"}
+{"action":"type \"ls -la ~/.local/share/Trash/files/; cat ~/.local/share/Trash/info/*\\\\n\"","counted":true,"n":2,"ok":true,"t":1795997458.897222,"tool":"type_text"}
+{"action":"press delete","counted":true,"n":3,"ok":true,"t":1795997467.64125,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":4,"ok":true,"t":1795997467.769861,"tool":"press_key"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1795997467.894472,"tool":"press_key"}
+{"action":"type \"mv ~/.local/share/Trash/files/poster_party_night.webp ~/Desktop/ && rm ~/.local/\"…","counted":true,"n":6,"ok":true,"t":1795997474.531028,"tool":"type_text"}
