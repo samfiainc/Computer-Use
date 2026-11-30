@@ -219,6 +219,12 @@ fn focus_edit(d: &SystemInput) {
     let p = cu_input::physical_to_logical(ox + 20, oy + 10);
     d.click(p, MouseButton::Left, 1, Modifiers::NONE).unwrap();
     std::thread::sleep(Duration::from_millis(100));
+    // A marker first, so that the empty text awaited below proves the whole sequence (and its
+    // modifier releases) has been processed: real input is read after posted messages, and a
+    // Ctrl still down in the fixture's key state turns a background Return into Ctrl+Return
+    // (a line feed) and lets the later Ctrl+Shift+End select posted text.
+    d.type_text("x").unwrap();
+    wait_for("the marker", || edit_text().ends_with('x'));
     // Select everything with Ctrl+Home, Ctrl+Shift+End, then delete it.
     d.key_chord("cmd+home".parse().unwrap()).unwrap();
     d.key_chord("cmd+shift+end".parse().unwrap()).unwrap();
