@@ -1183,7 +1183,7 @@ fn shared_frames_and_trees_can_be_read_from_many_threads() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod daemon {
     use super::*;
     use cu_core::mock::MockComputer;

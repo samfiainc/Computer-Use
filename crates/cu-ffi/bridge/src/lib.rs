@@ -24,14 +24,14 @@ mod pixels;
 mod step;
 mod wait;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod events;
 
 use cu_core::mock::InputEvent;
 use cu_core::{Error, Result};
 use serde_json::Value;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use events::{notification_json, subscribe_request, EventStream};
 pub use observer::{render_options, Observer, Turn};
 pub use options::merge_options;

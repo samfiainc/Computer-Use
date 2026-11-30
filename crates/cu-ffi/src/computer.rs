@@ -29,7 +29,7 @@ pub(crate) struct Computer {
     pub(crate) backend: Backend,
     pub(crate) kind: cu_backend_kind_t,
     mock: Option<MockComputer>,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) daemon: Option<std::sync::Arc<cu_daemon::Client>>,
 }
 
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn cu_computer_create_system(out: *mut *mut cu_computer_t)
             backend,
             kind: CU_BACKEND_SYSTEM,
             mock: None,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             daemon: None,
         };
         // SAFETY: `out` was checked above.
@@ -129,7 +129,7 @@ pub unsafe extern "C" fn cu_computer_create_mock(out: *mut *mut cu_computer_t) -
             backend: mock.backend(),
             kind: CU_BACKEND_MOCK,
             mock: Some(mock),
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             daemon: None,
         };
         // SAFETY: `out` was checked above.
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn cu_computer_create_mock(out: *mut *mut cu_computer_t) -
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn daemon_computer(client: cu_daemon::Client) -> Computer {
     let client = std::sync::Arc::new(client);
     Computer { backend: client.backend(), kind: CU_BACKEND_DAEMON, mock: None, daemon: Some(client) }
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn cu_computer_create_daemon(
         // SAFETY: the caller passes NULL or storage for one pointer / a NUL-terminated string.
         unsafe { init_out(out, "out") }?;
         let path = unsafe { opt_str_arg(socket_path, "socket_path") }?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let client = match path {
                 Some(path) => cu_daemon::Client::connect(path)?,
@@ -169,10 +169,12 @@ pub unsafe extern "C" fn cu_computer_create_daemon(
             // SAFETY: `out` was checked above.
             unsafe { handle_out(out, daemon_computer(client)) }
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = path;
-            Err(cu_core::Error::Unsupported("the daemon client needs a Unix platform".into()))
+            Err(cu_core::Error::Unsupported(
+                "the daemon client needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+            ))
         }
     })
 }
@@ -194,7 +196,7 @@ pub unsafe extern "C" fn cu_computer_create_daemon_tcp(
         unsafe { init_out(out, "out") }?;
         let address = unsafe { str_arg(address, "address") }?;
         let token = unsafe { str_arg(token, "token") }?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let addr: std::net::SocketAddr =
                 address.parse().map_err(|e| invalid(format!("`address` {address:?} is not ip:port: {e}")))?;
@@ -202,10 +204,12 @@ pub unsafe extern "C" fn cu_computer_create_daemon_tcp(
             // SAFETY: `out` was checked above.
             unsafe { handle_out(out, daemon_computer(client)) }
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (address, token);
-            Err(cu_core::Error::Unsupported("the daemon client needs a Unix platform".into()))
+            Err(cu_core::Error::Unsupported(
+                "the daemon client needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+            ))
         }
     })
 }

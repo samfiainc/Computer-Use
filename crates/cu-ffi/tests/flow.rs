@@ -360,7 +360,7 @@ fn ten_thousand_rounds_of_every_handle_type_stay_within_bounded_memory() {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod daemon {
     use super::*;
     use cu_core::mock::MockComputer;

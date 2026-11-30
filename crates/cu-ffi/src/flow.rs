@@ -559,9 +559,9 @@ pub unsafe extern "C" fn cu_frame_equal(
     })
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 type Events = cu_bridge::EventStream;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 type Events = ();
 
 /// A stream of events pushed by a daemon: new frames, focus changes, app launches and
@@ -595,7 +595,7 @@ pub unsafe extern "C" fn cu_subscribe(
         unsafe { init_out(out, "out") }?;
         let c = unsafe { self::computer(computer) }?;
         let request: Value = parse_json(unsafe { str_arg(request_json, "request_json") }?, "request_json")?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             // Validate first so a malformed request is reported as such on any backend.
             cu_bridge::subscribe_request(&request)?;
@@ -604,10 +604,12 @@ pub unsafe extern "C" fn cu_subscribe(
             })?;
             unsafe { handle_out(out, cu_bridge::EventStream::open(client, &request)?) }
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (c, request);
-            Err(cu_core::Error::Unsupported("the daemon client needs a Unix platform".into()))
+            Err(cu_core::Error::Unsupported(
+                "the daemon client needs Unix-domain sockets (Unix, or Windows 10 1803+)".into(),
+            ))
         }
     })
 }
@@ -644,7 +646,7 @@ pub unsafe extern "C" fn cu_events_next(
         }
         let events = unsafe { borrow(events) }?;
         let cancel = unsafe { cancel_arg(cancel) }?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         {
             let timeout = u64::try_from(timeout_ms).ok().map(std::time::Duration::from_millis);
             if let Some((event, pixels)) = events.next(timeout, cancel)? {
@@ -655,7 +657,7 @@ pub unsafe extern "C" fn cu_events_next(
             }
             Ok(())
         }
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         {
             let _ = (events, cancel, timeout_ms);
             Ok(())
@@ -671,9 +673,9 @@ pub unsafe extern "C" fn cu_events_close(events: *const cu_events_t) -> cu_statu
     guard(|| {
         // SAFETY: the caller passes a live handle.
         let events = unsafe { borrow(events) }?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         events.close();
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let _ = events;
         Ok(())
     })
@@ -687,9 +689,9 @@ pub unsafe extern "C" fn cu_events_is_closed(events: *const cu_events_t, out: *m
         check_out(out, "out")?;
         // SAFETY: the caller passes a live handle and writable storage.
         let events = unsafe { borrow(events) }?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let closed = events.is_closed();
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let closed = {
             let _ = events;
             true

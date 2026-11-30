@@ -7,6 +7,10 @@
 //! * Go (cgo) — when `go` is installed.
 //!
 //! A missing optional toolchain skips that test with a note on stderr rather than failing.
+//!
+//! Unix only: the build lines assume a `cc`-style driver with `-l`/rpath flags. On Windows the
+//! library builds (`cu_ffi.dll` + import library) but the examples are not compiled here.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

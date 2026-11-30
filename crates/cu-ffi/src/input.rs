@@ -297,7 +297,7 @@ fn run_local(c: &Computer, actions: &[Action], stop_on_error: bool) -> Batch {
 }
 
 /// A daemon runs the whole batch in one round trip, atomically with respect to other clients.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn run_daemon(
     client: &cu_daemon::Client,
     actions: Vec<Action>,
@@ -368,12 +368,12 @@ pub unsafe extern "C" fn cu_perform_batch(
         let c = unsafe { self::computer(computer) }?;
         let actions: Vec<Action> =
             parse_json(unsafe { str_arg(actions_json, "actions_json") }?, "actions_json")?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let batch = match &c.daemon {
             Some(client) => run_daemon(client, actions, stop_on_error)?,
             None => run_local(c, &actions, stop_on_error),
         };
-        #[cfg(not(unix))]
+        #[cfg(not(any(unix, windows)))]
         let batch = run_local(c, &actions, stop_on_error);
         // SAFETY: both pointers were checked for NULL and are writable per the contract.
         unsafe {
