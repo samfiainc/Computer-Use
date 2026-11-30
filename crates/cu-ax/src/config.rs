@@ -251,7 +251,7 @@ pub struct SnapshotStats {
 }
 
 impl SnapshotStats {
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     pub(crate) fn of(source: SnapshotSource) -> Self {
         Self { source, walk: Default::default(), elapsed: Duration::ZERO, subtrees: 0, nodes: 0 }
     }

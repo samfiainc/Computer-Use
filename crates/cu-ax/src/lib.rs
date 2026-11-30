@@ -47,6 +47,13 @@
 //! calling thread — call from the main thread in that case. (AppKit exposes no windows of a
 //! process while the screen is locked.)
 //!
+//! # Windows
+//!
+//! The same [`AxBackend`] API is implemented over UI Automation: one cache request per
+//! element (by default one round trip for a whole application), AX role names mapped from
+//! control types ([`uia`]), `RuntimeId`-based ids, pattern-based actions and UIA event
+//! handlers feeding the same [`ChangeEvent`]s.
+//!
 //! # Other platforms
 //!
 //! Everything compiles and returns [`Error::Unsupported`](cu_core::Error).
@@ -78,7 +85,13 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{AxBackend, EnhancedUi};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod win;
+#[cfg(windows)]
+pub use win::{AxBackend, EnhancedUi};
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod stub;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub use stub::{AxBackend, EnhancedUi};

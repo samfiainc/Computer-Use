@@ -259,6 +259,60 @@ pub const ELEMENT_PROPERTIES: &[i32] = &[
     property::IS_SCROLL_PATTERN_AVAILABLE,
 ];
 
+/// UIA property names (as in `UIA_<Name>PropertyId`) of the properties this crate knows.
+pub const PROPERTY_NAMES: &[(i32, &str)] = &[
+    (property::RUNTIME_ID, "RuntimeId"),
+    (property::BOUNDING_RECTANGLE, "BoundingRectangle"),
+    (property::PROCESS_ID, "ProcessId"),
+    (property::CONTROL_TYPE, "ControlType"),
+    (property::LOCALIZED_CONTROL_TYPE, "LocalizedControlType"),
+    (property::NAME, "Name"),
+    (property::HAS_KEYBOARD_FOCUS, "HasKeyboardFocus"),
+    (property::IS_KEYBOARD_FOCUSABLE, "IsKeyboardFocusable"),
+    (property::IS_ENABLED, "IsEnabled"),
+    (property::AUTOMATION_ID, "AutomationId"),
+    (property::CLASS_NAME, "ClassName"),
+    (property::HELP_TEXT, "HelpText"),
+    (property::IS_PASSWORD, "IsPassword"),
+    (property::NATIVE_WINDOW_HANDLE, "NativeWindowHandle"),
+    (property::IS_OFFSCREEN, "IsOffscreen"),
+    (property::IS_EXPAND_COLLAPSE_PATTERN_AVAILABLE, "IsExpandCollapsePatternAvailable"),
+    (property::IS_INVOKE_PATTERN_AVAILABLE, "IsInvokePatternAvailable"),
+    (property::IS_RANGE_VALUE_PATTERN_AVAILABLE, "IsRangeValuePatternAvailable"),
+    (property::IS_SCROLL_PATTERN_AVAILABLE, "IsScrollPatternAvailable"),
+    (property::IS_SCROLL_ITEM_PATTERN_AVAILABLE, "IsScrollItemPatternAvailable"),
+    (property::IS_SELECTION_ITEM_PATTERN_AVAILABLE, "IsSelectionItemPatternAvailable"),
+    (property::IS_TOGGLE_PATTERN_AVAILABLE, "IsTogglePatternAvailable"),
+    (property::IS_VALUE_PATTERN_AVAILABLE, "IsValuePatternAvailable"),
+    (property::IS_WINDOW_PATTERN_AVAILABLE, "IsWindowPatternAvailable"),
+    (property::VALUE_VALUE, "ValueValue"),
+    (property::VALUE_IS_READ_ONLY, "ValueIsReadOnly"),
+    (property::RANGE_VALUE_VALUE, "RangeValueValue"),
+    (property::RANGE_VALUE_IS_READ_ONLY, "RangeValueIsReadOnly"),
+    (property::EXPAND_COLLAPSE_STATE, "ExpandCollapseExpandCollapseState"),
+    (property::SELECTION_ITEM_IS_SELECTED, "SelectionItemIsSelected"),
+    (property::TOGGLE_STATE, "ToggleToggleState"),
+    (property::IS_LEGACY_IACCESSIBLE_PATTERN_AVAILABLE, "IsLegacyIAccessiblePatternAvailable"),
+    (property::LEGACY_IACCESSIBLE_DEFAULT_ACTION, "LegacyIAccessibleDefaultAction"),
+    (property::FULL_DESCRIPTION, "FullDescription"),
+];
+
+/// The name of a property id (see [`PROPERTY_NAMES`]).
+pub fn property_name(id: i32) -> Option<&'static str> {
+    PROPERTY_NAMES.iter().find(|(p, _)| *p == id).map(|(_, n)| *n)
+}
+
+/// The id of a property name: `Name`, `UIA_NamePropertyId` (case-insensitive), or a number.
+pub fn property_id(name: &str) -> Option<i32> {
+    let bare = name.strip_prefix("UIA_").unwrap_or(name);
+    let bare = bare.strip_suffix("PropertyId").unwrap_or(bare);
+    PROPERTY_NAMES
+        .iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(bare))
+        .map(|(p, _)| *p)
+        .or_else(|| name.parse().ok())
+}
+
 /// Where an element sits, as far as its role depends on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Context {
@@ -923,6 +977,18 @@ mod tests {
         {
             assert_ne!(ChangeKind::from_notification(name), ChangeKind::Other, "{name}");
         }
+    }
+
+    #[test]
+    fn property_names_round_trip() {
+        for &p in ELEMENT_PROPERTIES {
+            let name = property_name(p).unwrap_or_else(|| panic!("{p} has no name"));
+            assert_eq!(property_id(name), Some(p));
+        }
+        assert_eq!(property_id("UIA_NamePropertyId"), Some(property::NAME));
+        assert_eq!(property_id("name"), Some(property::NAME));
+        assert_eq!(property_id("30005"), Some(property::NAME));
+        assert_eq!(property_id("AXTitle"), None);
     }
 
     #[test]
