@@ -48,6 +48,32 @@ defended" below.
   cannot make the daemon truncate another file. The kernel drops the lock if the daemon dies.
 * **Bookkeeping files** (`<socket>.shm`) are written `0600` with `O_NOFOLLOW`.
 
+### Windows
+
+The local transport is an `AF_UNIX` socket (`sys::windows`), so the structure above carries
+over, with these differences:
+
+* **Socket directory.** Created with a protected DACL (`D:P(A;OICI;GA;;;<user SID>)(A;OICI;GA;;;SY)`):
+  nothing inherited, only the user and SYSTEM. An existing directory must not be a reparse
+  point (symlink or junction); its ACL is not inspected, so a directory the user points
+  `CU_DAEMON_SOCKET` at keeps whatever ACL it has — the peer checks below still apply.
+* **Socket.** A plain `bind` (no rename dance: the directory is private). A stale socket file
+  (a reparse point) left by a dead daemon is replaced; a regular file or directory is refused.
+* **Peer checks, both sides.** `SIO_AF_UNIX_GETPEERPID` gives the peer's process id as recorded
+  by the kernel at connect time; the process is opened with `PROCESS_QUERY_LIMITED_INFORMATION`
+  and its token's user SID must equal ours. A process this user may not inspect counts as
+  another user. (A pid can be reused once the peer exits; the window is the time between the
+  peer's exit and the check, and a new process of another user would still fail the check.)
+* **Single instance.** `<socket>.lock` held open without write sharing; the holder's pid is
+  readable by others. Bookkeeping files are opened with `FILE_FLAG_OPEN_REPARSE_POINT` and
+  refused if they are reparse points.
+* **Shared memory.** A named file mapping in the session's `Local\` namespace with the same
+  private DACL, created only if the name did not exist (`ERROR_ALREADY_EXISTS` is a retry with a
+  new random name). Readers trust the name because it came from a daemon whose identity they
+  just checked.
+* **Shutdown.** Winsock's `shutdown` does not wake a thread blocked in `recv`, so the daemon also
+  cancels pending I/O on each connection's socket (`CancelIoEx`).
+
 ## Shared memory
 
 * **Name**: `/cu-<pid>-<64 random bits from getentropy>`. Unguessable, so nobody can

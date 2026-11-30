@@ -25,6 +25,14 @@ the system call in their standard libraries, check the socket file's owner inste
 The fallback to `/tmp/cu-<uid>` applies when there is no `HOME` or the path would exceed the
 103-byte limit on Unix socket addresses.
 
+On Windows (10 1803 and later) the same stream socket is an `AF_UNIX` socket at
+`%CU_DAEMON_SOCKET%`, else `%LOCALAPPDATA%\cu\run\daemon.sock`, else `%TEMP%\cu\daemon.sock`
+(at most 107 bytes). The directory the daemon creates gets a protected DACL granting only the
+user and SYSTEM. The peer is identified by process id (`SIO_AF_UNIX_GETPEERPID`) and then by
+the user SID of that process's token, on both sides. Framing, messages and every method are
+identical; the shared-memory ring is a named file mapping (section 7). Python's standard library
+has no `AF_UNIX` on Windows, so a stdlib-only Python client uses the TCP transport there.
+
 ## 2. Framing
 
 Every message, in both directions, is one frame:
@@ -374,6 +382,13 @@ committed only when written). A shared-memory reference is
 ```jsonc
 {"name": "/cu-4711-1a2b3c4d", "slot": 2, "seq": 18, "offset": 134234112, "len": 16384000}
 ```
+
+On Windows the object is a pagefile-backed file mapping named
+`Local\cu-<pid>-<16 random hex digits>` (the logon session's namespace), created with a DACL
+that grants only the daemon's user and SYSTEM, refused if the name already existed, and reserved
+rather than committed (slots are committed as frames are written). Open it with
+`OpenFileMappingW(FILE_MAP_READ, FALSE, name)` and `MapViewOfFile` the whole of it; the layout
+below is the same. It disappears with its last handle or view; there is nothing to unlink.
 
 Open `name` with `shm_open(name, O_RDONLY)`, `fstat` it for the size — and check that its owner
 is your uid and its mode grants nothing to group or others — and `mmap` it read-only and shared. Keep the mapping for the life of the connection; the name changes only when the
