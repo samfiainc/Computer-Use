@@ -1,4 +1,12 @@
-//! macOS privacy (TCC) permissions: check, request, and open the right System Settings pane.
+//! macOS privacy (TCC) permissions: check, request, and open the right System Settings pane —
+//! and, on Windows, the limits that take their place.
+//!
+//! **Windows** has no grants for screen capture, input or UI automation: every check reports
+//! [`PermissionState::Granted`]. What does stop an agent there is reported by [`limits`] and
+//! [`can_drive`]: User Interface Privilege Isolation (a non-elevated process cannot send input
+//! or window messages to an elevated app; the toolkit maps the resulting access-denied errors
+//! to [`Error::PermissionDenied`] for Accessibility) and the secure desktop (lock screen, UAC
+//! prompt), which nothing can drive. [`help`] explains the current situation in words.
 //!
 //! Checks are cheap and never prompt. [`request`] may show a one-time system prompt; call it
 //! once in response to a user action, never in a loop. Permissions are granted to the
@@ -9,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use cu_core::{Error, Permission, Result};
 use serde::{Deserialize, Serialize};
+
+pub use crate::winlogic::IntegrityLevel;
 
 /// The state of one permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -29,7 +39,7 @@ impl PermissionState {
         self == PermissionState::Granted
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
     fn from_bool(granted: bool) -> Self {
         if granted {
             PermissionState::Granted
@@ -327,7 +337,129 @@ pub fn attribution() -> crate::attribution::Attribution {
 /// Version-specific behaviour worth telling a user about `permission`, for the running macOS
 /// (see [`caveats_for`]).
 pub fn caveats(permission: Permission) -> Vec<&'static str> {
+    if cfg!(windows) {
+        return windows_caveats(permission);
+    }
     caveats_for(permission, crate::system::os_version().ok())
+}
+
+/// What a user should know about `permission` on Windows, where nothing needs granting.
+pub fn windows_caveats(permission: Permission) -> Vec<&'static str> {
+    let mut out = vec![
+        "Windows has no privacy grant for this; it is always reported as granted.",
+        "A non-elevated process cannot send input or window messages to an elevated (\"Run as \
+         administrator\") app (User Interface Privilege Isolation); such calls fail with \
+         PermissionDenied. Run the agent elevated, or the target app non-elevated, to drive it.",
+        "Nothing can be driven while the lock screen or a UAC prompt (the secure desktop) is shown.",
+    ];
+    if permission == Permission::Automation {
+        out.push("automation(bundle_id) reports whether UIPI lets this process drive that running app.");
+    }
+    out
+}
+
+/// Limits on driving other apps that are not permission grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    /// This process's integrity level (Windows only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integrity: Option<IntegrityLevel>,
+    /// This process runs elevated (Windows high integrity or above), so UIPI blocks nothing.
+    pub elevated: bool,
+    /// This process has `uiAccess` (exempt from UIPI).
+    pub ui_access: bool,
+    /// The input desktop is not the user's (lock screen, UAC prompt, screen saver); `None` when
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure_desktop: Option<bool>,
+}
+
+/// The current [`Limits`]. On macOS only `secure_desktop` (the screen is locked) is filled in.
+pub fn limits() -> Limits {
+    #[cfg(windows)]
+    {
+        let (level, ui_access) = crate::win::procs::own_integrity();
+        Limits {
+            integrity: Some(level),
+            elevated: level >= IntegrityLevel::High,
+            ui_access,
+            secure_desktop: crate::system::session().ok().and_then(|s| s.screen_locked),
+        }
+    }
+    #[cfg(not(windows))]
+    Limits {
+        integrity: None,
+        elevated: false,
+        ui_access: false,
+        secure_desktop: crate::system::session().ok().and_then(|s| s.screen_locked),
+    }
+}
+
+/// Whether this process may drive (send input and window messages to) the app with `pid`:
+/// on Windows the UIPI rule (an app whose integrity level cannot be read is assumed elevated);
+/// on macOS whether Accessibility is granted. `None` when unknown.
+pub fn can_drive(pid: cu_core::Pid) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        Some(crate::win::procs::can_drive(pid))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = pid;
+        Some(check(Permission::Accessibility).is_granted())
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// A ready-to-show explanation of what, if anything, stands between this process and driving
+/// the desktop: missing grants and where to give them (macOS), or the UIPI / secure-desktop
+/// situation and which running apps cannot be driven (Windows).
+pub fn help() -> String {
+    #[cfg(windows)]
+    {
+        let l = limits();
+        let mut s = String::from("No permission needs granting on Windows.");
+        if l.secure_desktop == Some(true) {
+            s.push_str(
+                " The lock screen or a UAC prompt is showing: nothing can be driven until the user \
+                 unlocks or answers it.",
+            );
+        }
+        if l.elevated || l.ui_access {
+            s.push_str(" This process is elevated, so every app can be driven.");
+        } else {
+            let blocked: Vec<String> = crate::win::control::running_apps(false)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|a| !crate::win::procs::can_drive(a.pid))
+                .map(|a| format!("{} (pid {})", a.name, a.pid))
+                .collect();
+            if blocked.is_empty() {
+                s.push_str(" No running app is elevated, so all of them can be driven.");
+            } else {
+                s.push_str(&format!(
+                    " These apps run elevated and cannot be driven from this non-elevated process \
+                     (User Interface Privilege Isolation): {}. Run the agent as administrator, or \
+                     restart those apps without elevation.",
+                    blocked.join(", ")
+                ));
+            }
+        }
+        s
+    }
+    #[cfg(not(windows))]
+    {
+        let missing = status().missing();
+        if missing.is_empty() {
+            return "Every permission the toolkit uses is granted.".into();
+        }
+        let a = attribution();
+        missing.iter().map(|&p| format!("{p}: {}", a.explain(p))).collect::<Vec<_>>().join("\n")
+    }
 }
 
 /// Version-specific caveats for `permission` on macOS `os` (`None` = unknown version). Each
@@ -438,7 +570,43 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod imp {
+    use super::PermissionState;
+    use cu_core::{Error, Permission, Result};
+
+    pub fn check(p: Permission) -> PermissionState {
+        match p {
+            Permission::Automation => PermissionState::Unknown,
+            _ => PermissionState::Granted,
+        }
+    }
+    pub fn check_post_events() -> PermissionState {
+        PermissionState::Granted
+    }
+    pub fn request(p: Permission) -> PermissionState {
+        check(p)
+    }
+    pub fn request_post_events() -> PermissionState {
+        PermissionState::Granted
+    }
+    pub fn automation(bundle_id: &str, _ask: bool) -> PermissionState {
+        let apps = crate::win::control::running_apps(false).unwrap_or_default();
+        match apps.iter().find(|a| a.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(bundle_id)))
+        {
+            Some(a) => PermissionState::from_bool(crate::win::procs::can_drive(a.pid)),
+            None => PermissionState::Unknown,
+        }
+    }
+    pub fn open_url(_: &str) -> Result<()> {
+        Err(Error::Unsupported(
+            "Windows has no privacy setting for this; nothing needs granting (see permissions::help())"
+                .into(),
+        ))
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::PermissionState;
     use cu_core::{Error, Permission, Result};

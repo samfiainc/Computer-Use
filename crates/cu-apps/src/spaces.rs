@@ -10,6 +10,15 @@
 //! function returns [`Error::Unsupported`] instead of crashing or failing to link. Their
 //! semantics are reverse-engineered and unverified against any Apple documentation. Call
 //! [`set_private_api_enabled`]`(false)` to make this crate never call them.
+//!
+//! **Windows** virtual desktops map onto the same API. Public (`IVirtualDesktopManager`):
+//! [`spaces_for_window`] (the desktop a window is on) and [`WindowDetails::on_active_space`]
+//! (filled for minimized and cloaked app windows). Undocumented, and subject to
+//! [`set_private_api_enabled`]: [`display_spaces`] reads Explorer's registry state
+//! (`VirtualDesktopIDs`, `CurrentVirtualDesktop`) and returns one entry, display `"Main"`,
+//! since Windows desktops span every monitor. [`active_space`] uses that state, or (public)
+//! the desktop of the foreground window. Space ids are the first eight bytes of the desktop
+//! GUID; `uuid` is the full GUID.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -310,7 +319,29 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod imp {
+    use super::{private_api_enabled, DisplaySpaces};
+    use crate::win::{hwnd, sys, wins};
+    use cu_core::WindowId;
+
+    pub fn active_space() -> Option<u64> {
+        let private = if private_api_enabled() { sys::active_space() } else { None };
+        private.or_else(|| wins::foreground().and_then(sys::window_desktop))
+    }
+    pub fn display_spaces() -> Option<Vec<DisplaySpaces>> {
+        if private_api_enabled() {
+            sys::display_spaces()
+        } else {
+            None
+        }
+    }
+    pub fn spaces_for_window(id: WindowId) -> Option<Vec<u64>> {
+        sys::window_desktop(hwnd(id)).map(|d| vec![d])
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::DisplaySpaces;
     use cu_core::WindowId;
@@ -357,7 +388,7 @@ mod tests {
     fn disabling_private_api_reports_unsupported() {
         // Only flip the flag in this test; others read it but never depend on its value.
         set_private_api_enabled(false);
-        let r = active_space();
+        let r = display_spaces();
         set_private_api_enabled(true);
         assert!(matches!(r, Err(Error::Unsupported(_))));
     }

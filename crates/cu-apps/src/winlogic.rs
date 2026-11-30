@@ -33,10 +33,6 @@ impl PhysRect {
         self.bottom - self.top
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.right <= self.left || self.bottom <= self.top
-    }
-
     fn contains(&self, x: f64, y: f64) -> bool {
         x >= f64::from(self.left)
             && x < f64::from(self.right)
@@ -156,6 +152,7 @@ pub fn phys_rect_to_logical(monitors: &[MonitorGeom], r: &PhysRect) -> Rect {
 }
 
 /// A physical point → global logical points.
+#[cfg_attr(windows, allow(dead_code))] // the inverse of `logical_point_to_phys`, used in tests
 pub fn phys_point_to_logical(monitors: &[MonitorGeom], x: f64, y: f64) -> Point {
     let s = monitor_for_phys_point(monitors, x, y).map_or(1.0, |m| m.scale);
     Point::new(x / s, y / s)
@@ -424,7 +421,6 @@ pub fn quote_args(args: &[String]) -> String {
 // ---- errors --------------------------------------------------------------------------------
 
 pub const ERROR_ACCESS_DENIED: u32 = 5;
-pub const ERROR_INVALID_PARAMETER: u32 = 87;
 pub const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
 pub const ERROR_FILE_NOT_FOUND: u32 = 2;
 pub const ERROR_PATH_NOT_FOUND: u32 = 3;

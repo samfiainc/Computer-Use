@@ -34,7 +34,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use cu_core::{AppControl, AppInfo, Error, Pid, Point, Rect, Result, Size, WindowId, WindowInfo};
+use cu_core::{AppControl, AppInfo, Pid};
+#[cfg(not(windows))]
+use cu_core::{Error, Point, Rect, Result, Size, WindowId, WindowInfo};
 use serde::{Deserialize, Serialize};
 
 pub mod attribution;
@@ -49,6 +51,9 @@ mod winlogic;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(windows)]
+#[path = "windows/mod.rs"]
+mod win;
 
 pub use changes::{Change, ChangeEvent, ChangeMask, ChangeSource, InterestGuard, Subscription};
 pub use occlusion::{HitClass, OcclusionOptions, Visibility};
@@ -170,6 +175,8 @@ impl Apps {
             mac::watcher::Watcher::get();
             mac::monitor::Monitor::get();
         }
+        #[cfg(windows)]
+        win::monitor::Monitor::get();
         Self::default()
     }
 
@@ -205,6 +212,8 @@ impl Apps {
     pub fn changes(&self) -> ChangeSource {
         #[cfg(target_os = "macos")]
         mac::monitor::Monitor::get();
+        #[cfg(windows)]
+        win::monitor::Monitor::get();
         changes::global().clone()
     }
 
@@ -478,12 +487,16 @@ impl AppControl for Apps {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+#[path = "windows/apps_impl.rs"]
+mod windows_impl;
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn unsupported<T>() -> Result<T> {
     Err(Error::Unsupported("app and window control is only implemented on macOS".into()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[allow(unused_variables)]
 impl Apps {
     pub fn running_apps_with(&self, include_background: bool) -> Result<Vec<AppInfo>> {
@@ -575,7 +588,7 @@ impl Apps {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[allow(unused_variables)]
 impl AppControl for Apps {
     fn running_apps(&self) -> Result<Vec<AppInfo>> {
@@ -625,7 +638,7 @@ mod tests {
         assert_eq!(json, "\"finished_launching\"");
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     #[test]
     fn everything_is_unsupported_off_macos() {
         let a = Apps::new();

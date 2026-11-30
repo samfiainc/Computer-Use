@@ -1,11 +1,16 @@
-//! Cheap system facts useful to agents: OS version, displays, appearance, locale.
+//! Cheap system facts useful to agents: OS version, displays, appearance, locale, session.
+//!
+//! On Windows: the version comes from `RtlGetVersion` (Windows 11 reports 10.0 with build
+//! ≥ 22000 as `patch`), displays are the monitors in logical points (id = `n` of
+//! `\\.\DISPLAYn`), dark mode is `AppsUseLightTheme = 0`, the locale is `en_US`-style, and the
+//! session is locked while the input desktop is not the user's (lock screen, UAC prompt).
 
 use cu_core::{DisplayInfo, Rect, Result, WindowInfo};
 use serde::{Deserialize, Serialize};
 
 use crate::window::covers_display;
 
-/// The running macOS version.
+/// The running OS version (macOS, or Windows `major.minor.build`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct OsVersion {
     pub major: u32,
@@ -38,7 +43,8 @@ pub struct SystemInfo {
     pub locale: String,
 }
 
-/// The running macOS version (`NSProcessInfo.operatingSystemVersion`).
+/// The running OS version (`NSProcessInfo.operatingSystemVersion` on macOS, `RtlGetVersion`
+/// on Windows).
 pub fn os_version() -> Result<OsVersion> {
     imp::os_version()
 }
@@ -173,13 +179,36 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+mod imp {
+    use super::OsVersion;
+    use crate::win::{dpi, sys};
+    use cu_core::{DisplayInfo, Result};
+
+    pub fn os_version() -> Result<OsVersion> {
+        sys::os_version()
+    }
+    pub fn displays() -> Result<Vec<DisplayInfo>> {
+        dpi::displays()
+    }
+    pub fn dark_mode() -> Result<bool> {
+        sys::dark_mode()
+    }
+    pub fn locale() -> Result<String> {
+        sys::locale()
+    }
+    pub fn session() -> Result<super::SessionState> {
+        sys::session()
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 mod imp {
     use super::OsVersion;
     use cu_core::{DisplayInfo, Error, Result};
 
     fn unsupported<T>() -> Result<T> {
-        Err(Error::Unsupported("system info is macOS-only".into()))
+        Err(Error::Unsupported("system info is only implemented on macOS and Windows".into()))
     }
     pub fn os_version() -> Result<OsVersion> {
         unsupported()
