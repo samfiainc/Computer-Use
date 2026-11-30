@@ -8,6 +8,12 @@ when it ends, OSWorld's own evaluator scores the guest. Scoring code is never to
     .venv/bin/python run.py --run-id pilot --tasks tasks/pilot30.json
     .venv/bin/python run.py --run-id pilot --tasks tasks/pilot30.json            # resumes
     .venv/bin/python run.py --run-id smoke --task os/94d95f96-9699-4208-98ba-3c3119edf9c2
+    .venv/bin/python run.py --run-id fast --tasks tasks/speed20.json --profile fast \
+        --mcp-bin ../../target/fast/release/cu-osworld-mcp --vnc 127.0.0.1:27900
+
+`--profile fast` uses system_prompt_fast.md and, when it exists, the claude CLI arguments and
+environment in ../latency/recommended.json (override with --claude-config). Without the new
+flags the runner behaves exactly as before.
 
 Results go to results/<run-id>/: summary.json, summary.md, and tasks/<domain>/<id>/ with
 result.json, steps.jsonl (small, committed) plus transcript.jsonl and screenshots/ (ignored).
@@ -35,6 +41,19 @@ REPO = HERE.parent.parent
 MCP_BIN = REPO / "target" / "cu-osworld" / "release" / "cu-osworld-mcp"
 CLAUDE = shutil.which("claude") or "/opt/homebrew/bin/claude"
 EXAMPLES = OSWORLD / "evaluation_examples"
+PROFILES = {"default": "system_prompt.md", "fast": "system_prompt_fast.md"}
+RECOMMENDED_CLAUDE_CONFIG = REPO / "bench" / "latency" / "recommended.json"
+# Extra claude arguments that would loosen the session's isolation or break the transcript parser.
+LOCKED_CLAUDE_ARGS = {
+    "-p", "--print", "--tools", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
+    "--mcp-config", "--strict-mcp-config", "--permission-mode", "--setting-sources", "--model",
+    "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--add-dir", "--system-prompt",
+    "--system-prompt-file", "--append-system-prompt", "--append-system-prompt-file", "--output-format",
+    "--input-format", "--plugin-dir", "--agents", "--resume", "--continue", "-c", "-r", "--max-turns",
+}
+LOCKED_CLAUDE_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR")
+# `--settings` from a config file may only carry these keys (no permissions, hooks, env, servers).
+ALLOWED_SETTINGS_KEYS = {"fastMode", "alwaysThinkingEnabled", "effortLevel"}
 
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(OSWORLD))
@@ -72,7 +91,7 @@ def make_env(args):
         provider_name="docker",
         path_to_vm=str(qemu_vm.OVERLAY),
         action_space="pyautogui",
-        cache_dir=str(HERE / "cache"),
+        cache_dir=str(args.cache_dir),
         screen_size=(1920, 1080),
         headless=True,
         require_a11y_tree=False,   # the agent reads the tree itself, through the MCP server
@@ -86,8 +105,44 @@ def make_env(args):
     return env, qemu_vm
 
 
-def build_system_prompt(max_steps: int) -> str:
-    return (HERE / "system_prompt.md").read_text(encoding="utf-8").replace("{max_steps}", str(max_steps))
+def build_system_prompt(max_steps: int, profile: str = "default") -> str:
+    return (HERE / PROFILES[profile]).read_text(encoding="utf-8").replace("{max_steps}", str(max_steps))
+
+
+def load_claude_config(path: Path | None) -> dict:
+    """Extra `claude` CLI arguments and environment from a JSON file.
+
+    Accepts `{"args": [...], "env": {...}}` (also `extra_args` / `claude_args` / `cli_args` for the
+    list). Arguments that would loosen the session's isolation or change the output format, and
+    credentials or endpoints in `env`, are refused.
+    """
+    if path is None:
+        return {"args": [], "env": {}}
+    data = json.loads(Path(path).read_text())
+    args = next((data[k] for k in ("args", "extra_args", "claude_args", "cli_args") if k in data), [])
+    env = data.get("env") or {}
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ValueError(f"{path}: the argument list must be a list of strings")
+    if not isinstance(env, dict):
+        raise ValueError(f"{path}: env must be an object")
+    for i, a in enumerate(args):
+        flag, _, inline = a.partition("=")
+        if flag in LOCKED_CLAUDE_ARGS:
+            raise ValueError(f"{path}: {a!r} is set by the runner (the model by run.py --model) "
+                             "and may not be overridden")
+        if flag == "--settings":
+            value = inline or (args[i + 1] if i + 1 < len(args) else "")
+            try:
+                keys = set(json.loads(value))
+            except (ValueError, TypeError):
+                raise ValueError(f"{path}: --settings must be followed by inline JSON, got {value!r}") from None
+            if keys - ALLOWED_SETTINGS_KEYS:
+                raise ValueError(f"{path}: --settings may only set {sorted(ALLOWED_SETTINGS_KEYS)}, "
+                                 f"not {sorted(keys - ALLOWED_SETTINGS_KEYS)}")
+    for k in env:
+        if k in LOCKED_CLAUDE_ENV:
+            raise ValueError(f"{path}: env {k!r} may not be set from a config file")
+    return {"args": args, "env": {k: str(v) for k, v in env.items()}}
 
 
 def claude_command(args, mcp_config: Path, system_prompt: str, instruction: str) -> list[str]:
@@ -105,14 +160,14 @@ def claude_command(args, mcp_config: Path, system_prompt: str, instruction: str)
         "--no-session-persistence",
         "--max-turns", str(args.max_turns),
         "--output-format", "stream-json", "--verbose",
-    ] + (["--effort", args.effort] if args.effort else [])
+    ] + (["--effort", args.effort] if args.effort else []) + list(getattr(args, "claude_extra", {}).get("args", []))
 
 
 def mcp_config(args, qemu_vm, step_log: Path) -> dict:
     return {"mcpServers": {"guest": {
-        "command": str(MCP_BIN),
+        "command": str(getattr(args, "mcp_bin", None) or MCP_BIN),
         "args": ["--url", qemu_vm.server_url()],
-        "env": {
+        "env": ({"CU_OSWORLD_VNC": args.vnc} if getattr(args, "vnc", None) else {}) | {
             "CU_OSWORLD_MAX_STEPS": str(args.max_steps),
             "CU_OSWORLD_STEP_LOG": str(step_log),
             "CU_MCP_OBSERVE": args.observe,
@@ -160,9 +215,10 @@ def run_agent(args, qemu_vm, task_dir: Path, instruction: str) -> dict:
     work = Path(tempfile.mkdtemp(prefix="cu-osworld-agent-"))   # empty cwd: nothing to read
     config = work / "mcp.json"
     config.write_text(json.dumps(mcp_config(args, qemu_vm, step_log)))
-    cmd = claude_command(args, config, build_system_prompt(args.max_steps), instruction)
+    cmd = claude_command(args, config, build_system_prompt(args.max_steps, args.profile), instruction)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "CU_"))}
     env["MAX_MCP_OUTPUT_TOKENS"] = "40000"
+    env.update(getattr(args, "claude_extra", {}).get("env", {}))
 
     out = {"marker": None, "final_text": "", "tool_calls": 0, "turns": 0, "model": None, "tools": [],
            "usage": {}, "cost_usd": None, "is_error": False, "terminal_reason": None, "limit_hit": False,
@@ -322,7 +378,7 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
             except BaseException:
                 # OSWorld caches setup downloads by name and reuses whatever is there; a download
                 # cut short (Ctrl-C, a crash) would otherwise be served truncated to later runs.
-                shutil.rmtree(HERE / "cache" / task_id, ignore_errors=True)
+                shutil.rmtree(Path(args.cache_dir) / task_id, ignore_errors=True)
                 raise
             result["reset_seconds"] = round(time.time() - t0, 1)
             time.sleep(args.ready_wait)             # let the apps the setup launched come up
@@ -456,12 +512,42 @@ def main() -> int:
     ap.add_argument("--rerun", action="store_true", help="run tasks again even if they have a result")
     ap.add_argument("--retry-errors", action="store_true", help="run tasks again whose result is an error")
     ap.add_argument("--keep-vm", action="store_true", help="leave the guest running at the end")
+    ap.add_argument("--profile", choices=sorted(PROFILES), default="default",
+                    help="default: system_prompt.md, as before; fast: system_prompt_fast.md plus the claude "
+                         "flags in --claude-config (default ../latency/recommended.json when it exists)")
+    ap.add_argument("--mcp-bin", type=Path, default=None,
+                    help=f"the cu-osworld-mcp binary to give the agent (default {MCP_BIN.relative_to(REPO)})")
+    ap.add_argument("--vnc", metavar="HOST:PORT",
+                    help="pass CU_OSWORLD_VNC=HOST:PORT to the MCP server (the guest's QEMU VNC display)")
+    ap.add_argument("--claude-config", metavar="FILE",
+                    help="JSON {\"args\": [...], \"env\": {...}} of extra claude CLI arguments and environment; "
+                         "'none' for nothing (the fast profile's default is ../latency/recommended.json if present)")
+    ap.add_argument("--cache-dir", type=Path, default=Path(os.environ.get("CU_OSWORLD_CACHE_DIR") or HERE / "cache"),
+                    help="OSWorld's per-task download cache (default $CU_OSWORLD_CACHE_DIR or ./cache); give a "
+                         "second VM its own so two runners never share half-written files")
     args = ap.parse_args()
+    # make_env changes the working directory; resolve the paths the user gave now.
+    args.mcp_bin = args.mcp_bin.expanduser().resolve() if args.mcp_bin else MCP_BIN
+    args.cache_dir = args.cache_dir.expanduser().resolve()
+    config_path = args.claude_config
+    if config_path is None and args.profile == "fast" and RECOMMENDED_CLAUDE_CONFIG.exists():
+        config_path = str(RECOMMENDED_CLAUDE_CONFIG)
+    if config_path in (None, "none", ""):
+        config_path = None
+    elif not Path(config_path).exists():
+        sys.exit(f"--claude-config {config_path}: no such file")
+    try:
+        args.claude_extra = load_claude_config(Path(config_path).resolve() if config_path else None)
+    except ValueError as e:
+        sys.exit(str(e))
+    args.claude_config = str(Path(config_path).resolve()) if config_path else None
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("desktopenv").setLevel(logging.WARNING)
-    if not MCP_BIN.exists():
-        sys.exit(f"{MCP_BIN} is missing: CARGO_TARGET_DIR=target/cu-osworld cargo build --release -p cu-osworld")
+    if not (HERE / PROFILES[args.profile]).exists():
+        sys.exit(f"{HERE / PROFILES[args.profile]} is missing (profile {args.profile})")
+    if not args.mcp_bin.exists():
+        sys.exit(f"{args.mcp_bin} is missing: CARGO_TARGET_DIR=target/cu-osworld cargo build --release -p cu-osworld")
 
     todo: list[tuple[str, str]] = []
     if args.tasks:
@@ -481,6 +567,12 @@ def main() -> int:
             "ready_wait": args.ready_wait, "settle": args.settle, "timeout": args.timeout,
             "claude_code_version": subprocess.run([CLAUDE, "--version"], capture_output=True, text=True).stdout.strip(),
             "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080"}
+    if args.profile != "default" or args.mcp_bin != MCP_BIN or args.vnc or args.claude_config:
+        # Recorded only when a new option is in use, so a default run's summary is as before.
+        meta.update({"profile": args.profile, "system_prompt": PROFILES[args.profile],
+                     "mcp_bin": str(args.mcp_bin), "vnc": args.vnc, "claude_config": args.claude_config,
+                     "claude_extra_args": args.claude_extra["args"],
+                     "claude_extra_env": sorted(args.claude_extra["env"])})
 
     probe = probe_usage(args)
     meta["model"] = probe.get("model")
