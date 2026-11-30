@@ -101,3 +101,40 @@ fn settle_cost_per_turn() {
         table(label, &timings, &log);
     }
 }
+
+/// What each encoder costs for one screenshot of the synthetic desktop: time and bytes on the
+/// wire (base64). Bytes matter more than they look: every turn uploads the whole history.
+#[test]
+fn encoders_time_and_bytes() {
+    use cu_agent::image::{downscale, EncodedImage};
+    use cu_agent::{ImageEncoder, ImageSize, PngEncoder};
+    let frame = scripted::desktop_frame(2560, 1600, cu_core::mock::MockComputer::DISPLAY, 1);
+    let started = std::time::Instant::now();
+    let rgb = downscale(&frame, ImageSize::new(1280, 800));
+    println!("\ndownscale 2560x1600 -> 1280x800: {:.2} ms", ms(started.elapsed()));
+    #[allow(unused_mut)]
+    let mut encoders: Vec<(String, Box<dyn ImageEncoder>)> =
+        vec![("built-in PNG (level 3)".into(), Box::new(PngEncoder::default()))];
+    #[cfg(feature = "image")]
+    {
+        encoders.push(("cu-image PNG".into(), Box::new(cu_agent::CuImageEncoder::png())));
+        for quality in [60u8, 75, 85] {
+            encoders.push((
+                format!("cu-image JPEG q{quality}"),
+                Box::new(cu_agent::CuImageEncoder::jpeg(quality)),
+            ));
+        }
+    }
+    println!("encoder                    encode+base64      bytes");
+    for (name, encoder) in &encoders {
+        let runs = if cfg!(debug_assertions) { 1 } else { 10 };
+        let _ = EncodedImage::encode(&rgb, encoder.as_ref()).unwrap();
+        let started = std::time::Instant::now();
+        let mut bytes = 0;
+        for _ in 0..runs {
+            bytes = EncodedImage::encode(&rgb, encoder.as_ref()).unwrap().base64.len();
+        }
+        println!("{name:<26} {:>10.2} ms {:>7} KB", ms(started.elapsed()) / f64::from(runs), bytes / 1024);
+        assert!(bytes > 0);
+    }
+}

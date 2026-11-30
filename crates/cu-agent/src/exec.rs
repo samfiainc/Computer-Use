@@ -136,7 +136,8 @@ pub struct ExecutorConfig {
     pub max_image_base64_bytes: usize,
     /// When a screenshot is pixel-identical to the previous one sent, say so instead of sending
     /// it again, where the provider allows a text answer (Anthropic, Gemini; OpenAI always
-    /// needs the image). Saves the image tokens and the encode.
+    /// needs the image). Saves the image tokens, the encode, and the upload of the same image
+    /// on every later turn. On by default.
     pub skip_unchanged: bool,
     /// When only part of the screen changed since the previous screenshot, send just that
     /// region (with a note giving its position in full-screenshot pixels) to providers whose
@@ -146,6 +147,23 @@ pub struct ExecutorConfig {
     /// The largest changed region, as a fraction of the screenshot's area, still sent as a crop
     /// under [`send_changed_region`](Self::send_changed_region).
     pub max_region_fraction: f32,
+    /// End a model-requested wait as soon as it has served its purpose (`wait` feature, with
+    /// [`Settle::Adaptive`]): the moment the screen has changed and gone quiet again. A wait
+    /// during which nothing changes, or the screen never stops changing, still lasts its full
+    /// duration. Models ask for generous fixed waits; most of that time is spent looking at a
+    /// screen that finished loading long ago. Key holds and pauses inside gestures are never
+    /// shortened. On by default.
+    pub adaptive_waits: bool,
+    /// Capture and encode the observation while the last part of the settle's quiet period
+    /// is still running, and keep it if the screen is the same when the period ends (`wait`
+    /// feature, with [`Settle::Adaptive`]). The screenshot is identical to the one a serial
+    /// settle-then-capture would produce; the turn is shorter by the capture and encode time.
+    /// On by default.
+    pub overlap_observation: bool,
+    /// The longest gap between two looks at the screen while a settle waits for the UI to
+    /// start reacting (the gap grows from a few milliseconds while nothing happens). Shorter
+    /// notices a reaction sooner at the cost of more small captures.
+    pub settle_poll_max: Duration,
 }
 
 impl Default for ExecutorConfig {
@@ -161,9 +179,12 @@ impl Default for ExecutorConfig {
             tuning: InputTuning::default(),
             keys: KeyOptions::default(),
             max_image_base64_bytes: DEFAULT_MAX_IMAGE_BASE64_BYTES,
-            skip_unchanged: false,
+            skip_unchanged: true,
             send_changed_region: false,
             max_region_fraction: 0.4,
+            adaptive_waits: true,
+            overlap_observation: true,
+            settle_poll_max: Duration::from_millis(24),
         }
     }
 }
@@ -248,6 +269,15 @@ pub enum Produced {
 }
 
 type Sleeper = Arc<dyn Fn(Duration) + Send + Sync>;
+
+/// A screenshot scaled, compared and encoded, not yet adopted as the current one.
+struct Prepared {
+    bounds: cu_core::Rect,
+    rgb: Arc<RgbImage>,
+    encoded: EncodedImage,
+    /// Against the previous screenshot sent; a changed region carries no crop yet.
+    change: ScreenChange,
+}
 
 /// Executes tool calls against a backend. One executor drives one capture target; keep it for
 /// the whole conversation so coordinates are interpreted against the screenshot the model saw.
@@ -549,6 +579,67 @@ impl Executor {
         }
     }
 
+    #[cfg(feature = "wait")]
+    fn settle_options(
+        &self,
+        quiet: Duration,
+        reaction: Duration,
+        timeout: Duration,
+        baseline: Option<Frame>,
+    ) -> cu_wait::SettleOptions {
+        let poll = cu_wait::PollPolicy::default();
+        cu_wait::SettleOptions {
+            quiet,
+            reaction_window: reaction,
+            max_wait: timeout,
+            capture: self.settle_capture(),
+            crop_capture: false,
+            baseline,
+            poll: cu_wait::PollPolicy {
+                max: self.config.settle_poll_max.max(poll.initial).min(poll.max),
+                ..poll
+            },
+            ..cu_wait::SettleOptions::default()
+        }
+    }
+
+    /// A model-requested wait of `d`. With [`ExecutorConfig::adaptive_waits`] it ends early
+    /// once the screen has changed and settled; otherwise (or when the screen cannot be
+    /// watched) it sleeps.
+    fn wait(&mut self, d: Duration) -> Result<()> {
+        let d = d.min(self.config.max_wait);
+        #[cfg(feature = "wait")]
+        if let (true, Settle::Adaptive { quiet, .. }) = (self.config.adaptive_waits, self.config.settle) {
+            // After input this turn, the change to wait for may already be under way: judge
+            // from the frame taken before that input. Otherwise from the screen as it is now.
+            let pending = self.dirty.then(|| self.baseline.clone()).flatten();
+            let judged = pending.is_some();
+            let baseline = pending.or_else(|| self.backend.screen.capture(&self.settle_capture()).ok());
+            if let Some(baseline) = baseline {
+                // Nothing changing for the whole wait is not a reason to stop early, so the
+                // reaction window is the wait itself.
+                let options = self.settle_options(quiet.min(d), d, d, Some(baseline));
+                if let Ok(report) = self.waiter().settle(&options) {
+                    return match report.outcome {
+                        cu_wait::SettleOutcome::Cancelled => Err(Error::Cancelled("interrupted".into())),
+                        cu_wait::SettleOutcome::Stable => {
+                            // The screen is settled: the observation that follows need not
+                            // settle again, and can say what the wait saw.
+                            let effect = crate::wait::effect(&report);
+                            if judged || !self.dirty {
+                                (self.dirty, self.baseline) = (false, None);
+                                self.last_effect = effect;
+                            }
+                            Ok(())
+                        }
+                        _ => Ok(()),
+                    };
+                }
+            }
+        }
+        self.pause(d)
+    }
+
     /// Wait per the settle strategy if input happened since the last wait.
     pub fn settle(&mut self) {
         if !std::mem::take(&mut self.dirty) {
@@ -574,15 +665,7 @@ impl Executor {
             Settle::Adaptive { quiet, reaction, timeout } => {
                 let baseline = self.baseline.take();
                 let judged = baseline.is_some();
-                let options = cu_wait::SettleOptions {
-                    quiet,
-                    reaction_window: reaction,
-                    max_wait: timeout,
-                    capture: self.settle_capture(),
-                    crop_capture: false,
-                    baseline,
-                    ..cu_wait::SettleOptions::default()
-                };
+                let options = self.settle_options(quiet, reaction, timeout, baseline);
                 if let Ok(report) = self.waiter().settle(&options) {
                     self.last_effect = crate::wait::effect(&report).filter(|_| judged);
                 }
@@ -615,24 +698,118 @@ impl Executor {
     /// Settle if needed, then capture, resize and encode a screenshot. Updates the coordinate
     /// map used for subsequent calls and compares the result with the previous screenshot
     /// ([`Observation::change`]).
+    ///
+    /// With [`ExecutorConfig::overlap_observation`] the capture and encode run inside the
+    /// settle's quiet period instead of after it.
     pub fn observe(&mut self) -> Result<Observation> {
+        #[cfg(feature = "wait")]
+        if let Some(observation) = self.observe_overlapped()? {
+            return Ok(observation);
+        }
         self.settle();
         let effect = self.last_effect.take();
         let frame = self.capture(None, self.config.show_cursor)?;
+        let prepared = self.prepare(frame)?;
+        self.commit(prepared, effect)
+    }
+
+    /// Settle and observe with the two overlapped: wait out all but the last part of the
+    /// quiet period, capture and encode during that part, then check that the screen is
+    /// still what it was. `None` when overlapping does not apply (nothing to settle, another
+    /// settle strategy, turned off).
+    #[cfg(feature = "wait")]
+    fn observe_overlapped(&mut self) -> Result<Option<Observation>> {
+        use cu_wait::SettleOutcome;
+        let Settle::Adaptive { quiet, reaction, timeout } = self.config.settle else { return Ok(None) };
+        // The part of the quiet period given to the capture and encode. More than they take
+        // buys nothing; the period as a whole is never shortened.
+        let lead = (quiet / 2).min(Duration::from_millis(50));
+        if !self.dirty || !self.config.overlap_observation || lead.is_zero() {
+            return Ok(None);
+        }
+        self.dirty = false;
+        self.last_effect = None;
+        let baseline = self.baseline.take();
+        let judged = baseline.is_some();
+        let options = self.settle_options(quiet - lead, reaction, timeout, baseline);
+        let waiter = self.waiter();
+        let first = waiter.settle(&options);
+        let serial = |executor: &mut Self, effect: Option<Effect>| -> Result<Option<Observation>> {
+            let frame = executor.capture(None, executor.config.show_cursor)?;
+            let prepared = executor.prepare(frame)?;
+            executor.commit(prepared, effect).map(Some)
+        };
+        let first = match first {
+            Ok(report) if report.outcome == SettleOutcome::Stable => report,
+            // Timed out, cancelled or unwatchable: nothing to overlap with.
+            Ok(report) => return serial(self, crate::wait::effect(&report).filter(|_| judged)),
+            Err(_) => return serial(self, None),
+        };
+        // Time on the waiter's clock, which is the one the quiet period is measured on.
+        let started = waiter.clock().now();
+        let frame = self.capture(None, self.config.show_cursor)?;
+        let prepared = self.prepare(frame)?;
+        let spent = waiter.clock().now().saturating_sub(started);
+        // The rest of the quiet period, judged against the frame the first part ended on.
+        let left = timeout.saturating_sub(first.elapsed);
+        // (After a reaction window in which nothing changed, the quiet period is long over
+        // and one look is enough.)
+        let owed = quiet.saturating_sub(first.quiet_for + spent);
+        let check = self.settle_options(owed, Duration::ZERO, left, first.frame.clone());
+        let mut changed = first.changed;
+        let mut outcome = SettleOutcome::Stable;
+        let mut keep = true;
+        match waiter.settle(&check) {
+            Ok(second) if second.changed => {
+                // It moved again while we were encoding: that screenshot is stale. Wait for a
+                // whole quiet period from here and capture afresh.
+                changed = true;
+                keep = false;
+                let again = self.settle_options(
+                    quiet,
+                    Duration::ZERO,
+                    left.saturating_sub(second.elapsed),
+                    second.frame.clone(),
+                );
+                outcome = waiter.settle(&again).map_or(SettleOutcome::Timeout, |r| r.outcome);
+            }
+            Ok(second) => outcome = second.outcome,
+            Err(_) => {}
+        }
+        let effect = match (outcome, changed) {
+            (SettleOutcome::Cancelled, _) => None,
+            (_, false) => Some(Effect::NoChange),
+            (SettleOutcome::Stable, true) => Some(Effect::Settled),
+            (_, true) => Some(Effect::Unsettled),
+        }
+        .filter(|_| judged);
+        if keep {
+            self.commit(prepared, effect).map(Some)
+        } else {
+            serial(self, effect)
+        }
+    }
+
+    /// Scale, compare and encode a captured frame. Changes nothing in the executor, so the
+    /// result can be thrown away.
+    fn prepare(&self, frame: Frame) -> Result<Prepared> {
         let size = self.sent_size(&frame);
         let rgb = image::downscale(&frame, size);
         let change = self.compare(&rgb, frame.bounds);
         let (rgb, encoded) = match (&change, &self.last_sent) {
             // Identical pixels: reuse the previous encoding.
             (ScreenChange::Unchanged, Some((previous, image, _))) => (previous.clone(), image.clone()),
-            _ => {
-                let rgb = Arc::new(rgb);
-                let (rgb, encoded) = self.encode_within_limit(&frame, rgb)?;
-                (rgb, encoded)
-            }
+            _ => self.encode_within_limit(&frame, Arc::new(rgb))?,
         };
+        Ok(Prepared { bounds: frame.bounds, rgb, encoded, change })
+    }
+
+    /// Make a prepared screenshot the current one: the coordinate map follows it and the next
+    /// screenshot is compared with it.
+    fn commit(&mut self, prepared: Prepared, effect: Option<Effect>) -> Result<Observation> {
+        let Prepared { bounds, rgb, encoded, change } = prepared;
         let size = encoded.size;
-        let map = CoordMap::pixels(frame.bounds, size);
+        let map = CoordMap::pixels(bounds, size);
         self.map = Some(map);
         let change = match change {
             ScreenChange::Changed { region, .. } if size == rgb.size() => {
@@ -844,6 +1021,10 @@ impl Executor {
     /// gated.
     pub fn run(&mut self, ops: &[Op]) -> Result<Vec<Produced>> {
         let mut out = Vec::new();
+        // A call that is nothing but a pause is the model waiting for the screen.
+        if let [Op::Sleep(d)] = ops {
+            return self.wait(*d).map(|()| out);
+        }
         let Some(gate) = self.gate.clone() else {
             self.run_into(ops, &mut out)?;
             return Ok(out);

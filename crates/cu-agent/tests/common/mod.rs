@@ -31,11 +31,13 @@ pub fn cases(path: &str, key: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-/// Config for event assertions: no settling, instant drags, no automatic screenshots.
+/// Config for event assertions: no settling, instant drags, no automatic screenshots, and
+/// every screenshot sent as an image even when the (static) mock screen has not changed.
 pub fn quiet_config() -> ExecutorConfig {
     ExecutorConfig {
         settle: Settle::None,
         screenshot_after_actions: false,
+        skip_unchanged: false,
         tuning: InputTuning { drag_duration_ms: 0, ..InputTuning::default() },
         ..ExecutorConfig::default()
     }

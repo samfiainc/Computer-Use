@@ -143,9 +143,10 @@ fn a_change_hub_makes_settles_event_driven() {
     let outputs = exec.execute_batch(&[anthropic_click()]);
     assert_eq!(texts(&outputs[0].to_json()), ["OK", "Screen changed."]);
     assert_eq!(clock.now(), 140 * MS);
-    // Baseline, coordinate map, reference, the event, the quiet proof and the screenshot: no
-    // polling in between.
-    assert!(screen.captures() <= 7, "{} captures", screen.captures());
+    // Baseline, coordinate map, reference, the event, the quiet proof, the screenshot taken
+    // during the last part of the quiet period and the look that confirms it: no polling in
+    // between.
+    assert!(screen.captures() <= 8, "{} captures", screen.captures());
 }
 
 #[test]
@@ -198,4 +199,85 @@ fn other_strategies_judge_nothing() {
     exec.config_mut().settle = Settle::Fixed(10 * MS);
     let outputs = exec.execute_batch(&[anthropic_click()]);
     assert_eq!(texts(&outputs[0].to_json()), ["OK"]);
+}
+
+/// The observation is captured inside the quiet period. If the screen moves again while it
+/// is being encoded, that screenshot is dropped and the settled screen is captured instead.
+#[test]
+fn an_overlapped_observation_is_dropped_when_the_screen_moves_again() {
+    // Repaints at 40 ms, then once more at 95 ms: inside the last part of the quiet period
+    // that began at 40 ms (which the capture overlaps from 90 ms on).
+    let clock = ManualClock::new();
+    let late = paint(&repainted(), Rect::new(80.0, 48.0, 40.0, 20.0), [9, 9, 9, 255]);
+    let screen = Arc::new(ScriptedScreen::timeline(
+        &clock,
+        vec![(Duration::ZERO, blank()), (40 * MS, repainted()), (95 * MS, late.clone())],
+    ));
+    let mock = MockComputer::new();
+    let backend = ScriptedScreen::backend(&screen, &mock);
+    let mut exec = Executor::new(backend.clone(), ExecutorConfig::default())
+        .with_waiter(Waiter::new(backend).with_clock(Arc::new(clock.clone())));
+    let outputs = exec.execute_batch(&[anthropic_click()]);
+    assert_eq!(texts(&outputs[0].to_json()), ["OK", "Screen changed."]);
+    // The screenshot sent is the final screen, and a full quiet period followed its change.
+    let sent = outputs[0].observation.as_ref().unwrap();
+    let mut reference =
+        Executor::new(mock.backend(), ExecutorConfig { settle: Settle::None, ..ExecutorConfig::default() });
+    mock.set_frame(late);
+    assert_eq!(sent.image, reference.observe().unwrap().image);
+    assert!(clock.now() >= 195 * MS, "{:?}", clock.now());
+
+    // Turned off, settle and capture run in series and agree on the same screenshot.
+    let clock = ManualClock::new();
+    let screen =
+        Arc::new(ScriptedScreen::timeline(&clock, vec![(Duration::ZERO, blank()), (40 * MS, repainted())]));
+    let backend = ScriptedScreen::backend(&screen, &mock);
+    let config = ExecutorConfig { overlap_observation: false, ..ExecutorConfig::default() };
+    let mut serial = Executor::new(backend.clone(), config)
+        .with_waiter(Waiter::new(backend).with_clock(Arc::new(clock.clone())));
+    let outputs = serial.execute_batch(&[anthropic_click()]);
+    assert_eq!(texts(&outputs[0].to_json()), ["OK", "Screen changed."]);
+    // The change at 40 ms, noticed within one poll, then one quiet period.
+    assert!(clock.now() >= 140 * MS && clock.now() < 170 * MS, "{:?}", clock.now());
+}
+
+/// A model-requested wait ends once the screen has changed and settled; with nothing
+/// changing it lasts its full length.
+#[test]
+fn waits_end_when_the_screen_has_changed_and_settled() {
+    let wait = |seconds: f64| {
+        cu_agent::ToolCall::Anthropic(
+            serde_json::from_value(json!({"type": "tool_use", "id": "w", "name": "wait",
+                "toolset_name": "computer", "input": {"duration": seconds}}))
+            .unwrap(),
+        )
+    };
+    // The page finishes loading 300 ms into a 5 s wait.
+    let clock = ManualClock::new();
+    let screen =
+        Arc::new(ScriptedScreen::timeline(&clock, vec![(Duration::ZERO, blank()), (300 * MS, repainted())]));
+    let mock = MockComputer::new();
+    let backend = ScriptedScreen::backend(&screen, &mock);
+    let mut exec = Executor::new(backend.clone(), ExecutorConfig::default())
+        .with_encoder(Arc::new(HeaderOnlyEncoder))
+        .with_waiter(Waiter::new(backend).with_clock(Arc::new(clock.clone())));
+    let outputs = exec.execute_batch(&[wait(5.0)]);
+    assert!(clock.now() >= 400 * MS && clock.now() < 500 * MS, "{:?}", clock.now());
+    // The result says what the wait saw, and carries the settled screenshot.
+    assert_eq!(texts(&outputs[0].to_json()), ["OK", "Screen changed."]);
+    assert!(outputs[0].observation.is_some());
+
+    // Nothing happens: the whole wait, and the result says so.
+    let before = clock.now();
+    let outputs = exec.execute_batch(&[wait(2.0)]);
+    assert_eq!(clock.now() - before, 2000 * MS);
+    assert_eq!(texts(&outputs[0].to_json())[..2], ["OK", "No visible change."]);
+
+    // Turned off, a wait is a sleep.
+    let (_mock, sleeper_exec, sleeps) =
+        common::rig(ExecutorConfig { adaptive_waits: false, ..ExecutorConfig::default() });
+    let mut sleeper_exec = sleeper_exec;
+    sleeper_exec.config_mut().settle = Settle::None;
+    sleeper_exec.execute_batch(&[wait(3.0)]);
+    assert_eq!(*sleeps.lock().unwrap(), [3000 * MS]);
 }
