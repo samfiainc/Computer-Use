@@ -485,7 +485,8 @@ mod tests {
         assert!(signal.wait_quiet(Duration::from_millis(20), Duration::from_secs(5)));
         assert!(started.elapsed() >= Duration::from_millis(20));
 
-        // Changes every 10 ms for 60 ms: quiet (40 ms) can only be reached after they end.
+        // Changes every 10 ms for 60 ms: quiet (200 ms, far above the gaps because hosted CI
+        // runners stall threads for 100 ms and more) can only be reached after they end.
         let producer = {
             let hub = hub.clone();
             std::thread::spawn(move || {
@@ -496,8 +497,8 @@ mod tests {
             })
         };
         let started = Instant::now();
-        assert!(signal.wait_quiet(Duration::from_millis(40), Duration::from_secs(5)));
-        assert!(started.elapsed() >= Duration::from_millis(80), "{:?}", started.elapsed());
+        assert!(signal.wait_quiet(Duration::from_millis(200), Duration::from_secs(5)));
+        assert!(started.elapsed() >= Duration::from_millis(240), "{:?}", started.elapsed());
         producer.join().unwrap();
         assert_eq!(signal.count(), 6);
 
