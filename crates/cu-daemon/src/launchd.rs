@@ -330,7 +330,14 @@ mod tests {
     fn install_and_uninstall_round_trip_in_a_scratch_directory() {
         let dir = std::env::temp_dir().join(format!("cu-daemon-agents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let agent = agent();
+        #[allow(unused_mut)]
+        let mut agent = agent();
+        // `/usr/local/bin/cu` has no drive, so it is not absolute on Windows; the file handling
+        // under test is the same everywhere.
+        #[cfg(windows)]
+        {
+            agent.program = r"C:\Program Files\cu\cu.exe".into();
+        }
         assert!(!agent.uninstall_from(&dir).unwrap(), "nothing installed yet");
         let path = agent.install_to(&dir).unwrap();
         assert_eq!(path, dir.join("dev.computer-use.daemon.plist"));
