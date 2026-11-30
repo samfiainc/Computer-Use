@@ -429,6 +429,11 @@ fn stale_shared_memory_from_a_crashed_daemon_is_reclaimed() {
     assert!(cu_daemon::shm::ShmReader::open(&name).is_ok());
 
     let server = Server::bind(MockComputer::new().backend(), ServerConfig::at(&path)).unwrap().spawn();
+    assert!(!dir.join("d.sock.shm").exists(), "the note is consumed at startup");
+    // Windows has no unlink: a section lives exactly as long as a handle or view of it, so a
+    // crashed daemon's ring vanishes with its process. Here the "crashed daemon" is this test
+    // process, which still holds the forgotten view, so only Unix can check the reclaim.
+    #[cfg(unix)]
     assert!(cu_daemon::shm::ShmReader::open(&name).is_err(), "orphaned ring unlinked at startup");
     // A note that does not look like one of our names is ignored, not unlinked.
     server.stop().unwrap();

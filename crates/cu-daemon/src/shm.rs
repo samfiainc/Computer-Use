@@ -312,22 +312,39 @@ mod os {
         if view.Value.is_null() {
             return Err(io::Error::last_os_error());
         }
-        let mut info = MEMORY_BASIC_INFORMATION::default();
-        // SAFETY: `info` is a valid out-buffer of the size given.
-        let got = unsafe {
-            VirtualQuery(
-                Some(view.Value.cast_const()),
-                &mut info,
-                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-            )
-        };
         let mut map = Mapping { ptr: view.Value.cast(), len: 0, section: Default::default() };
-        if got == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // The reserved size of the view (whole pages; the header says what is used).
-        map.len = info.RegionSize;
+        map.len = view_len(map.ptr)?;
         Ok(map)
+    }
+
+    /// The size of the view based at `base`. `VirtualQuery` describes one run of pages with
+    /// the same state, and a reserved section's view is a committed header followed by
+    /// reserved (and later committed) slots, so the runs that share the view's allocation
+    /// base are added up.
+    fn view_len(base: *const u8) -> io::Result<usize> {
+        let mut len = 0usize;
+        loop {
+            let mut info = MEMORY_BASIC_INFORMATION::default();
+            // SAFETY: `info` is a valid out-buffer of the size given; querying an address
+            // has no other preconditions.
+            let got = unsafe {
+                VirtualQuery(
+                    Some(base.wrapping_add(len).cast()),
+                    &mut info,
+                    std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            };
+            if got == 0 {
+                if len == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                return Ok(len);
+            }
+            if info.AllocationBase.cast_const() != base.cast() || info.RegionSize == 0 {
+                return Ok(len);
+            }
+            len += info.RegionSize;
+        }
     }
 
     /// Commit `len` bytes at `offset` of a writable view (sections are created reserved so
@@ -726,6 +743,12 @@ mod tests {
         assert!(ShmReader::open(&name).is_err(), "name is gone");
         // An existing mapping stays valid after the unlink.
         assert!(reader.is_current(&p.shm));
+        // ...and once the last view goes, so does the Windows section.
+        #[cfg(windows)]
+        {
+            drop(reader);
+            assert!(ShmReader::open(&name).is_err(), "section is gone with its last view");
+        }
         assert!(ShmReader::open("/cu-no-such-object").is_err());
     }
 
