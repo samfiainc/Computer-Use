@@ -12,6 +12,10 @@ SDK or async runtime, so the server starts instantly and depends only on `serde_
   per-request `_meta`, `resultType`, cache hints, header validation, `subscriptions/listen`) and
   the `initialize`-based **2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05** revisions. Each
   response is shaped for the version its request uses.
+- **A task in two or three model turns:** every action returns when the screen has reacted and
+  gone quiet (never after a fixed delay), targets can be named by text and role and are looked
+  up when their step runs, and `batch` is a script that stops at the first failed step. See
+  [Scripting](#scripting-a-task-in-few-turns).
 - **One round trip per step:** every acting tool can return the settled UI (tree, diff or
   screenshot) in the same response, and `batch` runs several actions with one observation.
 - **Tools built for models:** strict JSON Schemas, `readOnlyHint`/`destructiveHint` annotations,
@@ -165,21 +169,21 @@ Over HTTP: `{ "mcpServers": { "computer": { "url": "http://127.0.0.1:8765/mcp" }
 | Tool | What it does | Hints |
 |---|---|---|
 | `screenshot` | Main display, a window, a display, or a region. Returns the image plus `screenshot_id`, size and bounds | read-only |
-| `click` | x/y or `element`; `button`, `count` (2 = double, 3 = triple), held `modifiers` | destructive |
-| `move_mouse` | Hover at x/y or over an element | |
+| `click` | x/y, `element` or `target`; `button`, `count` (2 = double, 3 = triple), held `modifiers` | destructive |
+| `move_mouse` | Hover at x/y, over an element or a `target` | |
 | `drag` | `from` → `to`, optional `duration_ms` | destructive |
-| `scroll` | `direction` + `amount` in wheel notches, at x/y / element / pointer | |
-| `type_text` | Unicode text, optional `submit` (Return) | destructive |
+| `scroll` | `direction` + `amount` in wheel notches, at x/y / element / `target` / pointer | |
+| `type_text` | Unicode text, optional `submit` (Return); with `target`, clicks that field first | destructive |
 | `press_key` | Chord such as `cmd+shift+t`, optional `repeat`; xdotool, OpenAI and DOM key names (`Delete` is forward delete, `BackSpace` the Mac delete key) | destructive |
 | `get_ui_tree` | Compact accessibility tree with `[n]` per element; `diff: true` for changes only | read-only |
 | `find_elements` | Search the tree by `text` and/or `role` (or a `selector` with the `query` feature) | read-only |
-| `press_element` / `set_value` / `focus_element` | Act on an element through accessibility (no mouse) | |
+| `press_element` / `set_value` / `focus_element` | Act on an `element` or `target` through accessibility (no mouse) | |
 | `list_apps` / `list_windows` | Running apps; windows front to back with ids and bounds | read-only |
 | `launch_app` / `activate_app` / `focus_window` / `open_url` | App and window control | |
 | `find_text` | OCR the screen (or a window/region); returns boxes and click-ready centres | read-only |
-| `wait` | Sleep `ms` (or the older text / element_text / element_role condition form) | read-only |
-| `wait_for` | Wait for one condition instead of guessing a delay: `element` (label, index, or selector with `query`) appears / is `enabled` / `disabled` / `focused` / has `value`; `text` on screen (OCR, skipped while the screen is unchanged); `app` or `window` title frontmost; `stable` screen. `gone` inverts; `timeout_ms` (default 5000) | read-only |
-| `batch` | Run up to 50 steps in one call and get one observation back | destructive |
+| `wait` | Sleep `ms`. Rarely the right tool; its description says so. (The older text / element_text / element_role condition form is still accepted but no longer advertised) | read-only |
+| `wait_for` | Wait for one condition instead of guessing a delay: `element` (label, index, or selector with `query`) and/or `role` appears / is `enabled` / `disabled` / `focused` / has `value`; `text` on screen (the accessibility tree first, then OCR where the backend has it, skipped while the screen is unchanged); `app` or `window` title frontmost; `stable` screen. `gone` inverts; `timeout_ms` (default 5000) | read-only |
+| `batch` | Run up to 50 steps as a script and get one observation back | destructive |
 | `computer` | Anthropic-style single tool with an `action` enum (opt-in, see below) | destructive |
 
 The built-in tree format costs about one line per element:
@@ -199,6 +203,93 @@ id. Numbers are assigned per element, not per position: an element keeps its num
 `get_ui_tree`, `find_elements` and observations for as long as the same app is frontmost, and
 new elements get new numbers. A number therefore never silently comes to mean a different
 element.
+
+### Scripting a task in few turns
+
+A model turn costs seconds; an action costs milliseconds. Measured on a real task (save a web
+page as PDF: 47 s, 11 actions, 10 turns), a third of the time was model latency from taking one
+small step per turn, and another third was fixed waits the model asked for because it could not
+know how long the UI needed. Four things remove both:
+
+**Every action settles.** An acting tool returns when the screen has reacted and gone quiet.
+The server captures the screen right before the action, then polls it: it waits up to
+`settle_reaction_ms` (250) for the first change, then until nothing has changed for
+`settle_quiet_ms` (100), and never longer than `settle_ms` (600). The result says what happened:
+
+```text
+clicked (412, 300) = (412, 300) pt; settled after 180 ms; screen changed
+pressed tab; no visible change
+pressed space; not settled after 600 ms; screen still changing
+```
+
+`no visible change` costs the reaction window and nothing more, and tells the model the action
+missed (or that the UI is slower than the window: a late-bound target or `wait_for` covers
+that). Polls are nearly free on backends whose `Frame::sequence` only advances when pixels
+change (VNC, ScreenCaptureKit): equal sequences compare as unchanged without touching pixels,
+and other frames go through cu-wait's sampled differ, which also writes off carets and
+spinners. `settle_actions: false` (`CU_MCP_SETTLE_ACTIONS=0`) restores the old behaviour, where
+only calls that return an observation settle. Per call, `settle: false` skips the settle and
+`settle: {"react_ms": …, "quiet_ms": …, "max_ms": …}` changes its timings; every acting tool
+accepts it, and on `batch` it applies to every step.
+
+**Conditions instead of sleeps.** `wait_for` returns the moment its condition holds. Any acting
+call may also carry one as `wait_for`: the action runs, the condition is awaited, then the
+screen is given its quiet period. A condition that does not come true fails the call.
+
+**Late-bound targets.** Instead of x/y or an element index, `click`, `move_mouse`, `scroll`,
+`type_text`, `press_element`, `set_value` and `focus_element` take a `target`: text and/or role
+(`{"text": "Save", "role": "button"}`, or just `"Save"`), looked up when the step runs. The
+lookup reads the frontmost app's accessibility tree, waits up to `target_timeout_ms` (3000, or
+the target's own `timeout_ms`) for a match to appear, and falls back to OCR when the tree has
+nothing with that text and the backend has a recogniser. It never guesses:
+
+- a label that *equals* the text beats labels that contain it (`Save` next to `Save As…`);
+- a label nested in the control it names (the text inside a button) is that control;
+- disabled matches are passed over while an enabled one exists, and a lone disabled match is
+  waited for until it is enabled;
+- anything still ambiguous is an error, nothing is clicked, and the candidates are listed with
+  indices that work as `element`.
+
+**A batch is a script.** Steps settle one by one, may use targets and `wait_for`, and the batch
+stops at the first failed step. The measured task becomes one call:
+
+```json
+{ "actions": [
+    { "tool": "press_key", "key": "ctrl+p" },
+    { "tool": "click", "target": { "text": "Save", "role": "button" } },
+    { "tool": "type_text", "target": { "role": "textfield", "text": "Name" }, "text": "page.pdf" },
+    { "tool": "click", "target": { "text": "Save", "role": "button" },
+      "wait_for": { "text": "page.pdf saved" } }
+  ],
+  "observe": "diff" }
+```
+
+```text
+1. press_key: pressed ctrl+p; no visible change
+2. click: clicked button "Save" = (270, 180) pt; settled after 388 ms; screen changed
+3. type_text: typed 8 characters into textfield "Name"; settled after 130 ms; screen changed
+4. click: clicked button "Save" = (275, 170) pt; ok: text "page.pdf saved" to appear on screen after 422 ms
+step ms: 0 4 0 4; total 9
+<untrusted-screen-content>
+UI changes (0 marks unchanged; their numbers still apply):
++ text "page.pdf saved"
+</untrusted-screen-content>
+```
+
+(From `tests/script.rs`, where a scripted browser takes 300 ms to open its print dialog, 600 ms
+to finish the preview, 200 ms to open the file dialog and 400 ms to save. Step 1 is reported as
+it looked after 250 ms; step 2 waited for the dialog. The whole script takes what the app
+needs plus three quiet periods: 1.32 s on the test's virtual clock, which is also why the wall
+times in `step ms` are near zero there.) On a failure the summary names the step and the observation
+shows the screen at that point:
+
+```text
+3. type_text: ERROR: no target textfield "Filename" on screen after 300 ms; nothing was done
+step 3 (type_text) failed: stopped; 1 remaining step(s) skipped
+```
+
+Inside a batch the frame one step's settle ended on is the next step's "before" picture, and
+the final observation reuses the last settle, so a step costs one capture more than its polls.
 
 ### One round trip per step
 
@@ -226,21 +317,23 @@ MockApp (pid 4242): UI changes, 3 unchanged; indices of unchanged elements still
 </untrusted-screen-content>
 ```
 
-Before observing, the server waits for the UI to settle. With the default `wait` feature it
-captures the screen just before the action, then lets cu-wait watch it: the wait ends once the
-screen has been quiet for `settle_quiet_ms` (100), carets and spinners are written off as
-noise, and if nothing changes within `settle_reaction_ms` (250) it stops and says so. The
-action's line then ends with its **effect** — `; no visible change`, `; screen changed` or
-`; screen still changing` (a separate block for tools with structured output, an `effect:` line
-in a `batch` summary) — the cheapest possible signal that a click missed, before the model
-retries it blindly. A screenshot observation is the settled frame itself (no second capture); a
-tree observation is confirmed by two agreeing reads after the screen settled. Without the
+The observation shows the UI after the settle described above (which runs for an observing
+call even when `settle_actions` is off). The action's line ends with its **effect** —
+`; no visible change`, `; settled after N ms; screen changed` or
+`; not settled after N ms; screen still changing` (a separate block for tools with structured
+output; an `effect:` line in the summary of a batch whose steps did not settle) — the cheapest
+possible signal that a click missed, before the model retries it blindly. A screenshot
+observation is the settled frame itself (no second capture); a tree observation is confirmed by
+two agreeing reads after the screen settled. Without the
 feature, or without Screen Recording permission, the server pauses 40 ms, then reads
 repeatedly (30 ms apart) until two consecutive reads agree, and reports no effect. Either way
 the wait lasts at most `settle_ms` (default 600); `settle_ms: 0` turns it off. If the observation itself fails (for example,
 Accessibility is not granted), the action's result is still returned, with a line saying why
 there is no observation. Set `observe` in `Config` (`CU_MCP_OBSERVE=diff`) to make a mode the
-default for every acting tool.
+default for every acting tool, and the default of `batch` (which otherwise returns a
+screenshot). The default stays `none`: an action's own line with its effect is the smallest
+result a model can continue from, `diff` is the cheapest look, and a screenshot is for when
+pixels are needed.
 
 ### Tool profiles and token cost
 
@@ -252,8 +345,9 @@ four characters per token:
 |---|---|---|---|
 | `granular` before this audit (no `observe`) | 21 | 12,427 | 3,100 |
 | `granular` before `wait_for` | 21 | 11,542 | 2,890 |
-| `granular` (default) | 22 | 12,225 | 3,060 |
-| `minimal` | 8 | 4,577 | 1,140 |
+| `granular` before scripting (`target`, `settle`, the batch script example) | 22 | 12,225 | 3,060 |
+| `granular` (default) | 22 | 13,401 | 3,350 |
+| `minimal` | 8 | 5,287 | 1,320 |
 | `computer` | 1 | 1,615 | 400 |
 
 `minimal` (`CU_MCP_PROFILE=minimal`) exposes `screenshot`, `get_ui_tree`, `click`, `type_text`,
@@ -281,10 +375,13 @@ already knows the next few steps, it should send them in one `batch` call:
   "observe": "screenshot" }
 ```
 
-A step takes the same arguments as the tool it names. The result is a numbered line per step
-plus one final observation (`observe`: `screenshot`, `tree`, `diff` or `none`), taken after the
-UI settles. By default the batch stops at the first failing step (`stop_on_error`) and reports
-`isError: true`. `pause_ms` adds a delay between steps. Batch steps must pass the server's
+A step takes the same arguments as the tool it names, plus `settle` and `wait_for` (see
+[Scripting](#scripting-a-task-in-few-turns)). The result is a numbered line per step, a
+`step ms:` line with each step's wall time and the total, and one final observation
+(`observe`: `screenshot`, `tree`, `diff` or `none`), taken after the UI settles. By default the
+batch stops at the first failing step (`stop_on_error`), names it (`step 3 (click) failed`) and
+reports `isError: true`; with `stop_on_error: false` it lists the `failed steps`. `pause_ms`
+adds a delay between steps and is rarely needed now that steps settle. Batch steps must pass the server's
 allow/deny, profile and read-only filters. `screenshot` and nested `batch` cannot be steps; ask
 for a screenshot with `observe` instead.
 
@@ -340,9 +437,11 @@ environment variables:
 |---|---|---|
 | `CU_MCP_PROFILE` | `granular` | `granular`, `minimal`, `computer`, or `both` |
 | `CU_MCP_OBSERVE` | `none` | Default `observe` mode of acting tools: `none`, `tree`, `diff`, `screenshot` |
-| `CU_MCP_SETTLE_MS` | `600` | Longest wait for the UI to settle before an observation (0: off) |
+| `CU_MCP_SETTLE_MS` | `600` | Longest wait for the UI to settle after an action or before an observation (0: off) |
 | `CU_MCP_SETTLE_QUIET_MS` | `100` | Quiet period that counts as settled (`wait` feature) |
 | `CU_MCP_SETTLE_REACTION_MS` | `250` | How long to wait for an action to show an effect before reporting none (`wait` feature) |
+| `CU_MCP_SETTLE_ACTIONS` | `1` | Settle after every action, not only before observations (`wait` feature) |
+| `CU_MCP_TARGET_TIMEOUT_MS` | `3000` | How long a late-bound `target` may take to appear |
 | `CU_MCP_TREE_TOKENS` | `4000` | Token budget of one tree observation (`observe` feature) |
 | `CU_MCP_OPEN_URL_SCHEMES` | `http,https,mailto` | Schemes `open_url` accepts; `file` also allows paths, `*` allows anything |
 | `CU_MCP_PAGE_SIZE` | none | Page size of list results (unset: one page) |
@@ -510,6 +609,7 @@ in-memory pipes and real localhost sockets.
 | `tests/security.rs` | DNS rebinding, bearer tokens, size limits, ambiguous framing, slow clients, the connection cap, nested and oversized JSON, the `open_url` and `launch_app` policies |
 | `tests/observe.rs` | `observe` on acting tools, settling, diffs, stable element numbers, the minimal profile and the tool-list budgets, the untrusted-content wrapper |
 | `tests/settle.rs` | (`wait` feature) settles on a scripted screen and a virtual clock: exact timing, the reported effect, the settled frame as the screenshot, an event-driven hub, cancellation |
+| `tests/script.rs` | (`wait` feature) a reactive scripted app on a virtual clock: every action settles for exactly as long as the screen takes, per-call and per-server settle options, the sequence shortcut, targets found / awaited / ambiguous / disabled / read by OCR, a print-to-PDF task as one batch with no fixed waits, failure reporting, frame sharing between steps |
 | `tests/wait_for.rs` | every `wait_for` condition met and timed out, indices / handles / selectors, argument checks, batches, read-only servers, cancellation, an event-driven hub |
 | `tests/gate.rs` | table-driven over every acting tool and `computer` action: a refusing gate lets no input through; approval changes nothing; read-only tools are never gated; multi round-trip and stdio elicitation |
 | `tests/shared_vectors.rs` | the key names, scroll units, coordinates, base64 and encoding vectors shared with cu-agent (`crates/cu-agent/tests/fixtures/shared/vectors.json`) |
@@ -536,6 +636,21 @@ several-fold and noisy; the ratios within the run are the useful part:
 An observation adds microseconds of server time to an action; what it saves is a model round
 trip, which costs seconds. The settle wait before an observation is deliberately not part of
 these numbers; `benches/settle.rs` measures it on its own.
+
+### What scripting costs
+
+`cargo bench -p cu-mcp --bench script` runs on a virtual clock, so waits take no wall time and
+the numbers are the server's own work per call, through the protocol stack (run 2026-11-29 on
+a shared machine, load average about 10):
+
+| Benchmark | Median | What it shows |
+|---|---|---|
+| `settle/off` | 4.8 µs | `press_key` with `settle: false` |
+| `settle/idle_250ms` | 5.7 µs | the same with the default settle on an idle screen: the "before" capture and 9 polls over the 250 ms reaction window add about 1 µs |
+| `settle/reacting_170ms` | 34 µs | a click the screen answers twice (most of it is the scripted app repainting) |
+| `target/click_xy/400` vs `target/click_target/400` | 4.2 µs vs 38 µs | finding `{"text":"Save","role":"button"}` among 400 elements, including the mock cloning its tree: about 85 ns per element |
+| `target/click_xy/4` vs `target/click_target/4` | 4.2 µs vs 5.7 µs | the same on the 4-element mock tree |
+| `script/save_as_pdf` | 0.96 ms | the four-step batch above with its diff: 1.3 s of UI time, under 1 ms of server time |
 
 ### Settling: cu-wait against the previous local loop
 

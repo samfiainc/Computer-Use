@@ -30,7 +30,10 @@ fn call_line(tool: &str, args: serde_json::Value) -> String {
 
 fn server(config: Config) -> (MockComputer, Server) {
     let mock = MockComputer::new();
-    let server = Server::new(mock.backend(), Config { log_level: None, ..config });
+    // No settle after actions: these benches measure the server's own work per call, and the
+    // mock's screen never changes, so every settle would wait out the reaction window.
+    // `benches/script.rs` and `benches/settle.rs` measure settling.
+    let server = Server::new(mock.backend(), Config { log_level: None, settle_actions: false, ..config });
     (mock, server)
 }
 
