@@ -22,7 +22,7 @@
 //! no-op message that resets the refresh timer to its 30 ms base. When the answer to a probe
 //! sent at time `t` has arrived, the local framebuffer is known to include everything the
 //! server had seen by `t`. `frame`, `wait_stable` and `wait_change` probe as needed; a probe
-//! costs 14 bytes out and about 80 bytes back.
+//! costs 22 bytes out and about 80 bytes back.
 
 use std::collections::VecDeque;
 use std::io::{self, BufReader, Read, Write};
@@ -52,12 +52,7 @@ const RECONNECT_DELAY: Duration = Duration::from_millis(200);
 const PROBE_SLOTS: u32 = 8;
 const HISTORY: usize = 64;
 
-const ENCODINGS: [i32; 4] = [
-    proto::ENCODING_RAW,
-    proto::ENCODING_DESKTOP_SIZE,
-    proto::ENCODING_LED_STATE,
-    proto::ENCODING_QEMU_AUDIO,
-];
+const ENCODINGS: [i32; 3] = [proto::ENCODING_RAW, proto::ENCODING_DESKTOP_SIZE, proto::ENCODING_LED_STATE];
 
 /// A rectangle in framebuffer pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,11 +285,11 @@ impl Shared {
         state.probe_count = state.probe_count.wrapping_add(1);
         let pixel =
             ((state.width.saturating_sub(1)).saturating_sub(16 * slot), state.height.saturating_sub(1));
-        let mut message = [0u8; 14];
+        let mut message = [0u8; 22];
         let request = proto::update_request(false, pixel.0 as u16, pixel.1 as u16, 1, 1);
         let bytes: &[u8] = if state.qemu {
-            message[..4].copy_from_slice(&proto::qemu_kick());
-            message[4..].copy_from_slice(&request);
+            message[..12].copy_from_slice(&proto::qemu_kick());
+            message[12..].copy_from_slice(&request);
             &message
         } else {
             &request

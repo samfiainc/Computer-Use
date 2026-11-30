@@ -23,10 +23,6 @@ pub const ENCODING_DESKTOP_SIZE: i32 = -223;
 /// QEMU's caps-lock / num-lock "sync" heuristics, which would otherwise press CapsLock when a
 /// letter's case disagrees with the shift state it has seen.
 pub const ENCODING_LED_STATE: i32 = -261;
-/// QEMU pseudo-encoding: audio. Advertised only so the audio-disable message is legal; see
-/// [`qemu_kick`].
-pub const ENCODING_QEMU_AUDIO: i32 = -259;
-
 /// Pointer button mask bits (RFB buttons 1..=7).
 pub mod button {
     pub const LEFT: u8 = 1 << 0;
@@ -101,12 +97,14 @@ pub fn pointer_event(mask: u8, x: u16, y: u16) -> [u8; 6] {
     [5, mask, x[0], x[1], y[0], y[1]]
 }
 
-/// QEMU's "audio disable" client message. It does nothing when no audio capture is running,
-/// which is always the case here; its use is that QEMU resets its display refresh timer to
-/// the 30 ms base rate on any client message other than the four standard setup / request
-/// ones. Without that, an idle display is only looked at every 0.1 to 3 s.
-pub const fn qemu_kick() -> [u8; 4] {
-    [255, 1, 0, 1]
+/// A QEMU "extended key event" releasing key code 0, which QEMU drops because that key is
+/// not down: nothing reaches the guest. Its use is a side effect: on any client message other
+/// than the four standard setup / request ones, QEMU resets its display refresh timer to the
+/// 30 ms base rate. Without that, an idle display is only looked at every 0.1 to 3 s.
+///
+/// Only for servers whose desktop name says QEMU; others would drop the connection.
+pub const fn qemu_kick() -> [u8; 12] {
+    [255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 }
 
 /// Run the client side of the handshake up to and including SetPixelFormat and SetEncodings.

@@ -147,7 +147,11 @@ fn serve(world: &Arc<Mutex<World>>, mut stream: TcpStream) -> std::io::Result<()
                 world.lock().unwrap().inputs.push(Input::Pointer(b[0], x, y));
             }
             255 => {
-                assert_eq!(read_exact(&mut stream, 3)?, [1, 0, 1], "only the audio-disable kick is expected");
+                assert_eq!(
+                    read_exact(&mut stream, 11)?,
+                    [0; 11],
+                    "only the key-code-0 release kick is expected"
+                );
                 world.lock().unwrap().kicks += 1;
             }
             other => panic!("fake server got client message {other}"),
