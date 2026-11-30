@@ -555,7 +555,9 @@ fn settle_capture(engine: &Engine, max_dimension: Option<u32>) -> CaptureOptions
 /// `None` when the `wait` feature is not built or the screen cannot be captured (no Screen
 /// Recording permission: tree observations then settle on the tree alone).
 pub(crate) fn before(engine: &Engine, max_dimension: Option<u32>) -> Option<Frame> {
-    if !cfg!(feature = "wait") {
+    // A backend that knows it may not capture is not asked to (once per action would be a
+    // lot of refused captures, and on some systems of prompts).
+    if !cfg!(feature = "wait") || engine.backend.screen.has_permission() == Some(false) {
         return None;
     }
     engine.backend.screen.capture(&settle_capture(engine, max_dimension)).ok()
