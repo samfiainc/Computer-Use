@@ -146,7 +146,10 @@ fn launchd_plist_to_a_directory() {
     #[cfg(not(windows))]
     {
         let plist = std::fs::read_to_string(dir.join("dev.cu.test.plist")).unwrap();
-        assert!(plist.contains("<string>daemon</string>") && plist.contains("<string>run</string>"), "{plist}");
+        assert!(
+            plist.contains("<string>daemon</string>") && plist.contains("<string>run</string>"),
+            "{plist}"
+        );
     }
     // Windows: a login item, written as a script instead of the registry entry.
     #[cfg(windows)]

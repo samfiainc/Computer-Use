@@ -101,7 +101,6 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     // On the real machine the facade hosts the daemon, so the capture stream, the
     // accessibility observer and the app monitor push changes to subscribers. The mock (and
     // `--no-events`) take the plain route.
-    #[cfg(unix)]
     let hosted = if events && !ctx.g.mock && cfg!(feature = "system") {
         let policy = match &ctx.g.policy {
             Some(spec) => Some(crate::cmd::policy::load(spec)?),
@@ -113,10 +112,6 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     } else {
         None
     };
-    // The facade does not host a daemon on Windows yet (`Computer::daemon_server` is
-    // Unix-only), so the daemon serves the plain backend and finds changes by polling.
-    #[cfg(windows)]
-    let hosted: Option<(crate::system::DaemonHost, cu_daemon::Server)> = None;
     let (server, how, _host) = match hosted {
         Some((host, server)) => (server, "system, change events pushed", Some(host)),
         None => {

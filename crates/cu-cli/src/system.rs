@@ -134,7 +134,7 @@ mod imp {
         Ok(permissions::attribution().explain(p))
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn host_daemon(
         config: cu_daemon::ServerConfig,
         policy: Option<cu_safety::Policy>,
@@ -205,7 +205,7 @@ mod imp {
         thin()
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn host_daemon(
         _config: cu_daemon::ServerConfig,
         _policy: Option<cu_safety::Policy>,
@@ -267,14 +267,14 @@ pub fn background_input(target: &crate::ctx::Background) -> Result<std::sync::Ar
 /// Keeps what feeds a hosted daemon its change notifications alive; drop it after the server
 /// has stopped.
 #[cfg(any(unix, windows))]
-#[cfg_attr(any(not(feature = "system"), windows), allow(dead_code))]
+#[cfg_attr(not(feature = "system"), allow(dead_code))]
 pub struct DaemonHost(#[allow(dead_code)] Box<dyn std::any::Any>);
 
 /// Bind a daemon on the real machine through the facade (`Computer::daemon_server`): the
 /// capture stream, the accessibility observer and the app monitor drive
 /// `ServerHandle::notify`, so subscribers hear of changes as they happen. `policy` and
 /// `dry_run` wrap the served backend in the safety guard, as `--policy` / `--dry-run` do.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn host_daemon(
     config: cu_daemon::ServerConfig,
     policy: Option<cu_safety::Policy>,
