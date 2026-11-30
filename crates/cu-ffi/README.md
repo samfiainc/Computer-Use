@@ -39,7 +39,11 @@ cu_computer_destroy(computer);
 | `cmake/ComputerUseConfig.cmake` | `find_package(ComputerUse)` → `ComputerUse::computer_use`. |
 | `examples/c`, `examples/swift`, `examples/go` | Complete programs; the test suite builds and runs each one. |
 | `scripts/generate-header.sh` | Regenerates the header. |
-| `scripts/install.sh` | Builds a release library and installs everything under a prefix. |
+| `scripts/install.sh` | Builds a release library (with unwinding) and installs everything under a prefix. |
+| `scripts/verify-install.sh` | Installs to a scratch prefix and builds C consumers against it: pkg-config file, CMake package, dynamic and static. |
+| `bridge/` | `cu-bridge`: the JSON-level operations shared with the Python and Node bindings. |
+| `conformance/` | Cross-language test vectors and their format. |
+| `RELEASING.md` | Manual release steps and what CI would need. |
 
 ## Building and linking
 
@@ -69,8 +73,9 @@ library carries only the mock backend and the daemon client — small, and it bu
   string such as `"permission_denied"`, the same codes the daemon and MCP server use) and
   `cu_last_error_message()` describe it. The last error is per thread and, like `errno`, is not
   reset by successful calls.
-- **Handles.** `cu_computer_t`, `cu_frame_t`, `cu_tree_t`, `cu_matches_t`, `cu_observation_t`
-  and `cu_text_regions_t` are opaque, each with one `*_destroy`. Destroy functions accept
+- **Handles.** `cu_computer_t`, `cu_frame_t`, `cu_tree_t`, `cu_matches_t`, `cu_observation_t`,
+  `cu_text_regions_t`, `cu_cancel_t`, `cu_observer_t` and `cu_events_t` are opaque, each with
+  one `*_destroy`. Destroy functions accept
   NULL. A NULL handle or a handle of the wrong type is `CU_ERR_INVALID_ARGUMENT`. Destroying
   a handle twice, or using it afterwards, is undefined behaviour. Objects obtained from a
   computer (frames, trees, observations, match lists) own their data and may outlive it.
@@ -83,18 +88,75 @@ library carries only the mock backend and the daemon client — small, and it bu
   destruction must be exclusive. In languages that move work between OS threads (Go), read
   the last error on the thread that made the failing call — see `examples/go`.
 - **Panics** never unwind into your code. They are caught at the boundary and returned as
-  `CU_ERR_PANIC`. A library built with `panic = "abort"` (this workspace's release profile)
-  aborts the process instead.
+  `CU_ERR_PANIC`, and the handle that was in use stays valid (see [Panics](#panics)).
+- **Cancellation.** Blocking calls take an optional `cu_cancel_t`; `cu_cancel_fire` from any
+  thread makes them return `CU_ERR_CANCELLED` promptly. A fired token stays fired.
+- **Numbers.** Coordinates and sizes must be finite: NaN or an infinity is
+  `CU_ERR_INVALID_ARGUMENT` before any input is sent. Unknown keys in a JSON options object
+  are errors too, so a misspelt option never silently does nothing.
 - **ABI version.** `cu_abi_version()` must equal the `CU_ABI_VERSION` you compiled against.
   It changes only when something existing changes incompatibly; additions keep the number.
 - **Enumerations** are integer typedefs with `#define`d values, so every field has a fixed
   size and an out-of-range value is an ordinary error.
 
+## Waiting, stepping and looking
+
+Everything the Rust toolkit gained for agent loops is here with the same JSON vocabulary the
+Python and Node bindings use (all three wrap the `cu-bridge` crate in `bridge/`):
+
+| Function | What it does |
+|---|---|
+| `cu_settle` | Return when the screen has been quiet for a moment; hands back the settled frame. |
+| `cu_act_and_settle` | Perform actions, settle, and report `no_change` / `settled` / `unsettled`. |
+| `cu_wait_for` | Wait for an element, window, app, on-screen text, a screen or focus change, or a delay. |
+| `cu_observer_create`, `cu_observer_observe`, `cu_observer_reset` | Observe turn after turn with stable mark numbers; later turns render as deltas. |
+| `cu_step` | Act → settle → wait → observe in one call, optionally through an observer. |
+| `cu_frame_annotate`, `cu_frame_annotate_observation` | Set-of-marks overlay on a copy of a frame. |
+| `cu_frame_diff_json`, `cu_frame_content_hash`, `cu_frame_equal` | What changed between two frames. |
+| `cu_subscribe`, `cu_events_next`, `cu_events_close` | Daemon events (frames, focus, apps, kill switch) with timeout and cancel. |
+| `cu_cancel_create`, `cu_cancel_fire` | Cancellation tokens for all of the blocking calls above. |
+
+```c
+cu_cancel_t *cancel; cu_cancel_create(&cancel);      /* fire from a "stop" button's thread */
+char *report; cu_observation_t *obs; cu_frame_t *screen;
+cu_step(computer, observer,
+        "{\"actions\":[{\"type\":\"click\",\"at\":{\"x\":340,\"y\":415}}],\"observe\":true}",
+        cancel, &report, &obs, &screen);             /* CU_ERR_CANCELLED if fired meanwhile */
+```
+
+`examples/c/selftest.c` is a complete program using these.
+
+## Panics
+
+A Rust panic inside the library must not take your process down, so every entry point runs
+under `catch_unwind` and reports `CU_ERR_PANIC` (code `"panic"`, message `internal panic: …`).
+That only works in a library **built with unwinding**:
+
+- `scripts/install.sh` builds with `panic = "unwind"` (it sets `CARGO_PROFILE_RELEASE_PANIC`
+  for its own build). This is what you should ship. `scripts/verify-install.sh` proves it by
+  running `cu_selftest_panic()` against the installed release library, dynamic and static.
+- A plain `cargo build -p cu-ffi --release` inherits the workspace profile, `panic = "abort"`
+  (right for the toolkit's own binaries): a panic then ends the process. Build with
+  `CARGO_PROFILE_RELEASE_PANIC=unwind cargo build -p cu-ffi --release` instead, or use the
+  install script. `CU_FFI_PANIC=abort scripts/install.sh` opts into the abort build on purpose.
+- `cu_panic_aborts()` tells you at run time which kind you loaded.
+
+After a contained panic the handle that was in use is still valid and safe to keep using or
+destroy; the toolkit's shared state is guarded by poison-tolerant locks.
+
+## Conformance across languages
+
+`conformance/vectors.json` is one file of test vectors (mock-only) replayed by the Rust
+reference, this C ABI (`tests/conformance.rs`), the Python binding and the Node binding; all
+four must produce the same mock event sequences and outputs. See `conformance/README.md`.
+
 ## Testing your integration without a machine
 
 `cu_computer_create_mock` gives a fake computer (one display, one app, a window with a text
 field and an OK button) that records input instead of sending it:
-`cu_mock_take_events_json`, `cu_mock_set_tree_json`, `cu_mock_set_text_json`,
+`cu_mock_take_events_json`, `cu_mock_events_json` (the canonical `{"event","data"}` shape shared
+with the other bindings), `cu_mock_event_count`, `cu_mock_clear_events`,
+`cu_mock_release_all_count`, `cu_mock_set_tree_json`, `cu_mock_set_text_json`,
 `cu_mock_set_frame`, `cu_mock_set_trusted`. All three examples run against it.
 
 ## Changing the API
