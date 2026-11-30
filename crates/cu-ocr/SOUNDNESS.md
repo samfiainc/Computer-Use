@@ -8,7 +8,7 @@ in-memory images only: no screen capture, no input, no permission prompts.
 
 ## What was checked
 
-### `src/vision.rs` (the only file with `unsafe` in the library)
+### `src/vision.rs` (the only file with `unsafe` in the library on macOS)
 
 **Frame to `CGImage` (`cg_image`)**
 - `CGDataProviderCreateWithData` over the frame's `Arc<[u8]>`. `info` is a `Box<Arc<[u8]>>`
@@ -85,6 +85,20 @@ object is shared across threads concurrently. Handlers and `CGImage`s are per ca
 - `normalized_roi` keeps the region of interest inside the unit square. `x + w <= 1` and
   `y + h <= 1` hold under floating-point rounding.
 - `region_to_pixels` maps NaN and negative values to 0 (`f64::max`), and `as u32` saturates.
+
+### `src/winrt_ocr.rs` (Windows; not part of the review above)
+
+Written after that review, against the `windows` 0.62.2 sources; compiled for
+`x86_64-pc-windows-gnu`, exercised only on the CI runner. One `unsafe` call and one raw slice:
+- `IMemoryBufferByteAccess::GetBuffer` on the `IMemoryBufferReference` of a `BitmapBuffer`
+  locked for writing. The slice built from `(ptr, capacity)` is used only while the buffer
+  lock and the reference are alive, then both are closed before `RecognizeAsync`. It is
+  checked non-null; the plane's `StartIndex` and `Stride` are checked non-negative and
+  positive, and `copy_bgra` (`src/winocr.rs`) bounds-checks every row against the slice and
+  the source frame (`crop_span`) before writing anything.
+- No COM is initialised by hand: `windows-core` joins the MTA (`CoIncrementMTAUsage`) when an
+  activation fails with `CO_E_NOTINITIALIZED`. `IAsyncOperation::join` blocks on an event, so
+  it must not be called from an STA thread that has to pump messages.
 
 ### `src/geometry.rs`, `src/scale.rs` (safe code feeding the FFI)
 `PixelRect` arithmetic, `clamped_to`, `check_area`, `downscale_box` (slice-indexed and
