@@ -200,7 +200,7 @@ fn settle_locally(
 /// Daemon path: actions, the wait for stability and the capture are one round trip
 /// (`act_and_observe`). "Did anything change" is judged against the previous settled frame of
 /// this session, or against one extra baseline capture.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn settle_through_daemon(
     ctx: &mut Ctx,
     client: &cu_daemon::Client,
@@ -384,7 +384,7 @@ pub fn around_with(
         _ => None,
     };
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let via_daemon = match (actions, ctx.daemon_client().cloned()) {
         (Some(actions), Some(client))
             if ctx.unwrapped() && client.has_capability(cu_daemon::capability::ACT_AND_OBSERVE) =>
@@ -393,7 +393,7 @@ pub fn around_with(
         }
         _ => None,
     };
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     let (mut out, settled) = match via_daemon {
         Some((actions, client)) => {
             let settled = settle_through_daemon(ctx, &client, &after, actions)?;
@@ -402,7 +402,7 @@ pub fn around_with(
         }
         None => settle_locally(&backend, &after, act)?,
     };
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let (mut out, settled) = {
         let _ = actions;
         settle_locally(&backend, &after, act)?

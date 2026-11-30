@@ -119,7 +119,7 @@ pub struct Ctx {
     /// The command already wrote its own output (MCP stdio, sessions); print nothing more.
     pub output_done: bool,
     /// The raw daemon connection when the backend is a daemon (for `act_and_observe`, stats).
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     daemon: Option<Arc<cu_daemon::Client>>,
     switch: Option<Arc<SwitchInput>>,
     background: Option<(Background, Arc<dyn InputDriver>)>,
@@ -143,7 +143,7 @@ impl Ctx {
             recorder: None,
             last_obs: None,
             output_done: false,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             daemon: None,
             switch: None,
             background: None,
@@ -255,7 +255,7 @@ impl Ctx {
         Ok(backend)
     }
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn connect(&mut self, socket: &std::path::Path, timeout: Duration) -> Result<Backend> {
         let client = Arc::new(daemon_client(socket, timeout, self.session)?);
         let backend = client.backend();
@@ -263,20 +263,20 @@ impl Ctx {
         Ok(backend)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     fn connect(&mut self, socket: &std::path::Path, timeout: Duration) -> Result<Backend> {
         connect_daemon(socket, timeout, self.session)
     }
 
     /// The daemon connection, when commands go through a daemon.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub fn daemon_client(&self) -> Option<&Arc<cu_daemon::Client>> {
         self.daemon.as_ref()
     }
 
     /// Whether calls reach the base backend directly: no policy guard, dry run or recorder in
     /// between. Only then may a command use a daemon shortcut that bypasses the `Backend`.
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     pub fn unwrapped(&self) -> bool {
         self.guard.is_none() && self.recorder.is_none() && self.pending_record.is_none()
     }
@@ -323,18 +323,18 @@ impl Ctx {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn default_socket() -> PathBuf {
     cu_daemon::default_socket_path()
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn default_socket() -> PathBuf {
     PathBuf::from("cu-daemon.sock")
 }
 
 /// A raw daemon client.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn daemon_client(
     socket: &std::path::Path,
     timeout: Duration,
@@ -347,7 +347,7 @@ pub fn daemon_client(
     cu_daemon::Client::with_options(options)
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn connect_daemon(_socket: &std::path::Path, _timeout: Duration, _reconnect: bool) -> Result<Backend> {
     Err(Error::Unsupported("the daemon needs Unix sockets".into()))
 }

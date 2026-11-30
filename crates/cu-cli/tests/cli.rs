@@ -527,10 +527,10 @@ fn doctor_guides_and_bench_passes_through() {
 
     // `bench` hands its arguments to a cu-bench found on PATH, and its exit code back.
     let dir = temp_dir("bench");
-    let fake = write(&dir, "cu-bench", "#!/bin/sh\necho \"bench:$*\"\nexit 42\n");
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        let fake = write(&dir, "cu-bench", "#!/bin/sh\necho \"bench:$*\"\nexit 42\n");
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         // CU_BENCH wins over a real cu-bench that a workspace build leaves beside `cu`.
         let o = command().args(["bench", "--quick", "--json"]).env("CU_BENCH", &fake).output().unwrap();

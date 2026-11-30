@@ -1,11 +1,15 @@
 //! `daemon run|start|status|stop|install-launchd|uninstall`.
+//!
+//! On Windows the daemon listens on an `AF_UNIX` socket (Windows 10 1803 and later), and
+//! `install` / `uninstall` manage a per-user login item (`HKCU\...\Run`) instead of a
+//! LaunchAgent.
 
 use std::path::Path;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
 
 use cu_core::{Error, Result};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use serde_json::json;
 
 use crate::args::Parsed;
@@ -18,14 +22,14 @@ pub struct DaemonInfo {
     pub pid: u32,
     pub version: String,
     pub ping_us: f64,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub stats: cu_daemon::Stats,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub protocol: u32,
 }
 
 /// Connect, ping and ask for version and stats. `Err(NotFound)` when nothing is listening.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn probe(socket: &Path) -> Result<DaemonInfo> {
     if !socket.exists() {
         return Err(Error::NotFound(format!("no daemon at {}", socket.display())));
@@ -44,17 +48,17 @@ pub fn probe(socket: &Path) -> Result<DaemonInfo> {
     })
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn probe(_socket: &Path) -> Result<DaemonInfo> {
-    Err(Error::Unsupported("the daemon needs Unix sockets".into()))
+    Err(Error::Unsupported("the daemon needs Unix-domain sockets (Unix, or Windows 10 1803+)".into()))
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn daemon(_ctx: &mut Ctx, _p: &Parsed) -> Result<Out> {
-    Err(Error::Unsupported("the daemon needs Unix sockets".into()))
+    Err(Error::Unsupported("the daemon needs Unix-domain sockets (Unix, or Windows 10 1803+)".into()))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub fn daemon(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     match p.arg(0) {
         "run" => run(ctx, p),
@@ -69,7 +73,7 @@ pub fn daemon(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn server_config(ctx: &Ctx, p: &Parsed) -> Result<cu_daemon::ServerConfig> {
     let mut config = cu_daemon::ServerConfig::at(ctx.socket_path());
     if let Some(secs) = p.num::<f64>("idle-timeout")? {
@@ -88,7 +92,7 @@ fn server_config(ctx: &Ctx, p: &Parsed) -> Result<cu_daemon::ServerConfig> {
     Ok(config)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let config = server_config(ctx, p)?;
     // The daemon owns the machine; it never forwards to another daemon.
@@ -97,6 +101,7 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     // On the real machine the facade hosts the daemon, so the capture stream, the
     // accessibility observer and the app monitor push changes to subscribers. The mock (and
     // `--no-events`) take the plain route.
+    #[cfg(unix)]
     let hosted = if events && !ctx.g.mock && cfg!(feature = "system") {
         let policy = match &ctx.g.policy {
             Some(spec) => Some(crate::cmd::policy::load(spec)?),
@@ -108,6 +113,10 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     } else {
         None
     };
+    // The facade does not host a daemon on Windows yet (`Computer::daemon_server` is
+    // Unix-only), so the daemon serves the plain backend and finds changes by polling.
+    #[cfg(windows)]
+    let hosted: Option<(crate::system::DaemonHost, cu_daemon::Server)> = None;
     let (server, how, _host) = match hosted {
         Some((host, server)) => (server, "system, change events pushed", Some(host)),
         None => {
@@ -138,7 +147,7 @@ fn run(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
 /// polling: a capture per tick is too expensive to run for every daemon.
 ///
 /// [`ServerHandle::notify`]: cu_daemon::ServerHandle::notify
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn watch_changes(backend: cu_core::Backend, handle: cu_daemon::ServerHandle) {
     use cu_wait::{ChangeKind, ChangeKinds, PollingSource};
 
@@ -165,9 +174,12 @@ fn watch_changes(backend: cu_core::Backend, handle: cu_daemon::ServerHandle) {
     let _ = std::thread::Builder::new().name("cu-daemon-watch".into()).spawn(watch);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
+    #[cfg(unix)]
     use std::os::unix::process::CommandExt;
+    #[cfg(windows)]
+    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
 
     let socket = ctx.socket_path();
@@ -202,7 +214,17 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         std::fs::create_dir_all(dir)?;
     }
     let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log)?;
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr).process_group(0).spawn()?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
+    // Detach from this terminal's job control (Unix) / console and Ctrl+C group (Windows).
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    {
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Ok(info) = probe(&socket) {
@@ -224,7 +246,7 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn status(ctx: &mut Ctx) -> Result<Out> {
     let socket = ctx.socket_path();
     let info = probe(&socket)?;
@@ -281,7 +303,7 @@ fn status(ctx: &mut Ctx) -> Result<Out> {
     ))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn stop(ctx: &mut Ctx) -> Result<Out> {
     let socket = ctx.socket_path();
     let info = probe(&socket)?;
@@ -359,5 +381,81 @@ fn uninstall(p: &Parsed) -> Result<Out> {
     Ok(Out::new(
         json!({ "removed": removed, "label": agent.label }),
         if removed { "removed" } else { "not installed" },
+    ))
+}
+
+#[cfg(windows)]
+fn login_item(p: &Parsed) -> cu_daemon::login_item::LoginItem {
+    let exe = std::env::current_exe().unwrap_or_else(|_| "cu.exe".into());
+    let mut item = cu_daemon::login_item::LoginItem::new(exe);
+    if let Some(label) = p.get("label") {
+        item.name = label.to_string();
+    }
+    item
+}
+
+/// Windows: register `cu daemon start` to run at every login of this user (a value under
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), and start the daemon now unless
+/// `--no-load`. `start` spawns the daemon without a console window and returns, so the console
+/// Windows opens for a login item closes at once. With `--dir`, only a `.cmd` script with the
+/// same command is written there.
+#[cfg(windows)]
+fn install(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
+    let mut item = login_item(p);
+    item.args =
+        vec!["daemon".into(), "start".into(), "--socket".into(), ctx.socket_path().display().to_string()];
+    if let Some(policy) = &ctx.g.policy {
+        // A preset travels by name; a file by absolute path (the login item starts elsewhere).
+        let policy = if crate::cmd::policy::is_preset(policy) {
+            policy.clone()
+        } else {
+            std::fs::canonicalize(policy)?
+        };
+        item.args.extend(["--policy".into(), policy.display().to_string()]);
+    }
+    if let Some(dir) = p.get("dir") {
+        let path = item.write_script(Path::new(dir))?;
+        return Ok(Out::new(
+            json!({ "script": path, "label": item.name, "command": item.command_line(), "loaded": false }),
+            format!("wrote {}", path.display()),
+        ));
+    }
+    item.install()?;
+    let load = !p.has("no-load");
+    if load {
+        start(ctx, p)?;
+    }
+    Ok(Out::new(
+        json!({
+            "registry": format!("HKCU\\{}\\{}", cu_daemon::login_item::RUN_KEY, item.name),
+            "label": item.name,
+            "command": item.command_line(),
+            "loaded": load,
+        }),
+        format!(
+            "{} login item {:?}: {}",
+            if load { "installed and started" } else { "installed" },
+            item.name,
+            item.command_line()
+        ),
+    ))
+}
+
+/// Windows: remove the login item (or, with `--dir`, the `.cmd` script). A running daemon
+/// keeps running; `cu daemon stop` stops it.
+#[cfg(windows)]
+fn uninstall(p: &Parsed) -> Result<Out> {
+    let item = login_item(p);
+    let removed = match p.get("dir") {
+        Some(dir) => item.remove_script(Path::new(dir))?,
+        None => item.uninstall()?,
+    };
+    Ok(Out::new(
+        json!({ "removed": removed, "label": item.name }),
+        if removed {
+            format!("removed login item {:?}", item.name)
+        } else {
+            format!("no login item {:?}", item.name)
+        },
     ))
 }

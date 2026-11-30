@@ -143,8 +143,17 @@ fn launchd_plist_to_a_directory() {
     let d = dir.to_str().unwrap();
     let v = json_of(&raw(&["--json", "daemon", "install-launchd", "--dir", d, "--label", "dev.cu.test"]));
     assert_eq!(v["result"]["loaded"], false);
-    let plist = std::fs::read_to_string(dir.join("dev.cu.test.plist")).unwrap();
-    assert!(plist.contains("<string>daemon</string>") && plist.contains("<string>run</string>"), "{plist}");
+    #[cfg(not(windows))]
+    {
+        let plist = std::fs::read_to_string(dir.join("dev.cu.test.plist")).unwrap();
+        assert!(plist.contains("<string>daemon</string>") && plist.contains("<string>run</string>"), "{plist}");
+    }
+    // Windows: a login item, written as a script instead of the registry entry.
+    #[cfg(windows)]
+    {
+        let script = std::fs::read_to_string(dir.join("dev.cu.test.cmd")).unwrap();
+        assert!(script.contains(" daemon start --socket "), "{script}");
+    }
     let v = json_of(&raw(&["--json", "daemon", "uninstall", "--dir", d, "--label", "dev.cu.test"]));
     assert_eq!(v["result"]["removed"], true);
     let v = json_of(&raw(&["--json", "daemon", "uninstall", "--dir", d, "--label", "dev.cu.test"]));

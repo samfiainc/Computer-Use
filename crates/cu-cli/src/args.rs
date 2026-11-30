@@ -325,11 +325,13 @@ observe, read-only, ..., or --http with --addr/--token) are written into the sni
         val("idle-timeout", "SECS", "run/start: exit after this long without clients"),
         val("tcp", "ADDR", "run/start: also listen on this loopback TCP address"),
         val("token", "TOKEN", "run/start: token for TCP clients (16+ bytes)"),
-        val("label", "LABEL", "install-launchd/uninstall: launchd label"),
+        val("label", "LABEL", "install-launchd/uninstall: launchd label (Windows: login item name)"),
         sw("no-events", "run/start: do not watch for app and focus changes to push to subscribers"),
-        sw("no-load", "install-launchd: write the plist but do not load it"),
-        val("dir", "DIR", "install-launchd/uninstall: plist directory instead of ~/Library/LaunchAgents (implies --no-load)"),
-    ], details = "Commands use a live daemon automatically; `--no-daemon` and `--daemon` force the choice."),
+        sw("no-load", "install-launchd: write the plist but do not load it (Windows: register, do not start now)"),
+        val("dir", "DIR", "install-launchd/uninstall: plist directory instead of ~/Library/LaunchAgents (implies --no-load; Windows: write a .cmd script there instead of the registry entry)"),
+    ], details = "Commands use a live daemon automatically; `--no-daemon` and `--daemon` force the choice. On Windows \
+(10 1803+) the daemon listens on an AF_UNIX socket under %LOCALAPPDATA%\\cu\\run, and install-launchd registers a \
+per-user login item (HKCU Run key) that runs `cu daemon start`."),
     cmd!("record", "PATH COMMAND...", 2, None, "Record a trajectory of another command", [
         sw("packed", "Write a single packed file instead of a directory"),
         sw("no-frames", "Do not store screenshot pixels"),

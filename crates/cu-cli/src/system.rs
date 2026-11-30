@@ -266,8 +266,8 @@ pub fn background_input(target: &crate::ctx::Background) -> Result<std::sync::Ar
 
 /// Keeps what feeds a hosted daemon its change notifications alive; drop it after the server
 /// has stopped.
-#[cfg(unix)]
-#[cfg_attr(not(feature = "system"), allow(dead_code))]
+#[cfg(any(unix, windows))]
+#[cfg_attr(any(not(feature = "system"), windows), allow(dead_code))]
 pub struct DaemonHost(#[allow(dead_code)] Box<dyn std::any::Any>);
 
 /// Bind a daemon on the real machine through the facade (`Computer::daemon_server`): the
