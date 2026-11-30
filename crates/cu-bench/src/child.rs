@@ -301,7 +301,12 @@ mod tests {
 
     #[test]
     fn spawn_timing_works() {
-        let (d, out) = time_spawn(&["/bin/sh".into(), "-c".into(), "echo hi".into()]).unwrap();
+        let argv: Vec<String> = if cfg!(windows) {
+            ["cmd.exe", "/d", "/c", "echo", "hi"].map(String::from).into()
+        } else {
+            ["/bin/sh", "-c", "echo hi"].map(String::from).into()
+        };
+        let (d, out) = time_spawn(&argv).unwrap();
         assert!(out.status.success());
         assert!(d > Duration::ZERO);
         assert!(time_spawn(&[]).is_err());

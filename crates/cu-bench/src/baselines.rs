@@ -90,9 +90,18 @@ pub struct ToolPaths(pub BTreeMap<&'static str, PathBuf>);
 pub const TOOLS: &[&str] =
     &["true", "screencapture", "osascript", "cliclick", "python3", "peekaboo", "cua-driver", "hs"];
 
-/// Find an executable named `name` in the colon-separated `path`.
+/// The separator between `PATH` entries: `:` on Unix, `;` on Windows.
+pub const PATH_SEPARATOR: char = if cfg!(windows) { ';' } else { ':' };
+
+/// Find an executable named `name` in `path`, a list of directories joined with
+/// [`PATH_SEPARATOR`]. On Windows `name.exe` is found too.
 pub fn which_in(name: &str, path: &str) -> Option<PathBuf> {
-    path.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(name)).find(|p| is_executable(p))
+    let names: &[String] =
+        if cfg!(windows) { &[format!("{name}.exe"), name.to_string()] } else { &[name.to_string()] };
+    path.split(PATH_SEPARATOR)
+        .filter(|d| !d.is_empty())
+        .flat_map(|d| names.iter().map(move |n| Path::new(d).join(n)))
+        .find(|p| is_executable(p))
 }
 
 fn is_executable(p: &Path) -> bool {
@@ -133,7 +142,7 @@ pub fn commands() -> Vec<BaselineCommand> {
         note,
     };
     vec![
-        cmd("true", "X1", "spawn-floor", Tier::T2, s(&["/usr/bin/true"]), vec![], "process spawn floor: fork/exec/exit of a trivial binary"),
+        cmd("true", "X1", "spawn-floor", Tier::T2, spawn_floor_argv(), vec![], SPAWN_FLOOR_NOTE),
         cmd("screencapture", "C2", "png-file", Tier::T2, s(&["screencapture", "-x", "-t", "png", "{out}"]), vec![sr.clone()], "spawn per call is its only mode; timed until the PNG is read into memory"),
         cmd("screencapture", "C2", "jpg-file", Tier::T2, s(&["screencapture", "-x", "-t", "jpg", "{out}"]), vec![sr.clone()], "JPEG output, read back into memory"),
         cmd("screencapture", "C4", "region-400x300-png", Tier::T2, s(&["screencapture", "-x", "-t", "png", "-R", "100,100,400,300", "{out}"]), vec![sr.clone()], "region capture"),
@@ -161,6 +170,23 @@ pub fn commands() -> Vec<BaselineCommand> {
     ]
 }
 
+/// The spawn-floor command: `/usr/bin/true`, or on Windows (which has no `true`)
+/// `%SystemRoot%\System32\cmd.exe /d /c exit 0`.
+fn spawn_floor_argv() -> Vec<String> {
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        vec![format!(r"{root}\System32\cmd.exe"), "/d".into(), "/c".into(), "exit".into(), "0".into()]
+    } else {
+        s(&["/usr/bin/true"])
+    }
+}
+
+const SPAWN_FLOOR_NOTE: &str = if cfg!(windows) {
+    "process spawn floor: CreateProcess/exit of cmd.exe /d /c exit 0 (Windows has no `true`)"
+} else {
+    "process spawn floor: fork/exec/exit of a trivial binary"
+};
+
 /// The executable a command runs (the first argv entry, mapped for `python3 -c` tools).
 pub fn program_of(c: &BaselineCommand) -> &str {
     c.argv.first().map(String::as_str).unwrap_or("")
@@ -179,7 +205,10 @@ impl Context {
     /// Look up every known tool on `PATH` (plus `/usr/sbin` and `/usr/bin`) and check which
     /// Python modules are importable, without importing them (`importlib.util.find_spec`).
     pub fn detect(perms: &Permissions) -> Context {
-        let path = format!("{}:/usr/sbin:/usr/bin:/bin", std::env::var("PATH").unwrap_or_default());
+        let mut path = std::env::var("PATH").unwrap_or_default();
+        if !cfg!(windows) {
+            path.push_str(":/usr/sbin:/usr/bin:/bin");
+        }
         let mut tools = ToolPaths::default();
         for &t in TOOLS {
             if let Some(p) = which_in(t, &path) {
@@ -233,7 +262,9 @@ impl Context {
 pub fn blocker(c: &BaselineCommand, ctx: &Context) -> Option<String> {
     let program = program_of(c);
     let exe = Path::new(program).file_name().and_then(|f| f.to_str()).unwrap_or(program);
-    if !ctx.tools.0.contains_key(exe) {
+    // An absolute program (the spawn floor) is installed when it exists.
+    let present = Path::new(program).is_absolute() && Path::new(program).is_file();
+    if !ctx.tools.0.contains_key(exe) && !present {
         return Some(format!("{} not installed (cu-bench never installs tools)", c.tool));
     }
     for r in &c.requires {
@@ -418,9 +449,15 @@ mod tests {
 
     #[test]
     fn which_finds_executables() {
-        assert!(which_in("sh", "/nonexistent:/bin").is_some());
-        assert!(which_in("definitely-not-a-tool-xyz", "/bin:/usr/bin").is_none());
-        assert!(which_in("sh", "").is_none());
+        let (tool, dir) = if cfg!(windows) {
+            ("cmd", format!(r"{}\System32", std::env::var("SystemRoot").unwrap()))
+        } else {
+            ("sh", "/bin".to_string())
+        };
+        let sep = PATH_SEPARATOR;
+        assert!(which_in(tool, &format!("/nonexistent{sep}{dir}")).is_some());
+        assert!(which_in("definitely-not-a-tool-xyz", &dir).is_none());
+        assert!(which_in(tool, "").is_none());
     }
 
     #[test]

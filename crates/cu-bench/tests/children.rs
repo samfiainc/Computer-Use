@@ -76,11 +76,16 @@ fn compare_cli_exit_codes() {
     let report = Command::new(exe()).arg("report").arg(&a).status().unwrap();
     assert!(report.success());
     assert!(a.join("REPORT.md").exists() && a.join("report.html").exists());
-    // The live command refuses without the flag and the environment variable.
     let live = Command::new(exe()).arg("live").env_remove("CU_LIVE_TESTS").output().unwrap();
     assert_eq!(live.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&live.stderr).contains("--live"));
-    let live = Command::new(exe()).args(["live", "--live"]).env_remove("CU_LIVE_TESTS").output().unwrap();
-    assert!(String::from_utf8_lossy(&live.stderr).contains("CU_LIVE_TESTS=1"));
+    if cfg!(unix) {
+        // The live command refuses without the flag and the environment variable.
+        assert!(String::from_utf8_lossy(&live.stderr).contains("--live"));
+        let live = Command::new(exe()).args(["live", "--live"]).env_remove("CU_LIVE_TESTS").output().unwrap();
+        assert!(String::from_utf8_lossy(&live.stderr).contains("CU_LIVE_TESTS=1"));
+    } else {
+        // The live scenarios drive the macOS fixture app; elsewhere the command says so.
+        assert!(String::from_utf8_lossy(&live.stderr).contains("not available on this OS"));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

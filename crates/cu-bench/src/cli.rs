@@ -325,7 +325,15 @@ mod tests {
         assert_eq!(e, "denied");
         assert!(json_ok(false, br#"{"ok":true}"#).is_err(), "non-zero exit is a failure");
         assert!(json_ok(true, b"cu 0.1.0").is_err());
-        let out = run_once(&["/bin/sh".into(), "-c".into(), "echo '{\"ok\":true}'".into()], Path::new("/x"));
+        // A child that prints exactly `{"ok":true}\n` (12 bytes).
+        let argv: Vec<String> = if cfg!(windows) {
+            let file = std::env::temp_dir().join(format!("cu-bench-envelope-{}.json", std::process::id()));
+            std::fs::write(&file, "{\"ok\":true}\n").unwrap();
+            vec!["cmd.exe".into(), "/d".into(), "/c".into(), "type".into(), file.display().to_string()]
+        } else {
+            vec!["/bin/sh".into(), "-c".into(), "echo '{\"ok\":true}'".into()]
+        };
+        let out = run_once(&argv, Path::new("/x"));
         assert!(out.ok && out.bytes == Some(12) && out.legs.unwrap().e2e > 0, "{out:?}");
         assert!(!run_once(&[], Path::new("/x")).ok);
     }
