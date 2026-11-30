@@ -58,10 +58,17 @@ function same(a, b) {
 
 const invalid = (message) => new InvalidArgumentError(`invalid argument: ${message}`);
 
-/** Every key of `object` must be one the runner maps; anything else would be silently dropped. */
+/**
+ * Every key of `object` must be one the one-shot `observe()` options bag has. The typed
+ * options object of `computer.observe()` follows the JavaScript convention of ignoring
+ * properties it does not know, while the vectors define an unknown option as
+ * `invalid_argument` (which `observer()`, `step()` and the other bridge-backed calls do
+ * enforce natively). Like the click-count domain below, that rule of the vector operation is
+ * applied here, so a misspelt key in a vector can never be silently dropped by the runner.
+ */
 function only(object, allowed, what) {
   for (const key of Object.keys(object ?? {})) {
-    if (!allowed.includes(key)) throw new Error(`the Node runner does not map ${what} key ${JSON.stringify(key)}`);
+    if (!allowed.includes(key)) throw invalid(`unknown ${what} ${JSON.stringify(key)}`);
   }
   return object ?? {};
 }
