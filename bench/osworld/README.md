@@ -114,13 +114,18 @@ cd .. && .venv/bin/python qemu_vm.py prepare   # first boot, configure, save sna
   e1000e NIC (as under VMware), `virtio-gpu-pci` at 1920x1080, no display window.
 - Everything listens on 127.0.0.1 only: control server `15000` (guest 5000; macOS itself uses
   5000), Chrome DevTools `19222`, VLC `18080`, QEMU VNC `15900`.
-- `prepare` boots the pristine disk through a copy-on-write overlay, sets the screen mode,
-  turns off screen blanking, adds one firewall rule (below), and saves VM state with `savevm`.
-  Nothing else in the image is changed; the benchmark applications are untouched.
+- `prepare` boots the pristine disk through a copy-on-write overlay, hides SME (below), sets the
+  screen mode, turns off screen blanking, adds one firewall rule (below), and saves VM state with
+  `savevm`. Nothing else in the image is changed; the benchmark applications are untouched.
 - **Reset** between tasks: quit QEMU, start it with `-loadvm init_state`. Measured 3.4–11 s
   until the control server answers (RAM, devices and disk all restored). In-place `loadvm`
   crashes QEMU 11.1.3 on aarch64/HVF (assertion in `vmstate_load_next`), hence the restart.
 - The guest clock is set from the host after every restore.
+- **SME is hidden from the guest.** Apple's M4/M5 cores have SME and the guest kernel advertises
+  it, but SME instructions executed in an HVF guest raise SIGILL: Chromium tabs died with
+  "Aw, Snap! Error code: 4" on ordinary sites. QEMU's `host` CPU has no switch for it under HVF,
+  so `prepare` adds `arm64.nosme` to the guest's kernel command line and reboots before taking
+  the snapshot. Guests on VMware Fusion or x86 never see SME in the first place.
 - QEMU's user-mode network makes the host's loopback reachable from the guest as `10.0.2.2`.
   The snapshot contains an iptables rule rejecting new connections to it, so nothing running in
   the guest reaches services on the Mac. Outbound internet (task downloads, web tasks) works.
@@ -183,7 +188,9 @@ executed action — each step of a `batch` separately — and refuses actions be
 3. The agent ends with `RESULT: DONE` or `RESULT: FAIL`. The runner passes that to
    `DesktopEnv.step("DONE" | "FAIL")`, which is what the evaluators look at (infeasible tasks
    score on `FAIL`). No marker — timeout, turn cap, crash — means neither is sent.
-4. Wait 20 s (`--settle`, the reference value), then `DesktopEnv.evaluate()`.
+4. Wait 20 s (`--settle`, the reference value), then `DesktopEnv.evaluate()`. If OSWorld reports
+   that its pre-evaluation steps could not start (the guest did not answer its readiness check),
+   the runner waits 30 s and calls `evaluate()` once more; nothing has run in the guest by then.
 
 Budgets: `--max-steps` (default 100, enforced inside the MCP server), `--timeout` (wall clock
 for the agent, default 40 min), `--max-turns`.
@@ -192,6 +199,10 @@ Per task, `results/<run-id>/tasks/<domain>/<id>/` gets `result.json` (score, mar
 calls, turns, seconds, token usage, list-price cost, model id) and `steps.jsonl` (every action);
 `transcript.jsonl`, `screenshots/`, `initial.png` and `final.png` are written next to them but
 not committed. `summary.json` and `summary.md` aggregate the run.
+
+OSWorld caches each task's setup downloads under `cache/<task id>/` and reuses whatever file is
+there. If a task's setup is interrupted, the runner deletes that task's cache so a half-written
+download is never served to a later run.
 
 Runs resume: a task with a `result.json` is skipped (`--rerun` / `--retry-errors` override). When
 Claude Code reports a usage or rate limit the task is not recorded; the runner sleeps until the

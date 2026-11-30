@@ -315,7 +315,13 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
     while True:
         try:
             env.is_environment_used = True          # always start from the snapshot
-            env.reset(task_config=task)
+            try:
+                env.reset(task_config=task)
+            except BaseException:
+                # OSWorld caches setup downloads by name and reuses whatever is there; a download
+                # cut short (Ctrl-C, a crash) would otherwise be served truncated to later runs.
+                shutil.rmtree(HERE / "cache" / task_id, ignore_errors=True)
+                raise
             result["reset_seconds"] = round(time.time() - t0, 1)
             time.sleep(args.ready_wait)             # let the apps the setup launched come up
             (task_dir / "initial.png").write_bytes(env.controller.get_screenshot() or b"")
@@ -354,7 +360,18 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
         time.sleep(args.settle)                     # the standard wait before evaluation
         (task_dir / "final.png").write_bytes(env.controller.get_screenshot() or b"")
         t1 = time.time()
-        result["score"] = float(env.evaluate())
+        for attempt in (1, 2):
+            try:
+                result["score"] = float(env.evaluate())
+                break
+            except RuntimeError as e:
+                # OSWorld raises this when its pre-evaluation steps could not start (the guest's
+                # /terminal check timing out). Nothing has run yet, so one retry is safe.
+                if "Postconfig setup failed" not in str(e) or attempt == 2:
+                    raise
+                log.warning("evaluation could not start (%s); retrying once in 30 s", e)
+                result["evaluate_retried"] = True
+                time.sleep(30)
         result["evaluate_seconds"] = round(time.time() - t1, 1)
         result["status"] = "completed"
     except Exception as e:  # noqa: BLE001

@@ -1,0 +1,58 @@
+{
+ "run_id": "rerun-eval-error",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "opus",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 2400,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "model": "claude-opus-5-5",
+ "stopped": null,
+ "tasks_completed": 1,
+ "tasks_errored": 0,
+ "score_sum": 1.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "libreoffice_impress": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 25.0,
+ "mean_agent_seconds": 131.4,
+ "mean_wall_seconds": 189.1,
+ "total_cost_usd_list_price": 0.37,
+ "tokens": {
+  "input_tokens": 40,
+  "cache_creation_input_tokens": 27567,
+  "cache_read_input_tokens": 414358,
+  "output_tokens": 3408
+ },
+ "models": [
+  "claude-opus-5-5"
+ ],
+ "tasks": [
+  {
+   "domain": "libreoffice_impress",
+   "id": "c82632a4-56b6-4db4-9dd1-3820ee3388e4",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 25,
+   "tool_calls": 27,
+   "turns": 43,
+   "agent_seconds": 131.4,
+   "wall_seconds": 189.1,
+   "cost_usd": 0.37185670000000004,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}
