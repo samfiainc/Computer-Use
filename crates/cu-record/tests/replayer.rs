@@ -173,7 +173,9 @@ fn speed_step_pause_and_cancel() {
     Replayer::new(t.clone(), ReplayerOptions { speed: 10.0, ..Default::default() }).run(&m2);
     let fast = start.elapsed();
     assert!(real >= Duration::from_millis(190), "{real:?}");
-    assert!(fast < Duration::from_millis(150), "{fast:?}");
+    // Relative to the real-time run, not an absolute bound: a loaded hosted runner oversleeps
+    // both the recording gaps and the replay waits.
+    assert!(fast < real / 3, "{fast:?} at 10x vs {real:?} at 1x");
 
     // Manual stepping.
     let target = MockComputer::new();
