@@ -263,7 +263,15 @@ fn describe(h: HWND, on_screen_only: bool, ctx: &mut Ctx) -> Option<Entry> {
     } else {
         host_pid
     };
-    let (app_name, bundle_id) = app_identity(pid, h, app_window, ctx);
+    let (app_name, bundle_id) = if raw.class == "ApplicationFrameWindow" && pid == host_pid {
+        // A UWP frame whose app is suspended or minimized: one host process serves many apps,
+        // so identify this frame by its own AppUserModelID, never by the shared pid.
+        let aumid = procs::window_aumid(h);
+        let name = aumid.as_deref().and_then(super::shell::aumid_display_name);
+        (name.unwrap_or_else(|| title(h)), aumid)
+    } else {
+        app_identity(pid, h, app_window, ctx)
+    };
     let alpha = if ex_style & WS_EX_LAYERED != 0 {
         let mut a = 255u8;
         let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
@@ -359,7 +367,18 @@ pub fn pid_has_any_visible_window(pid: Pid) -> bool {
 pub fn snapshot(on_screen_only: bool) -> Vec<Entry> {
     dpi::ensure();
     let mut ctx = Ctx::default();
-    top_level().into_iter().filter_map(|h| describe(h, on_screen_only, &mut ctx)).collect()
+    let mut list: Vec<Entry> =
+        top_level().into_iter().filter_map(|h| describe(h, on_screen_only, &mut ctx)).collect();
+    // A pid's helper windows (tooltips, popups) can come before its first app window in
+    // z-order; give every window of an app the identity its app windows established.
+    for e in &mut list {
+        let is_frame = e.raw.class == "ApplicationFrameWindow";
+        if let (false, Some((name, bundle))) = (is_frame, ctx.apps.get(&e.details.info.pid)) {
+            e.details.info.app_name.clone_from(name);
+            e.details.bundle_id.clone_from(bundle);
+        }
+    }
+    list
 }
 
 /// Whether `h` is a live window.
