@@ -7,6 +7,9 @@
 //!   one's own process are answered in-process), so this is AppKit's cost of producing the
 //!   attributes plus this crate's decoding; it needs no permission. The window groups are
 //!   skipped while the screen is locked, because AppKit then exposes no windows.
+//! * `uia_mapping/*` — turning 1000 cached UI Automation property sets into elements (role,
+//!   attribute and action mapping, physical→logical frames): the Windows backend's per-element
+//!   cost once a subtree has been fetched. Platform-free, so it runs everywhere.
 //! * `live/*` — full snapshots of the frontmost application and of Finder. These need the
 //!   Accessibility permission and are skipped with a note when it is missing.
 
@@ -390,9 +393,53 @@ mod mac {
     }
 }
 
+fn uia_mapping(c: &mut Criterion) {
+    use cu_ax::uia::{self, control, Context, Monitor, Patterns, UiaProps};
+    use cu_core::Rect;
+    let monitors = [
+        Monitor { physical: Rect::new(0.0, 0.0, 2880.0, 1620.0), scale: 1.5 },
+        Monitor { physical: Rect::new(2880.0, 0.0, 1920.0, 1080.0), scale: 1.0 },
+    ];
+    let kinds = [
+        (control::BUTTON, Patterns::INVOKE),
+        (control::TEXT, Patterns::default()),
+        (control::EDIT, Patterns::VALUE),
+        (control::CHECK_BOX, Patterns::TOGGLE),
+        (control::LIST_ITEM, Patterns::SELECTION_ITEM.with(Patterns::SCROLL_ITEM)),
+        (control::PANE, Patterns::default()),
+    ];
+    let props: Vec<UiaProps> = (0..1000)
+        .map(|i| {
+            let (control_type, patterns) = kinds[i % kinds.len()];
+            UiaProps {
+                control_type,
+                name: format!("element {i}"),
+                automation_id: format!("id{i}"),
+                bounds: Some(Rect::new((i % 40) as f64 * 70.0, (i / 40) as f64 * 60.0, 64.0, 24.0)),
+                enabled: true,
+                value: patterns.contains(Patterns::VALUE).then(|| "text".to_owned()),
+                toggle_state: patterns.contains(Patterns::TOGGLE).then_some(1),
+                selected: patterns.contains(Patterns::SELECTION_ITEM).then_some(false),
+                patterns,
+                ..Default::default()
+            }
+        })
+        .collect();
+    c.bench_function("uia_mapping/1000_elements", |b| {
+        b.iter(|| {
+            props
+                .iter()
+                .map(|p| p.to_element(Context::Normal, |r| uia::to_logical_rect(&monitors, r), true, None))
+                .filter(|e| e.frame.is_some())
+                .count()
+        })
+    });
+}
+
 fn main() {
     let mut criterion = Criterion::default().configure_from_args();
     walker(&mut criterion);
+    uia_mapping(&mut criterion);
     #[cfg(target_os = "macos")]
     {
         mac::inprocess(&mut criterion);
