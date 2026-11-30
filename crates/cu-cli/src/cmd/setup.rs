@@ -127,6 +127,32 @@ fn current_status(ctx: &mut Ctx) -> Result<(Status, Scope)> {
 }
 
 /// The executable of another process (`ps`), for saying which binary a daemon is.
+#[cfg(windows)]
+fn executable_of(pid: u32) -> Option<String> {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(process: *mut c_void, flags: u32, name: *mut u16, len: *mut u32)
+            -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    // SAFETY: plain call; a null result is checked and a handle is closed exactly once below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` u16s; `process` is a live handle with query rights.
+    let ok = unsafe { QueryFullProcessImageNameW(process, 0, buf.as_mut_ptr(), &mut len) } != 0;
+    // SAFETY: closing the handle opened above, once.
+    unsafe { CloseHandle(process) };
+    ok.then(|| String::from_utf16_lossy(&buf[..len as usize]))
+}
+
+#[cfg(not(windows))]
 fn executable_of(pid: u32) -> Option<String> {
     let out = std::process::Command::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "comm="])
