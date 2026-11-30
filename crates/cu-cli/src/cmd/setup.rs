@@ -547,13 +547,14 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     Ok(Out::new(value, lines.join("\n")))
 }
 
-/// `bench`: hand over to the `cu-bench` binary next to this one, or on PATH.
+/// `bench`: hand over to the `cu-bench` binary named by `CU_BENCH`, next to this one, or on PATH.
 pub fn bench(p: &Parsed) -> Result<Out> {
     let name = if cfg!(windows) { "cu-bench.exe" } else { "cu-bench" };
     let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join(name)));
     let on_path =
         || std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(name)).find(|c| c.is_file());
-    let Some(bin) = beside.filter(|c| c.is_file()).or_else(on_path) else {
+    let named = std::env::var_os("CU_BENCH").map(std::path::PathBuf::from);
+    let Some(bin) = named.or_else(|| beside.filter(|c| c.is_file())).or_else(on_path) else {
         return Err(Error::NotFound(
             "cu-bench is not installed next to cu or on PATH; build it with \
              `cargo install --path crates/cu-bench`"

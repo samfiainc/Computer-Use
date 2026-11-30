@@ -532,13 +532,18 @@ fn doctor_guides_and_bench_passes_through() {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let o = command().args(["bench", "--quick", "--json"]).env("PATH", &dir).output().unwrap();
+        // CU_BENCH wins over a real cu-bench that a workspace build leaves beside `cu`.
+        let o = command().args(["bench", "--quick", "--json"]).env("CU_BENCH", &fake).output().unwrap();
         assert_eq!((code(&o), stdout(&o).trim()), (42, "bench:--quick --json"));
     }
     let empty = temp_dir("nobench");
-    let o = command().args(["bench"]).env("PATH", &empty).output().unwrap();
-    assert_eq!(code(&o), 3);
-    assert!(stderr(&o).contains("cu-bench is not installed"), "{}", stderr(&o));
+    // Only meaningful when no real cu-bench was built into the same directory as `cu`.
+    let beside = std::path::Path::new(env!("CARGO_BIN_EXE_cu")).with_file_name("cu-bench");
+    if !beside.is_file() {
+        let o = command().args(["bench"]).env("PATH", &empty).output().unwrap();
+        assert_eq!(code(&o), 3);
+        assert!(stderr(&o).contains("cu-bench is not installed"), "{}", stderr(&o));
+    }
     let _ = std::fs::remove_dir_all(dir);
     let _ = std::fs::remove_dir_all(empty);
 }

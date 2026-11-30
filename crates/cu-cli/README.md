@@ -487,7 +487,7 @@ viewer (`-o`, `--title`, `--max-dim`, `--no-observations`).
 
 ## Benchmarks
 
-`cu bench [ARGS]...` runs the `cu-bench` binary found next to `cu` or on `PATH` with the given
+`cu bench [ARGS]...` runs the `cu-bench` binary named by `CU_BENCH`, found next to `cu`, or on `PATH`, with the given
 arguments and its exit code (`cu bench --help` is cu-bench's help). Install it with
 `cargo install --path crates/cu-bench`. `cu doctor` has the quick built-in latency table.
 
