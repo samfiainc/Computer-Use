@@ -68,6 +68,8 @@ pub fn map_role(
         "menu-item" | "check-menu-item" | "radio-menu-item" | "tearoff-menu-item" => ("AXMenuItem", None),
         "password-text" => ("AXSecureTextField", None),
         "entry" | "spin-button" | "date-editor" => ("AXTextField", None),
+        // GNOME Shell puts a read-only `text` inside every label; only editable text is a field.
+        "text" if !editable => ("AXStaticText", None),
         "text" => {
             if multi_line {
                 ("AXTextArea", None)
@@ -191,7 +193,9 @@ fn convert(node: Node<'_, '_>, parent: Option<&str>, path: &str, depth: usize, c
     let is_static = e.role == "AXStaticText" || e.role == "AXHeading";
     let is_toggle =
         matches!(tag, "toggle-button" | "check-box" | "radio-button" | "check-menu-item" | "radio-menu-item");
-    if is_static {
+    if tag == "paragraph" && e.role == "AXGroup" {
+        // A web paragraph repeats its children's text as its own name; the children say it.
+    } else if is_static {
         // Static text carries its words as the value, the way AX reports it.
         let words = if text.is_empty() { name } else { text };
         e.value = (!words.is_empty()).then(|| words.to_string());
@@ -262,6 +266,27 @@ fn convert(node: Node<'_, '_>, parent: Option<&str>, path: &str, depth: usize, c
     e
 }
 
+/// LibreOffice exposes each window's menu bar twice (the native widget and its own), at the
+/// same place with the same items. Keep the first menu bar seen at each frame.
+fn drop_duplicate_menu_bars(e: &mut Element, seen: &mut Vec<Rect>) {
+    e.children.retain(|c| {
+        if c.role != "AXMenuBar" {
+            return true;
+        }
+        match c.frame {
+            Some(frame) if seen.contains(&frame) => false,
+            Some(frame) => {
+                seen.push(frame);
+                true
+            }
+            None => true,
+        }
+    });
+    for child in &mut e.children {
+        drop_duplicate_menu_bars(child, seen);
+    }
+}
+
 /// Parse an accessibility dump and return one application's tree.
 ///
 /// `visible_only` drops elements below window level that are not showing (the helper already
@@ -286,7 +311,8 @@ pub fn parse_tree(xml: &str, pick: Pick<'_>, visible_only: bool) -> Result<Tree>
 
     let pid: Pid = app.attribute("pid").and_then(|p| p.parse().ok()).unwrap_or(0);
     let ctx = Ctx { pid, visible_only };
-    let element = convert(app, None, "", 1, &ctx);
+    let mut element = convert(app, None, "", 1, &ctx);
+    drop_duplicate_menu_bars(&mut element, &mut Vec::new());
     Ok(Tree {
         pid,
         app_name: app.attribute("name").unwrap_or_default().to_string(),
@@ -319,6 +345,7 @@ mod tests {
         assert_eq!(r("dialog", None), ("AXWindow".to_string(), Some("AXDialog")));
         assert_eq!(r("document-web", None).0, "AXWebArea");
         assert_eq!(r("document-spreadsheet", None).0, "AXDocument");
+        assert_eq!(map_role("text", None, false, false, false).0, "AXStaticText");
         assert_eq!(map_role("text", None, true, true, false).0, "AXTextArea");
         assert_eq!(map_role("text", None, true, false, false).0, "AXTextField");
         assert_eq!(map_role("paragraph", None, true, false, false).0, "AXTextArea");
@@ -353,6 +380,11 @@ mod tests {
         assert!(window.title.as_deref().unwrap().ends_with("LibreOffice Calc"));
         let frame = window.frame.unwrap();
         assert!(frame.width > 1000.0 && frame.height > 500.0);
+
+        // LibreOffice lists its menu bar twice; one survives.
+        assert_eq!(CALC.matches("<menu-bar").count(), 2);
+        assert_eq!(tree.root.iter().filter(|(e, _)| e.role == "AXMenuBar").count(), 1);
+        assert_eq!(tree.root.iter().filter(|(e, _)| e.title.as_deref() == Some("File")).count(), 1);
 
         // Menus are menu-bar items; toolbar buttons are pressable.
         let file = find(&tree.root, "AXMenuBarItem", "File");

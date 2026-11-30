@@ -305,6 +305,12 @@ def op_launch(op):
         time.sleep(0.25)
         for w in list_windows():
             if w["id"] not in before and w["type"] not in ("desktop", "dock"):
+                # GNOME does not focus a window whose launcher gave no startup notification
+                # (it shows "... is ready" instead); a launched app is meant to be in front.
+                try:
+                    _wmctrl("-i", "-a", hex(w["id"]))
+                except Exception:
+                    pass
                 return {"pid": w["pid"] or proc.pid, "window": w["id"], "entry": stem}
     return {"pid": proc.pid, "window": 0, "entry": stem}
 
