@@ -224,9 +224,21 @@ fn engine_with(config: CaptureConfig) -> (Engine<Fake>, Arc<FakeState>) {
     (Engine::new(fake, config.normalized()), state)
 }
 
-/// Generous `fresh_wait` so a slow test machine never turns a fresh capture into a fallback.
+/// A stream frame rate for tests whose producer thread pushes a frame ~15 ms into a fresh
+/// capture. At the default 60 fps the stream's quiet deadline (one frame interval plus a few
+/// ms of latency slack, see `StreamShared::quiet_deadline`) is ~20 ms, so a hosted runner that
+/// oversleeps the producer by a few ms makes the capture take the held frame as current before
+/// the new one exists. At 4 fps the deadline is 250 ms away.
+const PATIENT_FPS: u32 = 4;
+
+/// Generous `fresh_wait` so a slow test machine never turns a fresh capture into a fallback,
+/// and a slow frame rate so it never turns one into a quiet confirmation (see [`PATIENT_FPS`]).
 fn engine() -> (Engine<Fake>, Arc<FakeState>) {
-    engine_with(CaptureConfig { fresh_wait: Duration::from_secs(10), ..CaptureConfig::default() })
+    engine_with(CaptureConfig {
+        fresh_wait: Duration::from_secs(10),
+        max_fps: PATIENT_FPS,
+        ..CaptureConfig::default()
+    })
 }
 
 fn cached(target: CaptureTarget) -> CaptureOptions {
@@ -565,7 +577,11 @@ fn a_failed_stream_is_restarted_on_the_next_capture() {
 
 #[test]
 fn a_fresh_capture_does_not_hang_on_a_stream_that_dies_mid_wait() {
-    let config = CaptureConfig { fresh_wait: Duration::from_secs(5), ..CaptureConfig::default() };
+    let config = CaptureConfig {
+        fresh_wait: Duration::from_secs(5),
+        max_fps: PATIENT_FPS,
+        ..CaptureConfig::default()
+    };
     let (engine, state) = engine_with(config);
     engine.capture(&cached(CaptureTarget::MainDisplay)).unwrap();
     let stream = only_stream(&state);
@@ -739,13 +755,15 @@ fn an_idle_stream_is_stopped_without_any_sample_arriving_and_restarts_on_demand(
 
 #[test]
 fn captures_keep_a_stream_from_idling_out() {
-    let config = CaptureConfig { idle_stop: Some(Duration::from_millis(40)), ..CaptureConfig::default() };
+    // Gaps of 30 ms against a 100 ms idle limit (hosted runners oversleep by tens of ms), and
+    // 300 ms in all, so without the captures the stream would have idled out three times over.
+    let config = CaptureConfig { idle_stop: Some(Duration::from_millis(100)), ..CaptureConfig::default() };
     let (engine, state) = engine_with(config);
     let options = cached(CaptureTarget::MainDisplay);
     engine.capture(&options).unwrap();
     let stream = only_stream(&state);
-    for _ in 0..6 {
-        std::thread::sleep(Duration::from_millis(15));
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(30));
         engine.capture(&options).unwrap(); // fast path
         assert!(!stream.idle_expired(Instant::now()));
     }
@@ -1166,6 +1184,7 @@ fn on_demand() -> (Engine<Fake>, Arc<FakeState>) {
     engine_with(CaptureConfig {
         copy_mode: CopyMode::OnDemand,
         fresh_wait: Duration::from_secs(10),
+        max_fps: PATIENT_FPS,
         ..CaptureConfig::default()
     })
 }
