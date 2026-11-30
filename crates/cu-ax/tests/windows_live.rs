@@ -327,10 +327,18 @@ fn uia_tree_fetch_speed() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(host.stdout.take().unwrap()));
-    let hwnd = lines
-        .find_map(|l| l.ok()?.strip_prefix("CU_AX_HWND=").map(|h| h.trim().parse::<usize>().unwrap()))
-        .expect("fixture host window");
+    let stdout = host.stdout.take().unwrap();
+    let (found, handshake) = mpsc::channel();
+    std::thread::spawn(move || {
+        let hwnd = std::io::BufRead::lines(std::io::BufReader::new(stdout))
+            .find_map(|l| l.ok()?.strip_prefix("CU_AX_HWND=").map(|h| h.trim().parse::<usize>().ok()))
+            .flatten();
+        let _ = found.send(hwnd);
+    });
+    let Ok(Some(hwnd)) = handshake.recv_timeout(Duration::from_secs(60)) else {
+        let _ = host.kill();
+        panic!("the fixture host process did not report its window");
+    };
     std::thread::sleep(Duration::from_millis(300));
     measure("other process", hwnd);
     drop(host.stdin.take());
