@@ -372,6 +372,9 @@ impl AxBackend {
 
     /// Whether to fetch whole subtrees in one round trip for this snapshot (see module docs).
     fn whole_subtrees(&self, pid: Pid, options: &TreeOptions) -> bool {
+        if let Some(fixed) = self.config.whole_subtree {
+            return fixed;
+        }
         if options.max_depth.is_some_and(|d| d <= 1) {
             return false;
         }

@@ -187,6 +187,12 @@ pub struct AxConfig {
     /// menu bar) as a child of the application element. Off by default: it is not part of
     /// `AXChildren`, so ids below it carry no path.
     pub menu_extras: bool,
+    /// Windows only: how a snapshot reads the UI Automation tree. `Some(true)` fetches each
+    /// window's whole subtree in one round trip, `Some(false)` reads level by level (one round
+    /// trip per expanded element, so limits stop reading early); `None` (the default) picks
+    /// per snapshot from the node budget and the application's last measured size. Ignored on
+    /// macOS.
+    pub whole_subtree: Option<bool>,
 }
 
 impl Default for AxConfig {
@@ -210,6 +216,7 @@ impl Default for AxConfig {
             breaker_max_cooldown: Duration::from_secs(30),
             frame_attribute: true,
             menu_extras: false,
+            whole_subtree: None,
         }
     }
 }
