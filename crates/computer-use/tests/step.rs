@@ -353,7 +353,7 @@ fn the_kill_switch_stops_a_step() {
     assert!(computer.step(&[click()], ObserveMode::Diff).is_ok());
 }
 
-#[cfg(all(feature = "daemon", unix))]
+#[cfg(all(feature = "daemon", any(unix, windows)))]
 #[test]
 fn connected_to_a_daemon_the_step_is_one_round_trip() {
     use computer_use::daemon::ServerConfig;

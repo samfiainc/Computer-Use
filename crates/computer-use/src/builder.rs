@@ -1,6 +1,6 @@
 //! [`ComputerBuilder`]: choose where the computer lives and what wraps it.
 
-#[cfg(any(feature = "safety", all(feature = "daemon", unix)))]
+#[cfg(any(feature = "safety", all(feature = "daemon", any(unix, windows))))]
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -18,7 +18,7 @@ enum Source {
     System,
     Mock(MockComputer),
     Backend(Backend),
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     Daemon(cu_daemon::ClientOptions),
 }
 
@@ -149,19 +149,19 @@ impl ComputerBuilder {
     /// Connect to the daemon at its default socket (`$CU_DAEMON_SOCKET`, else under the home
     /// directory) instead of using in-process backends. The daemon holds the macOS
     /// permissions and the warm capture stream, so this process needs none.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn daemon(self) -> Self {
         self.daemon_at(cu_daemon::default_socket_path())
     }
 
     /// Connect to a daemon listening on this Unix socket.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn daemon_at(self, socket: impl Into<std::path::PathBuf>) -> Self {
         self.daemon_with(cu_daemon::ClientOptions::unix(socket))
     }
 
     /// Connect to a daemon with full control over endpoint, encoding and timeouts.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn daemon_with(mut self, options: cu_daemon::ClientOptions) -> Self {
         self.source = Source::Daemon(options);
         self
@@ -430,7 +430,7 @@ impl ComputerBuilder {
     pub fn build(self) -> Result<Computer> {
         let mut system = None;
         let mut mock = None;
-        #[cfg(all(feature = "daemon", unix))]
+        #[cfg(all(feature = "daemon", any(unix, windows)))]
         let mut client = None;
 
         let background_input = self.system.input;
@@ -447,7 +447,7 @@ impl ComputerBuilder {
                 (Mode::Mock, backend)
             }
             Source::Backend(backend) => (Mode::Custom, backend),
-            #[cfg(all(feature = "daemon", unix))]
+            #[cfg(all(feature = "daemon", any(unix, windows)))]
             Source::Daemon(options) => {
                 let c = Arc::new(cu_daemon::Client::with_options(options)?);
                 let backend = c.backend();
@@ -574,7 +574,7 @@ impl ComputerBuilder {
             mode,
             system,
             mock,
-            #[cfg(all(feature = "daemon", unix))]
+            #[cfg(all(feature = "daemon", any(unix, windows)))]
             client,
             #[cfg(feature = "safety")]
             guard,
@@ -602,7 +602,7 @@ impl std::fmt::Debug for ComputerBuilder {
             Source::System => "system",
             Source::Mock(_) => "mock",
             Source::Backend(_) => "custom",
-            #[cfg(all(feature = "daemon", unix))]
+            #[cfg(all(feature = "daemon", any(unix, windows)))]
             Source::Daemon(_) => "daemon",
         };
         f.debug_struct("ComputerBuilder").field("source", &source).finish_non_exhaustive()

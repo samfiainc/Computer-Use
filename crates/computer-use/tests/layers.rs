@@ -196,7 +196,7 @@ mod record {
     }
 }
 
-#[cfg(all(feature = "daemon", unix))]
+#[cfg(all(feature = "daemon", any(unix, windows)))]
 mod daemon {
     use super::*;
     use computer_use::daemon::ServerConfig;

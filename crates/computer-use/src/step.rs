@@ -264,7 +264,7 @@ impl Computer {
         mode: ObserveMode,
         settle: &SettleOptions,
     ) -> Result<StepResult> {
-        #[cfg(all(feature = "daemon", unix))]
+        #[cfg(all(feature = "daemon", any(unix, windows)))]
         if let Some(client) = self.server_side_client() {
             return self.step_in_daemon(&client, actions, mode, settle);
         }
@@ -478,7 +478,7 @@ impl Computer {
 
 // ------------------------------------------------------------------- in a daemon
 
-#[cfg(all(feature = "daemon", unix))]
+#[cfg(all(feature = "daemon", any(unix, windows)))]
 impl Computer {
     /// The daemon connection, when a step can run inside the daemon: nothing wraps the
     /// backend on this side (a guard or a recording must see every action), and the daemon

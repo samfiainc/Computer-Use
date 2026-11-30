@@ -139,7 +139,7 @@ pub(crate) struct Events {
     screen_live: AtomicBool,
     ax_live: AtomicBool,
     apps_live: AtomicBool,
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     servers: Mutex<Vec<cu_daemon::ServerHandle>>,
 }
 
@@ -158,7 +158,7 @@ impl Events {
             screen_live: AtomicBool::new(false),
             ax_live: AtomicBool::new(false),
             apps_live: AtomicBool::new(false),
-            #[cfg(all(feature = "daemon", unix))]
+            #[cfg(all(feature = "daemon", any(unix, windows)))]
             servers: Mutex::new(Vec::new()),
         })
     }
@@ -212,7 +212,7 @@ impl Events {
         }
         #[cfg(feature = "wait")]
         self.publish_to_hubs(signal);
-        #[cfg(all(feature = "daemon", unix))]
+        #[cfg(all(feature = "daemon", any(unix, windows)))]
         self.publish_to_servers(signal);
     }
 
@@ -254,7 +254,7 @@ impl Events {
         }
     }
 
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     fn publish_to_servers(&self, signal: Signal) {
         let change = match signal {
             Signal::Screen { .. } => cu_daemon::Change::Frame,
@@ -270,7 +270,7 @@ impl Events {
     }
 
     /// Start telling `server` about changes, until it shuts down.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub(crate) fn add_server(&self, server: cu_daemon::ServerHandle) {
         lock(&self.servers).push(server);
     }
@@ -320,7 +320,7 @@ impl Events {
 
     /// Subscribe to the app and window monitor and to frame deliveries, without starting a
     /// capture stream: what a hosted daemon needs. Idempotent.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub(crate) fn connect_passive(self: &Arc<Self>, system: &System) {
         if !self.enabled {
             return;

@@ -40,7 +40,7 @@ pub(crate) struct Inner {
     pub(crate) mode: Mode,
     pub(crate) system: Option<System>,
     pub(crate) mock: Option<MockComputer>,
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub(crate) client: Option<Arc<cu_daemon::Client>>,
     #[cfg(feature = "safety")]
     pub(crate) guard: Option<cu_safety::GuardedBackend>,
@@ -167,7 +167,7 @@ impl Computer {
     }
 
     /// Connect to the daemon at its default socket. See [`ComputerBuilder::daemon`].
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn connect() -> Result<Self> {
         ComputerBuilder::new().daemon().build()
     }
@@ -197,7 +197,7 @@ impl Computer {
 
     /// The daemon connection, in [`Mode::Daemon`]: pipelining, subscriptions, zero-copy
     /// frames, the daemon's kill switch.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn daemon_client(&self) -> Option<&Arc<cu_daemon::Client>> {
         self.inner.client.as_ref()
     }
@@ -1453,7 +1453,7 @@ impl Computer {
             guard.release_held_input();
             tripped = true;
         }
-        #[cfg(all(feature = "daemon", unix))]
+        #[cfg(all(feature = "daemon", any(unix, windows)))]
         if let Some(client) = &self.inner.client {
             tripped |= client.set_kill_switch(true, Some(reason)).is_ok();
         }
@@ -1543,7 +1543,7 @@ impl Computer {
     /// from the capture stream and the app monitor on the real machine (subscribed here,
     /// without starting a stream), and from [`change_feed`](Self::change_feed) for any other
     /// backend. A backend that announces nothing is polled by the server, as before.
-    #[cfg(all(feature = "daemon", unix))]
+    #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn daemon_server(&self, config: cu_daemon::ServerConfig) -> Result<cu_daemon::Server> {
         let server = cu_daemon::Server::bind(self.inner.backend.clone(), config)?;
         if let Some(system) = &self.inner.system {
