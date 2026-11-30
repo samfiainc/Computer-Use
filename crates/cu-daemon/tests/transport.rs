@@ -1,5 +1,4 @@
 //! Frame transfer (shared memory and inline), events, cancellation and the kill switch.
-#![cfg(unix)]
 
 mod common;
 

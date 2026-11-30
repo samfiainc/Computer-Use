@@ -21,11 +21,12 @@
 //! * [`proto`], [`codec`], [`framing`] — messages, the JSON and binary encodings, and frames.
 //! * [`launchd`] — generate / install / remove a LaunchAgent for the daemon.
 //!
-//! The server, client and shared-memory modules are Unix-only; the protocol types and codecs
-//! build everywhere.
+//! The server, client and shared-memory modules work on Unix and on Windows 10 1803 or later,
+//! where the local socket is an `AF_UNIX` socket and the frame ring a named file mapping; the
+//! protocol types and codecs build everywhere.
 //!
 //! ```
-//! # #[cfg(unix)] fn main() -> cu_core::Result<()> {
+//! # #[cfg(any(unix, windows))] fn main() -> cu_core::Result<()> {
 //! use cu_core::{mock::MockComputer, Action, Point};
 //! use cu_daemon::{Client, Server, ServerConfig};
 //!
@@ -41,36 +42,38 @@
 //!
 //! daemon.stop()?;
 //! # Ok(()) }
-//! # #[cfg(not(unix))] fn main() {}
+//! # #[cfg(not(any(unix, windows)))] fn main() {}
 //! ```
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod client;
 pub mod codec;
 pub mod framing;
 pub mod launchd;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod net;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod nonblocking;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod pool;
 pub mod proto;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod server;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod shm;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+mod sys;
+#[cfg(any(unix, windows))]
 mod tree;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use client::{connect, Client, ClientOptions, Endpoint, FrameView, Notification, Subscription};
 pub use codec::Encoding;
-#[cfg(unix)]
-pub use net::{default_socket_path, SOCKET_ENV};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+pub use net::{default_socket_path, LocalStream, SOCKET_ENV};
+#[cfg(any(unix, windows))]
 pub use nonblocking::{Incoming, NonBlockingClient};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use pool::{ClientPool, PooledClient};
 pub use proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Condition, Event, FrameData,
@@ -78,5 +81,5 @@ pub use proto::{
     StepResult, StepStatus, Subscribe, Topic, Transport, VersionInfo, WaitOutcome, WireError,
     MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 };
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use server::{Change, RunningServer, Server, ServerConfig, ServerHandle, ShmConfig, TcpConfig};

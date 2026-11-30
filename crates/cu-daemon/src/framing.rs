@@ -172,7 +172,7 @@ const INITIAL_BUFFER: usize = 16 * 1024;
 const SHRINK_ABOVE: usize = 1 << 20;
 
 /// How far [`FrameReader::scan`] lets the look-ahead buffer grow.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_LOOKAHEAD: usize = 1 << 20;
 
 impl FrameReader {
@@ -350,10 +350,13 @@ impl FrameReader {
     /// for [`read_frame`](Self::read_frame). With `fd`, first pull in whatever bytes the
     /// socket has ready, without blocking. Servers use this to notice `cancel` messages that
     /// arrive behind a request that is still running.
-    #[cfg(unix)]
+    ///
+    /// On Windows `fd` is a socket handle (`RawSocket`).
+    #[cfg(any(unix, windows))]
     pub fn scan(
         &mut self,
-        fd: Option<std::os::fd::RawFd>,
+        #[cfg(unix)] fd: Option<std::os::fd::RawFd>,
+        #[cfg(windows)] fd: Option<std::os::windows::io::RawSocket>,
         limits: &Limits,
         mut visit: impl FnMut(Encoding, &[u8]),
     ) {
@@ -367,10 +370,7 @@ impl FrameReader {
                     self.buf.resize(self.buf.len() * 2, 0);
                 }
             }
-            let spare = &mut self.buf[self.end..];
-            // SAFETY: `spare` is a valid, writable region of `spare.len()` bytes for the
-            // duration of the call; MSG_DONTWAIT keeps it from blocking.
-            let n = unsafe { libc::recv(fd, spare.as_mut_ptr().cast(), spare.len(), libc::MSG_DONTWAIT) };
+            let n = crate::sys::recv_nonblocking(fd, &mut self.buf[self.end..]);
             if n == 0 {
                 self.eof = true;
             }

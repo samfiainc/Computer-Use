@@ -1,7 +1,6 @@
 //! Per-connection state and request execution, owned by the connection's thread.
 
 use std::collections::HashSet;
-use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -17,6 +16,7 @@ use crate::proto::{
     OcrSource, Reply, ServerMessage, StepResult, StepStatus, Subscribe, Transport, VersionInfo, WaitOutcome,
     WireError, MIN_PROTOCOL_VERSION, PROTOCOL_VERSION,
 };
+use crate::sys::{self, PollFd};
 
 use super::conn::Conn;
 use super::watch::{topic_bit, Sub, SubState, TOPIC_APPS, TOPIC_FRAMES};
@@ -188,24 +188,21 @@ impl Session {
                 return false;
             }
             // Without subscriptions there is nothing to wait for but the client.
-            let Some((wake, _)) = self.conn.wake.get() else { return true };
-            let wake = wake.as_raw_fd();
+            let Some(wake) = self.conn.wake.get() else { return true };
             let mut fds = [
-                libc::pollfd { fd: self.conn.stream.fd(), events: libc::POLLIN, revents: 0 },
-                libc::pollfd { fd: wake, events: libc::POLLIN, revents: 0 },
+                PollFd::new(Some(self.conn.stream.fd()), sys::POLLIN),
+                PollFd::new(Some(wake.raw()), sys::POLLIN),
             ];
-            // SAFETY: two valid pollfd structs for descriptors this connection owns.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
-            if ready < 0 {
-                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            if let Err(e) = sys::poll(&mut fds, -1) {
+                if e.kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
                 return false;
             }
-            if fds[1].revents != 0 {
+            if fds[1].ready() {
                 self.conn.clear_wake();
             }
-            if fds[0].revents != 0 {
+            if fds[0].ready() {
                 return true;
             }
             if self.shared.shutdown.load(Ordering::SeqCst) {

@@ -15,7 +15,6 @@
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
 use std::net::Shutdown;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -23,6 +22,7 @@ use crate::codec::{encode, Encoding};
 use crate::framing::{begin_frame, finish_frame};
 use crate::net::{write_all_vectored, Stream};
 use crate::proto::{Event, ServerMessage};
+use crate::sys::{Raw, Wake};
 
 use super::lock;
 
@@ -63,7 +63,7 @@ pub(super) struct Conn {
     pub(super) outbox: Mutex<Outbox>,
     /// Read end polled by the connection thread, write end poked by producers. Created when the
     /// connection first subscribes; connections that never do pay nothing.
-    pub(super) wake: OnceLock<(OwnedFd, OwnedFd)>,
+    pub(super) wake: OnceLock<Wake>,
     pub(super) dropped_events: AtomicU64,
 }
 
@@ -119,23 +119,20 @@ impl Conn {
         self.stream.shutdown(Shutdown::Both);
     }
 
-    /// The pipe producers poke, created on first use.
-    pub(super) fn wake_fd(&self) -> io::Result<RawFd> {
-        if let Some((rx, _)) = self.wake.get() {
-            return Ok(rx.as_raw_fd());
+    /// The channel producers poke, created on first use.
+    pub(super) fn wake_fd(&self) -> io::Result<Raw> {
+        if let Some(wake) = self.wake.get() {
+            return Ok(wake.raw());
         }
-        let pair = pipe()?;
-        // Only the connection thread creates the pipe, so this cannot race with itself.
-        let _ = self.wake.set(pair);
-        Ok(self.wake.get().map_or(-1, |(rx, _)| rx.as_raw_fd()))
+        // Only the connection thread creates the channel, so this cannot race with itself.
+        let _ = self.wake.set(Wake::new()?);
+        self.wake.get().map(Wake::raw).ok_or_else(|| io::Error::other("wake channel missing"))
     }
 
-    /// Drain the wake pipe after `poll` said it was readable.
+    /// Drain the wake channel after `poll` said it was readable.
     pub(super) fn clear_wake(&self) {
-        if let Some((rx, _)) = self.wake.get() {
-            let mut sink = [0u8; 64];
-            // SAFETY: reading into a live buffer from a non-blocking pipe we own.
-            while unsafe { libc::read(rx.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) } > 0 {}
+        if let Some(wake) = self.wake.get() {
+            wake.drain();
         }
     }
 
@@ -181,10 +178,8 @@ impl Conn {
     }
 
     fn poke(&self) {
-        if let Some((_, tx)) = self.wake.get() {
-            // SAFETY: writing one byte from a live buffer to a non-blocking pipe we own; a full
-            // pipe already guarantees a wake-up.
-            unsafe { libc::write(tx.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+        if let Some(wake) = self.wake.get() {
+            wake.poke();
         }
     }
 
@@ -233,23 +228,4 @@ impl Conn {
         pending.clear();
         result
     }
-}
-
-pub(super) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0 as RawFd; 2];
-    // SAFETY: `fds` is a valid array of two descriptors for pipe to fill.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: both descriptors were just created and are owned by nobody else.
-    let (rx, tx) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    for fd in [&rx, &tx] {
-        // SAFETY: fcntl on descriptors we own.
-        unsafe {
-            let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
-            libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
-            libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC);
-        }
-    }
-    Ok((rx, tx))
 }

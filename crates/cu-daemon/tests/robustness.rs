@@ -1,12 +1,10 @@
 //! Concurrency, disconnects, hostile input, access control and daemon lifecycle.
-#![cfg(unix)]
 
 mod common;
 
+use cu_daemon::LocalStream as UnixStream;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
@@ -389,8 +387,12 @@ fn connection_limit_is_enforced() {
 #[test]
 fn socket_is_private_and_single_instance() {
     let daemon = Daemon::start();
-    let mode = std::fs::metadata(&daemon.path).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&daemon.path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
 
     // A second daemon on the same path is refused while the first lives...
     let err = Server::bind(MockComputer::new().backend(), ServerConfig::at(&daemon.path)).unwrap_err();
@@ -404,8 +406,12 @@ fn socket_is_private_and_single_instance() {
     daemon.stop();
     assert!(!path.exists(), "socket removed on shutdown");
     std::fs::create_dir_all(&dir).unwrap();
-    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-    assert!(path.exists(), "a crashed daemon leaves its socket file");
+    // (Windows: the stale-socket case is covered by cu-daemon's own `net` unit tests.)
+    #[cfg(unix)]
+    {
+        drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+        assert!(path.exists(), "a crashed daemon leaves its socket file");
+    }
     let server = Server::bind(MockComputer::new().backend(), ServerConfig::at(&path)).unwrap().spawn();
     Client::connect(&path).unwrap().ping().unwrap();
     server.stop().unwrap();

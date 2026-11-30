@@ -6,12 +6,10 @@
 //! error or a value, never a panic, and the client-message decoder must stay within its
 //! allocation budget. A sample of mutants is then thrown at a running daemon, which must stay
 //! up and keep answering.
-#![cfg(unix)]
 
 mod common;
 
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use common::Daemon;
@@ -247,7 +245,7 @@ fn a_live_daemon_survives_mutated_traffic() {
     let corpus = corpus();
     let mut rng = Rng(0x005E_ED0F_DA7A);
     for round in 0..150 {
-        let mut stream = UnixStream::connect(&daemon.path).unwrap();
+        let mut stream = cu_daemon::LocalStream::connect(&daemon.path).unwrap();
         stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         let mut hello = Vec::new();
         encode(Encoding::Binary, &ClientMessage::Hello(Hello::new("fuzz")), &mut hello);

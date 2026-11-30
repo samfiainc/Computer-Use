@@ -6,7 +6,8 @@
 //!
 //! * register [`as_raw_fd`](std::os::fd::AsRawFd::as_raw_fd) with whatever the loop uses
 //!   (`poll`, `kqueue`, tokio's `AsyncFd`, glib, CFRunLoop...), for reading always and for
-//!   writing while [`wants_write`](NonBlockingClient::wants_write) is true;
+//!   writing while [`wants_write`](NonBlockingClient::wants_write) is true (on Windows the
+//!   client implements `AsRawSocket` instead, for `WSAPoll` or `select`);
 //! * on readiness call [`on_writable`](NonBlockingClient::on_writable) /
 //!   [`on_readable`](NonBlockingClient::on_readable);
 //! * take answers and events with [`next_message`](NonBlockingClient::next_message).
@@ -18,7 +19,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, RawFd};
+#[cfg(windows)]
+use std::os::windows::io::{AsRawSocket, RawSocket};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,6 +34,7 @@ use crate::framing::FrameError;
 use crate::net::Stream;
 use crate::proto::{Call, ClientMessage, Event, FrameInfo, HelloOk, Reply, ServerMessage, WireError};
 use crate::shm::ShmReader;
+use crate::sys::{self, PollFd};
 
 /// Something the daemon sent.
 #[derive(Debug)]
@@ -68,8 +73,17 @@ impl std::fmt::Debug for NonBlockingClient {
     }
 }
 
+#[cfg(unix)]
 impl AsRawFd for NonBlockingClient {
     fn as_raw_fd(&self) -> RawFd {
+        self.stream.fd()
+    }
+}
+
+/// On Windows the handle to register is the socket, for `WSAPoll` or `select`.
+#[cfg(windows)]
+impl AsRawSocket for NonBlockingClient {
+    fn as_raw_socket(&self) -> RawSocket {
         self.stream.fd()
     }
 }
@@ -83,7 +97,7 @@ impl NonBlockingClient {
         let Connection { stream, reader, encoding, hello, .. } = conn;
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(None);
-        set_nonblocking(stream.fd())?;
+        stream.set_nonblocking(true)?;
         Ok(NonBlockingClient {
             stream,
             reader,
@@ -146,12 +160,12 @@ impl NonBlockingClient {
         self.written < self.out.len()
     }
 
-    /// The `poll(2)` events to wait for right now.
+    /// The `poll(2)` events to wait for right now (`WSAPoll` flags on Windows).
     pub fn poll_events(&self) -> libc::c_short {
         if self.wants_write() {
-            libc::POLLIN | libc::POLLOUT
+            sys::POLLIN | sys::POLLOUT
         } else {
-            libc::POLLIN
+            sys::POLLIN
         }
     }
 
@@ -281,21 +295,18 @@ impl NonBlockingClient {
                 }
                 None => -1,
             };
-            let mut fd = libc::pollfd { fd: self.stream.fd(), events: self.poll_events(), revents: 0 };
-            // SAFETY: one valid pollfd for a descriptor this client owns.
-            let rc = unsafe { libc::poll(&mut fd, 1, ms) };
-            if rc < 0 {
-                let e = io::Error::last_os_error();
-                if e.kind() == io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(e.into());
-            }
-            if fd.revents & libc::POLLOUT != 0 {
+            let mut fds = [PollFd::new(Some(self.stream.fd()), self.poll_events())];
+            let rc = match sys::poll(&mut fds, ms) {
+                Ok(rc) => rc,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let revents = fds[0].revents;
+            if revents & sys::POLLOUT != 0 {
                 self.on_writable()?;
             }
             let mut added = 0;
-            if fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+            if revents & (sys::POLLIN | sys::POLLHUP | sys::POLLERR) != 0 {
                 added = self.on_readable()?;
             }
             if added > 0 || rc == 0 || ms == 0 {
@@ -332,14 +343,4 @@ impl NonBlockingClient {
         self.ready = held;
         result
     }
-}
-
-fn set_nonblocking(fd: RawFd) -> io::Result<()> {
-    // SAFETY: fcntl on a descriptor owned by the caller.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    // SAFETY: as above.
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
 }

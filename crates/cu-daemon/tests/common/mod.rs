@@ -1,7 +1,6 @@
 //! Shared test harness: an in-process daemon over a temp socket, backed by the mock computer.
 #![allow(dead_code)]
 
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -9,7 +8,7 @@ use std::sync::Arc;
 use cu_core::mock::MockComputer;
 use cu_daemon::codec::Encoding;
 use cu_daemon::framing::{write_frame, FrameReader, Limits};
-use cu_daemon::{Client, ClientOptions, RunningServer, Server, ServerConfig, ServerHandle};
+use cu_daemon::{Client, ClientOptions, LocalStream, RunningServer, Server, ServerConfig, ServerHandle};
 use serde_json::Value;
 
 pub struct Daemon {
@@ -103,13 +102,13 @@ impl Drop for Daemon {
 
 /// A hand-rolled client speaking JSON frames, the way a client in another language would.
 pub struct Raw {
-    pub stream: UnixStream,
+    pub stream: LocalStream,
     reader: FrameReader,
 }
 
 impl Raw {
     pub fn connect(path: &std::path::Path) -> Raw {
-        let stream = UnixStream::connect(path).unwrap();
+        let stream = LocalStream::connect(path).unwrap();
         stream.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
         Raw { stream, reader: FrameReader::new() }
     }

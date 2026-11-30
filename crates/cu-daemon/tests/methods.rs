@@ -1,5 +1,4 @@
 //! Every method, through the Rust client, against the mock computer — in both encodings.
-#![cfg(unix)]
 
 mod common;
 

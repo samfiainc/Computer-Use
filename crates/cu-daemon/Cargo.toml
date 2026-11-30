@@ -14,6 +14,21 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth", "float_roundtrip"] }
 libc = "0.2"
 
+# The Windows transport: AF_UNIX sockets and WSAPoll, peer identity through the process token,
+# a private DACL for the socket directory and the frame ring's file mapping, the CSPRNG.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 cu-wait = { path = "../cu-wait", features = ["query"] }
 cu-safety = { path = "../cu-safety" }
@@ -21,6 +36,9 @@ cu-record = { path = "../cu-record" }
 cu-observe = { path = "../cu-observe" }
 cu-query = { path = "../cu-query" }
 criterion = { version = "0.5", default-features = false }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_Networking_WinSock"] }
 
 [[bench]]
 name = "roundtrip"

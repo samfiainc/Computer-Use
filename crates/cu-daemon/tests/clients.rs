@@ -1,5 +1,4 @@
 //! The event-loop client and the connection pool.
-#![cfg(unix)]
 
 mod common;
 
@@ -40,17 +39,11 @@ fn nonblocking_client_pipelines_requests_and_events_on_one_socket() {
             answers.len(),
             events.len()
         );
-        let mut fd = libc::pollfd {
-            fd: std::os::fd::AsRawFd::as_raw_fd(&client),
-            events: client.poll_events(),
-            revents: 0,
-        };
-        // SAFETY: one valid pollfd.
-        assert!(unsafe { libc::poll(&mut fd, 1, 1000) } >= 0);
-        if fd.revents & libc::POLLOUT != 0 {
+        let revents = poll_once(&client, 1000);
+        if revents & POLLOUT != 0 {
             client.on_writable().unwrap();
         }
-        if fd.revents & libc::POLLIN != 0 {
+        if revents & POLLIN != 0 {
             client.on_readable().unwrap();
         }
         while let Some(message) = client.next_message() {
@@ -150,4 +143,39 @@ fn pool_gives_each_thread_its_own_connection_up_to_the_limit() {
     assert!(pool.open_connections() <= 3);
     assert_eq!(daemon.client().stats().unwrap().connections as usize, pool.open_connections() + 1);
     backend.input.release_all().unwrap();
+}
+
+#[cfg(unix)]
+use libc::{POLLIN, POLLOUT};
+#[cfg(windows)]
+use windows::Win32::Networking::WinSock::{POLLIN as WSA_POLLIN, POLLOUT as WSA_POLLOUT};
+#[cfg(windows)]
+const POLLIN: i16 = WSA_POLLIN.0;
+#[cfg(windows)]
+const POLLOUT: i16 = WSA_POLLOUT.0;
+
+/// One `poll(2)` (`WSAPoll` on Windows) on the client's socket, as an event loop would run it.
+#[cfg(unix)]
+fn poll_once(client: &cu_daemon::NonBlockingClient, ms: i32) -> i16 {
+    let mut fd = libc::pollfd {
+        fd: std::os::fd::AsRawFd::as_raw_fd(client),
+        events: client.poll_events(),
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd.
+    assert!(unsafe { libc::poll(&mut fd, 1, ms) } >= 0);
+    fd.revents
+}
+
+#[cfg(windows)]
+fn poll_once(client: &cu_daemon::NonBlockingClient, ms: i32) -> i16 {
+    use windows::Win32::Networking::WinSock::{WSAPoll, SOCKET, WSAPOLLFD, WSAPOLL_EVENT_FLAGS};
+    let mut fd = WSAPOLLFD {
+        fd: SOCKET(std::os::windows::io::AsRawSocket::as_raw_socket(client) as usize),
+        events: WSAPOLL_EVENT_FLAGS(client.poll_events()),
+        revents: WSAPOLL_EVENT_FLAGS(0),
+    };
+    // SAFETY: one valid WSAPOLLFD for a socket the client owns.
+    assert!(unsafe { WSAPoll(&mut fd, 1, ms) } >= 0);
+    fd.revents.0
 }

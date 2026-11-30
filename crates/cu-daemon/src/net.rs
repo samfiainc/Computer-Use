@@ -1,20 +1,41 @@
-//! Socket plumbing shared by the server and the client: one stream type over Unix and TCP
+//! Socket plumbing shared by the server and the client: one stream type over local and TCP
 //! sockets, peer credentials, buffer tuning, the default socket path and the instance lock.
+//!
+//! The local socket is a Unix-domain socket on every OS: on Windows an `AF_UNIX` socket
+//! (Windows 10 1803 and later, see [`crate::sys`]), whose path and file helpers live in
+//! `sys::windows`; the Unix versions are here.
 
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
-use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+#[cfg(unix)]
+use std::{
+    fs::{self, File, OpenOptions},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+};
+
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(unix)]
+pub(crate) use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
+
+#[cfg(windows)]
+pub use crate::sys::default_socket_path;
+#[cfg(windows)]
+pub(crate) use crate::sys::{
+    bind_private_socket, prepare_socket_dir, write_private_file, InstanceLock, UnixListener, UnixStream,
+};
+use crate::sys::{PeerUser, Raw};
 
 /// Environment variable that overrides the default socket path for both daemon and clients.
 pub const SOCKET_ENV: &str = "CU_DAEMON_SOCKET";
 
 /// Longest socket path the OS accepts (`sun_path` is 104 bytes on macOS, 108 on Linux,
 /// including the terminating NUL).
+#[cfg(unix)]
 const MAX_SOCKET_PATH: usize = 103;
 
 /// Where the daemon listens unless told otherwise:
@@ -26,6 +47,10 @@ const MAX_SOCKET_PATH: usize = 103;
 ///    long for a Unix socket address.
 ///
 /// The directory is created with mode 0700 and the socket with mode 0600.
+///
+/// On Windows: `%CU_DAEMON_SOCKET%`, else `%LOCALAPPDATA%\cu\run\daemon.sock`, else
+/// `%TEMP%\cu\daemon.sock`; a directory the daemon creates there is private to the user.
+#[cfg(unix)]
 pub fn default_socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os(SOCKET_ENV).filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
@@ -47,12 +72,10 @@ pub fn default_socket_path() -> PathBuf {
     PathBuf::from(format!("/tmp/cu-{uid}/daemon.sock"))
 }
 
-/// This process's effective uid.
-pub(crate) fn euid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
-}
+#[cfg(unix)]
+pub(crate) use crate::sys::euid;
 
+#[cfg(unix)]
 fn denied(message: String) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, message)
 }
@@ -62,6 +85,7 @@ fn denied(message: String) -> io::Error {
 /// owns the link could re-point it), must belong to this user (or be a root-owned sticky
 /// directory such as `/tmp`, where others cannot replace our files), and must not be writable
 /// by group or others.
+#[cfg(unix)]
 pub(crate) fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
     if socket.as_os_str().len() > MAX_SOCKET_PATH {
         return Err(io::Error::new(
@@ -81,6 +105,7 @@ pub(crate) fn prepare_socket_dir(socket: &Path) -> io::Result<()> {
     check_private_dir(dir)
 }
 
+#[cfg(unix)]
 fn check_private_dir(dir: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let meta = fs::symlink_metadata(dir)?;
@@ -100,16 +125,7 @@ fn check_private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Fill `buf` with bytes from the kernel's CSPRNG.
-pub(crate) fn random_bytes(buf: &mut [u8]) -> io::Result<()> {
-    for chunk in buf.chunks_mut(256) {
-        // SAFETY: `chunk` is a valid writable region of at most 256 bytes, getentropy's limit.
-        if unsafe { libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
+pub(crate) use crate::sys::random_bytes;
 
 /// A random `u64` from the kernel's CSPRNG.
 pub(crate) fn random_u64() -> io::Result<u64> {
@@ -122,6 +138,7 @@ pub(crate) fn random_u64() -> io::Result<u64> {
 /// temporary name in the same directory, chmod, then atomically rename over `path`. A stale
 /// socket left by a dead daemon is replaced; anything else at `path` (a regular file, a
 /// directory, someone else's socket) is refused rather than clobbered.
+#[cfg(unix)]
 pub(crate) fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
     use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
     match fs::symlink_metadata(path) {
@@ -156,6 +173,7 @@ pub(crate) fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
 }
 
 /// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink.
+#[cfg(unix)]
 pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -169,11 +187,13 @@ pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()>
 
 /// An exclusive advisory lock that makes the daemon single-instance per socket path. Held for
 /// as long as the value lives; the kernel releases it if the process dies.
+#[cfg(unix)]
 #[derive(Debug)]
 pub(crate) struct InstanceLock {
     _file: File,
 }
 
+#[cfg(unix)]
 impl InstanceLock {
     /// Lock `<socket>.lock`. Fails with `AddrInUse` (naming the holder's pid) if another
     /// daemon has it. The file is opened without following symlinks and must be a regular
@@ -232,10 +252,17 @@ impl Stream {
         matches!(self, Stream::Unix(_))
     }
 
-    pub(crate) fn fd(&self) -> RawFd {
+    /// The socket handle, for `poll`.
+    pub(crate) fn fd(&self) -> Raw {
         match self {
+            #[cfg(unix)]
             Stream::Unix(s) => s.as_raw_fd(),
+            #[cfg(windows)]
+            Stream::Unix(s) => s.raw(),
+            #[cfg(unix)]
             Stream::Tcp(s) => s.as_raw_fd(),
+            #[cfg(windows)]
+            Stream::Tcp(s) => s.as_raw_socket(),
         }
     }
 
@@ -260,28 +287,23 @@ impl Stream {
         }
     }
 
-    /// Settings every connection wants: blocking mode (accepted sockets inherit the
-    /// listener's non-blocking flag on BSD), no SIGPIPE, no Nagle delay, and socket buffers
-    /// large enough that an inline frame does not take thousands of 8 KiB hand-offs.
-    pub(crate) fn tune(&self) -> io::Result<()> {
+    pub(crate) fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
         match self {
-            Stream::Unix(s) => s.set_nonblocking(false)?,
-            Stream::Tcp(s) => {
-                s.set_nonblocking(false)?;
-                s.set_nodelay(true)?;
-            }
+            Stream::Unix(s) => s.set_nonblocking(nonblocking),
+            Stream::Tcp(s) => s.set_nonblocking(nonblocking),
         }
-        let fd = self.fd();
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        set_opt(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, 1);
-        // Best effort: the kernel clamps or refuses sizes above its limit.
-        for size in [SOCKET_BUFFER, SOCKET_BUFFER / 4] {
-            if set_opt(fd, libc::SOL_SOCKET, libc::SO_SNDBUF, size)
-                && set_opt(fd, libc::SOL_SOCKET, libc::SO_RCVBUF, size)
-            {
-                break;
-            }
+    }
+
+    /// Settings every connection wants: blocking mode (accepted sockets inherit the
+    /// listener's non-blocking flag on BSD and Windows), no SIGPIPE, no Nagle delay, and
+    /// socket buffers large enough that an inline frame does not take thousands of 8 KiB
+    /// hand-offs.
+    pub(crate) fn tune(&self) -> io::Result<()> {
+        self.set_nonblocking(false)?;
+        if let Stream::Tcp(s) = self {
+            s.set_nodelay(true)?;
         }
+        crate::sys::tune_socket(self.fd());
         Ok(())
     }
 
@@ -289,76 +311,87 @@ impl Stream {
     /// shutting down its write side (a half-closed peer still reads its answers). A zero-byte
     /// send tells the two apart without writing anything.
     pub(crate) fn peer_gone(&self) -> bool {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        let flags = libc::MSG_DONTWAIT;
-        // SAFETY: a zero-length send from a valid (empty) buffer; SO_NOSIGPIPE / MSG_NOSIGNAL
-        // keep a dead peer from raising SIGPIPE.
-        let rc = unsafe { libc::send(self.fd(), [0u8; 1].as_ptr().cast(), 0, flags) };
-        rc < 0
-            && matches!(
-                io::Error::last_os_error().kind(),
-                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset | io::ErrorKind::NotConnected
-            )
+        crate::sys::peer_gone(self.fd())
     }
 
-    /// The effective uid of the process at the other end of a Unix socket.
-    pub(crate) fn peer_uid(&self) -> io::Result<u32> {
-        let Stream::Unix(s) = self else {
-            return Err(io::Error::new(io::ErrorKind::Unsupported, "peer credentials need a Unix socket"));
+    /// The user of the process at the other end of a local socket.
+    pub(crate) fn peer_user(&self) -> io::Result<PeerUser> {
+        let Stream::Unix(_) = self else {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "peer credentials need a local socket"));
         };
-        peer_uid(s.as_raw_fd())
+        crate::sys::peer_user(self.fd())
     }
 }
 
-/// Socket buffer size requested for each direction.
-const SOCKET_BUFFER: libc::c_int = 1 << 20;
+/// A raw connection to a daemon's local socket — a Unix-domain socket, `AF_UNIX` on Windows —
+/// for code that speaks the protocol itself (tests, protocol tools, bridges). [`Client`]
+/// is what almost everyone wants instead: it also checks that the daemon runs as this user.
+///
+/// [`Client`]: crate::Client
+#[derive(Debug)]
+pub struct LocalStream(UnixStream);
 
-fn set_opt(fd: RawFd, level: libc::c_int, name: libc::c_int, value: libc::c_int) -> bool {
-    // SAFETY: `value` is a live c_int and the length matches it.
-    let rc = unsafe {
-        libc::setsockopt(
-            fd,
-            level,
-            name,
-            (&value as *const libc::c_int).cast(),
-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
-        )
-    };
-    rc == 0
+impl LocalStream {
+    /// Connect to the socket at `path`.
+    pub fn connect(path: impl AsRef<Path>) -> io::Result<LocalStream> {
+        UnixStream::connect(path.as_ref()).map(LocalStream)
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_read_timeout(timeout)
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.0.set_write_timeout(timeout)
+    }
+
+    pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
+        self.0.set_nonblocking(nonblocking)
+    }
+
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        self.0.shutdown(how)
+    }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn peer_uid(fd: RawFd) -> io::Result<u32> {
-    // SAFETY: ucred is plain data; the kernel fills at most `len` bytes of it.
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: valid out-pointers of the advertised size.
-    let rc = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
+impl Read for LocalStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&self.0).read(buf)
     }
-    Ok(cred.uid)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn peer_uid(fd: RawFd) -> io::Result<u32> {
-    let mut uid: libc::uid_t = 0;
-    let mut gid: libc::gid_t = 0;
-    // SAFETY: valid out-pointers; getpeereid reads the LOCAL_PEERCRED of a connected socket.
-    if unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } != 0 {
-        return Err(io::Error::last_os_error());
+impl Read for &LocalStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&self.0).read(buf)
     }
-    Ok(uid)
+}
+
+impl Write for LocalStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&self.0).write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        (&self.0).write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Write for &LocalStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        (&self.0).write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        (&self.0).write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Read for &Stream {
@@ -441,14 +474,36 @@ pub(crate) fn write_all_vectored(mut w: impl Write, bufs: &[&[u8]]) -> io::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
+    /// A connected pair of local sockets, through a listener at `dir/p.sock`.
+    fn connected_pair(dir: &Path) -> (UnixStream, UnixStream) {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join("p.sock");
+        let listener = bind_private_socket(&path).unwrap();
+        let client = UnixStream::connect(&path).unwrap();
+        let server = listener.accept().unwrap().0;
+        (client, server)
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn peer_uid_of_a_socketpair_is_ours() {
+    fn peer_of_a_socketpair_is_us() {
         let (a, _b) = UnixStream::pair().unwrap();
         let stream = Stream::Unix(a);
         stream.tune().unwrap();
-        // SAFETY: geteuid has no preconditions.
-        assert_eq!(stream.peer_uid().unwrap(), unsafe { libc::geteuid() });
+        assert_eq!(stream.peer_user().unwrap(), PeerUser::Same);
+    }
+
+    #[test]
+    fn peer_of_a_local_connection_is_us_on_both_ends() {
+        let dir = std::env::temp_dir().join(format!("cu-daemon-peer-{}", std::process::id()));
+        let (client, server) = connected_pair(&dir);
+        for stream in [Stream::Unix(client), Stream::Unix(server)] {
+            stream.tune().unwrap();
+            assert_eq!(stream.peer_user().unwrap(), PeerUser::Same);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -473,11 +528,17 @@ mod tests {
 
     #[test]
     fn socket_dir_is_created_private_and_long_paths_are_refused() {
-        use std::os::unix::fs::MetadataExt;
         let root = std::env::temp_dir().join(format!("cu-daemon-dir-{}", std::process::id()));
         let socket = root.join("nested").join("d.sock");
         prepare_socket_dir(&socket).unwrap();
-        assert_eq!(fs::metadata(socket.parent().unwrap()).unwrap().mode() & 0o777, 0o700);
+        assert!(fs::metadata(socket.parent().unwrap()).unwrap().is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(fs::metadata(socket.parent().unwrap()).unwrap().mode() & 0o777, 0o700);
+        }
+        // The directory is usable: a socket binds and accepts there.
+        drop(bind_private_socket(&socket).unwrap());
         let long = root.join("x".repeat(120)).join("d.sock");
         assert_eq!(prepare_socket_dir(&long).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         fs::remove_dir_all(&root).unwrap();
@@ -508,12 +569,15 @@ mod tests {
 
     #[test]
     fn socket_is_bound_private_and_replaces_only_stale_sockets() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("cu-daemon-bind-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let path = root.join("d.sock");
         drop(bind_private_socket(&path).unwrap());
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         // A stale socket is replaced...
         let listener = bind_private_socket(&path).unwrap();
         UnixStream::connect(&path).unwrap();
@@ -529,6 +593,7 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn planted_symlinks_are_refused() {
         let root = std::env::temp_dir().join(format!("cu-daemon-link-{}", std::process::id()));
@@ -557,13 +622,15 @@ mod tests {
 
     #[test]
     fn a_closed_peer_is_told_apart_from_a_half_closed_one() {
-        let (a, b) = UnixStream::pair().unwrap();
+        let dir = std::env::temp_dir().join(format!("cu-daemon-gone-{}", std::process::id()));
+        let (a, b) = connected_pair(&dir);
         let ours = Stream::Unix(a);
         ours.tune().unwrap();
         b.shutdown(Shutdown::Write).unwrap();
         assert!(!ours.peer_gone(), "half-closed peers still read");
         drop(b);
         assert!(ours.peer_gone());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

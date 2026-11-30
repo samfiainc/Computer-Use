@@ -1,12 +1,12 @@
 //! Protocol additions after the first release (release_all, element_pid, hide / unhide,
 //! act_and_observe), their capability gating against older daemons, push notifications,
 //! shared captures, and isolation from slow or greedy clients.
-#![cfg(unix)]
 
 mod common;
 
 use std::io::Read;
 use std::net::TcpStream;
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,13 +19,17 @@ use cu_core::{
     Frame, InputDriver, Key, Modifiers, MouseButton, Pid, PixelFormat, Point, Rect, ScreenCapture, Tree,
     TreeOptions, WindowId, WindowInfo,
 };
+#[cfg(unix)]
 use cu_daemon::codec::{decode, encode, Encoding};
+#[cfg(unix)]
 use cu_daemon::framing::{write_frame, FrameReader, Limits};
 use cu_daemon::server::Change;
 use cu_daemon::{
-    capability, ActAndObserve, Call, Client, ClientMessage, Condition, Event, FrameData, HelloOk, Reply,
-    ServerMessage, StepStatus, Subscribe, TcpConfig, Topic, Transport,
+    capability, ActAndObserve, Client, Condition, Event, FrameData, StepStatus, Subscribe, TcpConfig, Topic,
+    Transport,
 };
+#[cfg(unix)]
+use cu_daemon::{Call, ClientMessage, HelloOk, Reply, ServerMessage};
 
 fn solid(value: u8, sequence: u64) -> Frame {
     let mut f = Frame::new(
@@ -341,6 +345,7 @@ fn act_and_observe_acts_waits_and_captures_in_one_round_trip() {
     client.ping().unwrap();
 }
 
+#[cfg(unix)]
 /// A daemon from before the protocol additions: grants only the original capabilities and
 /// answers anything it does not know with `invalid_request`.
 fn old_daemon(path: &std::path::Path) -> std::thread::JoinHandle<Vec<String>> {
@@ -384,6 +389,8 @@ fn old_daemon(path: &std::path::Path) -> std::thread::JoinHandle<Vec<String>> {
     })
 }
 
+// The hand-written old daemon listens with std's Unix listener.
+#[cfg(unix)]
 #[test]
 fn new_methods_degrade_gracefully_against_an_older_daemon() {
     let dir = common::temp_dir();

@@ -1,6 +1,8 @@
-//! Frames out-of-band: a POSIX shared-memory ring of frame slots.
+//! Frames out-of-band: a shared-memory ring of frame slots.
 //!
-//! The daemon owns one shared-memory object (`shm_open` + `mmap`) holding a small ring of
+//! The daemon owns one shared-memory object (`shm_open` + `mmap` on Unix; a named,
+//! pagefile-backed file mapping in the session's `Local\` namespace on Windows, with a DACL
+//! that grants only this user) holding a small ring of
 //! fixed-capacity slots. To deliver a frame it copies the pixels into the next slot and sends
 //! the client a [`ShmRef`] — a few dozen bytes — instead of megabytes through the socket.
 //! Clients map the object read-only; a "screenshot" is then a pointer into that mapping.
@@ -26,7 +28,6 @@
 //! ...  pixel data, page-aligned
 //! ```
 
-use std::ffi::CString;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -50,10 +51,13 @@ fn align_up(n: usize) -> usize {
     n.div_ceil(ALIGN) * ALIGN
 }
 
-/// An `mmap`ed region, unmapped on drop.
+/// A mapped view of the shared-memory object, unmapped on drop.
 struct Mapping {
     ptr: *mut u8,
     len: usize,
+    /// The section handle (Windows), kept open so the name stays valid for readers.
+    #[cfg(windows)]
+    section: windows::Win32::Foundation::HANDLE,
 }
 
 // SAFETY: the mapping is plain shared memory; all access goes through raw pointers and
@@ -63,17 +67,6 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
-    fn map(fd: libc::c_int, len: usize, writable: bool) -> io::Result<Mapping> {
-        let prot = if writable { libc::PROT_READ | libc::PROT_WRITE } else { libc::PROT_READ };
-        // SAFETY: mapping a file descriptor we own at a kernel-chosen address; the result is
-        // checked against MAP_FAILED before use.
-        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, prot, libc::MAP_SHARED, fd, 0) };
-        if ptr == libc::MAP_FAILED {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(Mapping { ptr: ptr.cast(), len })
-    }
-
     /// The atomic u64 at `offset`.
     fn atomic(&self, offset: usize) -> &AtomicU64 {
         assert!(offset.is_multiple_of(8) && offset + 8 <= self.len);
@@ -100,40 +93,254 @@ impl Mapping {
     }
 }
 
-impl Drop for Mapping {
-    fn drop(&mut self) {
-        // SAFETY: `ptr`/`len` describe a mapping created by `mmap` and not yet unmapped.
-        unsafe { libc::munmap(self.ptr.cast(), self.len) };
+pub use os::unlink;
+
+#[cfg(unix)]
+mod os {
+    use std::ffi::CString;
+    use std::io;
+
+    use super::Mapping;
+
+    fn map(fd: libc::c_int, len: usize, writable: bool) -> io::Result<Mapping> {
+        let prot = if writable { libc::PROT_READ | libc::PROT_WRITE } else { libc::PROT_READ };
+        // SAFETY: mapping a file descriptor we own at a kernel-chosen address; the result is
+        // checked against MAP_FAILED before use.
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, prot, libc::MAP_SHARED, fd, 0) };
+        if ptr == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Mapping { ptr: ptr.cast(), len })
+    }
+
+    impl Drop for Mapping {
+        fn drop(&mut self) {
+            // SAFETY: `ptr`/`len` describe a mapping created by `mmap` and not yet unmapped.
+            unsafe { libc::munmap(self.ptr.cast(), self.len) };
+        }
+    }
+
+    fn close(fd: libc::c_int) {
+        // SAFETY: closing a descriptor this module opened.
+        unsafe { libc::close(fd) };
+    }
+
+    /// Remove a shared-memory object by name. Missing objects are not an error.
+    pub fn unlink(name: &str) {
+        if let Ok(c) = CString::new(name) {
+            // SAFETY: `c` is a valid NUL-terminated string.
+            unsafe { libc::shm_unlink(c.as_ptr()) };
+        }
+    }
+
+    /// A fresh object name: names are limited to 31 bytes on macOS.
+    pub(super) fn ring_name(random: u64) -> String {
+        format!("/cu-{}-{random:016x}", std::process::id())
+    }
+
+    /// Fail unless `fd` belongs to this user and grants nothing to group or others.
+    fn check_private(fd: libc::c_int) -> io::Result<libc::stat> {
+        // SAFETY: `stat` is plain data, fully written by a successful fstat.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `fd` is open and `stat` is a valid out-pointer.
+        if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "shared-memory object is not a private object owned by this user",
+            ));
+        }
+        Ok(stat)
+    }
+
+    /// Create the object `name` (which must not exist) with `len` bytes and map it writable.
+    /// `Ok(None)` when the name is taken.
+    pub(super) fn create(name: &str, len: usize) -> io::Result<Option<Mapping>> {
+        let c_name = CString::new(name).expect("no NUL in name");
+        // SAFETY: valid C string; flags and mode are plain integers. O_EXCL makes sure the
+        // object is ours and new, and mode 0600 keeps other users out.
+        let fd = unsafe {
+            libc::shm_open(
+                c_name.as_ptr(),
+                libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd < 0 {
+            let e = io::Error::last_os_error();
+            return if e.kind() == io::ErrorKind::AlreadyExists { Ok(None) } else { Err(e) };
+        }
+        // Belt and braces: the object must be ours and private whatever the umask did.
+        if let Err(e) = check_private(fd) {
+            close(fd);
+            unlink(name);
+            return Err(e);
+        }
+        // SAFETY: `fd` is the descriptor just opened.
+        if unsafe { libc::ftruncate(fd, len as libc::off_t) } != 0 {
+            let e = io::Error::last_os_error();
+            close(fd);
+            unlink(name);
+            return Err(e);
+        }
+        let mapped = map(fd, len, true);
+        close(fd);
+        mapped.inspect_err(|_| unlink(name)).map(Some)
+    }
+
+    /// Map the existing object `name` read-only. Only an object that belongs to this user and
+    /// that nobody else can open is mapped: a ring another user could write would let them
+    /// feed us pixels.
+    pub(super) fn open(name: &str) -> io::Result<Mapping> {
+        let c_name = CString::new(name).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("shm {name}: name contains NUL"))
+        })?;
+        // SAFETY: valid C string; read-only open of an existing object.
+        let fd = unsafe { libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let stat = match check_private(fd) {
+            Ok(stat) => stat,
+            Err(e) => {
+                close(fd);
+                return Err(io::Error::new(e.kind(), format!("shm {name}: {e}")));
+            }
+        };
+        let mapped = map(fd, stat.st_size as usize, false);
+        close(fd);
+        mapped
+    }
+
+    /// Make `len` bytes at `offset` writable. POSIX shared memory is committed on touch.
+    pub(super) fn commit(_map: &Mapping, _offset: usize, _len: usize) -> bool {
+        true
     }
 }
 
-fn close(fd: libc::c_int) {
-    // SAFETY: closing a descriptor this module opened.
-    unsafe { libc::close(fd) };
-}
+#[cfg(windows)]
+mod os {
+    use std::io;
 
-/// Remove a shared-memory object by name. Missing objects are not an error.
-pub fn unlink(name: &str) {
-    if let Ok(c) = CString::new(name) {
-        // SAFETY: `c` is a valid NUL-terminated string.
-        unsafe { libc::shm_unlink(c.as_ptr()) };
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, INVALID_HANDLE_VALUE};
+    use windows::Win32::System::Memory::{
+        CreateFileMappingW, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, VirtualAlloc, VirtualQuery,
+        FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, MEM_COMMIT,
+        PAGE_READWRITE, SEC_RESERVE,
+    };
+
+    use super::Mapping;
+
+    impl Drop for Mapping {
+        fn drop(&mut self) {
+            // SAFETY: `ptr` is the base of a view mapped by MapViewOfFile and not yet
+            // unmapped; the section handle (if any) is ours and closed exactly once.
+            unsafe {
+                let _ = UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS { Value: self.ptr.cast() });
+                if !self.section.is_invalid() {
+                    let _ = CloseHandle(self.section);
+                }
+            }
+        }
+    }
+
+    /// Nothing to do: a section disappears with its last handle and view.
+    pub fn unlink(_name: &str) {}
+
+    /// A fresh object name in this logon session's namespace.
+    pub(super) fn ring_name(random: u64) -> String {
+        format!("Local\\cu-{}-{random:016x}", std::process::id())
+    }
+
+    fn wide(name: &str) -> Vec<u16> {
+        name.encode_utf16().chain(Some(0)).collect()
+    }
+
+    /// Create the section `name` (which must not exist) with `len` bytes of reserved (not
+    /// yet committed) pagefile-backed memory, readable and writable only by this user, and
+    /// map it writable. `Ok(None)` when the name is taken.
+    pub(super) fn create(name: &str, len: usize) -> io::Result<Option<Mapping>> {
+        let attributes = crate::sys::PrivateSecurity::new()?;
+        let wname = wide(name);
+        let size = len as u64;
+        // SAFETY: the name is NUL-terminated and the security attributes live across the call.
+        let section = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                Some(attributes.as_ptr()),
+                PAGE_READWRITE | SEC_RESERVE,
+                (size >> 32) as u32,
+                size as u32,
+                PCWSTR(wname.as_ptr()),
+            )
+        }
+        .map_err(io::Error::from)?;
+        // SAFETY: no preconditions; the wrapper above leaves the last error of the call.
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            // Someone else's object: never use it.
+            // SAFETY: closing the handle just returned.
+            let _ = unsafe { CloseHandle(section) };
+            return Ok(None);
+        }
+        // SAFETY: mapping the section just created, whole.
+        let view = unsafe { MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, len) };
+        if view.Value.is_null() {
+            let e = io::Error::last_os_error();
+            // SAFETY: closing the handle just returned.
+            let _ = unsafe { CloseHandle(section) };
+            return Err(e);
+        }
+        Ok(Some(Mapping { ptr: view.Value.cast(), len, section }))
+    }
+
+    /// Map the existing section `name` read-only. The name came from the daemon, which the
+    /// client has already verified runs as this user, and the daemon refuses names that
+    /// already existed, so the section is the daemon's.
+    pub(super) fn open(name: &str) -> io::Result<Mapping> {
+        let wname = wide(name);
+        // SAFETY: the name is NUL-terminated.
+        let section = unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, PCWSTR(wname.as_ptr())) }
+            .map_err(io::Error::from)?;
+        // SAFETY: mapping a section we just opened, whole.
+        let view = unsafe { MapViewOfFile(section, FILE_MAP_READ, 0, 0, 0) };
+        // A view keeps the section alive; the handle is not needed any more.
+        // SAFETY: closing the handle just returned, once.
+        let _ = unsafe { CloseHandle(section) };
+        if view.Value.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut info = MEMORY_BASIC_INFORMATION::default();
+        // SAFETY: `info` is a valid out-buffer of the size given.
+        let got = unsafe {
+            VirtualQuery(
+                Some(view.Value.cast_const()),
+                &mut info,
+                std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
+        let mut map = Mapping { ptr: view.Value.cast(), len: 0, section: Default::default() };
+        if got == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // The reserved size of the view (whole pages; the header says what is used).
+        map.len = info.RegionSize;
+        Ok(map)
+    }
+
+    /// Commit `len` bytes at `offset` of a writable view (sections are created reserved so
+    /// that a generous capacity costs address space, not commit charge).
+    pub(super) fn commit(map: &Mapping, offset: usize, len: usize) -> bool {
+        // SAFETY: the range lies inside the view (callers pass slot regions); committing
+        // already-committed pages is a no-op.
+        !unsafe {
+            VirtualAlloc(Some(map.ptr.add(offset).cast_const().cast()), len, MEM_COMMIT, PAGE_READWRITE)
+        }
+        .is_null()
     }
 }
-
-/// Fail unless `fd` belongs to this user and grants nothing to group or others.
-fn check_private(fd: libc::c_int) -> io::Result<()> {
-    // SAFETY: `stat` is plain data, fully written by a successful fstat.
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: `fd` is open and `stat` is a valid out-pointer.
-    if unsafe { libc::fstat(fd, &mut stat) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "shared-memory object is not private"));
-    }
-    Ok(())
-}
-
 /// What identifies a frame already sitting in a slot.
 #[derive(Clone, Copy, PartialEq)]
 struct SlotKey {
@@ -201,50 +408,15 @@ impl ShmRing {
             .and_then(|n| n.checked_add(data_offset))
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "shm ring too large"))?;
 
-        // Names are limited to 31 bytes on macOS. 64 random bits from the kernel make the name
-        // unguessable, so nobody can pre-create it to make the daemon fail or to read frames;
-        // O_EXCL makes sure the object is ours and new, and mode 0600 keeps other users out.
-        let mut last_err = io::Error::from(io::ErrorKind::AlreadyExists);
+        // 64 random bits from the kernel make the name unguessable, so nobody can pre-create
+        // it to make the daemon fail or to read frames; creation fails if the name exists.
         for _ in 0..8 {
-            let name = format!("/cu-{}-{:016x}", std::process::id(), crate::net::random_u64()?);
-            let c_name = CString::new(name.clone()).expect("no NUL in name");
-            // SAFETY: valid C string; flags and mode are plain integers.
-            let fd = unsafe {
-                libc::shm_open(
-                    c_name.as_ptr(),
-                    libc::O_CREAT | libc::O_EXCL | libc::O_RDWR,
-                    0o600 as libc::c_uint,
-                )
-            };
-            if fd < 0 {
-                last_err = io::Error::last_os_error();
-                if last_err.kind() == io::ErrorKind::AlreadyExists {
-                    continue;
-                }
-                return Err(last_err);
+            let name = os::ring_name(crate::net::random_u64()?);
+            let Some(map) = os::create(&name, total)? else { continue };
+            // The ring header and the slot headers.
+            if !os::commit(&map, 0, data_offset) {
+                return Err(io::Error::last_os_error());
             }
-            // Belt and braces: the object must be ours and private whatever the umask did.
-            if let Err(e) = check_private(fd) {
-                close(fd);
-                unlink(&name);
-                return Err(e);
-            }
-            // SAFETY: `fd` is the descriptor just opened.
-            if unsafe { libc::ftruncate(fd, total as libc::off_t) } != 0 {
-                let e = io::Error::last_os_error();
-                close(fd);
-                unlink(&name);
-                return Err(e);
-            }
-            let map = Mapping::map(fd, total, true);
-            close(fd);
-            let map = match map {
-                Ok(map) => map,
-                Err(e) => {
-                    unlink(&name);
-                    return Err(e);
-                }
-            };
             map.write_u32(8, SHM_VERSION);
             map.write_u32(12, slots as u32);
             map.atomic(16).store(slot_capacity as u64, Ordering::Release);
@@ -263,10 +435,10 @@ impl ShmRing {
                 state: Mutex::new(RingState { next: 0, occupants: vec![None; slots] }),
             });
         }
-        Err(last_err)
+        Err(io::Error::from(io::ErrorKind::AlreadyExists))
     }
 
-    /// The object's name, as passed to `shm_open`.
+    /// The object's name, as passed to `shm_open` (Unix) or `OpenFileMappingW` (Windows).
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -320,6 +492,9 @@ impl ShmRing {
         }
 
         let slot = state.next;
+        if !os::commit(&self.map, self.data_offset + self.stride * slot, len) {
+            return None;
+        }
         state.next = (slot + 1) % self.slots;
         let header = self.slot_header(slot);
         let seq_cell = self.map.atomic(header);
@@ -379,37 +554,11 @@ impl ShmReader {
     /// Map the shared-memory object `name` read-only and validate its header.
     pub fn open(name: &str) -> io::Result<ShmReader> {
         let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidData, format!("shm {name}: {what}"));
-        let c_name = CString::new(name).map_err(|_| bad("name contains NUL"))?;
-        // SAFETY: valid C string; read-only open of an existing object.
-        let fd = unsafe { libc::shm_open(c_name.as_ptr(), libc::O_RDONLY, 0 as libc::c_uint) };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `stat` is plain data, fully written by a successful fstat.
-        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: `fd` is open and `stat` is a valid out-pointer.
-        if unsafe { libc::fstat(fd, &mut stat) } != 0 {
-            let e = io::Error::last_os_error();
-            close(fd);
-            return Err(e);
-        }
-        // Only map an object that belongs to this user and that nobody else can open: a ring
-        // another user could write would let them feed us pixels.
-        if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
-            close(fd);
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!("shm {name}: not a private object owned by this user"),
-            ));
-        }
-        let len = stat.st_size as usize;
+        let map = os::open(name)?;
+        let len = map.len;
         if len < HEADER_LEN + SLOT_HEADER_LEN {
-            close(fd);
             return Err(bad("too small"));
         }
-        let map = Mapping::map(fd, len, false);
-        close(fd);
-        let map = map?;
         if map.read_u64(0) != SHM_MAGIC {
             return Err(bad("bad magic"));
         }
@@ -498,6 +647,7 @@ mod tests {
     #[test]
     fn publish_and_read_back() {
         let ring = ShmRing::create(3, 64 * 1024).unwrap();
+        #[cfg(unix)]
         assert!(ring.name().len() <= 31, "{}", ring.name());
         let other = ShmRing::create(1, 4096).unwrap();
         let suffix = |n: &str| n.rsplit('-').next().unwrap().to_string();
@@ -570,6 +720,9 @@ mod tests {
         let reader = ShmReader::open(&name).unwrap();
         let p = ring.publish(&pattern(4, 4, 1), 1).unwrap();
         drop(ring);
+        // A Windows section (and its name) lives as long as any view of it, so only POSIX
+        // objects disappear by name while a reader still maps them.
+        #[cfg(unix)]
         assert!(ShmReader::open(&name).is_err(), "name is gone");
         // An existing mapping stays valid after the unlink.
         assert!(reader.is_current(&p.shm));

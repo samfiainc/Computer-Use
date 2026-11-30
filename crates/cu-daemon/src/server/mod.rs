@@ -1,6 +1,7 @@
 //! The daemon: a small thread-per-connection server in front of a [`cu_core::Backend`].
 //!
-//! * One thread accepts (Unix socket, optionally loopback TCP) using `poll`.
+//! * One thread accepts (Unix socket, optionally loopback TCP) using `poll` (`WSAPoll` on
+//!   Windows, where the local socket is `AF_UNIX`).
 //! * Each connection gets one thread that reads, executes and answers requests in order, so
 //!   the cost of a call is two context switches and no cross-thread hand-off. The same thread
 //!   writes the connection's events, which other threads queue for it (see `conn`).
@@ -17,8 +18,10 @@ mod watch;
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener};
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::net::UnixListener;
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
+#[cfg(windows)]
+use std::os::windows::io::AsRawSocket;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
@@ -30,12 +33,13 @@ use cu_core::{Backend, Error, Frame, Result};
 use crate::codec::{encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, Limits};
 use crate::net::{
-    bind_private_socket, euid, prepare_socket_dir, sibling, write_private_file, InstanceLock, Stream,
+    bind_private_socket, prepare_socket_dir, sibling, write_private_file, InstanceLock, Stream, UnixListener,
 };
 use crate::proto::{code, Event, FrameData, FrameInfo, ServerMessage, Stats, Transport, WireError};
 use crate::shm::{self, ShmRing};
+use crate::sys::{self, PeerUser, PollFd, Wake};
 
-use conn::{pipe, Conn, OutboxLimits};
+use conn::{Conn, OutboxLimits};
 pub use watch::Change;
 use watch::{Sub, TOPIC_KILL};
 
@@ -215,15 +219,13 @@ struct Shared {
     pushed: AtomicU8,
     /// Serializes kill-switch transitions so their events go out in state order.
     kill_transition: Mutex<()>,
-    wake: OwnedFd,
+    wake: Arc<Wake>,
 }
 
 impl Shared {
     /// Nudge the accept loop out of `poll`.
     fn wake(&self) {
-        // SAFETY: writing one byte from a live buffer to a pipe we own; the pipe is
-        // non-blocking, and a full pipe already guarantees a wake-up.
-        unsafe { libc::write(self.wake.as_raw_fd(), [1u8].as_ptr().cast(), 1) };
+        self.wake.poke();
     }
 
     fn request_shutdown(&self, reason: &str) {
@@ -481,7 +483,7 @@ pub struct Server {
     shared: Arc<Shared>,
     unix: UnixListener,
     tcp: Option<TcpListener>,
-    wake_rx: OwnedFd,
+    wake_rx: Arc<Wake>,
     _lock: InstanceLock,
 }
 
@@ -545,7 +547,8 @@ impl Server {
             None => None,
         };
         let tcp_addr = tcp.as_ref().and_then(|l| l.local_addr().ok());
-        let (wake_rx, wake_tx) = pipe()?;
+        let wake = Arc::new(Wake::new()?);
+        let wake_rx = wake.clone();
 
         let shared = Arc::new(Shared {
             backend,
@@ -570,7 +573,7 @@ impl Server {
             dirty: AtomicU8::new(0),
             pushed: AtomicU8::new(0),
             kill_transition: Mutex::new(()),
-            wake: wake_tx,
+            wake,
         });
         Ok(Server { shared, unix, tcp, wake_rx, _lock: instance })
     }
@@ -620,31 +623,27 @@ impl Server {
                 idle_since = Instant::now();
             }
             was_busy = busy;
-            let timeout_ms = match shared.config.idle_timeout {
+            let timeout_ms: i32 = match shared.config.idle_timeout {
                 Some(limit) if !busy => {
                     let left = limit.saturating_sub(idle_since.elapsed());
                     if left.is_zero() {
                         shared.request_shutdown("idle timeout");
                         break;
                     }
-                    left.as_millis().clamp(1, 60_000) as libc::c_int
+                    left.as_millis().clamp(1, 60_000) as i32
                 }
                 _ => -1,
             };
+            #[cfg(unix)]
+            let (unix, tcp) = (self.unix.as_raw_fd(), self.tcp.as_ref().map(|l| l.as_raw_fd()));
+            #[cfg(windows)]
+            let (unix, tcp) = (self.unix.raw(), self.tcp.as_ref().map(|l| l.as_raw_socket()));
             let mut fds = [
-                libc::pollfd { fd: self.wake_rx.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-                libc::pollfd { fd: self.unix.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-                libc::pollfd {
-                    fd: self.tcp.as_ref().map_or(-1, |l| l.as_raw_fd()),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
+                PollFd::new(Some(self.wake_rx.raw()), sys::POLLIN),
+                PollFd::new(Some(unix), sys::POLLIN),
+                PollFd::new(tcp, sys::POLLIN),
             ];
-            // SAFETY: `fds` is a valid array of `fds.len()` pollfd structs; a negative fd is
-            // ignored by poll.
-            let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
-            if ready < 0 {
-                let e = io::Error::last_os_error();
+            if let Err(e) = sys::poll(&mut fds, timeout_ms) {
                 if e.kind() == io::ErrorKind::Interrupted {
                     continue;
                 }
@@ -652,19 +651,15 @@ impl Server {
                 self.finish(watcher, threads);
                 return Err(e.into());
             }
-            if fds[0].revents != 0 {
-                let mut sink = [0u8; 64];
-                // SAFETY: reading into a live buffer from a non-blocking pipe we own.
-                while unsafe { libc::read(self.wake_rx.as_raw_fd(), sink.as_mut_ptr().cast(), sink.len()) }
-                    > 0
-                {}
+            if fds[0].ready() {
+                self.wake_rx.drain();
             }
-            if fds[1].revents != 0 {
+            if fds[1].ready() {
                 while let Ok((stream, _)) = self.unix.accept() {
                     self.admit(Stream::Unix(stream), &mut threads);
                 }
             }
-            if fds[2].revents != 0 {
+            if fds[2].ready() {
                 if let Some(listener) = &self.tcp {
                     while let Ok((stream, _)) = listener.accept() {
                         self.admit(Stream::Tcp(stream), &mut threads);
@@ -691,9 +686,10 @@ impl Server {
             return;
         }
         if stream.is_unix() {
-            // getpeereid / SO_PEERCRED report the credentials the peer had when it called
-            // connect(2); they cannot be forged by the peer.
-            if stream.peer_uid().ok() != Some(euid()) {
+            // getpeereid / SO_PEERCRED (Windows: SIO_AF_UNIX_GETPEERPID, then the token of
+            // that process) report who the peer was when it called connect(2); the peer cannot
+            // forge them.
+            if !matches!(stream.peer_user(), Ok(PeerUser::Same)) {
                 refuse(&stream, code::UNAUTHORIZED, "only the daemon's own user may connect");
                 return;
             }

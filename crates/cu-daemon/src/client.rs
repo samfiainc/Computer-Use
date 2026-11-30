@@ -11,7 +11,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,7 +24,7 @@ use cu_core::{
 
 use crate::codec::{decode, encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
-use crate::net::{default_socket_path, euid, write_all_vectored, Stream};
+use crate::net::{default_socket_path, write_all_vectored, Stream, UnixStream};
 use crate::proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Event, FrameData, FrameInfo, Hello,
     HelloOk, Observation, OcrSource, Permissions, Reply, ServerMessage, ShmRef, Stats, Subscribe, Transport,
@@ -33,6 +32,7 @@ use crate::proto::{
 };
 use crate::server::frame_from_parts;
 use crate::shm::ShmReader;
+use crate::sys::{self, PeerUser, PollFd};
 
 /// Where the daemon is.
 #[derive(Clone, PartialEq, Eq)]
@@ -134,14 +134,12 @@ impl Connection {
         // this user. Otherwise anyone able to create the path first (a shared /tmp, a planted
         // directory) could pose as the daemon and receive our input or feed us fake screens.
         if stream.is_unix() {
-            match stream.peer_uid() {
-                Ok(uid) if uid == euid() => {}
-                Ok(uid) => {
+            match stream.peer_user() {
+                Ok(PeerUser::Same) => {}
+                Ok(PeerUser::Other(who)) => {
                     return Err(Error::Io(io::Error::new(
                         io::ErrorKind::PermissionDenied,
-                        format!(
-                            "the process listening on the daemon socket runs as uid {uid}, not as this user"
-                        ),
+                        format!("the process listening on the daemon socket runs as {who}, not as this user"),
                     )))
                 }
                 // The daemon may already have closed its end to refuse us; it says why below.
@@ -1191,10 +1189,8 @@ impl Subscription {
         let Some(conn) = self.conn.as_mut() else { return Ok(None) };
         if let Some(timeout) = timeout {
             if !conn.reader.has_buffered_frame(&CLIENT_LIMITS) {
-                let mut fd = libc::pollfd { fd: conn.stream.fd(), events: libc::POLLIN, revents: 0 };
-                let ms = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
-                // SAFETY: one valid pollfd for a descriptor this connection owns.
-                if unsafe { libc::poll(&mut fd, 1, ms) } == 0 {
+                let mut fd = [PollFd::new(Some(conn.stream.fd()), sys::POLLIN)];
+                if matches!(sys::poll(&mut fd, sys::timeout_ms(Some(timeout))), Ok(0)) {
                     return Ok(None);
                 }
             }
