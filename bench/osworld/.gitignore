@@ -16,3 +16,4 @@ results/**/claude.stderr
 .uv-python/
 .uv-cache/
 logs_*.txt
+results/**/videos/
