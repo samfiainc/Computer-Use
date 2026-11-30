@@ -266,24 +266,24 @@ fn convert(node: Node<'_, '_>, parent: Option<&str>, path: &str, depth: usize, c
     e
 }
 
-/// LibreOffice exposes each window's menu bar twice (the native widget and its own), at the
-/// same place with the same items. Keep the first menu bar seen at each frame.
-fn drop_duplicate_menu_bars(e: &mut Element, seen: &mut Vec<Rect>) {
+/// LibreOffice exposes each window's menu bar twice: the native one that is on screen, and
+/// its own with zero height, whose items claim positions over the toolbar. When a tree has a
+/// menu bar with a real frame, menu bars without one (and repeats at the same frame) go.
+fn drop_phantom_menu_bars(e: &mut Element, seen: &mut Vec<Rect>) {
     e.children.retain(|c| {
         if c.role != "AXMenuBar" {
             return true;
         }
         match c.frame {
-            Some(frame) if seen.contains(&frame) => false,
-            Some(frame) => {
+            Some(frame) if !seen.contains(&frame) => {
                 seen.push(frame);
                 true
             }
-            None => true,
+            _ => false,
         }
     });
     for child in &mut e.children {
-        drop_duplicate_menu_bars(child, seen);
+        drop_phantom_menu_bars(child, seen);
     }
 }
 
@@ -312,7 +312,9 @@ pub fn parse_tree(xml: &str, pick: Pick<'_>, visible_only: bool) -> Result<Tree>
     let pid: Pid = app.attribute("pid").and_then(|p| p.parse().ok()).unwrap_or(0);
     let ctx = Ctx { pid, visible_only };
     let mut element = convert(app, None, "", 1, &ctx);
-    drop_duplicate_menu_bars(&mut element, &mut Vec::new());
+    if element.iter().any(|(e, _)| e.role == "AXMenuBar" && e.frame.is_some()) {
+        drop_phantom_menu_bars(&mut element, &mut Vec::new());
+    }
     Ok(Tree {
         pid,
         app_name: app.attribute("name").unwrap_or_default().to_string(),
