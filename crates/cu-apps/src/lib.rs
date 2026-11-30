@@ -45,6 +45,7 @@ pub mod resolve;
 pub mod spaces;
 pub mod system;
 pub mod window;
+mod winlogic;
 
 #[cfg(target_os = "macos")]
 mod mac;
