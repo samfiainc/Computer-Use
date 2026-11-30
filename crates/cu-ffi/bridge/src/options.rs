@@ -161,12 +161,41 @@ where
             (base, patch) => *base = patch.clone(),
         }
     }
+    /// Every key of `patch` must exist in the defaults or in the merged result, so a typo is
+    /// an error rather than a silently ignored option.
+    fn unknown_key(patch: &Value, base: &Value, merged: &Value, path: &mut Vec<String>) -> Option<String> {
+        let patch = patch.as_object()?;
+        if !base.is_object() && !merged.is_object() {
+            return None;
+        }
+        for (key, value) in patch {
+            let (in_base, in_merged) = (base.get(key), merged.get(key));
+            path.push(key.clone());
+            if in_base.is_none() && in_merged.is_none() {
+                return Some(path.join("."));
+            }
+            let null = Value::Null;
+            if let Some(found) =
+                unknown_key(value, in_base.unwrap_or(&null), in_merged.unwrap_or(&null), path)
+            {
+                return Some(found);
+            }
+            path.pop();
+        }
+        None
+    }
     match patch {
         Value::Null => Ok(defaults),
         Value::Object(_) => {
-            let mut base = crate::to_value(&defaults)?;
-            merge(&mut base, patch);
-            serde_json::from_value(base).map_err(|e| invalid(format!("`{name}`: {e}")))
+            let base = crate::to_value(&defaults)?;
+            let mut merged = base.clone();
+            merge(&mut merged, patch);
+            let parsed: T = serde_json::from_value(merged).map_err(|e| invalid(format!("`{name}`: {e}")))?;
+            let result = crate::to_value(&parsed)?;
+            if let Some(key) = unknown_key(patch, &base, &result, &mut Vec::new()) {
+                return Err(invalid(format!("`{name}` has no option `{key}`")));
+            }
+            Ok(parsed)
         }
         _ => Err(invalid(format!("`{name}` must be a JSON object"))),
     }
@@ -212,5 +241,24 @@ mod tests {
             merge_options(cu_core::TreeOptions::default(), &json!({"max_depth": 3}), "o").unwrap();
         assert_eq!(merged, cu_core::TreeOptions { max_depth: Some(3), ..Default::default() });
         assert!(merge_options(cu_core::TreeOptions::default(), &json!(3), "o").is_err());
+    }
+
+    #[test]
+    fn merge_rejects_unknown_keys_at_any_depth() {
+        use cu_core::{CaptureOptions, CaptureTarget, WindowId};
+        let e = merge_options(cu_core::TreeOptions::default(), &json!({"max_dept": 3}), "o").unwrap_err();
+        assert!(e.to_string().contains("no option `max_dept`"), "{e}");
+        #[derive(Debug, serde::Serialize, serde::Deserialize, Default)]
+        struct Outer {
+            capture: CaptureOptions,
+            n: Option<u32>,
+        }
+        let e = merge_options(Outer::default(), &json!({"capture": {"cursor": true}}), "o").unwrap_err();
+        assert!(e.to_string().contains("capture.cursor"), "{e}");
+        // Enum payloads and options that default to null are still reachable.
+        let ok = merge_options(Outer::default(), &json!({"capture": {"target": {"window": 7}}, "n": 2}), "o")
+            .unwrap();
+        assert_eq!(ok.capture.target, CaptureTarget::Window(WindowId(7)));
+        assert_eq!(ok.n, Some(2));
     }
 }

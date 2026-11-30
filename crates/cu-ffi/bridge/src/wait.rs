@@ -225,6 +225,26 @@ pub fn wait_for(
     options: &Value,
     cancel: Option<&Cancel>,
 ) -> Result<Value> {
+    wait_impl(backend, condition, options, cancel, false)
+}
+
+/// Check a condition and its options without waiting, so callers can reject a malformed
+/// request before they act.
+pub(crate) fn validate_wait(backend: &Backend, condition: &Value, options: &Value) -> Result<()> {
+    wait_impl(backend, condition, options, None, true).map(|_| ())
+}
+
+pub(crate) fn validate_wait_options(options: &Value) -> Result<()> {
+    wait_options(options).map(|_| ())
+}
+
+fn wait_impl(
+    backend: &Backend,
+    condition: &Value,
+    options: &Value,
+    cancel: Option<&Cancel>,
+    validate_only: bool,
+) -> Result<Value> {
     let options = wait_options(options)?;
     if !condition.is_object() {
         return Err(invalid("`condition` must be a JSON object with a `type`"));
@@ -263,7 +283,13 @@ pub fn wait_for(
                 )?),
                 other => return Err(invalid(format!("unknown element state {other:?}"))),
             };
+            if value.is_some() && !matches!(state, ElementState::Value(_)) {
+                return Err(invalid("`condition.value` only applies to element state `value`"));
+            }
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             waited(waiter.wait_for_element(matcher, state, &options)?)
         }
         "window" => {
@@ -282,6 +308,9 @@ pub fn wait_for(
                 other => return Err(invalid(format!("unknown window state {other:?}"))),
             };
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             waited(waiter.wait_for_window(matcher, state, &options)?)
         }
         "app" => {
@@ -298,6 +327,9 @@ pub fn wait_for(
                 other => return Err(invalid(format!("unknown app state {other:?}"))),
             };
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             waited(waiter.wait_for_app(matcher, state, &options)?)
         }
         "text" => {
@@ -309,6 +341,9 @@ pub fn wait_for(
             let gone = c.bool("gone")?.unwrap_or(false);
             let min_confidence = c.f64("min_confidence")?.unwrap_or(0.0) as f32;
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             let mut probe = TextProbe::new(text, region);
             probe.min_confidence = min_confidence;
             if gone {
@@ -331,15 +366,24 @@ pub fn wait_for(
                 probe.masks = masks;
             }
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             waited(waiter.wait_for(probe, &options)?)
         }
         "focus_change" => {
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             waited(waiter.wait_for_focus_change(&options)?)
         }
         "delay" => {
             let ms = c.duration("ms")?.ok_or_else(|| invalid("a delay condition needs `ms`"))?;
             c.finish()?;
+            if validate_only {
+                return Ok(Value::Null);
+            }
             delay(&waiter, ms).map(|elapsed| {
                 json!({"elapsed_ms": elapsed.as_secs_f64() * 1e3, "polls": 0, "value": null})
             })
@@ -454,6 +498,7 @@ mod tests {
             json!({"type": "element", "selector": "button[", "state": "exists"}),
             json!({"type": "element", "selector": "button", "state": "sleepy"}),
             json!({"type": "element", "selector": "button", "bogus": 1}),
+            json!({"type": "element", "selector": "button", "state": "enabled", "value": "x"}),
             json!({"type": "window", "title": 3}),
             json!({"type": "app"}),
             json!({"type": "text"}),

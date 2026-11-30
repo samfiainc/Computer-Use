@@ -1,6 +1,6 @@
 //! Set-of-marks annotation and frame comparison.
 
-use cu_core::{Error, Frame, Rect, Result};
+use cu_core::{Frame, Rect, Result};
 use cu_image::{Color, DiffOptions, Mark, MarkStyle};
 use cu_observe::Observation;
 use serde_json::{json, Value};
@@ -86,7 +86,11 @@ fn style(value: &Value) -> Result<MarkStyle> {
 fn draw(frame: &Frame, marks: &[Mark], style_json: &Value) -> Result<Frame> {
     check_frame(frame, "frame")?;
     let style = style(style_json)?;
-    Ok(cu_image::annotate::draw_marks(frame, marks, &style))
+    // cu-image clamps the tag of an off-frame mark to the nearest corner; a mark that shows
+    // nothing of its element would only mislead, so those are dropped here.
+    let visible: Vec<Mark> =
+        marks.iter().filter(|m| m.rect.intersection(&frame.bounds).is_some()).cloned().collect();
+    Ok(cu_image::annotate::draw_marks(frame, &visible, &style))
 }
 
 /// Draw a set-of-marks overlay on a copy of `frame`: an outline and a label tag per mark.
@@ -95,7 +99,7 @@ fn draw(frame: &Frame, marks: &[Mark], style_json: &Value) -> Result<Frame> {
 /// in global points (other keys are ignored, so the boxes an observation's overlay yields
 /// can be passed straight in; a numeric `index` stands in for a missing label). `style` is
 /// `{"thickness": 1.5, "font_scale": 2, "fill_alpha": 0, "palette": ["#e61928", [20,110,240]]}`,
-/// all optional. Marks outside the frame are clipped away. The result has the frame's size,
+/// all optional. Marks entirely outside the frame are not drawn. The result has the frame's size,
 /// bounds and pixel format.
 pub fn annotate(frame: &Frame, marks: &Value, style: &Value) -> Result<Frame> {
     let items = marks.as_array().ok_or_else(|| invalid("`marks` must be an array of {rect, label}"))?;
@@ -180,10 +184,7 @@ pub fn diff_frames(a: &Frame, b: &Frame, options: &Value) -> Result<Value> {
         diff_options.merge_slack = slack;
     }
     o.finish()?;
-    let diff = cu_image::diff::diff(a, b, &diff_options).map_err(|e| match e {
-        Error::InvalidArgument(m) => Error::InvalidArgument(m),
-        other => other,
-    })?;
+    let diff = cu_image::diff::diff(a, b, &diff_options)?;
     let pixel_rect =
         |r: &cu_image::PixelRect| json!({"x": r.x, "y": r.y, "width": r.width, "height": r.height});
     let bounds = diff.bounding.map(|r| {
@@ -230,6 +231,8 @@ mod tests {
         assert_eq!(content_hash_hex(&marked), content_hash_hex(&again));
         let none = annotate(&original, &json!([]), &Value::Null).unwrap();
         assert!(frames_equal(&original, &none));
+        let off = json!([{"rect": {"x": 500, "y": 500, "width": 5, "height": 5}, "label": "9"}]);
+        assert!(frames_equal(&original, &annotate(&original, &off, &Value::Null).unwrap()));
     }
 
     #[test]

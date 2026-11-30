@@ -91,6 +91,10 @@ pub fn step(
         }
         _ => return Err(invalid("`step.observe` must be true, false or an object of render options")),
     };
+    match &condition {
+        Some(condition) => crate::wait::validate_wait(backend, condition, &wait)?,
+        None => crate::wait::validate_wait_options(&wait)?,
+    }
     if let Some(cancel) = cancel {
         cancel.check()?;
     }
@@ -201,6 +205,12 @@ mod tests {
             json!({"actions": action, "observe": {"format": "pdf"}}),
             json!({"actions": action, "observe": {"options": {"ocr": 1}}}),
             json!({"actions": action, "observ": true}),
+            json!({"actions": action, "wait_for": {"type": "weather"}}),
+            json!({"actions": action, "wait_for": {"type": "element", "selector": "button["}}),
+            json!({"actions": action, "wait_for": {"type": "delay", "ms": 1}, "wait": {"timeout": 1}}),
+            json!({"actions": action, "wait": {"timeout": 1}}),
+            json!({"actions": action, "observe": {"formatt": "compact"}}),
+            json!({"actions": action, "observe": {"options": {"ocrr": "off"}}}),
             json!({"actions": [{"type": "teleport"}]}),
             json!([]),
         ] {

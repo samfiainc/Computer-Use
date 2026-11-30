@@ -159,6 +159,9 @@ mod tests {
         assert!(Observer::new(&json!({"ocr": "sometimes"})).is_err());
         assert!(Observer::new(&json!([])).is_err());
         assert!(render_options(&json!({"format": "pdf"})).is_err());
+        assert!(render_options(&json!({"formatt": "compact"})).is_err());
+        assert!(Observer::new(&json!({"ocrr": "off"})).is_err());
+        assert!(Observer::new(&json!({"tree": {"max_depth": 4}, "capture": {"max_dimension": 640}})).is_ok());
         assert!(
             render_options(&json!({"token_budget": usize::MAX})).unwrap().token_budget.unwrap()
                 <= u32::MAX as usize

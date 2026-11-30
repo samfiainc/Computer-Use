@@ -1625,6 +1625,23 @@
           }
         },
         {
+          "expect_error": "invalid_argument",
+          "op": "observe",
+          "options": {
+            "ocrr": "off"
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "observe",
+          "options": {
+            "ocr": "off"
+          },
+          "render": {
+            "formatt": "compact"
+          }
+        },
+        {
           "index": 2,
           "op": "click_mark"
         },
@@ -2495,6 +2512,19 @@
         },
         {
           "condition": {
+            "selector": "button",
+            "state": "enabled",
+            "type": "element",
+            "value": "x"
+          },
+          "expect_error": "invalid_argument",
+          "op": "wait_for",
+          "options": {
+            "timeout_ms": 20
+          }
+        },
+        {
+          "condition": {
             "type": "weather"
           },
           "expect_error": "invalid_argument",
@@ -2888,6 +2918,38 @@
           }
         },
         {
+          "expect_error": "invalid_argument",
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "text": "never",
+                "type": "type_text"
+              }
+            ],
+            "settle": false,
+            "wait_for": {
+              "type": "weather"
+            }
+          }
+        },
+        {
+          "expect_error": "invalid_argument",
+          "op": "step",
+          "request": {
+            "actions": [
+              {
+                "text": "never",
+                "type": "type_text"
+              }
+            ],
+            "observe": {
+              "formatt": "compact"
+            },
+            "settle": false
+          }
+        },
+        {
           "expect_error": "stale_element",
           "op": "step",
           "request": {
@@ -3277,6 +3339,36 @@
                 "y": 800
               }
             ],
+            "total_tiles": 4000
+          },
+          "op": "diff"
+        },
+        {
+          "as": "off",
+          "frame": "a",
+          "marks": [
+            {
+              "label": "9",
+              "rect": {
+                "height": 10,
+                "width": 10,
+                "x": 5000,
+                "y": 5000
+              }
+            }
+          ],
+          "op": "annotate"
+        },
+        {
+          "a": "a",
+          "b": "off",
+          "expect": {
+            "bounding": null,
+            "bounds": null,
+            "changed_fraction": 0.0,
+            "changed_tiles": 0,
+            "identical": true,
+            "rects": [],
             "total_tiles": 4000
           },
           "op": "diff"

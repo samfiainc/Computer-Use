@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use cu_core::{Error, Frame, Result};
+use cu_core::{Frame, Result};
 use cu_daemon::{Client, Notification, Subscribe, Subscription};
 use serde_json::{json, Value};
 
@@ -108,10 +108,7 @@ impl EventStream {
                     // the caller's to see once.
                     *guard = None;
                     self.closed.store(true, Ordering::SeqCst);
-                    return Err(match e {
-                        Error::Io(io) => Error::Io(io),
-                        other => other,
-                    });
+                    return Err(e);
                 }
             }
         }
