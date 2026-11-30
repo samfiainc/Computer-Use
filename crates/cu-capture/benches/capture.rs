@@ -2,7 +2,9 @@
 //!
 //! The `slot/*` and `pixels/*` groups need nothing from the OS. The `capture/*` group drives the
 //! real capturer and only runs when this process has Screen Recording permission (it never
-//! requests it); without it only the denied path and display listing are measured.
+//! requests it); without it only the denied path and display listing are measured. On Windows,
+//! where there is no such permission, `capture/*` measures Desktop Duplication streams and GDI
+//! one-shots.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -110,6 +112,22 @@ fn pixel_ops(c: &mut Criterion) {
     group.sample_size(20);
     group
         .bench_function("downscale_3024_to_1568", |b| b.iter(|| pixels::downscale(black_box(&source), w, h)));
+    // What a Windows duplication stream with `max_dimension` pays per changed frame: resampling
+    // the mapped staging texture straight into the slot's recycled buffer (tables reused).
+    let mut resampler = pixels::Resampler::default();
+    let mut out = vec![0u8; w as usize * h as usize * 4];
+    group.bench_function("resample_into_3024_to_1568", |b| {
+        b.iter(|| {
+            resampler.resample(
+                black_box(&source.data),
+                source.stride,
+                (WIDTH, HEIGHT),
+                &mut out,
+                w as usize * 4,
+                (w, h),
+            )
+        })
+    });
     // A 400x300 pt region across a 2x and a 1x display, assembled at 2x.
     let left = pixels::crop(
         &source,

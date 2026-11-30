@@ -23,7 +23,7 @@ use crate::layout::PixelRect;
 use crate::pixels::{self, Resampler};
 use crate::slot::{FrameMeta, PixelSource};
 use crate::stats::{bump, set_duration};
-use crate::transform::{draw_cursor, CursorShape, Rotation};
+use crate::transform::{draw_cursor, scale_rect, CursorShape, Rotation};
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -229,6 +229,55 @@ impl Surface {
         Ok(())
     }
 
+    /// Bring `scaler`'s buffer up to date with this surface at `out` pixels. When it shows the
+    /// previous frame, only `changed` (image pixels) is resampled; otherwise everything is.
+    pub fn render(
+        &mut self,
+        scaler: &mut Scaler,
+        out: (u32, u32),
+        changed: Option<&[PixelRect]>,
+    ) -> Result<()> {
+        let image = self.image_size();
+        let key = (image, out);
+        let stride = out.0 as usize * 4;
+        let same_layout = scaler.key == key && scaler.buffer.len() == stride * out.1 as usize;
+        if same_layout && scaler.frame_no == self.frame_no && scaler.frame_no != 0 {
+            return Ok(());
+        }
+        let incremental = same_layout
+            && scaler.frame_no != 0
+            && scaler.frame_no + 1 == self.frame_no
+            && self.rotation == Rotation::Identity;
+        match changed.filter(|_| incremental) {
+            Some(changed) => {
+                let mapped = Mapped::new(&self.context, &self.staging, self.size)?;
+                let content = self.content;
+                let src = &mapped.data[content.y as usize * mapped.pitch + content.x as usize * 4..];
+                for rect in changed {
+                    if let Some(area) = scale_rect(*rect, image, out) {
+                        scaler.resampler.resample_area(
+                            src,
+                            mapped.pitch,
+                            image,
+                            &mut scaler.buffer,
+                            stride,
+                            out,
+                            area,
+                        );
+                    }
+                }
+            }
+            None => {
+                scaler.buffer.resize(stride * out.1 as usize, 0);
+                scaler.frame_no = 0;
+                self.read(&mut scaler.buffer, stride, out, PixelFormat::Bgra8, &mut scaler.resampler)?;
+            }
+        }
+        scaler.frame_no = self.frame_no;
+        scaler.key = key;
+        Ok(())
+    }
+
     /// Lend the mapped pixels to `visit` when they need no conversion to be `out` pixels of an
     /// upright image. Returns false otherwise, or when mapping fails.
     pub fn lend(&self, out: (u32, u32), meta: &FrameMeta, visit: &mut dyn FnMut(&FrameMeta, &[u8])) -> bool {
@@ -246,6 +295,19 @@ impl Surface {
     }
 }
 
+/// One stream's scaled copy of a [`Surface`], kept between frames so that a change is
+/// resampled only where it happened, plus the resampler's tables.
+#[derive(Default)]
+pub(crate) struct Scaler {
+    pub resampler: Resampler,
+    /// The upright image at the stream's size, BGRA, tightly packed.
+    buffer: Vec<u8>,
+    /// The surface frame `buffer` shows; 0 = nothing yet.
+    frame_no: u64,
+    /// (image size, output size) `buffer` was made for.
+    key: ((u32, u32), (u32, u32)),
+}
+
 /// The pointer to draw into a frame: its shape and top-left corner in image pixels.
 #[derive(Clone)]
 pub(crate) struct Pointer {
@@ -260,7 +322,7 @@ pub(crate) struct Pointer {
 /// read: they are what is on screen.
 struct Parked {
     surface: Arc<Mutex<Surface>>,
-    resampler: Arc<Mutex<Resampler>>,
+    scaler: Arc<Mutex<Scaler>>,
     out: (u32, u32),
     format: PixelFormat,
     pointer: Option<Pointer>,
@@ -272,7 +334,7 @@ impl PixelSource for Parked {
     fn fill(&self, out: &mut [u8]) -> bool {
         let mut surface = lock(&self.surface);
         let stride = self.out.0 as usize * 4;
-        if surface.read(out, stride, self.out, self.format, &mut lock(&self.resampler)).is_err() {
+        if surface.read(out, stride, self.out, self.format, &mut lock(&self.scaler).resampler).is_err() {
             return false;
         }
         if let Some(pointer) = &self.pointer {
@@ -298,14 +360,17 @@ impl PixelSource for Parked {
 }
 
 /// Publish the surface's image to `shared` at `out` pixels: copied now for
-/// [`CopyMode::Eager`], parked for [`CopyMode::OnDemand`]. `dirty` is in `out` pixels; `pointer`
-/// (image pixels) is drawn into the frame.
+/// [`CopyMode::Eager`], parked for [`CopyMode::OnDemand`]. `changed` is what changed since the
+/// previous surface frame (image pixels; `None` = unknown), `dirty` the same in `out` pixels for
+/// change listeners; `pointer` (image pixels) is drawn into the frame.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish(
     shared: &StreamShared,
     surface: &Arc<Mutex<Surface>>,
-    resampler: &Arc<Mutex<Resampler>>,
+    scaler: &Arc<Mutex<Scaler>>,
     out: (u32, u32),
     displayed_at: Instant,
+    changed: Option<&[PixelRect]>,
     dirty: Option<&[PixelRect]>,
     pointer: Option<Pointer>,
 ) {
@@ -318,18 +383,23 @@ pub(crate) fn publish(
             let mut failed = false;
             shared.publish(meta, dirty, |buffer| {
                 let mut surface = lock(surface);
-                match surface.read(buffer, stride, out, format, &mut lock(resampler)) {
+                let mut scaler = lock(scaler);
+                // Same size and upright: one copy straight out of the mapped texture. Otherwise
+                // keep a scaled copy and resample only what changed.
+                let direct = surface.rotation == Rotation::Identity && surface.image_size() == out;
+                let result = if direct {
+                    surface.read(buffer, stride, out, format, &mut scaler.resampler)
+                } else {
+                    surface.render(&mut scaler, out, changed).map(|()| {
+                        let swap = format == PixelFormat::Rgba8;
+                        pixels::copy_rows(&scaler.buffer, stride, buffer, stride, out.0, out.1, swap);
+                    })
+                };
+                match result {
                     Ok(()) => {
                         if let Some(pointer) = &pointer {
-                            draw_cursor(
-                                buffer,
-                                stride,
-                                out,
-                                format,
-                                surface.image_size(),
-                                &pointer.shape,
-                                pointer.at,
-                            );
+                            let image = surface.image_size();
+                            draw_cursor(buffer, stride, out, format, image, &pointer.shape, pointer.at);
                         }
                     }
                     Err(_) => {
@@ -351,7 +421,7 @@ pub(crate) fn publish(
         CopyMode::OnDemand => {
             let parked = Parked {
                 surface: surface.clone(),
-                resampler: resampler.clone(),
+                scaler: scaler.clone(),
                 out,
                 format,
                 pointer,

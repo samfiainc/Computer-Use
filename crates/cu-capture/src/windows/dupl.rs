@@ -39,13 +39,12 @@ use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, OpenInputDesktop, SetThreadDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS,
 };
 
-use super::d3d::{create_device, lock, publish, staging_texture, texture_size, Pointer, Surface};
+use super::d3d::{create_device, lock, publish, staging_texture, texture_size, Pointer, Scaler, Surface};
 use super::display::{self, Monitor};
 use super::error::from_win;
 use crate::config::CaptureConfig;
 use crate::engine::StreamShared;
 use crate::layout::PixelRect;
-use crate::pixels::Resampler;
 use crate::transform::{
     cursor_rect, instant_from_ticks, scale_rect, CursorKind, CursorShape, Edges, Rotation,
 };
@@ -81,7 +80,7 @@ struct Sub {
     shared: Arc<StreamShared>,
     out: (u32, u32),
     show_cursor: bool,
-    resampler: Arc<Mutex<Resampler>>,
+    scaler: Arc<Mutex<Scaler>>,
     /// The newest hub version delivered; also serialises deliveries into this stream.
     delivered: Mutex<u64>,
 }
@@ -146,7 +145,7 @@ impl Stream {
             shared: shared.clone(),
             out: (shared.key.width, shared.key.height),
             show_cursor: shared.key.show_cursor,
-            resampler: Arc::default(),
+            scaler: Arc::default(),
             delivered: Mutex::new(0),
         });
         let mut map = lock(&hubs.map);
@@ -244,7 +243,8 @@ impl Hub {
         let pointer = lock(&self.pointer).current();
         let current_at = *lock(&self.current_at);
         sub.shared.note_sample(Instant::now(), current_at, true);
-        deliver(sub, &surface, version, current_at, None, pointer);
+        let delivery = Delivery { version, displayed_at: current_at, changed: None, dirty: None, pointer };
+        deliver(sub, &surface, delivery);
     }
 
     /// The screen did not change between `since` and now.
@@ -279,6 +279,15 @@ impl Hub {
             let p = lock(&self.pointer);
             (p.current(), p.rect(image))
         };
+        // What changed, in upright image pixels: `None` = unknown (everything).
+        let changed: Option<Vec<PixelRect>> = if event.image_changed {
+            event
+                .rects
+                .as_ref()
+                .map(|rects| rects.iter().map(|r| rotation.rect_to_desktop(*r, surface_size)).collect())
+        } else {
+            Some(Vec::new())
+        };
         for sub in self.snapshot() {
             let pointer_matters = sub.show_cursor && event.pointer_changed;
             sub.shared.note_sample(event.arrival, event.displayed_at, true);
@@ -286,50 +295,50 @@ impl Hub {
                 sub.shared.confirm_idle(event.displayed_at);
             } else {
                 let dirty = sub.shared.wants_dirty().then(|| {
-                    let mut rects: Option<Vec<PixelRect>> = if event.image_changed {
-                        event.rects.as_ref().map(|rects| {
-                            rects.iter().map(|r| rotation.rect_to_desktop(*r, surface_size)).collect()
-                        })
-                    } else {
-                        Some(Vec::new())
-                    };
-                    if let (Some(list), true) = (rects.as_mut(), pointer_matters) {
-                        list.extend(event.previous_pointer.iter().chain(pointer_rect.iter()).copied());
-                    }
-                    rects.map(|list| {
-                        list.into_iter().filter_map(|r| scale_rect(r, image, sub.out)).collect::<Vec<_>>()
+                    changed.as_ref().map(|changed| {
+                        let pointer_rects = event.previous_pointer.iter().chain(pointer_rect.iter());
+                        let pointer_rects = pointer_rects.filter(|_| pointer_matters);
+                        changed
+                            .iter()
+                            .chain(pointer_rects)
+                            .filter_map(|r| scale_rect(*r, image, sub.out))
+                            .collect::<Vec<_>>()
                     })
                 });
                 let pointer = if sub.show_cursor { pointer.clone() } else { None };
-                deliver(
-                    &sub,
-                    surface,
+                let delivery = Delivery {
                     version,
-                    event.displayed_at,
-                    dirty.as_ref().and_then(|d| d.as_deref()),
+                    displayed_at: event.displayed_at,
+                    changed: changed.as_deref(),
+                    dirty: dirty.as_ref().and_then(|d| d.as_deref()),
                     pointer,
-                );
+                };
+                deliver(&sub, surface, delivery);
             }
             sub.shared.should_idle_stop(now);
         }
     }
 }
 
-/// Publish the surface's image to one stream.
-fn deliver(
-    sub: &Sub,
-    surface: &Arc<Mutex<Surface>>,
+/// One frame for one stream.
+struct Delivery<'a> {
     version: u64,
     displayed_at: Instant,
-    dirty: Option<&[PixelRect]>,
+    /// Changed image pixels since the previous surface frame.
+    changed: Option<&'a [PixelRect]>,
+    /// The same in the stream's pixels, for change listeners.
+    dirty: Option<&'a [PixelRect]>,
     pointer: Option<Pointer>,
-) {
+}
+
+/// Publish the surface's image to one stream, unless it already has this version or a newer one.
+fn deliver(sub: &Sub, surface: &Arc<Mutex<Surface>>, d: Delivery<'_>) {
     let mut delivered = lock(&sub.delivered);
-    if version <= *delivered {
+    if d.version <= *delivered {
         return;
     }
-    *delivered = version;
-    publish(&sub.shared, surface, &sub.resampler, sub.out, displayed_at, dirty, pointer);
+    *delivered = d.version;
+    publish(&sub.shared, surface, &sub.scaler, sub.out, d.displayed_at, d.changed, d.dirty, d.pointer);
 }
 
 /// What one `AcquireNextFrame` brought.

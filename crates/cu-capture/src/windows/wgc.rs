@@ -26,7 +26,7 @@ use windows::Win32::System::WinRT::Direct3D11::{
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 
-use super::d3d::{create_device, lock, publish, staging_texture, texture_size, Surface};
+use super::d3d::{create_device, lock, publish, staging_texture, texture_size, Scaler, Surface};
 use super::error::from_win;
 use super::window;
 use crate::config::CaptureConfig;
@@ -280,7 +280,7 @@ impl Stream {
         let handler = {
             let shared = shared.clone();
             let gpu = session.gpu.clone();
-            let resampler: Arc<Mutex<Resampler>> = Arc::default();
+            let scaler: Arc<Mutex<Scaler>> = Arc::default();
             let surface: Mutex<Option<Arc<Mutex<Surface>>>> = Mutex::new(None);
             let hwnd_value = id.0;
             TypedEventHandler::new(move |pool: Ref<Direct3D11CaptureFramePool>, _| {
@@ -303,7 +303,7 @@ impl Stream {
                         let content = lock(&current).content;
                         let dirty =
                             if shared.wants_dirty() { dirty_regions(&frame, content, out) } else { None };
-                        publish(&shared, &current, &resampler, out, displayed_at, dirty.as_deref(), None);
+                        publish(&shared, &current, &scaler, out, displayed_at, None, dirty.as_deref(), None);
                     }
                     Err(error) => shared.fail(error.to_string()),
                 }

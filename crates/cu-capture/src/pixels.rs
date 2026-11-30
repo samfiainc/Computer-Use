@@ -176,12 +176,29 @@ impl Resampler {
         dst_stride: usize,
         to: (u32, u32),
     ) {
+        let whole = PixelRect { x: 0, y: 0, width: to.0, height: to.1 };
+        self.resample_area(src, src_stride, from, dst, dst_stride, to, whole);
+    }
+
+    /// Like [`resample`](Self::resample), but compute only the output pixels inside `area`
+    /// (clipped to `to`) and leave the rest of `dst` alone. Updating the areas a change touched
+    /// in an earlier result gives exactly what a full resample of the changed source would.
+    ///
+    /// # Panics
+    /// As [`resample`](Self::resample).
+    #[allow(clippy::too_many_arguments)]
+    pub fn resample_area(
+        &mut self,
+        src: &[u8],
+        src_stride: usize,
+        from: (u32, u32),
+        dst: &mut [u8],
+        dst_stride: usize,
+        to: (u32, u32),
+        area: PixelRect,
+    ) {
         let ((sw, sh), (dw, dh)) = (from, to);
         if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
-            return;
-        }
-        if from == to {
-            copy_rows(src, src_stride, dst, dst_stride, sw, sh, false);
             return;
         }
         assert!(
@@ -192,6 +209,22 @@ impl Resampler {
             src.len() >= required_len(src_stride, sw, sh) && dst.len() >= required_len(dst_stride, dw, dh),
             "pixel buffer too short"
         );
+        let x0 = area.x.min(dw);
+        let y0 = area.y.min(dh);
+        let x1 = area.x.saturating_add(area.width).min(dw);
+        let y1 = area.y.saturating_add(area.height).min(dh);
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        let (columns, rows) = (x0 as usize..x1 as usize, y0 as usize..y1 as usize);
+        if from == to {
+            let (offset, bytes) = (columns.start * BPP, columns.len() * BPP);
+            for y in rows {
+                dst[y * dst_stride + offset..][..bytes]
+                    .copy_from_slice(&src[y * src_stride + offset..][..bytes]);
+            }
+            return;
+        }
         let enlarging = dw >= sw && dh >= sh;
         if self.built != Some((from, to)) {
             self.columns.clear();
@@ -205,38 +238,44 @@ impl Resampler {
             self.built = Some((from, to));
         }
         if enlarging {
-            self.enlarge(src, src_stride, from, dst, dst_stride, to);
+            self.enlarge(src, src_stride, sh, dst, dst_stride, dh, columns, rows);
         } else {
-            self.shrink(src, src_stride, from, dst, dst_stride, to);
+            self.shrink(src, src_stride, sh, dst, dst_stride, dh, columns, rows);
         }
     }
 
     /// Two passes per output row: add the covered source rows into `sums` (a plain widening add
-    /// the compiler vectorises), then reduce each output pixel's column span.
+    /// the compiler vectorises), then reduce each output pixel's column span. Only the source
+    /// columns under `columns` are read.
+    #[allow(clippy::too_many_arguments)]
     fn shrink(
         &mut self,
         src: &[u8],
         src_stride: usize,
-        (sw, sh): (u32, u32),
+        sh: u32,
         dst: &mut [u8],
         dst_stride: usize,
-        (dw, dh): (u32, u32),
+        dh: u32,
+        columns: std::ops::Range<usize>,
+        rows: std::ops::Range<usize>,
     ) {
-        let row_bytes = sw as usize * BPP;
-        let out_row = dw as usize * BPP;
-        for y in 0..dh as usize {
-            let dst_row = &mut dst[y * dst_stride..][..out_row];
+        let spans = &self.columns[columns.clone()];
+        let first = spans.first().map_or(0, |s| s.0) * BPP;
+        let last = spans.last().map_or(0, |s| s.1) * BPP;
+        let sums = &mut self.sums[first..last];
+        for y in rows {
+            let dst_row = &mut dst[y * dst_stride + columns.start * BPP..][..columns.len() * BPP];
             let (y0, y1) = span(y as u32, dh, sh);
-            self.sums.fill(0);
+            sums.fill(0);
             for src_y in y0..y1 {
-                let line = &src[src_y * src_stride..][..row_bytes];
-                for (sum, &byte) in self.sums.iter_mut().zip(line) {
+                let line = &src[src_y * src_stride + first..src_y * src_stride + last];
+                for (sum, &byte) in sums.iter_mut().zip(line) {
                     *sum += u32::from(byte);
                 }
             }
-            for (out, &(x0, x1)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&self.columns) {
+            for (out, &(x0, x1)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(spans) {
                 let mut total = [0u32; BPP];
-                for px in self.sums[x0 * BPP..x1 * BPP].as_chunks::<BPP>().0 {
+                for px in sums[x0 * BPP - first..x1 * BPP - first].as_chunks::<BPP>().0 {
                     for c in 0..BPP {
                         total[c] += px[c];
                     }
@@ -250,27 +289,32 @@ impl Resampler {
     }
 
     /// Each source row is expanded once and then copied to the further output rows it covers.
+    #[allow(clippy::too_many_arguments)]
     fn enlarge(
         &self,
         src: &[u8],
         src_stride: usize,
-        (sw, sh): (u32, u32),
+        sh: u32,
         dst: &mut [u8],
         dst_stride: usize,
-        (dw, dh): (u32, u32),
+        dh: u32,
+        columns: std::ops::Range<usize>,
+        rows: std::ops::Range<usize>,
     ) {
-        let out_row = dw as usize * BPP;
+        let (offset, bytes) = (columns.start * BPP, columns.len() * BPP);
+        let sources = &self.columns[columns];
         let mut expanded: Option<(usize, usize)> = None; // (source row, output row holding it)
-        for y in 0..dh as usize {
+        for y in rows {
             let src_y = nearest(y as u32, dh, sh);
             match expanded {
                 Some((row, at)) if row == src_y => {
-                    dst.copy_within(at * dst_stride..at * dst_stride + out_row, y * dst_stride)
+                    let from = at * dst_stride + offset;
+                    dst.copy_within(from..from + bytes, y * dst_stride + offset)
                 }
                 _ => {
-                    let line = &src[src_y * src_stride..][..sw as usize * BPP];
-                    let dst_row = &mut dst[y * dst_stride..][..out_row];
-                    for (out, &(x, _)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(&self.columns) {
+                    let line = &src[src_y * src_stride..];
+                    let dst_row = &mut dst[y * dst_stride + offset..][..bytes];
+                    for (out, &(x, _)) in dst_row.as_chunks_mut::<BPP>().0.iter_mut().zip(sources) {
                         out.copy_from_slice(&line[x..x + BPP]);
                     }
                     expanded = Some((src_y, y));
@@ -535,6 +579,50 @@ mod tests {
         let mut same = vec![0u8; 7 * 5 * 4];
         resampler.resample(&src.data, src.stride, (7, 5), &mut same, 28, (7, 5));
         assert_eq!(&same[28..56], src.row(1));
+    }
+
+    #[test]
+    fn resampling_an_area_matches_a_full_resample() {
+        let before = gradient(37, 23, 8);
+        // Change a block of the source.
+        let mut after = before.data.to_vec();
+        for y in 5..11usize {
+            for x in 20..30usize {
+                after[y * before.stride + x * 4..][..4].copy_from_slice(&[200, 100, 50, 7]);
+            }
+        }
+        let changed = PixelRect { x: 20, y: 5, width: 10, height: 6 };
+        for to in [(10, 7), (37, 23), (80, 50), (50, 11)] {
+            let mut resampler = Resampler::default();
+            let stride = to.0 as usize * 4 + 4;
+            let mut incremental = vec![0u8; stride * to.1 as usize];
+            resampler.resample(&before.data, before.stride, (37, 23), &mut incremental, stride, to);
+            // The output area the change maps to, snapped outward.
+            let lo = |v: u32, s: u32, d: u32| (u64::from(v) * u64::from(d) / u64::from(s)) as u32;
+            let hi = |v: u32, s: u32, d: u32| (u64::from(v) * u64::from(d)).div_ceil(u64::from(s)) as u32;
+            let (ax, ay) = (lo(changed.x, 37, to.0), lo(changed.y, 23, to.1));
+            let area = PixelRect {
+                x: ax,
+                y: ay,
+                width: hi(changed.x + changed.width, 37, to.0).min(to.0) - ax,
+                height: hi(changed.y + changed.height, 23, to.1).min(to.1) - ay,
+            };
+            resampler.resample_area(&after, before.stride, (37, 23), &mut incremental, stride, to, area);
+            let mut full = vec![0u8; stride * to.1 as usize];
+            Resampler::default().resample(&after, before.stride, (37, 23), &mut full, stride, to);
+            for y in 0..to.1 as usize {
+                assert_eq!(
+                    &incremental[y * stride..][..to.0 as usize * 4],
+                    &full[y * stride..][..to.0 as usize * 4],
+                    "row {y} at {to:?}"
+                );
+            }
+        }
+        // An area off the output does nothing.
+        let mut out = vec![1u8; 16];
+        let off = PixelRect { x: 9, y: 9, width: 2, height: 2 };
+        Resampler::default().resample_area(&before.data, before.stride, (37, 23), &mut out, 8, (2, 2), off);
+        assert!(out.iter().all(|&b| b == 1));
     }
 
     #[test]
