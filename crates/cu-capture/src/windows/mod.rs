@@ -32,14 +32,13 @@ pub(crate) fn request_permission() -> bool {
     true
 }
 
-#[derive(Default)]
 pub(crate) struct WinPlatform {
     hubs: Arc<dupl::Hubs>,
 }
 
 pub(crate) fn platform() -> WinPlatform {
     display::ensure_dpi_awareness();
-    WinPlatform::default()
+    WinPlatform { hubs: dupl::Hubs::global() }
 }
 
 /// A running stream: a display fed by Desktop Duplication or a window fed by

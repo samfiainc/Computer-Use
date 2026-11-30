@@ -29,8 +29,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication,
-    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-    DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO, DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR,
+    DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_NOT_CURRENTLY_AVAILABLE,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT,
+    DXGI_OUTDUPL_POINTER_SHAPE_INFO, DXGI_OUTDUPL_POINTER_SHAPE_TYPE_COLOR,
     DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MASKED_COLOR, DXGI_OUTDUPL_POINTER_SHAPE_TYPE_MONOCHROME,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -56,11 +57,23 @@ const MAX_RECT_COPIES: usize = 64;
 const REOPEN_PAUSE: Duration = Duration::from_millis(100);
 /// Re-creation attempts (for reasons other than a secure desktop) before the streams fail.
 const REOPEN_ATTEMPTS: u32 = 30;
+/// Retries of a duplication the system says is not available right now.
+const DUPLICATE_RETRIES: u32 = 5;
+const DUPLICATE_RETRY_PAUSE: Duration = Duration::from_millis(30);
 
-/// The duplication threads of one capturer, by display id.
+/// The duplication threads of the process, by display id. Shared by every capturer: one
+/// duplication per display serves them all (and the system may refuse a second one).
 #[derive(Default)]
 pub(crate) struct Hubs {
     map: Mutex<HashMap<u32, Arc<Hub>>>,
+}
+
+impl Hubs {
+    /// The process-wide registry.
+    pub fn global() -> Arc<Self> {
+        static GLOBAL: std::sync::OnceLock<Arc<Hubs>> = std::sync::OnceLock::new();
+        GLOBAL.get_or_init(Arc::default).clone()
+    }
 }
 
 /// One stream's view of a display's duplication.
@@ -417,9 +430,20 @@ impl Session {
         display::ensure_dpi_awareness();
         let (adapter, output, desktop, raw_rotation) = find_output(monitor)?;
         let (device, context) = create_device(Some(&adapter))?;
-        // SAFETY: a live output and a device on its adapter.
-        let duplication = unsafe { output.DuplicateOutput(&device) }
-            .map_err(|e| from_win(&e, "duplicating the display"))?;
+        let mut attempt = 0;
+        let duplication = loop {
+            // SAFETY: a live output and a device on its adapter.
+            match unsafe { output.DuplicateOutput(&device) } {
+                Ok(duplication) => break duplication,
+                // The previous duplication of this output (a stream that just ended) may not
+                // have been released yet.
+                Err(e) if e.code() == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE && attempt < DUPLICATE_RETRIES => {
+                    attempt += 1;
+                    std::thread::sleep(DUPLICATE_RETRY_PAUSE);
+                }
+                Err(e) => return Err(from_win(&e, "duplicating the display")),
+            }
+        };
         let mut qpc_frequency = 0;
         // SAFETY: out-parameter; cannot fail on XP and later.
         let _ = unsafe { QueryPerformanceFrequency(&mut qpc_frequency) };
