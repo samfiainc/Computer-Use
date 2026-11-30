@@ -316,7 +316,8 @@ impl Stream {
 
     /// True when the peer has closed the connection completely, as opposed to merely
     /// shutting down its write side (a half-closed peer still reads its answers). A zero-byte
-    /// send tells the two apart without writing anything.
+    /// send tells the two apart without writing anything on Unix; Windows cannot, and answers
+    /// true (see `sys::peer_gone`).
     pub(crate) fn peer_gone(&self) -> bool {
         crate::sys::peer_gone(self.fd())
     }
@@ -642,18 +643,31 @@ mod tests {
         let ours = Stream::Unix(a);
         ours.tune().unwrap();
         b.shutdown(Shutdown::Write).unwrap();
-        #[cfg(windows)]
-        let half = crate::sys::probe(ours.fd());
-        #[cfg(not(windows))]
-        let half = String::new();
-        let half_gone = ours.peer_gone();
+        // Windows cannot tell the two apart (see `sys::peer_gone`), so end of stream is taken
+        // as gone there.
+        assert_eq!(ours.peer_gone(), cfg!(windows), "half-closed peers still read");
         drop(b);
-        #[cfg(windows)]
-        let closed = crate::sys::probe(ours.fd());
-        #[cfg(not(windows))]
-        let closed = String::new();
-        assert!(!half_gone, "half-closed peers still read (half-closed: {half}; closed: {closed})");
-        assert!(ours.peer_gone(), "half-closed: {half}; closed: {closed}");
+        assert!(ours.peer_gone());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What a client checks before reusing an idle connection on Windows.
+    #[cfg(windows)]
+    #[test]
+    fn a_peer_that_shut_down_or_closed_is_seen_as_closed() {
+        let dir = std::env::temp_dir().join(format!("cu-daemon-closed-{}", std::process::id()));
+        for close in [false, true] {
+            let (a, b) = connected_pair(&dir);
+            let ours = Stream::Unix(a);
+            assert!(!ours.closed_by_peer(), "a live peer");
+            if close {
+                drop(b);
+            } else {
+                b.shutdown(Shutdown::Both).unwrap();
+            }
+            let seen = crate::sys::probe(ours.fd());
+            assert!(ours.closed_by_peer(), "closed: {close}; {seen}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -189,19 +189,15 @@ pub(crate) fn tune_socket(raw: Raw) {
     }
 }
 
-/// True when the peer has closed the connection completely. A zero-byte send fails on a
-/// connection whose other end is gone and writes nothing otherwise.
-pub(crate) fn peer_gone(raw: Raw) -> bool {
-    // SAFETY: a zero-length send from a valid (empty) buffer; it cannot block.
-    let rc = unsafe { ws::send(sock(raw), &[], ws::SEND_RECV_FLAGS(0)) };
-    rc < 0
-        && matches!(
-            last_wsa_error().kind(),
-            io::ErrorKind::BrokenPipe
-                | io::ErrorKind::ConnectionReset
-                | io::ErrorKind::ConnectionAborted
-                | io::ErrorKind::NotConnected
-        )
+/// True when the peer may have closed the connection completely. Callers ask only after the
+/// peer finished sending, and on Windows an `AF_UNIX` peer that merely shut down its write
+/// side looks exactly like one that closed: a zero-byte send succeeds, `WSAPoll` reports
+/// `POLLHUP | POLLWRNORM`, a peek reads end of stream and `getpeername`, the peer's pid and
+/// `SO_ERROR` are unchanged in both cases. So end of stream counts as gone; a half-closed
+/// client's long request is cancelled (it still gets the error reply) rather than holding
+/// the input lock for a client that may be gone.
+pub(crate) fn peer_gone(_raw: Raw) -> bool {
+    true
 }
 
 /// True when the connection on `raw` has certainly ended: the peer closed or reset it. Unlike
