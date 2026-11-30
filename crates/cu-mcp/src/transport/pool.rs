@@ -22,6 +22,9 @@ impl Pool {
 
     pub fn execute(&self, job: impl FnOnce() + Send + 'static) {
         // Claim an idle worker; every job sent through the channel has one waiting for it.
+        // (`fetch_update` is deprecated in favour of `try_update` on newer toolchains, which the
+        // MSRV does not have yet.)
+        #[allow(deprecated)]
         let claimed =
             self.idle.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok();
         let mut job: Job = Box::new(job);

@@ -227,9 +227,9 @@ impl Grid {
         let mut best: Option<(usize, usize, usize, usize)> = None; // x0, y0, w, h in cells
         let mut best_area = 0usize;
         let mut stack: Vec<usize> = Vec::with_capacity(GRID + 1);
-        for y in 0..GRID {
-            for (x, h) in heights.iter_mut().enumerate() {
-                *h = if self.covered[y][x] { 0 } else { *h + 1 };
+        for (y, row) in self.covered.iter().enumerate() {
+            for (h, &covered) in heights.iter_mut().zip(row) {
+                *h = if covered { 0 } else { *h + 1 };
             }
             stack.clear();
             for x in 0..=GRID {

@@ -587,6 +587,9 @@ impl<S: Source> Shared<'_, S> {
         }
 
         let max = self.max_nodes;
+        // `fetch_update` is deprecated in favour of `try_update` on newer toolchains, which the
+        // MSRV does not have yet.
+        #[allow(deprecated)]
         let Ok(index) =
             self.accepted.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < max).then_some(n + 1))
         else {

@@ -138,6 +138,9 @@ impl SessionLimits {
                 self.actions.fetch_add(1, Ordering::Relaxed);
                 Ok(())
             }
+            // `fetch_update` is deprecated in favour of `try_update` on newer toolchains, which
+            // the MSRV does not have yet.
+            #[allow(deprecated)]
             Some(max) => self
                 .actions
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < max).then_some(n + 1))
