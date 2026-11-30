@@ -1,0 +1,103 @@
+//! Where one loop iteration's time goes, measured with a scripted in-process model: no
+//! network, a synthetic Retina desktop that repaints on every click, the real encoders.
+//!
+//! The numbers print with `cargo test -p cu-agent --release --test loop_overhead -- --nocapture`;
+//! `docs/latency.md` records them. The assertions are structural (what was sent, how often),
+//! never about wall-clock time, so the test is not flaky.
+
+use std::time::Duration;
+
+use cu_agent::anthropic::{AnthropicClient, AnthropicConfig};
+use cu_agent::profile::{Profiler, TurnTiming};
+use cu_agent::scripted::{self, RequestRecord, ScriptedTransport, SyntheticDesktop};
+use cu_agent::{Agent, Executor, ExecutorConfig, Settle, StopReason};
+use serde_json::json;
+
+/// A run of `turns` one-click turns followed by a final answer.
+fn run(turns: u32, config: ExecutorConfig, client: AnthropicConfig) -> (Vec<TurnTiming>, Vec<RequestRecord>) {
+    run_on(SyntheticDesktop::retina(4), turns, config, client)
+}
+
+fn run_on(
+    desktop: SyntheticDesktop,
+    turns: u32,
+    config: ExecutorConfig,
+    client: AnthropicConfig,
+) -> (Vec<TurnTiming>, Vec<RequestRecord>) {
+    let transport = ScriptedTransport::new();
+    for i in 0..turns {
+        let call = scripted::computer_call(&format!("c{i}"), "left_click", json!({"coordinate": [640, 400]}));
+        transport.push_json(&scripted::message(&format!("m{i}"), json!([call]), "tool_use"));
+    }
+    transport.push_json(&scripted::message("end", json!([{"type": "text", "text": "Done."}]), "end_turn"));
+    let profiler = Profiler::new();
+    let client = AnthropicClient::new(client, transport.clone());
+    let mut agent =
+        Agent::new(client, Executor::new(desktop.backend(), config)).with_recorder(profiler.clone());
+    let outcome = agent.run("Click through the wizard").unwrap();
+    assert_eq!((outcome.stop, outcome.steps), (StopReason::Completed, turns + 1));
+    (profiler.turns(), transport.log())
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+fn table(label: &str, turns: &[TurnTiming], log: &[RequestRecord]) {
+    println!("\n{label}");
+    println!("turn   build  serialize  parse    act  observe   other   total   request");
+    for (t, r) in turns.iter().zip(log) {
+        if ![1, 2, 5, 10, 20, 30].contains(&t.step) {
+            continue;
+        }
+        // The transport answers instantly, so the request span is build + serialize + parse.
+        let build = r.at.duration_since(t.started);
+        let parse = t.request.saturating_sub(build + r.serialize);
+        let other = t.total.saturating_sub(t.request + t.tools + t.observe);
+        println!(
+            "{:>4} {:>7.2} {:>10.2} {:>6.2} {:>6.2} {:>8.2} {:>7.2} {:>7.2} {:>7} KB",
+            t.step,
+            ms(build),
+            ms(r.serialize),
+            ms(parse),
+            ms(t.tools),
+            ms(t.observe),
+            ms(other),
+            ms(t.total),
+            r.bytes / 1024
+        );
+    }
+    let n = turns.len().saturating_sub(1).max(1) as f64;
+    let total: Duration = turns.iter().take(turns.len() - 1).map(|t| t.total).sum();
+    println!("mean per acting turn: {:.2} ms", ms(total) / n);
+}
+
+#[test]
+fn per_turn_overhead() {
+    let turns = if cfg!(debug_assertions) { 3 } else { 30 };
+    let config = ExecutorConfig { settle: Settle::None, ..ExecutorConfig::default() };
+    let (timings, log) = run(turns, config, AnthropicConfig::new("no-key", "claude-opus-5-5"));
+    table("default configuration, settle off", &timings, &log);
+    assert_eq!(log.len() as u32, turns + 1);
+    // Every acting turn sent exactly one new screenshot: requests grow, and by similar steps.
+    assert!(log.windows(2).all(|w| w[1].bytes > w[0].bytes));
+}
+
+/// The settle is real waiting, by design: how long it holds a turn on a screen that reacts at
+/// once, after 80 ms, and never.
+#[test]
+fn settle_cost_per_turn() {
+    let turns = if cfg!(debug_assertions) { 2 } else { 6 };
+    let client = || AnthropicConfig::new("no-key", "claude-opus-5-5");
+    for (label, desktop) in [
+        ("default settle, screen repaints at once", SyntheticDesktop::retina(4)),
+        (
+            "default settle, screen repaints 80 ms after input",
+            SyntheticDesktop::retina(4).react_after(Duration::from_millis(80)),
+        ),
+        ("default settle, screen never changes", SyntheticDesktop::retina(1)),
+    ] {
+        let (timings, log) = run_on(desktop, turns, ExecutorConfig::default(), client());
+        table(label, &timings, &log);
+    }
+}

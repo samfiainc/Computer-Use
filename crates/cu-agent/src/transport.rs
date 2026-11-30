@@ -32,6 +32,22 @@ pub struct HttpResponse {
     pub body: String,
 }
 
+/// A request whose JSON body is already serialized. Clients that keep their conversation as
+/// text hand transports this, so a turn costs one copy of the new tail instead of a walk over
+/// the whole history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireRequest<'a> {
+    pub method: &'static str,
+    pub url: &'a str,
+    /// Header name/value pairs, lower-case names.
+    pub headers: &'a [(String, String)],
+    /// The JSON body, exactly as it goes on the wire.
+    pub body: &'a str,
+}
+
+/// Receives a streamed response body piece by piece. Returning an error abandons the request.
+pub type ChunkSink<'a> = &'a mut dyn FnMut(&str) -> Result<(), AgentError>;
+
 /// Sends a request and returns the complete response body. Implementations must not treat a
 /// non-2xx status as a transport error; return it and let the client turn it into
 /// [`AgentError::Api`].
@@ -43,6 +59,34 @@ pub trait Transport {
     /// no headers; transports that can see them should override it.
     fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
         self.send(request).map(|response| (response, Vec::new()))
+    }
+
+    /// Send a pre-serialized request and, when `sink` is given, deliver a successful (2xx)
+    /// response body to it in pieces as they arrive instead of returning it: the returned
+    /// [`HttpResponse::body`] is then empty. Error responses are always returned whole.
+    ///
+    /// The default parses the body back into JSON, calls
+    /// [`send_with_headers`](Self::send_with_headers) and hands the sink the whole body at
+    /// once, so every transport works; ones that can write bytes and read incrementally should
+    /// override it (the bundled `UreqTransport` does). Streaming is what lets the agent loop
+    /// start a tool call while the model is still writing the next one.
+    fn send_wire(
+        &self,
+        request: &WireRequest<'_>,
+        sink: Option<ChunkSink<'_>>,
+    ) -> Result<(HttpResponse, Headers), AgentError> {
+        let body = serde_json::from_str(request.body).map_err(AgentError::parse("request body"))?;
+        let request = HttpRequest {
+            method: request.method,
+            url: request.url.to_string(),
+            headers: request.headers.to_vec(),
+            body,
+        };
+        let (mut response, headers) = self.send_with_headers(&request)?;
+        if let (Some(sink), true) = (sink, (200..300).contains(&response.status)) {
+            sink(&std::mem::take(&mut response.body))?;
+        }
+        Ok((response, headers))
     }
 }
 
@@ -57,6 +101,14 @@ impl<T: Transport + ?Sized> Transport for &T {
     fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
         (**self).send_with_headers(request)
     }
+
+    fn send_wire(
+        &self,
+        request: &WireRequest<'_>,
+        sink: Option<ChunkSink<'_>>,
+    ) -> Result<(HttpResponse, Headers), AgentError> {
+        (**self).send_wire(request, sink)
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
@@ -66,6 +118,14 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 
     fn send_with_headers(&self, request: &HttpRequest) -> Result<(HttpResponse, Headers), AgentError> {
         (**self).send_with_headers(request)
+    }
+
+    fn send_wire(
+        &self,
+        request: &WireRequest<'_>,
+        sink: Option<ChunkSink<'_>>,
+    ) -> Result<(HttpResponse, Headers), AgentError> {
+        (**self).send_wire(request, sink)
     }
 }
 

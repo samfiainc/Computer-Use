@@ -216,6 +216,12 @@ pub enum TranscriptEvent<'a> {
         output: &'a ToolOutput,
         elapsed: Duration,
     },
+    /// The turn's calls were all answered and the settle and observation that follow them
+    /// (the screenshot attached to the results) took `elapsed`.
+    Observed {
+        step: u32,
+        elapsed: Duration,
+    },
     /// Keys or buttons the model left held were released.
     Released {
         held_keys: usize,
@@ -297,6 +303,8 @@ pub struct Agent<C: ModelClient> {
     step: u32,
     /// How long each call of the current turn took.
     call_times: Vec<Duration>,
+    /// How long the settle and observation after the current turn's calls took.
+    observe_time: Duration,
 }
 
 impl<C: ModelClient> Agent<C> {
@@ -322,6 +330,7 @@ impl<C: ModelClient> Agent<C> {
             last_turn: None,
             step: 0,
             call_times: Vec::new(),
+            observe_time: Duration::ZERO,
         }
     }
 
@@ -466,7 +475,9 @@ impl<C: ModelClient> Agent<C> {
                 self.call_times.push(started.elapsed());
             }
         }
+        let observing = Instant::now();
         self.executor.finish_turn(&mut outputs);
+        self.observe_time = observing.elapsed();
         if failed {
             // The rest of the turn was skipped; do not leave anything held while the model
             // replans.
@@ -645,6 +656,10 @@ impl<C: ModelClient> Agent<C> {
                 for (i, (call, output)) in turn.calls.iter().zip(&outputs).enumerate() {
                     let elapsed = times.get(i).copied().unwrap_or_default();
                     self.emit(TranscriptEvent::ToolResult { step, call, output, elapsed });
+                }
+                if !turn.calls.is_empty() {
+                    let elapsed = std::mem::take(&mut self.observe_time);
+                    self.emit(TranscriptEvent::Observed { step, elapsed });
                 }
             }
             if let Some(hook) = self.on_step.as_mut() {

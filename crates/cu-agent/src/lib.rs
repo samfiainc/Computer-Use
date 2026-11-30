@@ -74,7 +74,9 @@ pub mod image;
 pub mod keys;
 pub mod openai;
 pub mod ops;
+pub mod profile;
 pub mod scale;
+pub mod scripted;
 pub mod transport;
 #[cfg(feature = "wait")]
 mod wait;
@@ -95,5 +97,6 @@ pub use keys::KeyOptions;
 pub use ops::{InputTuning, Op};
 pub use scale::{CoordMap, ImageSize, ScalePolicy};
 pub use transport::{
-    retry_after, AgentError, Headers, HttpRequest, HttpResponse, SseEvent, SseParser, Transport, Usage,
+    retry_after, AgentError, ChunkSink, Headers, HttpRequest, HttpResponse, SseEvent, SseParser, Transport,
+    Usage, WireRequest,
 };

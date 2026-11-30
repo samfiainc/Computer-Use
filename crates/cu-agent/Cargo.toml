@@ -48,6 +48,10 @@ harness = false
 name = "settle"
 harness = false
 
+[[bench]]
+name = "loop_overhead"
+harness = false
+
 [[example]]
 name = "anthropic_agent"
 required-features = ["http"]
