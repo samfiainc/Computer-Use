@@ -183,6 +183,28 @@ test owns. Live tests and benches check `has_permission()` and skip; they never 
 permission. No other `unsafe` exists outside `src/macos/`. `slot.rs`, `pixels.rs`, `layout.rs`
 and `change.rs` are safe Rust; their panics on bad sizes are documented.
 
+### `windows/` (Desktop Duplication, Windows.Graphics.Capture, GDI)
+
+Written by the Windows port (not part of the review above), with these invariants:
+
+* `d3d::Mapped` holds the only `Map` of a staging texture; its byte slice is built from
+  `RowPitch × (height − 1) + width × 4` and lives no longer than the guard, whose `Drop` unmaps.
+  Every map happens under the `Surface` mutex, and the device is multithread-protected, so the
+  immediate context is never used by two threads at once (the duplication thread, parked
+  on-demand frames read by capture threads, and Windows.Graphics.Capture pool threads).
+* `AcquireNextFrame` is paired with `ReleaseFrame` on every path that acquired a frame (not on
+  `DXGI_ERROR_WAIT_TIMEOUT` or other errors, where nothing was acquired). Metadata and pointer
+  buffers are typed `Vec`s whose byte size is passed, then truncated to what the call reported.
+* `gdi::Canvas` owns the screen DC, memory DC and DIB section and releases them in reverse
+  order in `Drop`; the DIB's pixels are read only after `GdiFlush`. `GetIconInfo` bitmaps are
+  deleted right away.
+* `display::collect` (the `EnumDisplayMonitors` callback) dereferences the `LPARAM` only during
+  the synchronous enumeration that owns the vector.
+* `wgc::Agile` asserts `Send`/`Sync` for the WinRT `IDirect3DDevice` wrapper, which is
+  free-threaded; everything else crossing threads is `Send`/`Sync` in the `windows` bindings.
+* Nothing here was run on Windows from this machine: the OS paths are covered only by the
+  ignored live tests the advisory CI job runs.
+
 ## Not fixed (known gaps)
 
 - **Re-entrancy while pumping the main run loop** (`main_thread.rs:84`). A caller on the main
