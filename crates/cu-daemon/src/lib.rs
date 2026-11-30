@@ -20,6 +20,7 @@
 //! * [`shm`] — the shared-memory frame ring that keeps pixels off the socket.
 //! * [`proto`], [`codec`], [`framing`] — messages, the JSON and binary encodings, and frames.
 //! * [`launchd`] — generate / install / remove a LaunchAgent for the daemon.
+//! * [`login_item`] — the Windows equivalent: a per-user `Run` registry entry.
 //!
 //! The server, client and shared-memory modules work on Unix and on Windows 10 1803 or later,
 //! where the local socket is an `AF_UNIX` socket and the frame ring a named file mapping; the
@@ -50,6 +51,7 @@ pub mod client;
 pub mod codec;
 pub mod framing;
 pub mod launchd;
+pub mod login_item;
 #[cfg(any(unix, windows))]
 mod net;
 #[cfg(any(unix, windows))]
