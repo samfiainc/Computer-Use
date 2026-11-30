@@ -21,7 +21,8 @@ permissions:
 # is unset. The one exception is the advisory `windows-live` job: a Windows runner is a
 # throwaway VM with an interactive desktop session and no permission model in the way, so the
 # `#[ignore]`d live tests (capture, SendInput, UI Automation) run there, on purpose, in a job
-# of their own that sets the variable for its test step only.
+# of their own that sets the variable for its test step only. The advisory `windows-e2e` job
+# does the same for its end-to-end test of the MCP server against Notepad.
 #
 # docs/ci-status.md describes every job, what is skipped on hosted runners and why, and the
 # crate-level failures that are known and not fixable from the workflow.
@@ -268,6 +269,58 @@ jobs:
           fi
           curl -LsSf https://get.nexte.st/latest/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
           cargo nextest run --workspace --no-fail-fast --profile ci-windows-live --run-ignored ignored-only
+
+  windows-e2e:
+    # Advisory. The product as a user runs it: the `cu mcp` server binary over stdio, driven
+    # only through MCP tool calls against Notepad on the runner's desktop (launch, UI tree,
+    # typing, ctrl+a, screenshot + OCR, batch with targets and wait_for, closing through the
+    # save prompt), then a latency benchmark of the same tools. Results go to the job summary
+    # and the `windows-e2e` artifact. Same live-test guard as `windows-live`.
+    name: windows-latest end to end through MCP (advisory)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_PINNED" --profile minimal --no-self-update
+          rustup default "$RUST_PINNED"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the MCP server and the test
+        run: cargo test -p cu-cli --test windows_e2e --no-run
+      # The OCR row is meant for a 1080p screen; the runner's default is smaller. Best effort:
+      # the benchmark reports the size it actually measured.
+      - name: "Advisory: screen at 1920x1080"
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host "Set-DisplayResolution: $_" }
+          Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResolution, CurrentVerticalResolution
+      - name: End to end and speed through `cu mcp`
+        env:
+          CU_LIVE_TESTS: "1"
+          CU_E2E: "1"
+          CU_E2E_OUT: ${{ runner.temp }}/cu-e2e
+        run: |
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            echo "::error::live tests run only on the throwaway Windows runner"
+            exit 1
+          fi
+          cargo test -p cu-cli --test windows_e2e -- --ignored --test-threads=1 --nocapture
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-e2e
+          path: ${{ runner.temp }}/cu-e2e
+          if-no-files-found: warn
 
   windows-cross:
     # A fast type-check of everything for Windows from Linux, with the target the agents use
