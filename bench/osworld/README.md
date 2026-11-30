@@ -217,3 +217,91 @@ CARGO_TARGET_DIR=$PWD/../../target/cu-osworld cargo build --release -p cu-osworl
 .venv/bin/python run.py --run-id pilot --tasks tasks/pilot30.json
 .venv/bin/python qemu_vm.py stop      # run.py stops the guest itself unless --keep-vm
 ```
+
+## Measuring speed
+
+The agent's speed is measured from what every run already stores; nothing extra is needed at run
+time. [reports/baseline.md](reports/baseline.md) is the starting point: where the time went before
+any speed work, overall and per domain.
+
+### `timing.py`: where the time goes
+
+```sh
+python3 timing.py pilot full-nogdrive-fable              # markdown to stdout
+python3 timing.py pilot --md reports/x.md --json reports/x.json
+python3 timing.py --compare RUN_A RUN_B                  # speed-up of B over A on shared tasks
+```
+
+Per task (and summed per domain and overall) it splits the `claude -p` process's wall time
+(`agent_seconds`) exactly into **model latency** (every gap in the transcript that ends in an
+assistant message: tool result → next message, plus session start → first message), **tool
+execution** (every gap that ends in a tool result) and **CLI start-up/shut-down** (process time
+minus the session's own `duration_ms`). Alongside: model turns (assistant messages, not content
+blocks), the **fixed waits** the model asked for (`wait` ms, also inside `batch`, plus `pause_ms`),
+screenshots requested, executed actions (`steps.jsonl`), time before the first and after the last
+action, tool time per tool, and harness time outside the agent (reset, ready-wait, settle,
+evaluation). `--compare` reports the total-time ratio, the per-task geometric mean and median,
+the same breakdown side by side, and any score changes. Per-task timings vary ±25% between runs,
+so read the totals, not single tasks.
+
+### `--profile fast` and the other run.py options
+
+All new and off by default; with the old command line run.py behaves exactly as before.
+
+| option | effect |
+|---|---|
+| `--profile fast` | [`system_prompt_fast.md`](system_prompt_fast.md) instead of `system_prompt.md` (same correctness rules; plan up front, script batches with text/role `target`s, no fixed waits, cheapest verification), and the claude flags from `../latency/recommended.json` if that file exists |
+| `--claude-config FILE` | extra `claude` arguments and environment, `{"args": [...], "env": {...}}`; `none` for nothing. Arguments that would loosen the session's isolation or change its output (`--tools`, `--mcp-config`, `--permission-mode`, `--setting-sources`, `--system-prompt`, `--output-format`, `--model`, ...) are refused, `--settings` may only carry `fastMode`, `alwaysThinkingEnabled`, `effortLevel`, and credentials/endpoints in `env` are refused |
+| `--mcp-bin PATH` | the `cu-osworld-mcp` binary to give the agent (default `target/cu-osworld/release/cu-osworld-mcp`) |
+| `--vnc HOST:PORT` | sets `CU_OSWORLD_VNC=HOST:PORT` for the MCP server: screen capture (and input) over the guest's QEMU VNC display instead of the control server |
+| `--cache-dir DIR` | OSWorld's download cache (default `$CU_OSWORLD_CACHE_DIR`, else `./cache`) |
+
+A run made with any of these records them in its `summary.json` (`profile`, `mcp_bin`, `vnc`,
+`claude_config`, `claude_extra_args`, and the names of `claude_extra_env`).
+
+### A second guest: `dev_vm.sh`
+
+```sh
+./dev_vm.sh d 27000 up        # first time: boot from the base image, save init_state (~3 min)
+./dev_vm.sh d 27000 status
+eval "$(./dev_vm.sh d 27000 env)" && .venv/bin/python run.py --run-id x --task ... --keep-vm
+./dev_vm.sh d 27000 down
+```
+
+`vm-dev-NAME/` (ignored by git) holds its own overlay, UEFI vars, snapshot, download cache and
+`instance.env`. Ports are PORTBASE (control server), +900 (VNC), +2322 (DevTools), +1180 (VLC);
+CPUs and memory default to 2 and 3072 MB (`CU_OSWORLD_CPUS` / `CU_OSWORLD_MEMORY_MB` when the
+directory is first created; fixed afterwards, since a snapshot only loads into the same machine
+size). The official disk is symlinked in and used only as the read-only backing file of the
+instance's overlay (QEMU opens it `r`; `savevm` writes into the overlay and the vars file); `up`
+checks the backing chain and that the base's size and mtime did not change.
+
+Everything the runner and OSWorld reach is taken from qemu_vm.py's environment variables:
+`DesktopEnv` gets `127.0.0.1:server:chromium:vnc:vlc` from the provider and its setup controller
+and getters (files, Chrome DevTools, VLC) use those ports; the MCP server gets `server_url()`.
+The one shared path was the download cache, which evaluators also write into; each instance now
+has its own. Names `a` and `b` (ports 25xxx, ...) are in use by other work; pick another name.
+
+### Before/after: `speed_run.sh`
+
+[`tasks/speed20.json`](tasks/speed20.json) is a fixed set of 20 tasks this setup has passed
+before (pilot, re-runs and the Fable runs), stratified over all 10 domains in proportion to
+their size, without proxy-flagged or infeasible-by-design tasks
+([`tasks/make_speed20.py`](tasks/make_speed20.py) drew it).
+
+```sh
+./speed_run.sh d 27000 ../../target/<fast-build>/release/cu-osworld-mcp
+```
+
+runs both profiles on a dev VM — per task the baseline (`system_prompt.md`, the default binary,
+default claude flags) and then the fast profile (`system_prompt_fast.md`, the given binary with
+`--vnc` pointed at the dev VM's display, `../latency/recommended.json`) — records every task
+with `record.py` and cuts agent-time clips with `clip.py`, and ends with
+`timing.py --compare` written to `reports/<prefix>.md` and `.json`. Interleaving per task
+(the default; `ORDER=sequential` for whole runs back to back) keeps drift in API latency from
+favouring one side. `RUN_PREFIX` names the runs (`<prefix>-base`, `<prefix>-fast`) and resumes
+them; `MODEL`, `BASE_MCP_BIN`, `CLAUDE_CONFIG`, `MAX_COST` (per run, default $30),
+`ALLOW_OVERAGE=1` and `MAX_UTILIZATION` (run.py's usage guards, as the overnight launcher
+sets them), `RECORD=0`,
+`KEEP_VM=1` and `ONLY=base|fast` adjust it (see the script's header). Both runs use the same
+model, step budget, ready-wait and settle, so only the agent's time differs.

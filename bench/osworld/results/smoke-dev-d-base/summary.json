@@ -1,0 +1,58 @@
+{
+ "run_id": "smoke-dev-d-base",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "fable",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 2400,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "model": "claude-fable-5-2",
+ "stopped": null,
+ "tasks_completed": 1,
+ "tasks_errored": 0,
+ "score_sum": 1.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "chrome": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 6.0,
+ "mean_agent_seconds": 15.2,
+ "mean_wall_seconds": 75.8,
+ "total_cost_usd_list_price": 0.1,
+ "tokens": {
+  "input_tokens": 8,
+  "cache_creation_input_tokens": 6969,
+  "cache_read_input_tokens": 37998,
+  "output_tokens": 572
+ },
+ "models": [
+  "claude-fable-5-2"
+ ],
+ "tasks": [
+  {
+   "domain": "chrome",
+   "id": "030eeff7-b492-4218-b312-701ec99ee0cc",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 6,
+   "tool_calls": 4,
+   "turns": 5,
+   "agent_seconds": 15.2,
+   "wall_seconds": 75.8,
+   "cost_usd": 0.10488170000000001,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}
