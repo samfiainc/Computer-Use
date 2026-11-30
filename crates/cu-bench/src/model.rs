@@ -299,13 +299,21 @@ impl Inputs {
                     "no measurement in this summary"
                 },
             ),
-            outline_tokens: input(
-                "outline tokens (Finder fixture, heuristic estimate)",
-                "tokens",
-                tokens("F1", "observe+outline-finder"),
-                1300.0,
-                "no measurement in this summary",
-            ),
+            outline_tokens: match tokens("F1", "observe-live") {
+                Some((v, p)) => Input {
+                    name: "outline tokens (live frontmost app, heuristic estimate)".into(),
+                    value: v,
+                    unit: "tokens",
+                    provenance: p,
+                },
+                None => input(
+                    "outline tokens (Finder fixture, heuristic estimate)",
+                    "tokens",
+                    tokens("F1", "observe+outline-finder"),
+                    1300.0,
+                    "no measurement in this summary",
+                ),
+            },
             delta_render: input(
                 "Observer delta turn (Finder fixture, one title changed)",
                 "ms",
