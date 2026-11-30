@@ -238,7 +238,9 @@ def run_agent(args, qemu_vm, task_dir: Path, instruction: str) -> dict:
     rl = out["rate_limit"] or {}
     out["limit_hit"] = bool(
         (out["is_error"] and (out.get("api_error_status") == 429 or LIMIT_RE.search(out["final_text"] or "")))
-        or rl.get("status") == "rejected")
+        # "rejected" on a window whose overage is allowed and in use is not a refusal: the session
+        # ran, billed as extra usage (the caller decides whether that is acceptable).
+        or (rl.get("status") == "rejected" and not rl.get("isUsingOverage")))
     return out
 
 
@@ -332,6 +334,8 @@ def run_task(args, env, qemu_vm, run_dir: Path, domain: str, task_id: str) -> di
             return result
         if agent["limit_hit"]:
             check_usage(args, agent)
+            if args.stop_on_limit:
+                raise UsageGuard("Claude reported a usage limit for this model; stopping (--stop-on-limit)")
             wait_for_limit(agent)
             t0 = time.time()
             continue
@@ -445,6 +449,10 @@ def main() -> int:
     ap.add_argument("--max-utilization", type=float, default=0.90,
                     help="stop when any of the subscription's rate-limit windows reaches this fraction")
     ap.add_argument("--allow-overage", action="store_true", help="keep going when usage is billed as overage")
+    ap.add_argument("--stop-on-limit", action="store_true",
+                    help="stop the run when Claude reports a usage limit, instead of sleeping until it resets")
+    ap.add_argument("--max-cost", type=float, default=None,
+                    help="stop when this run's summed list-price cost (USD) reaches this amount")
     ap.add_argument("--rerun", action="store_true", help="run tasks again even if they have a result")
     ap.add_argument("--retry-errors", action="store_true", help="run tasks again whose result is an error")
     ap.add_argument("--keep-vm", action="store_true", help="leave the guest running at the end")
@@ -485,6 +493,12 @@ def main() -> int:
 
     env, qemu_vm = make_env(args)
     stopped = None
+    spent = 0.0
+    for previous in run_dir.glob("tasks/*/*/result.json"):
+        try:
+            spent += json.loads(previous.read_text()).get("cost_usd") or 0
+        except (OSError, ValueError):
+            pass
     try:
         for n, (domain, task_id) in enumerate(todo, 1):
             out = run_dir / "tasks" / domain / task_id / "result.json"
@@ -500,6 +514,9 @@ def main() -> int:
             log.info("    -> score %s, marker %s, %s steps, %.0f s", result.get("score"), result.get("marker"),
                      result.get("steps"), result.get("agent_seconds") or 0)
             summarize(run_dir, meta)
+            spent += result.get("cost_usd") or 0
+            if args.max_cost is not None and spent >= args.max_cost:
+                raise UsageGuard(f"this run has cost ${spent:.2f} at list price, at or over --max-cost {args.max_cost}")
             check_usage(args, {"rate_limit": guard})
     except UsageGuard as e:
         stopped = str(e)
@@ -515,7 +532,7 @@ def main() -> int:
     summary = summarize(run_dir, {**meta, "stopped": stopped})
     print(json.dumps({k: summary[k] for k in ("tasks_completed", "tasks_errored", "score_sum", "success_rate",
                                                "by_domain", "stopped")}, indent=1))
-    return 0
+    return 3 if stopped else 0
 
 
 if __name__ == "__main__":
