@@ -41,7 +41,9 @@ REPO = HERE.parent.parent
 MCP_BIN = REPO / "target" / "cu-osworld" / "release" / "cu-osworld-mcp"
 CLAUDE = shutil.which("claude") or "/opt/homebrew/bin/claude"
 EXAMPLES = OSWORLD / "evaluation_examples"
-PROFILES = {"default": "system_prompt.md", "fast": "system_prompt_fast.md"}
+PROFILES = {"default": "system_prompt.md", "fast": "system_prompt_fast.md",
+            # baseline: only the Anthropic-style screenshot-and-pixels `computer` tool
+            "computer": "system_prompt_computer.md"}
 RECOMMENDED_CLAUDE_CONFIG = REPO / "bench" / "latency" / "recommended.json"
 # Extra claude arguments that would loosen the session's isolation or break the transcript parser.
 LOCKED_CLAUDE_ARGS = {
@@ -177,7 +179,7 @@ def mcp_config(args, qemu_vm, step_log: Path) -> dict:
             "CU_MCP_DENY": "find_text",      # there is no OCR backend for the guest
             "CU_MCP_OPEN_URL_SCHEMES": "http,https,file",
             "CU_MCP_LOG": "warning",
-        },
+        } | ({"CU_MCP_PROFILE": "computer"} if getattr(args, "profile", "default") == "computer" else {}),
     }}}
 
 
