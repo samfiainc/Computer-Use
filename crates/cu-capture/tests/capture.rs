@@ -2,7 +2,7 @@
 //! stay in memory and nothing is injected. Tests that need Screen Recording skip (pass with a
 //! note) when the permission is missing; they never request it.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 #[test]
 fn other_platforms_report_unsupported() {
     use cu_capture::{has_permission, ScreenCapturer, Wake};
