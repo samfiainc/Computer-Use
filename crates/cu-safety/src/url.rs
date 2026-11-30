@@ -94,8 +94,29 @@ pub(crate) fn is_invisible(c: char) -> bool {
 }
 
 /// The path of a `file:` URL (the part after `file:`), percent-decoded. Only local files
-/// (`file:///p`, `file://localhost/p`, `file:/p`) are accepted.
+/// (`file:///p`, `file://localhost/p`, `file:/p`) are accepted. On Windows the slash before a
+/// drive letter goes (`file:///C:/x` is `C:/x`), so the path names a file the OS can resolve.
 fn file_url(rest: &str) -> Result<Cow<'_, str>, &'static str> {
+    let decoded = file_url_path(rest)?;
+    if cfg!(windows) && is_drive_path(decoded.strip_prefix('/').unwrap_or("")) {
+        return Ok(match decoded {
+            Cow::Borrowed(p) => Cow::Borrowed(&p[1..]),
+            Cow::Owned(p) => Cow::Owned(p[1..].to_string()),
+        });
+    }
+    Ok(decoded)
+}
+
+/// `C:/...` or `C:\...` (or a bare `C:`).
+fn is_drive_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    b.len() >= 2
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && (b.len() == 2 || matches!(b[2], b'/' | b'\\'))
+}
+
+fn file_url_path(rest: &str) -> Result<Cow<'_, str>, &'static str> {
     let path = match rest.strip_prefix("//") {
         Some(after) => {
             let slash = after.find('/').unwrap_or(after.len());
@@ -299,6 +320,16 @@ mod tests {
         assert_eq!(path("FILE://localhost/tmp/a.command").as_deref(), Some("/tmp/a.command"));
         assert_eq!(path("file:/tmp/a").as_deref(), Some("/tmp/a"));
         assert!(split("file://server/share/x").is_err());
+        let drive = path("file:///C:/Users/x/a%2Ecommand");
+        if cfg!(windows) {
+            assert_eq!(drive.as_deref(), Some("C:/Users/x/a.command"));
+        } else {
+            assert_eq!(drive.as_deref(), Some("/C:/Users/x/a.command"));
+        }
+        assert!(is_drive_path("C:/x") && is_drive_path("c:\\x") && is_drive_path("D:"));
+        assert!(!is_drive_path("C:x") && !is_drive_path("/C:/x") && !is_drive_path("1:/x"));
+        // `file://C:/x` puts the drive where the host goes; refused rather than guessed.
+        assert!(split("file://C:/x").is_err());
         assert!(split("file:///tmp/a%0a.txt").is_err());
         assert!(split("file:///tmp/a%zz").is_err());
         assert_eq!(extension("/Applications/Terminal.app/").as_deref(), Some("app"));

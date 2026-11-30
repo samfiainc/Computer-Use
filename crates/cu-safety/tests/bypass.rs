@@ -467,6 +467,15 @@ fn risky_schemes_with_any_scheme_allowed() {
     backend.apps.open("smb://fileserver/share").unwrap();
 }
 
+/// The `file:` URL of an absolute local path: `file:///C:/dir/x` for `C:\dir\x` on Windows.
+fn file_url(path: &str) -> String {
+    if cfg!(windows) {
+        format!("file:///{}", path.replace('\\', "/"))
+    } else {
+        format!("file://{path}")
+    }
+}
+
 /// A2: file paths to apps, scripts and other things that run when opened.
 #[test]
 fn files_that_run_when_opened() {
@@ -497,7 +506,7 @@ fn files_that_run_when_opened() {
         "/tmp/profile.mobileconfig".into(),
         "/tmp/link.webloc".into(),
         s(&script),
-        format!("file://{}", s(&script).replace(".command", "%2Ecommand")),
+        file_url(&s(&script).replace(".command", "%2Ecommand")),
     ] {
         let reason = blocked(backend.apps.open(&target));
         assert!(reason.contains("files is refused"), "{target}: {reason}");
