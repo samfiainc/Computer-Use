@@ -417,6 +417,15 @@ fn cmd_run(mut a: Args) -> Result<(), String> {
     Ok(())
 }
 
+/// The live scenarios drive the macOS fixture app (`testapp/`) over its Unix socket.
+#[cfg(not(unix))]
+fn cmd_live(_a: Args) -> Result<(), String> {
+    Err("cu-bench live drives the macOS fixture app (testapp/) and is not available on this OS; \
+         `cu-bench run` measures everything else"
+        .into())
+}
+
+#[cfg(unix)]
 fn cmd_live(mut a: Args) -> Result<(), String> {
     let live_flag = a.flag("--live");
     cu_bench::live::gate(live_flag, std::env::var(cu_bench::live::LIVE_ENV).ok().as_deref())?;

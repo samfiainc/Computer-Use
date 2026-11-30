@@ -232,6 +232,25 @@ pub fn load_warning(load: Option<[f64; 3]>, cpus: Option<u64>) -> Option<String>
     })
 }
 
+/// `(version, build)` from the output of `cmd /c ver`, e.g. `Microsoft Windows [Version
+/// 10.0.26100.2314]` gives `("10.0.26100", Some("2314"))`.
+pub fn parse_windows_ver(text: &str) -> Option<(String, Option<String>)> {
+    let start = text.find("Version ")? + "Version ".len();
+    let version: String = text[start..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let parts: Vec<&str> = version.split('.').filter(|p| !p.is_empty()).collect();
+    match parts.len() {
+        0 => None,
+        1..=3 => Some((parts.join("."), None)),
+        _ => Some((parts[..3].join("."), Some(parts[3..].join(".")))),
+    }
+}
+
+/// Machine slug on Windows: processor architecture and OS version, e.g. `amd64-windows10.0.26100`.
+/// (The computer name is deliberately left out: result directories get shared.)
+pub fn windows_slug(arch: Option<&str>, os: Option<&str>) -> String {
+    slug(arch, os).replacen("-macos", "-windows", 1)
+}
+
 /// Current Unix time in seconds.
 pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -265,8 +284,19 @@ impl Env {
             memory_bytes: sysctl_u64("hw.memsize"),
             vm_guest: sysctl_u64("kern.hv_vmm_present").map(|v| v != 0),
         };
-        let os_version = run_text("sw_vers", &["-productVersion"]);
-        let os_build = run_text("sw_vers", &["-buildVersion"]);
+        let (os_version, os_build) = if cfg!(windows) {
+            run_text("cmd", &["/c", "ver"])
+                .and_then(|t| parse_windows_ver(&t))
+                .map_or((None, None), |(v, b)| (Some(v), b))
+        } else {
+            (run_text("sw_vers", &["-productVersion"]), run_text("sw_vers", &["-buildVersion"]))
+        };
+        let machine = Machine {
+            logical_cpus: machine
+                .logical_cpus
+                .or_else(|| std::thread::available_parallelism().ok().map(|n| n.get() as u64)),
+            ..machine
+        };
         let displays: Vec<Display> = crate::safe::system_read_only()
             .and_then(|b| b.screen.displays())
             .map(|ds| {
@@ -301,7 +331,11 @@ impl Env {
         let git_sha = run_text("git", &["-C", repo, "rev-parse", "HEAD"]);
         let git_dirty =
             run_text("git", &["-C", repo, "status", "--porcelain", "--", "crates"]).map(|s| !s.is_empty());
-        let slug = slug(machine.model.as_deref(), os_version.as_deref());
+        let slug = if cfg!(windows) {
+            windows_slug(std::env::var("PROCESSOR_ARCHITECTURE").ok().as_deref(), os_version.as_deref())
+        } else {
+            slug(machine.model.as_deref(), os_version.as_deref())
+        };
         let load_warning = load_warning(load_before, machine.logical_cpus);
         Env {
             schema: crate::schema::SCHEMA_VERSION,
@@ -380,9 +414,18 @@ mod tests {
     fn slug_and_date() {
         assert_eq!(slug(Some("Mac17,9"), Some("26.6")), "mac17-9-macos26.6");
         assert_eq!(slug(None, None), "unknown-macosunknown");
+        assert_eq!(windows_slug(Some("AMD64"), Some("10.0.26100")), "amd64-windows10.0.26100");
         assert_eq!(civil_date(0), "1970-01-01");
         assert_eq!(civil_date(1_795_910_400 + 3600), "2026-11-29");
         assert_eq!(civil_date(951_782_400), "2000-02-29");
+    }
+
+    #[test]
+    fn windows_version_is_parsed() {
+        let ver = "\r\nMicrosoft Windows [Version 10.0.26100.2314]\r\n";
+        assert_eq!(parse_windows_ver(ver), Some(("10.0.26100".into(), Some("2314".into()))));
+        assert_eq!(parse_windows_ver("Microsoft Windows [Version 10.0]"), Some(("10.0".into(), None)));
+        assert_eq!(parse_windows_ver("no version here"), None);
     }
 
     #[test]
