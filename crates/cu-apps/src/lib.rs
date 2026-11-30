@@ -1,4 +1,8 @@
-//! macOS app, window, display and permission management.
+//! macOS and Windows app, window, display and permission management.
+//!
+//! The API is the same on both; the Windows specifics (what `bundle_id` holds, what "hidden"
+//! means, foreground rules, UIPI instead of permission grants) are described in the crate
+//! README and on the Windows implementation of each call.
 //!
 //! [`Apps`] implements [`cu_core::AppControl`] and adds richer, option-taking variants. All of
 //! it works in any host process, with or without a main run loop (see the crate README for
@@ -28,8 +32,8 @@
 //! * [`occlusion`], [`window`], [`changes`], [`resolve`] — the platform-free logic, usable
 //!   on their own.
 //!
-//! All coordinates are global logical points, origin top-left of the main display. On other
-//! platforms everything compiles and returns [`Error::Unsupported`].
+//! All coordinates are global logical points, origin top-left of the main display. On platforms
+//! other than macOS and Windows everything compiles and returns `Error::Unsupported`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -147,7 +151,7 @@ pub type FrontmostListener = Arc<dyn Fn(&AppInfo) + Send + Sync>;
 /// [`Apps::with_window_cache_ttl`]; any observed change invalidates the cache early.
 pub const DEFAULT_WINDOW_CACHE_TTL: Duration = Duration::from_millis(25);
 
-/// App, window and permission control for macOS. Cheap to create and clone; all state is
+/// App, window and permission control for macOS and Windows. Cheap to create and clone; all state is
 /// process-wide. Safe to use from any thread.
 #[derive(Debug, Clone)]
 pub struct Apps {
