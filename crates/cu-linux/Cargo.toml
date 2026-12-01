@@ -1,0 +1,12 @@
+[package]
+name = "cu-linux"
+description = "Local X11 cu_core::Backend for Linux desktops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+cu-core.workspace = true
+cu-osworld = { path = "../cu-osworld", default-features = false }
+serde_json.workspace = true
