@@ -643,6 +643,7 @@ dependencies = [
  "cu-query",
  "cu-safety",
  "cu-wait",
+ "libc",
  "qoi",
  "serde",
  "serde_json",
