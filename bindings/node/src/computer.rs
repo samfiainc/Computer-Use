@@ -466,7 +466,7 @@ fn recognize(
 
 #[napi]
 impl NativeComputer {
-    /// The real machine. Fails with `unsupported` off macOS; never prompts for permissions.
+    /// The real machine. Supports macOS, Windows, and Linux X11; never prompts for permissions.
     #[napi(catch_unwind, factory)]
     pub fn system() -> napi::Result<Self> {
         #[cfg(feature = "system")]

@@ -142,7 +142,7 @@ class AsyncComputer:
 
     def __init__(self, computer: Optional[Computer] = None, *,
                  executor: Optional[Executor] = None) -> None:
-        """Wrap ``computer`` (default: this Mac). ``executor`` replaces the private
+        """Wrap ``computer`` (default: this machine). ``executor`` replaces the private
         single-thread FIFO; ordering is only guaranteed with a single-thread executor."""
         self._computer = Computer() if computer is None else computer
         self._closed = False

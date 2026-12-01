@@ -12,21 +12,27 @@
 //!
 //! Nothing is subscribed until the first wait (or the first hosted daemon), and with a mock,
 //! a daemon client or a custom backend nothing is subscribed at all: waits poll, as before.
-//! [`ChangeFeed`] lets such a backend push its own events.
+//! Linux's local helper currently has no event stream, so its waits also poll.
+//! [`ChangeFeed`] lets a custom backend push its own events.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "wait")]
 use std::sync::Weak;
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(not(target_os = "linux"))]
 use std::time::{Duration, Instant};
 
-use cu_core::{CaptureOptions, Pid, Rect, ScreenCapture};
+#[cfg(not(target_os = "linux"))]
+use cu_core::ScreenCapture;
+use cu_core::{CaptureOptions, Pid, Rect};
 
 use crate::system::System;
 
 /// How long to leave a source alone after it refused to start.
+#[cfg(not(target_os = "linux"))]
 const RETRY_AFTER: Duration = Duration::from_secs(2);
 /// Accessibility observers kept at once; the least recently registered goes first.
+#[cfg(not(target_os = "linux"))]
 const MAX_AX_WATCHES: usize = 8;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -34,6 +40,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// One change, in the facade's own terms, so the fan-out exists with or without `cu-wait`.
+#[cfg(any(not(target_os = "linux"), feature = "wait"))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Signal {
     /// New pixels. `dirty` is where, in global points; `None` when the source cannot say.
@@ -107,12 +114,18 @@ struct Tap {
 /// What keeps the real machine's sources subscribed.
 #[derive(Default)]
 struct Sources {
+    #[cfg(not(target_os = "linux"))]
     apps: Option<cu_apps::Subscription>,
+    #[cfg(not(target_os = "linux"))]
     screen_callback: Option<cu_capture::ChangeSubscription>,
     /// Keeps the capture stream running (and so delivering) between waits.
+    #[cfg(not(target_os = "linux"))]
     screen_pin: Option<cu_capture::ChangeSignal>,
+    #[cfg(not(target_os = "linux"))]
     screen_retry: Option<Instant>,
+    #[cfg(not(target_os = "linux"))]
     ax: Vec<(Pid, cu_ax::ChangeCallback)>,
+    #[cfg(not(target_os = "linux"))]
     ax_retry: Option<(Pid, Instant)>,
 }
 
@@ -135,6 +148,7 @@ pub(crate) struct Events {
     counters: Counters,
     sources: Mutex<Sources>,
     /// The frontmost application may have changed since its observer was registered.
+    #[cfg(not(target_os = "linux"))]
     ax_stale: AtomicBool,
     screen_live: AtomicBool,
     ax_live: AtomicBool,
@@ -154,6 +168,7 @@ impl Events {
             dirty: Mutex::default(),
             counters: Counters::default(),
             sources: Mutex::default(),
+            #[cfg(not(target_os = "linux"))]
             ax_stale: AtomicBool::new(true),
             screen_live: AtomicBool::new(false),
             ax_live: AtomicBool::new(false),
@@ -187,6 +202,7 @@ impl Events {
 
     /// Deliver one signal to every consumer. Called from the sources' own threads: a few
     /// atomic operations and uncontended locks, never a wait.
+    #[cfg(any(not(target_os = "linux"), feature = "wait"))]
     pub(crate) fn publish(&self, signal: Signal) {
         match signal {
             Signal::Screen { dirty } => {
@@ -207,6 +223,7 @@ impl Events {
             Signal::Frontmost => {
                 self.counters.apps.fetch_add(1, Ordering::Relaxed);
                 // Its observer is registered by the next wait, not on the monitor's thread.
+                #[cfg(not(target_os = "linux"))]
                 self.ax_stale.store(true, Ordering::Release);
             }
         }
@@ -254,7 +271,7 @@ impl Events {
         }
     }
 
-    #[cfg(all(feature = "daemon", any(unix, windows)))]
+    #[cfg(all(feature = "daemon", any(unix, windows), any(not(target_os = "linux"), feature = "wait")))]
     fn publish_to_servers(&self, signal: Signal) {
         let change = match signal {
             Signal::Screen { .. } => cu_daemon::Change::Frame,
@@ -344,6 +361,10 @@ impl Events {
         self.follow_frontmost(&mut sources, system);
     }
 
+    #[cfg(target_os = "linux")]
+    fn connect_apps(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn connect_apps(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         if sources.apps.is_some() {
             return;
@@ -366,6 +387,10 @@ impl Events {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    fn connect_frames(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn connect_frames(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         if sources.screen_callback.is_some() {
             return;
@@ -382,6 +407,10 @@ impl Events {
 
     /// Keep the stream behind `capture` running, so frames keep arriving between captures.
     /// Only then may a settle trust the absence of frame events.
+    #[cfg(target_os = "linux")]
+    fn pin_stream(&self, _sources: &mut Sources, _system: &System, _capture: &CaptureOptions) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn pin_stream(&self, sources: &mut Sources, system: &System, capture: &CaptureOptions) {
         if sources.screen_pin.as_ref().is_some_and(|pin| !pin.is_stopped()) {
             return;
@@ -410,6 +439,10 @@ impl Events {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn follow_frontmost(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn follow_frontmost(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         use cu_core::{Accessibility, AppControl};
         if !self.ax_stale.swap(false, Ordering::AcqRel) {

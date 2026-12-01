@@ -19,7 +19,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["system"]
-# The real macOS backend (`Computer.system()`). Without it only the mock and daemon backends exist.
+# The real system backend (`Computer.system()`). Without it only mock and daemon backends exist.
 system = ["dep:computer-use"]
 
 [dependencies]
