@@ -752,6 +752,106 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Ways a server may end a connection after its last answer.
+    #[derive(Clone, Copy, Debug)]
+    enum Ending {
+        /// `Stream::shutdown(Both)`: on Windows the shutdown and then a cancel of the socket's I/O.
+        ShutdownAndCancel,
+        ShutdownBoth,
+        /// Just close the socket.
+        CloseOnly,
+        ShutdownWrite,
+        /// `ShutdownBoth`, without the read timeout set and cleared around the first read.
+        ShutdownBothNoReadTimeout,
+        /// `ShutdownBoth` on a socket without the daemon's tuning (buffer sizes).
+        ShutdownBothUntuned,
+    }
+
+    /// After a short exchange — a hello and its answer, then one more message and a last
+    /// answer (a fatal, say) — the peer, already waiting for that answer, sees end of stream,
+    /// whichever way the server ends the connection.
+    #[test]
+    fn the_peer_sees_end_of_stream_after_the_last_answer() {
+        use std::io::{Read as _, Write as _};
+        let dir = std::env::temp_dir().join(format!("cu-daemon-eos-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("e.sock");
+        let listener = bind_private_socket(&path).unwrap();
+        let endings = [
+            Ending::ShutdownAndCancel,
+            Ending::ShutdownBoth,
+            Ending::CloseOnly,
+            Ending::ShutdownWrite,
+            Ending::ShutdownBothNoReadTimeout,
+            Ending::ShutdownBothUntuned,
+        ];
+        let mut ok = [0u32; 6];
+        let mut lost: Vec<Vec<String>> = vec![Vec::new(); endings.len()];
+        for round in 0..2400 {
+            let which = round % endings.len();
+            let ending = endings[which];
+            let client = UnixStream::connect(&path).unwrap();
+            let server = Stream::Unix(listener.accept().unwrap().0);
+            let worker = std::thread::spawn(move || {
+                if !matches!(ending, Ending::ShutdownBothUntuned) {
+                    server.tune().unwrap();
+                }
+                server.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                let timed = !matches!(ending, Ending::ShutdownBothNoReadTimeout);
+                let mut buf = [0u8; 16];
+                if timed {
+                    server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                }
+                (&mut &server).read_exact(&mut buf).unwrap();
+                if timed {
+                    server.set_read_timeout(None).unwrap();
+                }
+                (&server).write_all(&[1; 48]).unwrap();
+                (&mut &server).read_exact(&mut buf).unwrap();
+                (&server).write_all(&[2; 96]).unwrap();
+                match ending {
+                    Ending::ShutdownAndCancel => server.shutdown(Shutdown::Both),
+                    Ending::CloseOnly => {}
+                    Ending::ShutdownWrite => server.shutdown_without_cancel(Shutdown::Write),
+                    _ => server.shutdown_without_cancel(Shutdown::Both),
+                }
+                drop(server);
+            });
+            client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut answer = [0u8; 96];
+            (&client).write_all(&[0; 16]).unwrap();
+            (&mut &client).read_exact(&mut answer[..48]).unwrap();
+            (&client).write_all(&[0; 16]).unwrap();
+            (&mut &client).read_exact(&mut answer).unwrap();
+            let started = std::time::Instant::now();
+            let mut byte = [0u8; 1];
+            let outcome = (&mut &client).read(&mut byte);
+            let took = started.elapsed();
+            worker.join().unwrap();
+            if matches!(outcome, Ok(0)) {
+                ok[which] += 1;
+                continue;
+            }
+            let _ = client.set_nonblocking(true);
+            let after = (&mut &client).read(&mut byte);
+            lost[which].push(format!("round {round}: {outcome:?} after {took:?}, then {after:?}"));
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let report: Vec<String> = endings
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                format!(
+                    "{e:?}: {} ended, {} did not {:?}",
+                    ok[i],
+                    lost[i].len(),
+                    lost[i].iter().take(3).collect::<Vec<_>>()
+                )
+            })
+            .collect();
+        assert!(lost.iter().all(Vec::is_empty), "\n{}", report.join("\n"));
+    }
+
     #[test]
     fn randomness_is_random() {
         let (a, b) = (random_u64().unwrap(), random_u64().unwrap());
