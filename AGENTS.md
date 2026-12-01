@@ -1,8 +1,8 @@
 # Working in this repository
 
-A Rust toolkit that lets AI agents see and control a Mac: screen capture, synthetic input,
+A Rust toolkit that lets AI agents see and control macOS, Windows, and Linux/X11 desktops: screen capture, synthetic input,
 accessibility, app/window control, OCR, plus the frontends (MCP server, daemon, CLI, FFI, LLM
-adapters) that expose it. The goal is to be the fastest computer-use stack on macOS — every
+adapters) that expose it. The goal is to be the fastest computer-use stack on supported desktops — every
 primitive should cost microseconds to low milliseconds — and trivially embeddable.
 
 ## Layout
@@ -12,6 +12,10 @@ primitive should cost microseconds to low milliseconds — and trivially embedda
   **Read `crates/cu-core/src` in full before writing code.** Everything speaks these types.
 - `crates/cu-*` — one concern per crate. Platform crates implement core traits; frontend crates
   are written against `cu_core::Backend` and tested with `MockComputer`.
+- `crates/cu-linux` — local Linux/X11 backend, composing `cu-osworld` adapters over a
+  persistent Python helper. `docs/linux.md` covers dependencies and unsupported Wayland/OCR.
+- `crates/cu-osworld` — shared local/HTTP helper transport and remote VNC benchmark backend;
+  its standalone MCP binary and step gate are behind the default `mcp` feature.
 - `docs/` — design notes and research.
 
 Coordinates are global logical points, origin top-left of the main display, y down. Pixels only

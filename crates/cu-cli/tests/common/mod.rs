@@ -31,6 +31,8 @@ pub fn command() -> Command {
     let mut c = Command::new(BIN);
     c.env_remove("CU_MOCK")
         .env_remove("CU_POLICY")
+        .env_remove("CU_OSWORLD_URL")
+        .env_remove("CU_OSWORLD_VNC")
         .env("CU_DAEMON_SOCKET", "/nonexistent/cu-cli-tests/daemon.sock")
         .env("CU_MCP_LOG", "off")
         .stdin(Stdio::null());
