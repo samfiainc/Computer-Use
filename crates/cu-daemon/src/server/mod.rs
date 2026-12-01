@@ -33,7 +33,8 @@ use cu_core::{Backend, Error, Frame, Result};
 use crate::codec::{encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, Limits};
 use crate::net::{
-    bind_private_socket, prepare_socket_dir, sibling, write_private_file, InstanceLock, Stream, UnixListener,
+    bind_private_socket, prepare_socket_dir, read_private_file, sibling, write_private_file, InstanceLock,
+    Stream, UnixListener,
 };
 use crate::proto::{code, Event, FrameData, FrameInfo, ServerMessage, Stats, Transport, WireError};
 use crate::shm::{self, ShmRing};
@@ -529,7 +530,8 @@ impl Server {
 
         // We hold the lock, so anything left at these paths belongs to a dead daemon.
         let shm_note = sibling(&socket_path, "shm");
-        if let Ok(name) = std::fs::read_to_string(&shm_note) {
+        // Read without following links or blocking; a note that is not ours is left alone.
+        if let Ok(name) = read_private_file(&shm_note, 64) {
             if is_ring_name(name.trim()) {
                 shm::unlink(name.trim());
             }

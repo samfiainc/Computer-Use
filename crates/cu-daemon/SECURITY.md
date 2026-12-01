@@ -48,7 +48,10 @@ defended" below.
 * **Single instance** (`net::InstanceLock`). An exclusive `flock` on `<socket>.lock`, opened
   with `O_NOFOLLOW` and required to be a regular file owned by the user, so a planted symlink
   cannot make the daemon truncate another file. The kernel drops the lock if the daemon dies.
-* **Bookkeeping files** (`<socket>.shm`) are written `0600` with `O_NOFOLLOW`.
+* **Bookkeeping files** (`<socket>.shm`) are written `0600` and read back with `O_NOFOLLOW |
+  O_NONBLOCK`, and must be regular files owned by the user; the lock file is opened the same
+  way. In a shared sticky directory another user can plant these names, but a symlink is not
+  followed and a FIFO is refused instead of blocking the daemon.
 
 ### Windows
 
@@ -181,6 +184,12 @@ Found in a later review of the IPC surface, all fixed:
 22. The Rust client carried on with the handshake when reading the daemon's peer credentials
     failed, so the identity check failed open. It now accepts only a refusal from a daemon
     whose uid it could not read (`a_daemon_of_unknown_identity_is_believed_only_when_it_refuses`).
+23. With the socket directly in a shared sticky directory (`CU_DAEMON_SOCKET=/tmp/x.sock`, which
+    the directory check allows), another user could plant `<socket>.shm` as a FIFO: the daemon
+    read the note at startup with a plain blocking open (hanging `Server::bind`), and writing it
+    on first capture would have hung that connection and every later frame request behind the
+    ring's initialisation. Both now open with `O_NOFOLLOW | O_NONBLOCK` and require a regular
+    file of the user's (`planted_fifos_and_links_are_refused_without_blocking`).
 
 ## Not defended
 

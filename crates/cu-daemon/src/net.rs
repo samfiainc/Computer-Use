@@ -172,17 +172,49 @@ pub(crate) fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink.
+/// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink, and
+/// only into a regular file of this user's (opening a planted FIFO fails instead of blocking).
 #[cfg(unix)]
 pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != euid() {
+        return Err(denied(format!("{} is not a regular file owned by this user", path.display())));
+    }
     file.write_all(contents)
+}
+
+/// Read back a bookkeeping file written by [`write_private_file`], at most `max` bytes. Like
+/// the writer it never follows a symlink, and it refuses anything but a regular file of this
+/// user's: in a shared sticky directory another user could otherwise plant a FIFO (opening
+/// it would block the daemon's startup forever) or point it at a file of their choosing.
+#[cfg(unix)]
+pub(crate) fn read_private_file(path: &Path, max: u64) -> io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != euid() {
+        return Err(denied(format!("{} is not a regular file owned by this user", path.display())));
+    }
+    let mut contents = String::new();
+    file.take(max).read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// Read back a bookkeeping file written by `write_private_file`, at most `max` bytes. The
+/// socket directory is private to the user on Windows (see `sys::windows`).
+#[cfg(windows)]
+pub(crate) fn read_private_file(path: &Path, max: u64) -> io::Result<String> {
+    let mut contents = String::new();
+    std::fs::File::open(path)?.take(max).read_to_string(&mut contents)?;
+    Ok(contents)
 }
 
 /// An exclusive advisory lock that makes the daemon single-instance per socket path. Held for
@@ -207,7 +239,8 @@ impl InstanceLock {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+            // Non-blocking so that a planted FIFO is refused below rather than waited on.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)?;
         let meta = file.metadata()?;
         if !meta.is_file() || meta.uid() != euid() {
@@ -633,6 +666,46 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&real, fs::Permissions::from_mode(0o770)).unwrap();
         assert!(prepare_socket_dir(&real.join("d.sock")).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Bookkeeping files next to a socket in a shared sticky directory can be planted by
+    /// another user; a FIFO must be refused promptly, never block the daemon.
+    #[cfg(unix)]
+    #[test]
+    fn planted_fifos_and_links_are_refused_without_blocking() {
+        let root = std::env::temp_dir().join(format!("cu-daemon-fifo-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let socket = root.join("d.sock");
+        for ext in ["shm", "lock"] {
+            let c =
+                std::ffi::CString::new(sibling(&socket, ext).into_os_string().into_encoded_bytes()).unwrap();
+            // SAFETY: a valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe = socket.clone();
+        std::thread::spawn(move || {
+            let note = sibling(&probe, "shm");
+            let _ = tx.send((
+                read_private_file(&note, 64).is_err(),
+                write_private_file(&note, b"/cu-1").is_err(),
+                InstanceLock::acquire(&probe).is_err(),
+            ));
+        });
+        let refused = rx.recv_timeout(Duration::from_secs(5)).expect("a planted FIFO blocked the daemon");
+        assert_eq!(refused, (true, true, true));
+        // A symlinked note is not read through either.
+        let victim = root.join("victim");
+        fs::write(&victim, b"/cu-1").unwrap();
+        let note = root.join("e.sock.shm");
+        std::os::unix::fs::symlink(&victim, &note).unwrap();
+        assert!(read_private_file(&note, 64).is_err());
+        // A real note reads back, bounded.
+        let real = root.join("f.sock.shm");
+        write_private_file(&real, b"/cu-1-2").unwrap();
+        assert_eq!(read_private_file(&real, 64).unwrap(), "/cu-1-2");
+        assert_eq!(read_private_file(&real, 3).unwrap(), "/cu");
         fs::remove_dir_all(&root).unwrap();
     }
 
