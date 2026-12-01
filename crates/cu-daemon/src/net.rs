@@ -303,14 +303,22 @@ impl Stream {
     /// socket (it sees end of stream); Winsock does not, so on Windows the blocked read is
     /// cancelled as well (it fails instead of seeing end of stream, with the same effect).
     pub(crate) fn shutdown(&self, how: Shutdown) {
-        let _ = match self {
-            Stream::Unix(s) => s.shutdown(how),
-            Stream::Tcp(s) => s.shutdown(how),
-        };
+        self.shutdown_without_cancel(how);
         #[cfg(windows)]
         if how != Shutdown::Write {
             crate::sys::cancel_blocking_io(self.fd());
         }
+    }
+
+    /// Shut down one or both directions and nothing more: for the thread that reads this
+    /// socket, once it is done with it. No read is in progress then, so there is nothing to
+    /// wake, and on Windows cancelling the socket's I/O right after the shutdown can swallow
+    /// the end of stream the peer is waiting for.
+    pub(crate) fn shutdown_without_cancel(&self, how: Shutdown) {
+        let _ = match self {
+            Stream::Unix(s) => s.shutdown(how),
+            Stream::Tcp(s) => s.shutdown(how),
+        };
     }
 
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

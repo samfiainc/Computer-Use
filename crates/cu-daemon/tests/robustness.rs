@@ -365,7 +365,7 @@ fn malformed_input_gets_a_fatal_error_or_an_error_reply_never_a_crash() {
 #[test]
 fn every_fatal_is_followed_by_end_of_stream() {
     let daemon = Daemon::start();
-    for i in 0..400 {
+    for i in 0..2000 {
         let second_hello = i % 2 == 0;
         let after_request = i % 3 == 1;
         let read_late = i % 4 >= 2;
