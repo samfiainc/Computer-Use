@@ -1,0 +1,14 @@
+{"action":"click at (176, 157)","counted":true,"n":1,"ok":true,"t":1796081808.641755,"tool":"click"}
+{"action":"click at (176, 223)","counted":true,"n":2,"ok":true,"t":1796081811.156531,"tool":"click"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796081813.631874,"tool":"scroll"}
+{"action":"click at (735, 469)","counted":true,"n":4,"ok":true,"t":1796081820.729914,"tool":"click"}
+{"action":"press end","counted":true,"n":5,"ok":true,"t":1796081821.069257,"tool":"press_key"}
+{"action":"press shift+home","counted":true,"n":6,"ok":true,"t":1796081821.574356,"tool":"press_key"}
+{"action":"type \"old_rotation = self.block.rotation\\nself.block.rotate()\\nif self.intersect():\\nself\"…","counted":true,"n":7,"ok":true,"t":1796081823.390151,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":8,"ok":true,"t":1796081823.77939,"tool":"press_key"}
+{"action":"press ctrl+shift+`","counted":true,"n":9,"ok":true,"t":1796081829.174609,"tool":"press_key"}
+{"action":"type \"python3 -c \\\"import random; from tetris import Tetris; g=Tetris(20,10); g.new_blo\"…","counted":true,"n":10,"ok":true,"t":1796081836.980762,"tool":"type_text"}
+{"action":"press up","counted":true,"n":11,"ok":true,"t":1796081849.602046,"tool":"press_key"}
+{"action":"press home","counted":true,"n":12,"ok":true,"t":1796081850.411412,"tool":"press_key"}
+{"action":"type \"python3 \\n\"","counted":true,"n":13,"ok":true,"t":1796081851.188957,"tool":"type_text"}
+{"action":"type \"rm -rf __pycache__; ls\\n\"","counted":true,"n":14,"ok":true,"t":1796081862.121998,"tool":"type_text"}

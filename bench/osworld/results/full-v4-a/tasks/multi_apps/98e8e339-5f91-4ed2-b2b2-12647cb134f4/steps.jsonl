@@ -1,0 +1,22 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796091745.027497,"tool":"launch_app"}
+{"action":"type \"clear; D=$(dirname \\\"$(find / -name doc_process.py -not -path '*/proc/*' 2>/dev/n\"…","counted":true,"n":2,"ok":true,"t":1796091750.300776,"tool":"type_text"}
+{"action":"type \"clear; wc *.txt; for f in *.txt; do tail -c 12 $f | od -c | head -1; done; ls ~/\"…","counted":true,"n":3,"ok":true,"t":1796091759.546121,"tool":"type_text"}
+{"action":"type \"clear; for f in 1 2 3 4 5; do cat $f.txt; [ $f != 5 ] && echo; done > /tmp/conca\"…","counted":true,"n":4,"ok":true,"t":1796091766.977463,"tool":"type_text"}
+{"action":"click at (980, 367)","counted":true,"n":5,"ok":true,"t":1796091771.365703,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1796091771.747685,"tool":"press_key"}
+{"action":"click at (289, 76)","counted":true,"n":7,"ok":true,"t":1796091772.17339,"tool":"click"}
+{"action":"click at (392, 228)","counted":true,"n":8,"ok":true,"t":1796091773.324653,"tool":"click"}
+{"action":"multi-click at (610, 147)","counted":true,"n":9,"ok":true,"t":1796091777.877271,"tool":"click"}
+{"action":"type \"12\\n\"","counted":true,"n":10,"ok":true,"t":1796091778.220473,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":11,"ok":true,"t":1796091778.795631,"tool":"press_key"}
+{"action":"multi-click at (610, 147)","counted":true,"n":12,"ok":true,"t":1796091779.419047,"tool":"click"}
+{"action":"type \"10\\n\"","counted":true,"n":13,"ok":true,"t":1796091779.790456,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":14,"ok":true,"t":1796091780.507916,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":15,"ok":true,"t":1796091782.580012,"tool":"click"}
+{"action":"click at (1348, 775)","counted":true,"n":16,"ok":true,"t":1796091785.945951,"tool":"click"}
+{"action":"multi-click at (1019, 69)","counted":true,"n":17,"ok":true,"t":1796091786.743093,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":18,"ok":true,"t":1796091787.416673,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/concat.docx\\n\"","counted":true,"n":19,"ok":true,"t":1796091788.883594,"tool":"type_text"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796091789.263308,"tool":"press_key"}
+{"action":"click at (34, 814)","counted":true,"n":21,"ok":true,"t":1796091797.1466,"tool":"click"}
+{"action":"type \"clear; ls -la ~/Desktop; unzip -p ~/Desktop/concat.docx word/document.xml | grep\"…","counted":true,"n":22,"ok":true,"t":1796091799.769678,"tool":"type_text"}

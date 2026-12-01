@@ -1,0 +1,14 @@
+{"action":"click at (857, 796)","counted":true,"n":1,"ok":true,"t":1796098000.896289,"tool":"click"}
+{"action":"press ctrl+k","counted":true,"n":2,"ok":true,"t":1796098001.251591,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":3,"ok":true,"t":1796098001.585682,"tool":"press_key"}
+{"action":"type \"list.find\"","counted":true,"n":4,"ok":true,"t":1796098002.211611,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":5,"ok":true,"t":1796098008.164257,"tool":"press_key"}
+{"action":"type \"\\\"ctrl+f\\\"\"","counted":true,"n":6,"ok":true,"t":1796098008.554526,"tool":"type_text"}
+{"action":"click at (1845, 107)","counted":true,"n":7,"ok":true,"t":1796098013.866026,"tool":"click"}
+{"action":"click at (1102, 490)","counted":true,"n":8,"ok":true,"t":1796098018.548577,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796098018.971333,"tool":"press_key"}
+{"action":"type \"[{\\\"key\\\": \\\"ctrl+f\\\", \\\"command\\\": \\\"-list.find\\\", \\\"when\\\": \\\"listFocus && listSupportsFi\"…","counted":true,"n":10,"ok":true,"t":1796098020.416671,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796098020.880637,"tool":"press_key"}
+{"action":"press shift+end","counted":true,"n":12,"ok":true,"t":1796098023.354218,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":13,"ok":true,"t":1796098023.654769,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796098024.083333,"tool":"press_key"}

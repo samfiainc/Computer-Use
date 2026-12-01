@@ -1,0 +1,5 @@
+{"action":"open https://settings/cookies","counted":true,"n":1,"ok":true,"t":1796071979.702288,"tool":"open_url"}
+{"action":"click at (980, 126)","counted":true,"n":2,"ok":true,"t":1796071982.832485,"tool":"click"}
+{"action":"type \"chrome://settings/cookies\\n\"","counted":true,"n":3,"ok":true,"t":1796071983.560634,"tool":"type_text"}
+{"action":"click at (1300, 672)","counted":true,"n":4,"ok":true,"t":1796071986.692737,"tool":"click"}
+{"action":"click at (1194, 710)","counted":true,"n":5,"ok":true,"t":1796071989.227497,"tool":"click"}

@@ -1,0 +1,6 @@
+{"action":"click at (887, 441)","counted":true,"n":1,"ok":true,"t":1796096365.675149,"tool":"click"}
+{"action":"press ctrl+o","counted":true,"n":2,"ok":true,"t":1796096367.52257,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":3,"ok":true,"t":1796096372.466198,"tool":"press_key"}
+{"action":"type \"~/Desktop/\\n\"","counted":true,"n":4,"ok":true,"t":1796096375.208816,"tool":"type_text"}
+{"action":"multi-click at (913, 378)","counted":true,"n":5,"ok":true,"t":1796096380.641395,"tool":"click"}
+{"action":"click at (1244, 666)","counted":true,"n":6,"ok":true,"t":1796096389.386965,"tool":"click"}

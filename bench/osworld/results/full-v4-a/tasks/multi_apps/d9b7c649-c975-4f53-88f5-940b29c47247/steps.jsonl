@@ -1,0 +1,41 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796085493.482365,"tool":"launch_app"}
+{"action":"type \"clear; F=$(find ~/.thunderbird -path '*Local Folders/daily'); ls -la \\\"$F\\\"; grep \"…","counted":true,"n":2,"ok":true,"t":1796085501.058657,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport mailbox,sys,email.header as h,email.utils as u\\nd=lamb\"…","counted":true,"n":3,"ok":true,"t":1796085512.092789,"tool":"type_text"}
+{"action":"launch LibreOffice Calc","counted":true,"n":4,"ok":true,"t":1796085517.373783,"tool":"launch_app"}
+{"action":"type \"sender_name\\tsender_address\\tsubject\\tCC\\tnumber_of_attachments\\nHKU Bulk Email Deliv\"…","counted":true,"n":5,"ok":true,"t":1796085531.982228,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":6,"ok":true,"t":1796085532.425879,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":7,"ok":true,"t":1796085532.800341,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/report.xlsx\\n\"","counted":true,"n":8,"ok":true,"t":1796085533.575488,"tool":"type_text"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796085533.951901,"tool":"press_key"}
+{"action":"click at (507, 76)","counted":true,"n":10,"ok":true,"t":1796085549.088963,"tool":"click"}
+{"action":"click at (544, 228)","counted":true,"n":11,"ok":true,"t":1796085555.200141,"tool":"click"}
+{"action":"click at (152, 332)","counted":true,"n":12,"ok":true,"t":1796085555.633699,"tool":"click"}
+{"action":"press ctrl+shift+end","counted":true,"n":13,"ok":true,"t":1796085556.105187,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":14,"ok":true,"t":1796085556.490452,"tool":"press_key"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":15,"ok":true,"t":1796085558.301831,"tool":"type_text"}
+{"action":"type \"eNotices System\\tenotices.daily.digest@hku.hk\\tHKU Daily Notices (27 JAN 2024)\\tmai\"…","counted":true,"n":16,"ok":true,"t":1796085560.279829,"tool":"type_text"}
+{"action":"type \"eNotices System\\tenotices.daily.digest@hku.hk\\tHKU Daily Notices (28 JAN 2024)\\tmai\"…","counted":true,"n":17,"ok":true,"t":1796085562.17101,"tool":"type_text"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":18,"ok":true,"t":1796085563.88691,"tool":"type_text"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":19,"ok":true,"t":1796085565.610004,"tool":"type_text"}
+{"action":"click at (152, 296)","counted":true,"n":20,"ok":true,"t":1796085566.031168,"tool":"click"}
+{"action":"click at (480, 296)","counted":true,"n":21,"ok":true,"t":1796085566.475005,"tool":"click"}
+{"action":"multi-click at (316, 296)","counted":true,"n":22,"ok":true,"t":1796085567.046901,"tool":"click"}
+{"action":"press ctrl+home","counted":true,"n":23,"ok":true,"t":1796085567.408762,"tool":"press_key"}
+{"action":"click at (152, 332)","counted":true,"n":24,"ok":true,"t":1796085579.027446,"tool":"click"}
+{"action":"press ctrl+shift+end","counted":true,"n":25,"ok":true,"t":1796085579.427774,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":26,"ok":true,"t":1796085579.715625,"tool":"press_key"}
+{"action":"click at (152, 490)","counted":true,"n":27,"ok":true,"t":1796085580.08664,"tool":"click"}
+{"action":"click at (152, 332)","counted":true,"n":28,"ok":true,"t":1796085580.474288,"tool":"click"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":29,"ok":true,"t":1796085582.140713,"tool":"type_text"}
+{"action":"type \"eNotices System\\tenotices.daily.digest@hku.hk\\tHKU Daily Notices (27 JAN 2024)\\tmai\"…","counted":true,"n":30,"ok":true,"t":1796085583.927266,"tool":"type_text"}
+{"action":"type \"eNotices System\\tenotices.daily.digest@hku.hk\\tHKU Daily Notices (28 JAN 2024)\\tmai\"…","counted":true,"n":31,"ok":true,"t":1796085585.740528,"tool":"type_text"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":32,"ok":true,"t":1796085587.430812,"tool":"type_text"}
+{"action":"type \"HKU Bulk Email Delivery System\\tmail.service@intranet.hku.hk\\tHKU Daily Email Dige\"…","counted":true,"n":33,"ok":true,"t":1796085589.104618,"tool":"type_text"}
+{"action":"click at (152, 296)","counted":true,"n":34,"ok":true,"t":1796085589.479533,"tool":"click"}
+{"action":"click at (480, 296)","counted":true,"n":35,"ok":true,"t":1796085589.903855,"tool":"click"}
+{"action":"multi-click at (274, 296)","counted":true,"n":36,"ok":true,"t":1796085590.372959,"tool":"click"}
+{"action":"press ctrl+home","counted":true,"n":37,"ok":true,"t":1796085590.688086,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":38,"ok":true,"t":1796085593.611905,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":39,"ok":true,"t":1796085598.075121,"tool":"press_key"}
+{"action":"focus window 67108874","counted":true,"n":40,"ok":true,"t":1796085601.885815,"tool":"focus_window"}
+{"action":"type \"clear; ls -la ~/Desktop/report.xlsx; unzip -p ~/Desktop/report.xlsx xl/sharedStr\"…","counted":true,"n":41,"ok":true,"t":1796085605.313533,"tool":"type_text"}

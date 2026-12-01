@@ -1,0 +1,3 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796071864.702626,"tool":"click"}
+{"action":"type \"chrome://settings/security\\n\"","counted":true,"n":2,"ok":true,"t":1796071865.407729,"tool":"type_text"}
+{"action":"click at (676, 384)","counted":true,"n":3,"ok":true,"t":1796071870.253419,"tool":"click"}

@@ -1,0 +1,31 @@
+{"action":"focus window 52428950","counted":true,"n":1,"ok":true,"t":1796087170.04089,"tool":"focus_window"}
+{"action":"open https://www.google.com/maps/search/Ming+Pavilion+Hong+Kong","counted":true,"n":2,"ok":true,"t":1796087170.711458,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Cristal+Room+by+Anne-Sophie+Pic+Hong+Kong","counted":true,"n":3,"ok":true,"t":1796087184.135845,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Leela+restaurant+Hong+Kong","counted":true,"n":4,"ok":true,"t":1796087204.089891,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Nobu+Hong+Kong","counted":true,"n":5,"ok":true,"t":1796087211.249087,"tool":"open_url"}
+{"action":"open https://www.google.com/maps/search/Niras+Hong+Kong","counted":true,"n":6,"ok":true,"t":1796087218.210951,"tool":"open_url"}
+{"action":"press ctrl+page_up","counted":true,"n":7,"ok":true,"t":1796087228.207551,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":8,"ok":true,"t":1796087228.937496,"tool":"scroll"}
+{"action":"focus window 52428950","counted":true,"n":9,"ok":true,"t":1796087240.682033,"tool":"focus_window"}
+{"action":"click at (144, 186)","counted":true,"n":10,"ok":true,"t":1796087246.973687,"tool":"click"}
+{"action":"type \"A2\\n\"","counted":true,"n":11,"ok":true,"t":1796087247.543676,"tool":"type_text"}
+{"action":"type \"Ming Pavilion\\tLevel 8, Pacific Place, Supreme Court Road, Central, Admiralty, Ho\"…","counted":true,"n":12,"ok":true,"t":1796087250.242568,"tool":"type_text"}
+{"action":"type \"Cristal Room by Anne-Sophie Pic\\t43-45/F, FORTY-FIVE, Gloucester Tower, Landmark,\"…","counted":true,"n":13,"ok":true,"t":1796087253.191503,"tool":"type_text"}
+{"action":"type \"Leela\\tShop 301-310, 1 Sunning Rd, Causeway Bay, Hong Kong Island, Hong Kong\\t+852\"…","counted":true,"n":14,"ok":true,"t":1796087254.998633,"tool":"type_text"}
+{"action":"type \"Nobu\\tSecond Floor, Regent Hong Kong, 18 Salisbury Rd, Tsim Sha Tsui, Kowloon, Ho\"…","counted":true,"n":15,"ok":true,"t":1796087257.12537,"tool":"type_text"}
+{"action":"type \"Niras\\tShop 704, 7/F, K11 MUSEA Victoria Dockside, 18 Salisbury Rd, Tsim Sha Tsui\"…","counted":true,"n":16,"ok":true,"t":1796087259.133883,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":17,"ok":true,"t":1796087259.473852,"tool":"press_key"}
+{"action":"press ctrl+h","counted":true,"n":18,"ok":true,"t":1796087271.53396,"tool":"press_key"}
+{"action":"type \"Shangri\\tshangri\"","counted":true,"n":19,"ok":true,"t":1796087272.218018,"tool":"type_text"}
+{"action":"click at (1267, 545)","counted":true,"n":20,"ok":true,"t":1796087273.005102,"tool":"click"}
+{"action":"click at (1124, 795)","counted":true,"n":21,"ok":true,"t":1796087278.496018,"tool":"click"}
+{"action":"set the value of 3526:/1/0/0/0/0/4/1/0","counted":true,"n":22,"ok":true,"t":1796087279.190499,"tool":"set_value"}
+{"action":"set the value of 3526:/1/0/0/1/0/2/1/0","counted":true,"n":23,"ok":true,"t":1796087279.557171,"tool":"set_value"}
+{"action":"click at (1267, 545)","counted":true,"n":24,"ok":true,"t":1796087280.112491,"tool":"click"}
+{"action":"click at (1124, 795)","counted":true,"n":25,"ok":true,"t":1796087283.032466,"tool":"click"}
+{"action":"set the value of 3526:/1/0/0/0/0/4/1/0","counted":true,"n":26,"ok":true,"t":1796087287.675141,"tool":"set_value"}
+{"action":"set the value of 3526:/1/0/0/1/0/2/1/0","counted":true,"n":27,"ok":true,"t":1796087287.92833,"tool":"set_value"}
+{"action":"click at (1267, 545)","counted":true,"n":28,"ok":true,"t":1796087288.785473,"tool":"click"}
+{"action":"click at (1122, 795)","counted":true,"n":29,"ok":true,"t":1796087297.324772,"tool":"click"}
+{"action":"click at (1294, 824)","counted":true,"n":30,"ok":true,"t":1796087298.175998,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":31,"ok":true,"t":1796087298.87633,"tool":"press_key"}

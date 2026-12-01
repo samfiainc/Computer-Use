@@ -1,0 +1,8 @@
+{"action":"activate pid 3513","counted":true,"n":1,"ok":true,"t":1796086436.936974,"tool":"activate_app"}
+{"action":"click at (342, 457)","counted":true,"n":2,"ok":true,"t":1796086449.170675,"tool":"click"}
+{"action":"type \"anonym-x2024@outlook.com\"","counted":true,"n":3,"ok":true,"t":1796086450.311292,"tool":"type_text"}
+{"action":"click at (210, 568)","counted":true,"n":4,"ok":true,"t":1796086451.51978,"tool":"click"}
+{"action":"type \"password\"","counted":true,"n":5,"ok":true,"t":1796086452.797387,"tool":"type_text"}
+{"action":"click at (137, 568)","counted":true,"n":6,"ok":true,"t":1796086455.935771,"tool":"click"}
+{"action":"click at (340, 533)","counted":true,"n":7,"ok":true,"t":1796086456.572921,"tool":"click"}
+{"action":"type \"password\"","counted":true,"n":8,"ok":true,"t":1796086457.15966,"tool":"type_text"}

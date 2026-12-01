@@ -1,0 +1,4 @@
+{"action":"press ctrl+l","counted":true,"n":1,"ok":true,"t":1796071596.190385,"tool":"press_key"}
+{"action":"type \"chrome://settings/appearance\\n\"","counted":true,"n":2,"ok":true,"t":1796071597.001604,"tool":"type_text"}
+{"action":"click at (1215, 866)","counted":true,"n":3,"ok":true,"t":1796071600.131685,"tool":"click"}
+{"action":"click at (1152, 993)","counted":true,"n":4,"ok":true,"t":1796071602.650296,"tool":"click"}

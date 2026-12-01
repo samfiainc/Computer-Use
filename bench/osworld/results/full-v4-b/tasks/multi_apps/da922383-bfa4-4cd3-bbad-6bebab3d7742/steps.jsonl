@@ -1,0 +1,25 @@
+{"action":"press ctrl+p","counted":true,"n":1,"ok":true,"t":1796082685.724959,"tool":"press_key"}
+{"action":"press return","counted":true,"n":2,"ok":true,"t":1796082693.688465,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796082700.659931,"tool":"press_key"}
+{"action":"type \"/home/user/Documents/Blog/Thinking about High-Quality Human Data.pdf\\n\"","counted":true,"n":4,"ok":true,"t":1796082701.998444,"tool":"type_text"}
+{"action":"click at (994, 612)","counted":true,"n":5,"ok":true,"t":1796082709.40287,"tool":"click"}
+{"action":"click at (1019, 388)","counted":true,"n":6,"ok":true,"t":1796082710.179764,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796082711.115447,"tool":"press_key"}
+{"action":"type \"/home/user/Documents/\\n\"","counted":true,"n":8,"ok":true,"t":1796082711.730979,"tool":"type_text"}
+{"action":"click at (1398, 436)","counted":true,"n":9,"ok":true,"t":1796082712.665128,"tool":"click"}
+{"action":"type \"Blog\\n\"","counted":true,"n":10,"ok":true,"t":1796082713.115716,"tool":"type_text"}
+{"action":"click at (1019, 388)","counted":true,"n":11,"ok":true,"t":1796082718.959257,"tool":"click"}
+{"action":"type \"Thinking about High-Quality Human Data.pdf\\n\"","counted":true,"n":12,"ok":true,"t":1796082720.503419,"tool":"type_text"}
+{"action":"click at (223, 83)","counted":true,"n":13,"ok":true,"t":1796082724.977558,"tool":"click"}
+{"action":"press ctrl+p","counted":true,"n":14,"ok":true,"t":1796082727.086057,"tool":"press_key"}
+{"action":"press return","counted":true,"n":15,"ok":true,"t":1796082734.596161,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796082741.847446,"tool":"press_key"}
+{"action":"type \"LLM Powered Autonomous Agents.pdf\\n\"","counted":true,"n":17,"ok":true,"t":1796082742.912342,"tool":"type_text"}
+{"action":"press ctrl+p","counted":true,"n":18,"ok":true,"t":1796082746.585289,"tool":"press_key"}
+{"action":"press return","counted":true,"n":19,"ok":true,"t":1796082754.466501,"tool":"press_key"}
+{"action":"click at (1019, 388)","counted":true,"n":20,"ok":true,"t":1796082761.515067,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":21,"ok":true,"t":1796082762.410693,"tool":"press_key"}
+{"action":"type \"LLM Powered Autonomous Agents.pdf\\n\"","counted":true,"n":22,"ok":true,"t":1796082763.15433,"tool":"type_text"}
+{"action":"press ctrl+t","counted":true,"n":23,"ok":true,"t":1796082770.218969,"tool":"press_key"}
+{"action":"type \"file:///home/user/Documents/Blog/\\n\"","counted":true,"n":24,"ok":true,"t":1796082772.057936,"tool":"type_text"}
+{"action":"press ctrl+w","counted":true,"n":25,"ok":true,"t":1796082776.121164,"tool":"press_key"}

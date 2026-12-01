@@ -1,0 +1,13 @@
+{"action":"open https://www.bing.com/search?q=深圳福田区+24小时+出入境自助签注机+地址","counted":true,"n":1,"ok":true,"t":1796090350.685574,"tool":"open_url"}
+{"action":"open https://www.baidu.com/s?wd=深圳福田区24小时出入境自助签注机地址 本地宝","counted":true,"n":2,"ok":true,"t":1796090360.980476,"tool":"open_url"}
+{"action":"open https://www.google.com/search?q=深圳福田区+24小时+出入境自助签注机+地址+本地宝","counted":true,"n":3,"ok":true,"t":1796090369.794022,"tool":"open_url"}
+{"action":"click at (1302, 467)","counted":true,"n":4,"ok":true,"t":1796090378.74353,"tool":"click"}
+{"action":"press ctrl+-","counted":true,"n":5,"ok":true,"t":1796090397.929637,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":5,"ok":true,"t":1796090398.180489,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":5,"ok":true,"t":1796090398.375945,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796090398.769807,"tool":"scroll"}
+{"action":"focus window 52428950","counted":true,"n":7,"ok":true,"t":1796090403.728589,"tool":"focus_window"}
+{"action":"click at (980, 612)","counted":true,"n":8,"ok":true,"t":1796090404.542061,"tool":"click"}
+{"action":"type \"深圳市福田区福强路3028号金沙嘴大厦\\n深圳市福田区天安数码城昌泰公寓一楼\\n深圳市福田区滨河大道2033号\\n深圳市福田区上沙四十八栋一巷11\\n深圳市福田区北环大\"…","counted":true,"n":9,"ok":true,"t":1796090413.087627,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796090413.676557,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796090417.244388,"tool":"press_key"}

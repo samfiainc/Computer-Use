@@ -1,0 +1,10 @@
+{"action":"click at (900, 393)","counted":true,"n":1,"ok":true,"t":1796072305.201015,"tool":"click"}
+{"action":"type \"New York City\"","counted":true,"n":2,"ok":true,"t":1796072307.279217,"tool":"type_text"}
+{"action":"click at (771, 582)","counted":true,"n":3,"ok":true,"t":1796072314.214274,"tool":"click"}
+{"action":"click at (709, 803)","counted":true,"n":4,"ok":true,"t":1796072327.27338,"tool":"click"}
+{"action":"click at (458, 844)","counted":true,"n":5,"ok":true,"t":1796072328.452351,"tool":"click"}
+{"action":"click at (1046, 1038)","counted":true,"n":6,"ok":true,"t":1796072333.248502,"tool":"click"}
+{"action":"click at (818, 516)","counted":true,"n":7,"ok":true,"t":1796072344.049943,"tool":"click"}
+{"action":"click at (770, 400)","counted":true,"n":8,"ok":true,"t":1796072345.618943,"tool":"click"}
+{"action":"click at (738, 662)","counted":true,"n":9,"ok":true,"t":1796072353.961235,"tool":"click"}
+{"action":"press escape","counted":true,"n":10,"ok":true,"t":1796072381.775049,"tool":"press_key"}

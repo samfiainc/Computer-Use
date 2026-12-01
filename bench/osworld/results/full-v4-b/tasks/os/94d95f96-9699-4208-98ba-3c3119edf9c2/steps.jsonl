@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796085594.207559,"tool":"launch_app"}
+{"action":"type \"echo password | sudo -S snap install spotify; which spotify; snap list spotify\\n\"","counted":true,"n":2,"ok":true,"t":1796085599.901891,"tool":"type_text"}
+{"action":"type \"clear; uname -m; dpkg --print-architecture; snap info spotify | head -20\\n\"","counted":true,"n":3,"ok":true,"t":1796085608.946029,"tool":"type_text"}

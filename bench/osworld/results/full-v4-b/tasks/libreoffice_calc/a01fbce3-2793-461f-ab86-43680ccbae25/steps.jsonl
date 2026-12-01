@@ -1,0 +1,22 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796075268.120259,"tool":"click"}
+{"action":"type \"A2:B20\\n\"","counted":true,"n":2,"ok":true,"t":1796075268.668971,"tool":"type_text"}
+{"action":"press ctrl+h","counted":true,"n":3,"ok":true,"t":1796075269.364548,"tool":"press_key"}
+{"action":"type \".\"","counted":true,"n":4,"ok":true,"t":1796075272.816662,"tool":"type_text"}
+{"action":"click at (1016, 490)","counted":true,"n":5,"ok":true,"t":1796075273.563909,"tool":"click"}
+{"action":"type \",\"","counted":true,"n":6,"ok":true,"t":1796075273.966475,"tool":"type_text"}
+{"action":"click at (926, 433)","counted":true,"n":7,"ok":true,"t":1796075274.736348,"tool":"click"}
+{"action":"click at (1267, 545)","counted":true,"n":8,"ok":true,"t":1796075276.23847,"tool":"click"}
+{"action":"click at (1123, 795)","counted":true,"n":9,"ok":true,"t":1796075281.67467,"tool":"click"}
+{"action":"click at (1296, 824)","counted":true,"n":10,"ok":true,"t":1796075282.468605,"tool":"click"}
+{"action":"press ctrl+z","counted":true,"n":11,"ok":true,"t":1796075282.921418,"tool":"press_key"}
+{"action":"click at (267, 336)","counted":true,"n":12,"ok":true,"t":1796075283.302515,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":13,"ok":true,"t":1796075298.499629,"tool":"click"}
+{"action":"type \"A2:B20\\n\"","counted":true,"n":14,"ok":true,"t":1796075298.965914,"tool":"type_text"}
+{"action":"press ctrl+1","counted":true,"n":15,"ok":true,"t":1796075299.60404,"tool":"press_key"}
+{"action":"click at (1185, 411)","counted":true,"n":16,"ok":true,"t":1796075303.518474,"tool":"click"}
+{"action":"type \"German (Germany)\"","counted":true,"n":17,"ok":true,"t":1796075304.034977,"tool":"type_text"}
+{"action":"press return","counted":true,"n":18,"ok":true,"t":1796075306.540319,"tool":"press_key"}
+{"action":"multi-click at (936, 760)","counted":true,"n":19,"ok":true,"t":1796075310.274632,"tool":"click"}
+{"action":"type \"0,0\"","counted":true,"n":20,"ok":true,"t":1796075310.620887,"tool":"type_text"}
+{"action":"click at (1266, 836)","counted":true,"n":21,"ok":true,"t":1796075311.234549,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":22,"ok":true,"t":1796075311.562307,"tool":"press_key"}

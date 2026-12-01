@@ -1,0 +1,42 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796081149.059179,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; file *\\n\"","counted":true,"n":2,"ok":true,"t":1796081151.131181,"tool":"type_text"}
+{"action":"type \"clear; unzip -p notes.docx word/document.xml | sed -e 's/<\\\\/w:p>/\\\\n/g' -e 's/<[^\"…","counted":true,"n":3,"ok":true,"t":1796081154.828357,"tool":"type_text"}
+{"action":"multi-click at (471, 87)","counted":true,"n":4,"ok":true,"t":1796081158.282693,"tool":"click"}
+{"action":"type \"clear; unzip -p notes.docx word/document.xml | sed -e 's/<\\\\/w:p>/\\\\n/g' -e 's/<[^\"…","counted":true,"n":5,"ok":true,"t":1796081159.988204,"tool":"type_text"}
+{"action":"type \"clear; unzip -p notes.docx word/document.xml | sed -e 's/<\\\\/w:p>/\\\\n/g' -e 's/<w:\"…","counted":true,"n":6,"ok":true,"t":1796081170.684419,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":7,"ok":true,"t":1796081178.875639,"tool":"focus_window"}
+{"action":"click at (176, 76)","counted":true,"n":8,"ok":true,"t":1796081179.834427,"tool":"click"}
+{"action":"click at (302, 152)","counted":true,"n":9,"ok":true,"t":1796081180.759095,"tool":"click"}
+{"action":"multi-click at (901, 796)","counted":true,"n":10,"ok":true,"t":1796081187.535133,"tool":"click"}
+{"action":"type \"Lecture 1\"","counted":true,"n":11,"ok":true,"t":1796081188.2259,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":12,"ok":true,"t":1796081188.601556,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":12,"ok":true,"t":1796081188.743866,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":13,"ok":true,"t":1796081189.233467,"tool":"press_key"}
+{"action":"multi-click at (901, 796)","counted":true,"n":14,"ok":true,"t":1796081189.763075,"tool":"click"}
+{"action":"type \"Lecture slides DO NOT contain everything that is said in class, but you are stil\"…","counted":true,"n":15,"ok":true,"t":1796081192.521888,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":16,"ok":true,"t":1796081192.948847,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":16,"ok":true,"t":1796081193.094765,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":17,"ok":true,"t":1796081193.527969,"tool":"press_key"}
+{"action":"multi-click at (901, 796)","counted":true,"n":18,"ok":true,"t":1796081194.077248,"tool":"click"}
+{"action":"type \"Lecture slides DO NOT contain everything that is said in class, but you are stil\"…","counted":true,"n":19,"ok":true,"t":1796081196.839172,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":20,"ok":true,"t":1796081197.19579,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":20,"ok":true,"t":1796081197.336851,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":21,"ok":true,"t":1796081197.788684,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":21,"ok":true,"t":1796081197.923203,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":21,"ok":true,"t":1796081198.06668,"tool":"press_key"}
+{"action":"multi-click at (901, 796)","counted":true,"n":22,"ok":true,"t":1796081198.685085,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":23,"ok":true,"t":1796081199.037837,"tool":"press_key"}
+{"action":"type \"moderate illness, conflicts with other courses, travel, extracurricular obligati\"…","counted":true,"n":24,"ok":true,"t":1796081200.801212,"tool":"type_text"}
+{"action":"press ctrl+home","counted":true,"n":25,"ok":true,"t":1796081204.961602,"tool":"press_key"}
+{"action":"press shift+right","counted":true,"n":26,"ok":true,"t":1796081205.3881,"tool":"press_key"}
+{"action":"type \"m\"","counted":true,"n":27,"ok":true,"t":1796081205.708806,"tool":"type_text"}
+{"action":"press ctrl+end","counted":true,"n":28,"ok":true,"t":1796081206.107339,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":29,"ok":true,"t":1796081209.0579,"tool":"press_key"}
+{"action":"press escape","counted":false,"n":29,"ok":true,"t":1796081209.260198,"tool":"press_key"}
+{"action":"press page_up","counted":true,"n":30,"ok":true,"t":1796081209.578943,"tool":"press_key"}
+{"action":"press page_up","counted":false,"n":30,"ok":true,"t":1796081209.718503,"tool":"press_key"}
+{"action":"press page_up","counted":false,"n":30,"ok":true,"t":1796081209.859662,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":31,"ok":true,"t":1796081212.260136,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":32,"ok":true,"t":1796081217.484974,"tool":"launch_app"}
+{"action":"type \"clear; ls -l; for i in 1 2 3 4 5 6 7; do echo \\\"== $i\\\"; unzip -p lecture1-2021-wi\"…","counted":true,"n":33,"ok":true,"t":1796081220.922075,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop; ls -l; for i in 1 2 3 4 5 6 7; do echo \\\"== $i\\\"; unzip -p le\"…","counted":true,"n":34,"ok":true,"t":1796081227.53327,"tool":"type_text"}

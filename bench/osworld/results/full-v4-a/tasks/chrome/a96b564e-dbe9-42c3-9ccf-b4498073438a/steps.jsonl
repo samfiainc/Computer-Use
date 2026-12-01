@@ -1,0 +1,4 @@
+{"action":"open https://discussions.flightaware.com/","counted":true,"n":1,"ok":true,"t":1796072191.35638,"tool":"open_url"}
+{"action":"click at (622, 444)","counted":true,"n":2,"ok":true,"t":1796072199.06804,"tool":"click"}
+{"action":"click at (1338, 372)","counted":true,"n":3,"ok":true,"t":1796072206.639504,"tool":"click"}
+{"action":"click at (531, 422)","counted":true,"n":4,"ok":true,"t":1796072213.316168,"tool":"click"}

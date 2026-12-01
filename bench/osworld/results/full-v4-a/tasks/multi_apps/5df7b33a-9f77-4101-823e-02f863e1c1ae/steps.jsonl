@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796091984.484099,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop/book; ls -la; which pdftk qpdf pdfseparate pdfunite mutool gs; pyth\"…","counted":true,"n":2,"ok":true,"t":1796091990.788211,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -f 1 -l 2 -layout \\\"Spectral Graph Theory.pdf\\\" - | grep -E '^ *[\"…","counted":true,"n":3,"ok":true,"t":1796091999.101158,"tool":"type_text"}
+{"action":"type \"clear; mkdir /tmp/pg; pdfseparate \\\"Spectral Graph Theory.pdf\\\" /tmp/pg/p%d.pdf; m\"…","counted":true,"n":4,"ok":true,"t":1796092012.176288,"tool":"type_text"}

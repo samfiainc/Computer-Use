@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796091064.537436,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Novels/4th*; ls; grep -n -i -E 'input|include' main.tex; curl -sL\"…","counted":true,"n":2,"ok":true,"t":1796091070.768425,"tool":"type_text"}
+{"action":"type \"clear; curl -sL -o \\\"Early Buildings.tex\\\" \\\"https://raw.githubusercontent.com/lian\"…","counted":true,"n":3,"ok":true,"t":1796091077.850005,"tool":"type_text"}

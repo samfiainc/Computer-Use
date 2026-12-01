@@ -1,0 +1,8 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796091142.678294,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Novels/\\\"Pass Through\\\"; ls -la . ..; head -c 600 Chapter0.txt; ech\"…","counted":true,"n":2,"ok":true,"t":1796091149.593561,"tool":"type_text"}
+{"action":"type \"clear; cd /tmp && git clone -q https://github.com/kevinboone/txt2epub.git && cd \"…","counted":true,"n":3,"ok":true,"t":1796091155.944428,"tool":"type_text"}
+{"action":"type \"clear; make 2>&1 | tail -8; ls build; ls ~/Documents/Novels\\n\"","counted":true,"n":4,"ok":true,"t":1796091175.298083,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S apt-get install -y libpcre3-dev 2>&1 | tail -3; m\"…","counted":true,"n":5,"ok":true,"t":1796091190.164504,"tool":"type_text"}
+{"action":"type \"clear; ./txt2epub --help 2>&1 | head -30\\n\"","counted":true,"n":6,"ok":true,"t":1796091254.70053,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Documents/Novels/\\\"Pass Through\\\"; head -qn 3 Chapter?.txt | cut -c1-8\"…","counted":true,"n":7,"ok":true,"t":1796091258.846948,"tool":"type_text"}
+{"action":"type \"clear; /tmp/txt2epub/txt2epub -f -t \\\"Pass Through\\\" -o \\\"Pass Through.epub\\\" Chapte\"…","counted":true,"n":8,"ok":true,"t":1796091264.224737,"tool":"type_text"}

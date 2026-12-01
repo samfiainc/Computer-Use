@@ -1,0 +1,29 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796081929.547196,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Fundings/grf && ls && for f in grf*.pdf; do echo == $f; pdftotext\"…","counted":true,"n":2,"ok":true,"t":1796081936.680693,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796081944.32134,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":4,"ok":true,"t":1796081945.375732,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796081945.596894,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796081945.823354,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":4,"ok":true,"t":1796081946.063087,"tool":"press_key"}
+{"action":"type \"clear; for f in grf*.pdf; do echo == $f; pdftotext -layout $f - | grep -i -E -A1\"…","counted":true,"n":5,"ok":true,"t":1796081948.288447,"tool":"type_text"}
+{"action":"press ctrl+plus","counted":true,"n":6,"ok":true,"t":1796081956.661338,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":6,"ok":true,"t":1796081957.077708,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":6,"ok":true,"t":1796081957.369829,"tool":"press_key"}
+{"action":"type \"clear; for f in grf19.pdf grf2*.pdf; do echo == $f; pdftotext -layout $f - | gre\"…","counted":true,"n":7,"ok":true,"t":1796081961.62167,"tool":"type_text"}
+{"action":"type \"clear; for f in grf19.pdf grf2*.pdf; do echo == $f; pdftotext -layout $f - | gre\"…","counted":true,"n":8,"ok":true,"t":1796081970.637767,"tool":"type_text"}
+{"action":"launch LibreOffice Calc","counted":true,"n":9,"ok":true,"t":1796081985.721956,"tool":"launch_app"}
+{"action":"type \"Year\\t#Applied\\t#Supported\\tSuccess Rate\\n2019\\t25\\t7\\t=C2/B2\\n2020\\t17\\t7\\t=C3/B3\\n2021\\t23\\t\"…","counted":true,"n":10,"ok":true,"t":1796081992.86188,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":11,"ok":true,"t":1796082001.333958,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":12,"ok":true,"t":1796082001.824128,"tool":"press_key"}
+{"action":"type \"D2:D6\\n\"","counted":true,"n":13,"ok":true,"t":1796082002.531,"tool":"type_text"}
+{"action":"press ctrl+shift+5","counted":true,"n":14,"ok":true,"t":1796082003.37467,"tool":"press_key"}
+{"action":"press ctrl+shift+s","counted":true,"n":15,"ok":true,"t":1796082003.974333,"tool":"press_key"}
+{"action":"click at (1434, 1005)","counted":true,"n":16,"ok":true,"t":1796082009.387295,"tool":"click"}
+{"action":"press down","counted":true,"n":17,"ok":true,"t":1796082012.589581,"tool":"press_key"}
+{"action":"press down","counted":false,"n":17,"ok":true,"t":1796082012.709929,"tool":"press_key"}
+{"action":"press down","counted":false,"n":17,"ok":true,"t":1796082012.849078,"tool":"press_key"}
+{"action":"press down","counted":false,"n":17,"ok":true,"t":1796082012.997186,"tool":"press_key"}
+{"action":"press return","counted":true,"n":18,"ok":true,"t":1796082013.352273,"tool":"press_key"}
+{"action":"click at (1020, 69)","counted":true,"n":19,"ok":true,"t":1796082016.711116,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":20,"ok":true,"t":1796082017.207664,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/GRF-p5y.xlsx\\n\"","counted":true,"n":21,"ok":true,"t":1796082018.050908,"tool":"type_text"}

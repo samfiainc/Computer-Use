@@ -1,0 +1,16 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796085284.494499,"tool":"launch_app"}
+{"action":"type \"find ~ -name 'references.*' -not -path '*/.cache/*' | xargs ls -la; curl -s http\"…","counted":true,"n":2,"ok":true,"t":1796085288.150654,"tool":"type_text"}
+{"action":"type \"clear; for h in dblp.uni-trier.de dblp.dagstuhl.de; do curl -sL https://$h/rec/c\"…","counted":true,"n":3,"ok":true,"t":1796085301.79511,"tool":"type_text"}
+{"action":"open https://dblp.org/rec/conf/emnlp/YuZYYWLMLYRZR18.bib","counted":true,"n":4,"ok":true,"t":1796085312.477253,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/acl/YuZYTLLELPCJDPS19.bib","counted":true,"n":5,"ok":true,"t":1796085353.249969,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/emnlp/YuZELXPLTSLJYSC19.bib","counted":true,"n":6,"ok":true,"t":1796085353.8554,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/nips/VaswaniSPUJGKP17.bib","counted":true,"n":7,"ok":true,"t":1796085355.294654,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/naacl/DevlinCLT19.bib","counted":true,"n":8,"ok":true,"t":1796085357.327779,"tool":"open_url"}
+{"action":"open https://dblp.org/rec/conf/nips/BrownMRSKDNSHAA20.bib","counted":true,"n":9,"ok":true,"t":1796085362.287803,"tool":"open_url"}
+{"action":"launch terminal","counted":true,"n":10,"ok":true,"t":1796085371.354451,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Downloads && ls -la && grep -c '' *.bib && grep -h -A1 '^@' *.bib\\n\"","counted":true,"n":11,"ok":true,"t":1796085373.094905,"tool":"type_text"}
+{"action":"open https://dblp.org/search?q=Language%20Models%20are%20Few-Shot%20Learners%20Brown","counted":true,"n":12,"ok":true,"t":1796085376.2432,"tool":"open_url"}
+{"action":"click at (383, 916)","counted":true,"n":13,"ok":true,"t":1796085386.275434,"tool":"click"}
+{"action":"open https://dblp.org/rec/conf/nips/BrownMRSKDNSSAA20.bib","counted":true,"n":14,"ok":true,"t":1796085392.606294,"tool":"open_url"}
+{"action":"launch terminal","counted":true,"n":15,"ok":true,"t":1796085396.384125,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Downloads; for f in YuZYYWLMLYRZR18 YuZYTLLELPCJDPS19 YuZELXPLTSLJYS\"…","counted":true,"n":16,"ok":true,"t":1796085402.000108,"tool":"type_text"}

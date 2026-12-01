@@ -1,0 +1,6 @@
+{"action":"click at (245, 203)","counted":true,"n":1,"ok":true,"t":1796087611.946453,"tool":"click"}
+{"action":"press ctrl+k","counted":true,"n":2,"ok":true,"t":1796087612.441052,"tool":"press_key"}
+{"action":"press ctrl+o","counted":true,"n":3,"ok":true,"t":1796087612.838298,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":4,"ok":true,"t":1796087617.660054,"tool":"press_key"}
+{"action":"type \"/home/user/proj\"","counted":true,"n":5,"ok":true,"t":1796087618.60297,"tool":"type_text"}
+{"action":"type \"ect\\n\"","counted":true,"n":6,"ok":true,"t":1796087622.802096,"tool":"type_text"}

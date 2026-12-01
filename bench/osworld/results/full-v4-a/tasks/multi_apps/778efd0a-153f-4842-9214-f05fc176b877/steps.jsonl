@@ -1,0 +1,18 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796090847.155264,"tool":"launch_app"}
+{"action":"type \"clear; ps aux | grep -E 'vlc|pptx' | grep -v grep | cut -c1-300; which ffmpeg; l\"…","counted":true,"n":2,"ok":true,"t":1796090849.591473,"tool":"type_text"}
+{"action":"type \"clear; ffmpeg -loglevel error -i ~/Desktop/planet.mp4 -vn ~/Desktop/planet.wav; \"…","counted":true,"n":3,"ok":true,"t":1796090856.3663,"tool":"type_text"}
+{"action":"focus window 52428950","counted":true,"n":4,"ok":true,"t":1796090857.14479,"tool":"focus_window"}
+{"action":"click at (1891, 315)","counted":true,"n":5,"ok":true,"t":1796090859.696113,"tool":"click"}
+{"action":"click at (1891, 441)","counted":true,"n":6,"ok":true,"t":1796090863.382583,"tool":"click"}
+{"action":"click at (1773, 819)","counted":true,"n":7,"ok":true,"t":1796090865.886414,"tool":"click"}
+{"action":"click at (1736, 284)","counted":true,"n":8,"ok":true,"t":1796090868.034145,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":9,"ok":true,"t":1796090870.827743,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/planet.wav\\n\"","counted":true,"n":10,"ok":true,"t":1796090871.707897,"tool":"type_text"}
+{"action":"click at (1466, 69)","counted":true,"n":11,"ok":true,"t":1796090874.213433,"tool":"click"}
+{"action":"click at (1697, 853)","counted":true,"n":12,"ok":true,"t":1796090877.113371,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796090877.748764,"tool":"press_key"}
+{"action":"click at (184, 108)","counted":true,"n":14,"ok":true,"t":1796090880.716961,"tool":"click"}
+{"action":"click at (894, 257)","counted":true,"n":15,"ok":true,"t":1796090883.51419,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":16,"ok":true,"t":1796090883.851759,"tool":"press_key"}
+{"action":"focus window 73400330","counted":true,"n":17,"ok":true,"t":1796090890.226165,"tool":"focus_window"}
+{"action":"type \"clear; date; ls -la ~/Desktop; unzip -l ~/Desktop/Minimalist_Business_Slides.ppt\"…","counted":true,"n":18,"ok":true,"t":1796090894.710159,"tool":"type_text"}

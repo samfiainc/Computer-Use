@@ -1,0 +1,7 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796090597.855971,"tool":"launch_app"}
+{"action":"type \"cd ~/Music; ls -la; which kid3 kid3-cli kid3-qt picard mid3v2 eyeD3 id3v2 ffprob\"…","counted":true,"n":2,"ok":true,"t":1796090601.727055,"tool":"type_text"}
+{"action":"type \"clear; file *; echo password | sudo -S apt-get install -y kid3-cli 2>&1 | tail -\"…","counted":true,"n":3,"ok":true,"t":1796090606.621002,"tool":"type_text"}
+{"action":"type \"clear; head -c 700 Huang*; echo; kid3-cli -c \\\"select all\\\" -c \\\"totag '%{artist} -\"…","counted":true,"n":4,"ok":true,"t":1796090618.287368,"tool":"type_text"}
+{"action":"type \"clear; for f in *.mp3; do echo \\\"== $f\\\"; ffprobe -v error -show_entries format_ta\"…","counted":true,"n":5,"ok":true,"t":1796090624.041339,"tool":"type_text"}
+{"action":"type \"clear; kid3-cli -c \\\"get all 2\\\" Huang*.mp3 Cheng*.mp3\\n\"","counted":true,"n":6,"ok":true,"t":1796090628.549763,"tool":"type_text"}
+{"action":"type \"clear; kid3-cli -c \\\"get all 2\\\" Huang*.mp3\\n\"","counted":true,"n":7,"ok":true,"t":1796090632.212803,"tool":"type_text"}

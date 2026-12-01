@@ -1,0 +1,9 @@
+{"action":"click at (92, 1013)","counted":true,"n":1,"ok":true,"t":1796096057.764841,"tool":"click"}
+{"action":"type \"Config Editor\"","counted":true,"n":2,"ok":true,"t":1796096095.76528,"tool":"type_text"}
+{"action":"AXPress 3508:/0/33/3/0/0/6/0","counted":true,"n":3,"ok":true,"t":1796096128.732411,"tool":"press_element"}
+{"action":"type \"mail.server.default.applyIncomingFilters\"","counted":true,"n":4,"ok":true,"t":1796096167.556659,"tool":"type_text"}
+{"action":"click at (1849, 225)","counted":true,"n":5,"ok":true,"t":1796096175.038296,"tool":"click"}
+{"action":"click at (857, 174)","counted":true,"n":6,"ok":true,"t":1796096210.150281,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796096240.983834,"tool":"press_key"}
+{"action":"type \"mail.imap.use_status_for_biff\"","counted":true,"n":8,"ok":true,"t":1796096242.322001,"tool":"type_text"}
+{"action":"click at (1849, 225)","counted":true,"n":9,"ok":true,"t":1796096247.017373,"tool":"click"}

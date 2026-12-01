@@ -1,0 +1,28 @@
+{"action":"click at (902, 355)","counted":true,"n":1,"ok":true,"t":1796081527.369274,"tool":"click"}
+{"action":"type \"Happy Family\"","counted":true,"n":2,"ok":true,"t":1796081528.08244,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796081528.573648,"tool":"press_key"}
+{"action":"click at (290, 76)","counted":true,"n":4,"ok":true,"t":1796081534.376106,"tool":"click"}
+{"action":"click at (412, 254)","counted":true,"n":5,"ok":true,"t":1796081537.511631,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1796081541.234471,"tool":"press_key"}
+{"action":"type \"Happy Family\"","counted":true,"n":7,"ok":true,"t":1796081542.240017,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796081542.775435,"tool":"press_key"}
+{"action":"multi-click at (1714, 238)","counted":true,"n":9,"ok":true,"t":1796081543.550614,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796081543.907729,"tool":"press_key"}
+{"action":"type \"Microsoft JhengHei\"","counted":true,"n":11,"ok":true,"t":1796081544.682597,"tool":"type_text"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796081545.198107,"tool":"press_key"}
+{"action":"multi-click at (818, 371)","counted":true,"n":13,"ok":true,"t":1796081548.034072,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796081548.418548,"tool":"press_key"}
+{"action":"type \"Microsoft JhengHei\"","counted":true,"n":15,"ok":true,"t":1796081548.988964,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796081551.779886,"tool":"press_key"}
+{"action":"type \"Happy Family\"","counted":true,"n":17,"ok":true,"t":1796081552.25958,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":18,"ok":true,"t":1796081552.658245,"tool":"press_key"}
+{"action":"click at (289, 76)","counted":true,"n":19,"ok":true,"t":1796081557.546059,"tool":"click"}
+{"action":"click at (412, 254)","counted":true,"n":20,"ok":true,"t":1796081558.789989,"tool":"click"}
+{"action":"click at (818, 371)","counted":true,"n":21,"ok":true,"t":1796081565.538248,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":22,"ok":true,"t":1796081566.056422,"tool":"press_key"}
+{"action":"type \"Microsoft JhengHei\"","counted":true,"n":23,"ok":true,"t":1796081566.727794,"tool":"type_text"}
+{"action":"click at (1259, 838)","counted":true,"n":24,"ok":true,"t":1796081570.257226,"tool":"click"}
+{"action":"press escape","counted":true,"n":25,"ok":true,"t":1796081570.816254,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":26,"ok":true,"t":1796081571.359356,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":27,"ok":true,"t":1796081575.516435,"tool":"press_key"}
+{"action":"mouse move","counted":true,"n":28,"ok":true,"t":1796081583.920333,"tool":"move_mouse"}

@@ -1,0 +1,12 @@
+{"action":"open https://www.speedtest.net/","counted":true,"n":1,"ok":true,"t":1796082092.014872,"tool":"open_url"}
+{"action":"click at (917, 511)","counted":true,"n":2,"ok":true,"t":1796082100.126496,"tool":"click"}
+{"action":"open https://www.speedtest.net/results","counted":true,"n":3,"ok":true,"t":1796082162.776371,"tool":"open_url"}
+{"action":"click at (917, 511)","counted":true,"n":4,"ok":true,"t":1796082173.311764,"tool":"click"}
+{"action":"click at (459, 83)","counted":true,"n":5,"ok":true,"t":1796082257.116446,"tool":"click"}
+{"action":"click at (482, 176)","counted":true,"n":6,"ok":true,"t":1796082351.019483,"tool":"click"}
+{"action":"click at (1881, 187)","counted":true,"n":7,"ok":true,"t":1796082353.34904,"tool":"click"}
+{"action":"click at (698, 83)","counted":true,"n":8,"ok":true,"t":1796082355.52449,"tool":"click"}
+{"action":"press f5","counted":true,"n":9,"ok":true,"t":1796082356.335746,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796082377.327176,"tool":"scroll"}
+{"action":"launch terminal","counted":true,"n":11,"ok":true,"t":1796082381.175422,"tool":"launch_app"}
+{"action":"type \"mkdir -p ~/Test/Speed && printf 'Ping 56\\\\nDownload 470.91\\\\nUpload 39.03\\\\n' > ~/T\"…","counted":true,"n":12,"ok":true,"t":1796082385.752088,"tool":"type_text"}

@@ -1,0 +1,20 @@
+{"action":"click at (196, 508)","counted":true,"n":1,"ok":true,"t":1796090235.303465,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796090236.09697,"tool":"launch_app"}
+{"action":"type \"cd ~; ls -la . Documents Desktop; find . -iname '*receipt*' -o -iname '*tally*' \"…","counted":true,"n":3,"ok":true,"t":1796090241.574917,"tool":"type_text"}
+{"action":"activate pid 3518","counted":true,"n":4,"ok":true,"t":1796090244.371846,"tool":"activate_app"}
+{"action":"click at (931, 218)","counted":true,"n":5,"ok":true,"t":1796090245.391483,"tool":"click"}
+{"action":"click at (686, 171)","counted":true,"n":6,"ok":true,"t":1796090247.66131,"tool":"click"}
+{"action":"click at (1865, 1041)","counted":true,"n":7,"ok":true,"t":1796090249.980348,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796090256.020857,"tool":"press_key"}
+{"action":"type \"/home/user/Documents/Finance/receipts/aws-invoice-2312.pdf\\n\"","counted":true,"n":9,"ok":true,"t":1796090257.09548,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":10,"ok":true,"t":1796090257.666428,"tool":"launch_app"}
+{"action":"type \"clear; ls -l Documents/Finance/receipts; pdftotext Documents/Finance/receipts/aw\"…","counted":true,"n":11,"ok":true,"t":1796090259.471074,"tool":"type_text"}
+{"action":"type \"clear; ls Documents/Finance/receipts; pdftotext Documents/Finance/receipts/aws-i\"…","counted":true,"n":12,"ok":true,"t":1796090263.3932,"tool":"type_text"}
+{"action":"type \"libreoffice --calc Documents/Finance/tally_book.xlsx &\\n\"","counted":true,"n":13,"ok":true,"t":1796090266.135898,"tool":"type_text"}
+{"action":"click at (253, 365)","counted":true,"n":14,"ok":true,"t":1796090272.918975,"tool":"click"}
+{"action":"click at (348, 399)","counted":true,"n":15,"ok":true,"t":1796090273.942375,"tool":"click"}
+{"action":"click at (158, 416)","counted":true,"n":16,"ok":true,"t":1796090277.677411,"tool":"click"}
+{"action":"type \"AWS\\t2023.12\\t$10.02\\n\"","counted":true,"n":17,"ok":true,"t":1796090278.245564,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796090278.57193,"tool":"press_key"}
+{"action":"press return","counted":true,"n":19,"ok":true,"t":1796090279.280414,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796090282.253396,"tool":"press_key"}

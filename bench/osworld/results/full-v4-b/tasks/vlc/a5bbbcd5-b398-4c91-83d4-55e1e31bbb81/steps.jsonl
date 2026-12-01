@@ -1,0 +1,13 @@
+{"action":"click at (887, 441)","counted":true,"n":1,"ok":true,"t":1796087381.21032,"tool":"click"}
+{"action":"press ctrl+p","counted":true,"n":2,"ok":true,"t":1796087382.227503,"tool":"press_key"}
+{"action":"click at (590, 780)","counted":true,"n":3,"ok":true,"t":1796087383.778369,"tool":"click"}
+{"action":"type \"minimal\"","counted":true,"n":4,"ok":true,"t":1796087384.710425,"tool":"type_text"}
+{"action":"click at (659, 133)","counted":true,"n":5,"ok":true,"t":1796087387.645685,"tool":"click"}
+{"action":"type \"minimal view\"","counted":true,"n":6,"ok":true,"t":1796087388.630229,"tool":"type_text"}
+{"action":"click at (576, 245)","counted":true,"n":7,"ok":true,"t":1796087391.596318,"tool":"click"}
+{"action":"click at (846, 195)","counted":true,"n":8,"ok":true,"t":1796087395.963798,"tool":"click"}
+{"action":"click at (1150, 784)","counted":true,"n":9,"ok":true,"t":1796087396.865844,"tool":"click"}
+{"action":"click at (887, 441)","counted":true,"n":10,"ok":true,"t":1796087397.87596,"tool":"click"}
+{"action":"press ctrl+h","counted":true,"n":11,"ok":true,"t":1796087398.916135,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":12,"ok":true,"t":1796087402.80533,"tool":"launch_app"}
+{"action":"type \"grep -n 'qt-minimal-view' ~/.config/vlc/vlcrc\\n\"","counted":true,"n":13,"ok":true,"t":1796087405.091236,"tool":"type_text"}

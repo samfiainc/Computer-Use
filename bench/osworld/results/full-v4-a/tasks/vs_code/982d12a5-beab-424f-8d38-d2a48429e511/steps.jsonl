@@ -1,0 +1,5 @@
+{"action":"click at (980, 735)","counted":true,"n":1,"ok":true,"t":1796097857.70403,"tool":"click"}
+{"action":"press ctrl+k","counted":true,"n":2,"ok":true,"t":1796097858.073054,"tool":"press_key"}
+{"action":"press ctrl+t","counted":true,"n":3,"ok":true,"t":1796097858.394892,"tool":"press_key"}
+{"action":"type \"Dark (Visual Studio)\"","counted":true,"n":4,"ok":true,"t":1796097858.966074,"tool":"type_text"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796097860.387785,"tool":"press_key"}

@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796097153.287236,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && ls -la && which ffmpeg ffprobe; ffprobe -hide_banner flipped_198\"…","counted":true,"n":2,"ok":true,"t":1796097159.498622,"tool":"type_text"}
+{"action":"type \"clear; ffmpeg -v error -y -i flipped_1984_Apple_Macintosh_Commercial.mp4 -vf vfl\"…","counted":true,"n":3,"ok":true,"t":1796097172.693708,"tool":"type_text"}
+{"action":"type \"kill %1; clear; ffprobe -v error -show_entries format=duration:stream=codec_name\"…","counted":true,"n":4,"ok":true,"t":1796097189.991309,"tool":"type_text"}

@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796088893.824628,"tool":"launch_app"}
+{"action":"type \"find / -name \\\"secret.docx\\\" 2>/dev/null; which xclip xsel\\n\"","counted":true,"n":2,"ok":true,"t":1796088896.434194,"tool":"type_text"}
+{"action":"type \"printf '%s' /home/user/Data3/List3/secret.docx | xsel -ib; xsel -ob; echo \\\"|\\\"\\n\"","counted":true,"n":3,"ok":true,"t":1796088911.419,"tool":"type_text"}

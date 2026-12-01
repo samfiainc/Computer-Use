@@ -1,0 +1,7 @@
+{"action":"click at (195, 508)","counted":true,"n":1,"ok":true,"t":1796085307.196887,"tool":"click"}
+{"action":"click at (686, 180)","counted":true,"n":2,"ok":true,"t":1796085310.560496,"tool":"click"}
+{"action":"click at (1336, 500)","counted":true,"n":3,"ok":true,"t":1796085314.247864,"tool":"click"}
+{"action":"press ctrl+q","counted":true,"n":4,"ok":true,"t":1796085324.779083,"tool":"press_key"}
+{"action":"activate pid 3494","counted":true,"n":5,"ok":true,"t":1796085325.296956,"tool":"activate_app"}
+{"action":"press ctrl+t","counted":true,"n":6,"ok":true,"t":1796085325.889008,"tool":"press_key"}
+{"action":"type \"https://www.amazon.com/\\n\"","counted":true,"n":7,"ok":true,"t":1796085326.876078,"tool":"type_text"}

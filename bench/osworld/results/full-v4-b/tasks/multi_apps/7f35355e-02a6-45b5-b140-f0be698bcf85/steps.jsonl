@@ -1,0 +1,25 @@
+{"action":"press ctrl+shift+s","counted":true,"n":1,"ok":true,"t":1796085162.794141,"tool":"press_key"}
+{"action":"click at (1434, 1005)","counted":true,"n":2,"ok":true,"t":1796085167.0273,"tool":"click"}
+{"action":"type \"Text CSV\"","counted":true,"n":3,"ok":true,"t":1796085169.566065,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796085172.362358,"tool":"press_key"}
+{"action":"type \"stock.csv\"","counted":true,"n":5,"ok":true,"t":1796085172.799553,"tool":"type_text"}
+{"action":"click at (1433, 1004)","counted":true,"n":6,"ok":true,"t":1796085173.294209,"tool":"click"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796085173.688719,"tool":"scroll"}
+{"action":"click at (1433, 1004)","counted":true,"n":8,"ok":true,"t":1796085176.685167,"tool":"click"}
+{"action":"press down","counted":true,"n":9,"ok":true,"t":1796085177.204135,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085177.432724,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085177.599018,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085177.747094,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085177.905159,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.067271,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.224785,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.38916,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.523037,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.641272,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.778419,"tool":"press_key"}
+{"action":"press down","counted":false,"n":9,"ok":true,"t":1796085178.973286,"tool":"press_key"}
+{"action":"click at (1335, 1003)","counted":true,"n":10,"ok":true,"t":1796085181.554689,"tool":"click"}
+{"action":"click at (1550, 69)","counted":true,"n":11,"ok":true,"t":1796085182.041017,"tool":"click"}
+{"action":"click at (1189, 702)","counted":true,"n":12,"ok":true,"t":1796085187.963173,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":13,"ok":true,"t":1796085195.019959,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && head -3 stock.csv && printf 'import pandas as pd\\\\ndf = pd.read_c\"…","counted":true,"n":14,"ok":true,"t":1796085203.952982,"tool":"type_text"}

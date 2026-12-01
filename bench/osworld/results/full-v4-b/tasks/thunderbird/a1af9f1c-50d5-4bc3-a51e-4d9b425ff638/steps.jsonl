@@ -1,0 +1,21 @@
+{"action":"activate pid 3508","counted":true,"n":1,"ok":true,"t":1796086900.921917,"tool":"activate_app"}
+{"action":"click at (324, 380)","counted":true,"n":2,"ok":true,"t":1796086911.328286,"tool":"click"}
+{"action":"type \"Anonym\\tanonym-x2024@outlook.com\"","counted":true,"n":3,"ok":true,"t":1796086912.169185,"tool":"type_text"}
+{"action":"click at (197, 627)","counted":true,"n":4,"ok":true,"t":1796086917.665729,"tool":"click"}
+{"action":"multi-click at (424, 1022)","counted":true,"n":5,"ok":true,"t":1796086923.342823,"tool":"click"}
+{"action":"type \"smtp-mail.outlook.com\"","counted":true,"n":6,"ok":true,"t":1796086924.007628,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796086924.653917,"tool":"scroll"}
+{"action":"click at (332, 669)","counted":true,"n":8,"ok":true,"t":1796086928.504944,"tool":"click"}
+{"action":"type \"587\"","counted":true,"n":9,"ok":true,"t":1796086929.023333,"tool":"type_text"}
+{"action":"click at (424, 715)","counted":true,"n":10,"ok":true,"t":1796086929.876215,"tool":"click"}
+{"action":"click at (355, 807)","counted":true,"n":11,"ok":true,"t":1796086932.642668,"tool":"click"}
+{"action":"click at (487, 853)","counted":true,"n":12,"ok":true,"t":1796086933.171247,"tool":"click"}
+{"action":"click at (1016, 601)","counted":true,"n":13,"ok":true,"t":1796086936.368413,"tool":"click"}
+{"action":"click at (456, 129)","counted":true,"n":14,"ok":true,"t":1796086940.428646,"tool":"click"}
+{"action":"click at (437, 571)","counted":true,"n":15,"ok":true,"t":1796086944.103033,"tool":"click"}
+{"action":"click at (437, 610)","counted":true,"n":16,"ok":true,"t":1796086944.596566,"tool":"click"}
+{"action":"click at (255, 484)","counted":true,"n":17,"ok":true,"t":1796086945.075098,"tool":"click"}
+{"action":"click at (1117, 362)","counted":true,"n":18,"ok":true,"t":1796086948.385096,"tool":"click"}
+{"action":"click at (746, 708)","counted":true,"n":19,"ok":true,"t":1796086951.057207,"tool":"click"}
+{"action":"click at (708, 595)","counted":true,"n":20,"ok":true,"t":1796086953.960287,"tool":"click"}
+{"action":"click at (984, 787)","counted":true,"n":21,"ok":true,"t":1796086954.496593,"tool":"click"}

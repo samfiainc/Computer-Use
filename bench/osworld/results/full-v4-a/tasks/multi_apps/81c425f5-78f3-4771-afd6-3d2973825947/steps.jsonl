@@ -1,0 +1,20 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796089378.085707,"tool":"click"}
+{"action":"type \"A1:E15\\n\"","counted":true,"n":2,"ok":true,"t":1796089378.613953,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796089379.308382,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":4,"ok":true,"t":1796089379.816543,"tool":"launch_app"}
+{"action":"press ctrl+shift+v","counted":true,"n":5,"ok":true,"t":1796089380.558853,"tool":"press_key"}
+{"action":"click at (965, 490)","counted":true,"n":6,"ok":true,"t":1796089383.537976,"tool":"click"}
+{"action":"press ctrl+shift+v","counted":true,"n":7,"ok":true,"t":1796089383.989856,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":8,"ok":true,"t":1796089387.953266,"tool":"scroll"}
+{"action":"multi-click at (931, 655)","counted":true,"n":9,"ok":true,"t":1796089390.933355,"tool":"click"}
+{"action":"press ctrl+shift+s","counted":true,"n":10,"ok":true,"t":1796089391.38706,"tool":"press_key"}
+{"action":"click at (1427, 1005)","counted":true,"n":11,"ok":true,"t":1796089393.962932,"tool":"click"}
+{"action":"press down","counted":true,"n":12,"ok":true,"t":1796089396.875014,"tool":"press_key"}
+{"action":"press down","counted":false,"n":12,"ok":true,"t":1796089397.031005,"tool":"press_key"}
+{"action":"press down","counted":false,"n":12,"ok":true,"t":1796089397.200439,"tool":"press_key"}
+{"action":"press down","counted":false,"n":12,"ok":true,"t":1796089397.344147,"tool":"press_key"}
+{"action":"click at (1348, 1041)","counted":true,"n":13,"ok":true,"t":1796089400.434343,"tool":"click"}
+{"action":"click at (1019, 69)","counted":true,"n":14,"ok":true,"t":1796089401.053592,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":15,"ok":true,"t":1796089401.428334,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/price.docx\\n\"","counted":true,"n":16,"ok":true,"t":1796089402.179253,"tool":"type_text"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796089402.583644,"tool":"press_key"}

@@ -1,0 +1,16 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796087627.299688,"tool":"launch_app"}
+{"action":"type \"cd ~; ls -la ~ ~/Desktop ~/Documents | head -60; ps aux | grep -E 'evince|soffic\"…","counted":true,"n":2,"ok":true,"t":1796087631.842982,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop; for m in openpyxl pypdf PyPDF2 pdfrw reportlab fillpdf pand\"…","counted":true,"n":3,"ok":true,"t":1796087641.902164,"tool":"type_text"}
+{"action":"type \"clear; pip3 install pypdf pymupdf 2>&1 | tail -2; grep -a -c \\\"/AcroForm\\\" review_\"…","counted":true,"n":4,"ok":true,"t":1796087648.381974,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport pypdf as p, openpyxl\\nr=p.PdfReader('review_template.p\"…","counted":true,"n":5,"ok":true,"t":1796087721.756033,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport fitz\\nd=fitz.open('review_template.pdf')\\nprint(';'.joi\"…","counted":true,"n":6,"ok":true,"t":1796087728.624977,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nimport fitz\\nd=fitz.open('review_template.pdf')\\nprint(';'.joi\"…","counted":true,"n":7,"ok":true,"t":1796087734.42195,"tool":"type_text"}
+{"action":"type \"clear; cat > /tmp/fill.py <<'EOF'\\nimport openpyxl, datetime\\nfrom pypdf import Pd\"…","counted":true,"n":8,"ok":true,"t":1796087761.613434,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nfrom pypdf import PdfReader\\nprint({k:v.get('/V') for k,v in \"…","counted":true,"n":9,"ok":true,"t":1796087770.408252,"tool":"type_text"}
+{"action":"press ctrl+w","counted":true,"n":10,"ok":true,"t":1796087791.437762,"tool":"press_key"}
+{"action":"focus window 69206026","counted":true,"n":11,"ok":true,"t":1796087804.127132,"tool":"focus_window"}
+{"action":"type \"clear; cat > /tmp/fill.py <<'EOF'\\nimport openpyxl, datetime\\nfrom pypdf import Pd\"…","counted":true,"n":12,"ok":true,"t":1796087832.621786,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":13,"ok":true,"t":1796087833.939387,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":14,"ok":true,"t":1796087837.519124,"tool":"press_key"}
+{"action":"focus window 69206026","counted":true,"n":15,"ok":true,"t":1796087837.931652,"tool":"focus_window"}
+{"action":"type \"clear; ls -1\\n\"","counted":true,"n":16,"ok":true,"t":1796087838.635112,"tool":"type_text"}

@@ -1,0 +1,13 @@
+{"action":"multi-click at (1851, 885)","counted":true,"n":1,"ok":true,"t":1796089477.011963,"tool":"click"}
+{"action":"click at (980, 588)","counted":true,"n":2,"ok":true,"t":1796089487.861125,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796089488.750313,"tool":"press_key"}
+{"action":"press ctrl+c","counted":true,"n":4,"ok":true,"t":1796089491.099458,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":5,"ok":true,"t":1796089494.833358,"tool":"launch_app"}
+{"action":"press ctrl+v","counted":true,"n":6,"ok":true,"t":1796089497.461265,"tool":"press_key"}
+{"action":"press ctrl+shift+s","counted":true,"n":7,"ok":true,"t":1796089501.429055,"tool":"press_key"}
+{"action":"click at (1428, 1005)","counted":true,"n":8,"ok":true,"t":1796089506.021997,"tool":"click"}
+{"action":"AXPress 3752:/1/1/0/1/1/0/0/5","counted":true,"n":9,"ok":true,"t":1796089511.281179,"tool":"press_element"}
+{"action":"click at (1019, 69)","counted":true,"n":10,"ok":true,"t":1796089514.702771,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":11,"ok":true,"t":1796089515.391862,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/image.docx\\n\"","counted":true,"n":12,"ok":true,"t":1796089516.349287,"tool":"type_text"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796089516.85515,"tool":"press_key"}

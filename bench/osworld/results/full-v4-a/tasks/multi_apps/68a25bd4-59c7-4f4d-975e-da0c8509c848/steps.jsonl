@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796086972.022611,"tool":"launch_app"}
+{"action":"type \"cd /home/user && wget -q -O paper01.pdf https://arxiv.org/pdf/1810.04805 ; file \"…","counted":true,"n":2,"ok":true,"t":1796086980.924709,"tool":"type_text"}
+{"action":"type \"clear; file paper01.pdf; ls -la ans.*; unzip -p ans.docx word/document.xml | gre\"…","counted":true,"n":3,"ok":true,"t":1796086993.687892,"tool":"type_text"}
+{"action":"type \"pdfinfo paper01.pdf | head -20; pdftotext -l 1 paper01.pdf - | head -5\\n\"","counted":true,"n":4,"ok":true,"t":1796086999.076342,"tool":"type_text"}

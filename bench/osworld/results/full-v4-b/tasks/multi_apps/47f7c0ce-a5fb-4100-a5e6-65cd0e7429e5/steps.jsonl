@@ -1,0 +1,13 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796084644.795942,"tool":"launch_app"}
+{"action":"type \"V=$(find / -name landscape.mp4 2>/dev/null | head -1); echo $V; ls -d /proc/3544\"…","counted":true,"n":2,"ok":true,"t":1796084652.100781,"tool":"type_text"}
+{"action":"focus window 52428952","counted":true,"n":3,"ok":true,"t":1796084663.69864,"tool":"focus_window"}
+{"action":"click at (154, 317)","counted":true,"n":4,"ok":true,"t":1796084667.557112,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":5,"ok":true,"t":1796084668.204021,"tool":"click"}
+{"action":"click at (480, 252)","counted":true,"n":6,"ok":true,"t":1796084669.52775,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":7,"ok":true,"t":1796084670.900708,"tool":"press_key"}
+{"action":"type \"/home/user/frame_0008.png\\n\"","counted":true,"n":8,"ok":true,"t":1796084676.805532,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796084683.648796,"tool":"press_key"}
+{"action":"click at (89, 76)","counted":true,"n":10,"ok":true,"t":1796084691.810607,"tool":"click"}
+{"action":"click at (220, 330)","counted":true,"n":11,"ok":true,"t":1796084694.79647,"tool":"click"}
+{"action":"focus window 73400330","counted":true,"n":12,"ok":true,"t":1796084704.423515,"tool":"focus_window"}
+{"action":"type \"clear; date; ls -l ~/Desktop/\\n\"","counted":true,"n":13,"ok":true,"t":1796084707.312906,"tool":"type_text"}

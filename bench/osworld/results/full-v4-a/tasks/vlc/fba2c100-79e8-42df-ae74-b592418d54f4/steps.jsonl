@@ -1,0 +1,5 @@
+{"action":"click at (264, 74)","counted":true,"n":1,"ok":true,"t":1796096882.961736,"tool":"click"}
+{"action":"click at (344, 310)","counted":true,"n":2,"ok":true,"t":1796096888.303582,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796096888.881503,"tool":"launch_app"}
+{"action":"type \"clear; find ~ /tmp -name 'vlcsnap*' -mmin -5 2>/dev/null; ls ~/Desktop; grep -E \"…","counted":true,"n":4,"ok":true,"t":1796096891.646565,"tool":"type_text"}
+{"action":"type \"clear; mv ~/Pictures/vlcsnap-2026-11-30-22h48m08s324.png ~/Desktop/interstellar.\"…","counted":true,"n":5,"ok":true,"t":1796096927.945442,"tool":"type_text"}

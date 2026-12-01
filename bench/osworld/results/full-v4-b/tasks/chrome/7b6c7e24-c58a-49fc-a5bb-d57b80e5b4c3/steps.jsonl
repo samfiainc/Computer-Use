@@ -1,0 +1,11 @@
+{"action":"focus window 52428804","counted":true,"n":1,"ok":true,"t":1796071220.215852,"tool":"focus_window"}
+{"action":"press ctrl+t","counted":true,"n":2,"ok":true,"t":1796071221.038653,"tool":"press_key"}
+{"action":"type \"chrome://settings/content/all?searchSubpage=amazon\\n\"","counted":true,"n":3,"ok":true,"t":1796071222.601796,"tool":"type_text"}
+{"action":"click at (563, 84)","counted":true,"n":4,"ok":true,"t":1796071226.976948,"tool":"click"}
+{"action":"click at (326, 84)","counted":true,"n":5,"ok":true,"t":1796071227.51725,"tool":"click"}
+{"action":"click at (1218, 355)","counted":true,"n":6,"ok":true,"t":1796071235.284593,"tool":"click"}
+{"action":"click at (1199, 683)","counted":true,"n":7,"ok":true,"t":1796071237.585475,"tool":"click"}
+{"action":"press f5","counted":true,"n":8,"ok":true,"t":1796071237.871141,"tool":"press_key"}
+{"action":"click at (1218, 355)","counted":true,"n":9,"ok":true,"t":1796071241.332673,"tool":"click"}
+{"action":"click at (1200, 684)","counted":true,"n":10,"ok":true,"t":1796071241.975231,"tool":"click"}
+{"action":"press f5","counted":true,"n":11,"ok":true,"t":1796071242.341693,"tool":"press_key"}

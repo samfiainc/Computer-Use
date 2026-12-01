@@ -1,0 +1,10 @@
+{"action":"click at (757, 173)","counted":true,"n":1,"ok":true,"t":1796073205.773781,"tool":"click"}
+{"action":"click at (1066, 544)","counted":true,"n":2,"ok":true,"t":1796073209.783043,"tool":"click"}
+{"action":"click at (650, 585)","counted":true,"n":3,"ok":true,"t":1796073230.418598,"tool":"click"}
+{"action":"click at (606, 534)","counted":true,"n":4,"ok":true,"t":1796073234.345692,"tool":"click"}
+{"action":"click at (986, 585)","counted":true,"n":5,"ok":true,"t":1796073235.196035,"tool":"click"}
+{"action":"type \"iPhone 14 Pro Max\"","counted":true,"n":6,"ok":true,"t":1796073235.916807,"tool":"type_text"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796073236.290711,"tool":"press_key"}
+{"action":"click at (1322, 585)","counted":true,"n":8,"ok":true,"t":1796073237.043235,"tool":"click"}
+{"action":"type \"iPhone 13 Pro Max\"","counted":true,"n":9,"ok":true,"t":1796073237.726069,"tool":"type_text"}
+{"action":"press return","counted":true,"n":10,"ok":true,"t":1796073238.092721,"tool":"press_key"}

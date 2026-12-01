@@ -1,0 +1,2 @@
+{"action":"type \"cd ~/Desktop && which convert python3; identify tilearray.png; python3 -c \\\"\\nfrom\"…","counted":true,"n":1,"ok":true,"t":1796085072.338919,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"\\nfrom PIL import Image\\nim=Image.open('tilearray.png');w,h=im.\"…","counted":true,"n":2,"ok":true,"t":1796085092.280885,"tool":"type_text"}

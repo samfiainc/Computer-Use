@@ -1,0 +1,30 @@
+{"action":"multi-click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796077174.302744,"tool":"click"}
+{"action":"type \"A12\\n\"","counted":true,"n":2,"ok":true,"t":1796077174.686137,"tool":"type_text"}
+{"action":"type \"Total\\t=SUM(B2:B11)\\t=SUM(C2:C11)\\t=SUM(D2:D11)\\t=SUM(E2:E11)\\t=SUM(F2:F11)\\t=SUM(G2:G\"…","counted":true,"n":3,"ok":true,"t":1796077176.405202,"tool":"type_text"}
+{"action":"multi-click at (142, 186)","counted":true,"n":4,"ok":true,"t":1796077176.987909,"tool":"click"}
+{"action":"type \"A1:G1\\n\"","counted":true,"n":5,"ok":true,"t":1796077177.517039,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":6,"ok":true,"t":1796077178.250921,"tool":"click"}
+{"action":"click at (371, 126)","counted":true,"n":7,"ok":true,"t":1796077179.472051,"tool":"click"}
+{"action":"multi-click at (142, 186)","counted":true,"n":8,"ok":true,"t":1796077182.210282,"tool":"click"}
+{"action":"type \"A1:G1,A12:G12\\n\"","counted":true,"n":9,"ok":true,"t":1796077182.735772,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":10,"ok":true,"t":1796077183.155913,"tool":"click"}
+{"action":"click at (786, 506)","counted":true,"n":11,"ok":true,"t":1796077186.951109,"tool":"click"}
+{"action":"click at (578, 405)","counted":true,"n":12,"ok":true,"t":1796077187.34239,"tool":"click"}
+{"action":"multi-click at (1114, 418)","counted":true,"n":13,"ok":true,"t":1796077190.212378,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796077190.590441,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$1:$G$1;$Sheet1.$A$12:$G$12\\t\"","counted":true,"n":15,"ok":true,"t":1796077191.613933,"tool":"type_text"}
+{"action":"click at (578, 435)","counted":true,"n":16,"ok":true,"t":1796077192.130281,"tool":"click"}
+{"action":"click at (578, 405)","counted":true,"n":17,"ok":true,"t":1796077194.14613,"tool":"click"}
+{"action":"click at (1102, 418)","counted":true,"n":18,"ok":true,"t":1796077196.835574,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":19,"ok":true,"t":1796077197.181735,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$1:$G$1,$Sheet1.$A$12:$G$12\\t\"","counted":true,"n":20,"ok":true,"t":1796077198.026369,"tool":"type_text"}
+{"action":"click at (578, 435)","counted":true,"n":21,"ok":true,"t":1796077200.354328,"tool":"click"}
+{"action":"click at (576, 376)","counted":true,"n":22,"ok":true,"t":1796077203.091503,"tool":"click"}
+{"action":"click at (1102, 446)","counted":true,"n":23,"ok":true,"t":1796077205.535114,"tool":"click"}
+{"action":"click at (1411, 760)","counted":true,"n":24,"ok":true,"t":1796077205.952602,"tool":"click"}
+{"action":"press escape","counted":true,"n":25,"ok":true,"t":1796077206.379258,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":26,"ok":true,"t":1796077206.808056,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":27,"ok":true,"t":1796077209.41425,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":28,"ok":true,"t":1796077210.478922,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":29,"ok":true,"t":1796077211.645105,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":30,"ok":true,"t":1796077216.179612,"tool":"press_key"}

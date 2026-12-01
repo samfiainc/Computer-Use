@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796088479.412719,"tool":"launch_app"}
+{"action":"type \"cd ~/Code/Website && ls -a | head -30 && grep -nE \\\"name|email\\\" _config.y*ml | he\"…","counted":true,"n":2,"ok":true,"t":1796088481.218616,"tool":"type_text"}
+{"action":"type \"cd academicpages.github.io && clear && ls -a | tr '\\\\n' ' ' && grep -nE \\\"name|ema\"…","counted":true,"n":3,"ok":true,"t":1796088485.161414,"tool":"type_text"}
+{"action":"type \"clear; ls _config*; grep -nE \\\"^(name|title|author| *name| *email) *:\\\" _config.y*\"…","counted":true,"n":4,"ok":true,"t":1796088490.047417,"tool":"type_text"}
+{"action":"type \"clear; sed -i '13s/\\\"Your Name\\\"/\\\"Test Account\\\"/; 31s/\\\"none@example.org\\\"/\\\"Test@gma\"…","counted":true,"n":5,"ok":true,"t":1796088497.93212,"tool":"type_text"}

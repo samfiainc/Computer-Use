@@ -1,0 +1,4 @@
+{"action":"multi-click at (413, 302)","counted":true,"n":1,"ok":true,"t":1796090147.188664,"tool":"click"}
+{"action":"focus window 56623161","counted":true,"n":2,"ok":true,"t":1796090152.851764,"tool":"focus_window"}
+{"action":"click at (1491, 354)","counted":true,"n":3,"ok":true,"t":1796090156.068205,"tool":"click"}
+{"action":"type \"fox@someuniversity.edu, iron@someuniversity.edu, nancy@someuniversity.edu, stell\"…","counted":true,"n":4,"ok":true,"t":1796090157.817673,"tool":"type_text"}

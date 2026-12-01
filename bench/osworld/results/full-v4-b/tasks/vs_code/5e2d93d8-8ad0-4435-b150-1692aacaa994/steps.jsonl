@@ -1,0 +1,7 @@
+{"action":"click at (87, 76)","counted":true,"n":1,"ok":true,"t":1796087930.869026,"tool":"click"}
+{"action":"click at (149, 327)","counted":true,"n":2,"ok":true,"t":1796087937.456414,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796087949.319892,"tool":"launch_app"}
+{"action":"type \"ls -la /home/user/project; pgrep -a code | head -5; code /home/user/project\\n\"","counted":true,"n":4,"ok":true,"t":1796087955.805015,"tool":"type_text"}
+{"action":"click at (87, 76)","counted":true,"n":5,"ok":true,"t":1796087965.823416,"tool":"click"}
+{"action":"click at (149, 327)","counted":true,"n":6,"ok":true,"t":1796087966.443041,"tool":"click"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796087972.537079,"tool":"press_key"}

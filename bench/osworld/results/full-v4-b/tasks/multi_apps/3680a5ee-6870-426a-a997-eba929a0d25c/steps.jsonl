@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796080170.530653,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && soffice --headless --convert-to csv --outdir /tmp/conv file1.xls\"…","counted":true,"n":2,"ok":true,"t":1796080174.36016,"tool":"type_text"}
+{"action":"type \"clear; paste -d '' /tmp/conv/file1.csv /tmp/conv/file2.csv > ~/Desktop/output.cs\"…","counted":true,"n":3,"ok":true,"t":1796080188.077049,"tool":"type_text"}
+{"action":"click at (1298, 879)","counted":true,"n":4,"ok":true,"t":1796080198.416786,"tool":"click"}

@@ -1,0 +1,10 @@
+{"action":"click at (1010, 127)","counted":true,"n":1,"ok":true,"t":1796071731.485323,"tool":"click"}
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":2,"ok":true,"t":1796071732.22572,"tool":"type_text"}
+{"action":"click at (683, 392)","counted":true,"n":3,"ok":true,"t":1796071736.856545,"tool":"click"}
+{"action":"click at (683, 296)","counted":true,"n":4,"ok":true,"t":1796071742.750161,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796071744.597915,"tool":"launch_app"}
+{"action":"type \"clear; ps aux | grep -i chrom | grep -v grep | head -3 | cut -c1-400; grep -rIl \"…","counted":true,"n":6,"ok":true,"t":1796071752.014451,"tool":"type_text"}
+{"action":"type \"clear; grep -rIl funbrain ~/snap/chromium/common/chromium/Default/Preferences ~/\"…","counted":true,"n":7,"ok":true,"t":1796071762.300698,"tool":"type_text"}
+{"action":"type \"clear; cd ~/snap/chromium/common/chromium; grep -rIlai funbrain . 2>/dev/null | \"…","counted":true,"n":8,"ok":true,"t":1796071773.151301,"tool":"type_text"}
+{"action":"type \"clear; sudo -S grep -rIli funbrain /etc /usr/share/applications /usr/local /opt \"…","counted":true,"n":9,"ok":true,"t":1796071782.809326,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":10,"ok":true,"t":1796071790.739983,"tool":"type_text"}

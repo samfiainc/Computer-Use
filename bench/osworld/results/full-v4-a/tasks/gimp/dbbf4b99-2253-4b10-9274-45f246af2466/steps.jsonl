@@ -1,0 +1,23 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796075121.658154,"tool":"launch_app"}
+{"action":"type \"file ~/Desktop/*; ls -la ~/Desktop; which darktable rawtherapee ufraw dcraw; gim\"…","counted":true,"n":2,"ok":true,"t":1796075124.043112,"tool":"type_text"}
+{"action":"click at (1163, 540)","counted":true,"n":3,"ok":true,"t":1796075128.224765,"tool":"click"}
+{"action":"press ctrl+o","counted":true,"n":4,"ok":true,"t":1796075128.577492,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796075129.07468,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/yicun.raw\"","counted":true,"n":6,"ok":true,"t":1796075129.904666,"tool":"type_text"}
+{"action":"click at (1198, 333)","counted":true,"n":7,"ok":true,"t":1796075134.010526,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796075134.386231,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/yicun.raw\"","counted":true,"n":9,"ok":true,"t":1796075135.12708,"tool":"type_text"}
+{"action":"click at (677, 873)","counted":true,"n":10,"ok":true,"t":1796075135.558749,"tool":"click"}
+{"action":"click at (857, 744)","counted":true,"n":11,"ok":true,"t":1796075138.389692,"tool":"click"}
+{"action":"type \"JPEG image\"","counted":true,"n":12,"ok":true,"t":1796075138.809409,"tool":"type_text"}
+{"action":"click at (857, 797)","counted":true,"n":13,"ok":true,"t":1796075141.775799,"tool":"click"}
+{"action":"click at (1605, 918)","counted":true,"n":14,"ok":true,"t":1796075142.148209,"tool":"click"}
+{"action":"click at (1605, 918)","counted":true,"n":15,"ok":true,"t":1796075148.346207,"tool":"click"}
+{"action":"click at (1347, 333)","counted":true,"n":16,"ok":true,"t":1796075156.556201,"tool":"click"}
+{"action":"press return","counted":true,"n":17,"ok":true,"t":1796075156.849327,"tool":"press_key"}
+{"action":"press ctrl+shift+e","counted":true,"n":18,"ok":true,"t":1796075164.777743,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":19,"ok":true,"t":1796075167.773471,"tool":"press_key"}
+{"action":"type \"yicun.jpg\\n\"","counted":true,"n":20,"ok":true,"t":1796075168.258481,"tool":"type_text"}
+{"action":"click at (1447, 618)","counted":true,"n":21,"ok":true,"t":1796075172.787592,"tool":"click"}
+{"action":"click at (34, 814)","counted":true,"n":22,"ok":true,"t":1796075179.708165,"tool":"click"}
+{"action":"type \"clear; file ~/Desktop/*\\n\"","counted":true,"n":23,"ok":true,"t":1796075181.444156,"tool":"type_text"}

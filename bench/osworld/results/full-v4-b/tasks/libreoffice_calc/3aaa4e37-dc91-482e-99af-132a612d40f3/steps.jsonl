@@ -1,0 +1,14 @@
+{"action":"press ctrl+shift+s","counted":true,"n":1,"ok":true,"t":1796074349.397984,"tool":"press_key"}
+{"action":"click at (1433, 1004)","counted":true,"n":2,"ok":true,"t":1796074353.482934,"tool":"click"}
+{"action":"type \"Text CSV\"","counted":true,"n":3,"ok":true,"t":1796074355.110629,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796074359.761131,"tool":"press_key"}
+{"action":"type \"Export_Calc_to_CSV\"","counted":true,"n":5,"ok":true,"t":1796074360.364055,"tool":"type_text"}
+{"action":"click at (1433, 1004)","counted":true,"n":6,"ok":true,"t":1796074361.174787,"tool":"click"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796074361.607453,"tool":"scroll"}
+{"action":"click at (1433, 1004)","counted":true,"n":8,"ok":true,"t":1796074364.064239,"tool":"click"}
+{"action":"AXPress 3531:/1/1/0/1/1/0","counted":true,"n":9,"ok":true,"t":1796074368.174509,"tool":"press_element"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796074370.78364,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":11,"ok":true,"t":1796074372.696971,"tool":"scroll"}
+{"action":"click at (1332, 1004)","counted":true,"n":12,"ok":true,"t":1796074374.995051,"tool":"click"}
+{"action":"click at (1550, 69)","counted":true,"n":13,"ok":true,"t":1796074375.586512,"tool":"click"}
+{"action":"click at (1189, 702)","counted":true,"n":14,"ok":true,"t":1796074380.133752,"tool":"click"}

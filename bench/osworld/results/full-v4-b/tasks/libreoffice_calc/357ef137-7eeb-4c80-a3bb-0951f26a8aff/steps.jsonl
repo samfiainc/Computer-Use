@@ -1,0 +1,6 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796074153.314397,"tool":"click"}
+{"action":"type \"E3\\n\"","counted":true,"n":2,"ok":true,"t":1796074153.76371,"tool":"type_text"}
+{"action":"type \"=D3*24*F3\\n\"","counted":true,"n":3,"ok":true,"t":1796074154.493756,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":4,"ok":true,"t":1796074154.870831,"tool":"click"}
+{"action":"type \"E3\\n\"","counted":true,"n":5,"ok":true,"t":1796074155.467644,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796074157.900982,"tool":"press_key"}

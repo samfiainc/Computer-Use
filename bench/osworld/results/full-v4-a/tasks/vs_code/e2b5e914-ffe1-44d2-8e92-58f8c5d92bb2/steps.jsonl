@@ -1,0 +1,9 @@
+{"action":"click at (900, 735)","counted":true,"n":1,"ok":true,"t":1796097930.845331,"tool":"click"}
+{"action":"press ctrl+shift+p","counted":true,"n":2,"ok":true,"t":1796097931.411247,"tool":"press_key"}
+{"action":"type \"Preferences: Open User Settings (JSON)\"","counted":true,"n":3,"ok":true,"t":1796097932.431027,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796097932.85931,"tool":"press_key"}
+{"action":"click at (857, 212)","counted":true,"n":5,"ok":true,"t":1796097937.679802,"tool":"click"}
+{"action":"press end","counted":true,"n":6,"ok":true,"t":1796097938.053736,"tool":"press_key"}
+{"action":"type \", \\\"python.analysis.diagnosticSeverityOverrides\\\": {\\\"reportMissingImports\\\": \\\"none\\\"\"…","counted":true,"n":7,"ok":true,"t":1796097939.391321,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":8,"ok":true,"t":1796097939.786776,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796097940.19964,"tool":"press_key"}

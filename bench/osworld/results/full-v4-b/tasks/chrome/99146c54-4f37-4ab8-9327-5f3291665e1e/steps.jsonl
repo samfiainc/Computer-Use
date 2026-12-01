@@ -1,0 +1,3 @@
+{"action":"click at (1010, 127)","counted":true,"n":1,"ok":true,"t":1796071555.927525,"tool":"click"}
+{"action":"type \"chrome://settings/content/siteData\\n\"","counted":true,"n":2,"ok":true,"t":1796071556.91183,"tool":"type_text"}
+{"action":"click at (676, 520)","counted":true,"n":3,"ok":true,"t":1796071563.207139,"tool":"click"}

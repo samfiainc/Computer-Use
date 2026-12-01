@@ -1,0 +1,9 @@
+{"action":"press ctrl+shift+s","counted":true,"n":1,"ok":true,"t":1796080537.357789,"tool":"press_key"}
+{"action":"click at (1434, 1005)","counted":true,"n":2,"ok":true,"t":1796080540.540571,"tool":"click"}
+{"action":"AXPress 3933:/2/0/11","counted":true,"n":3,"ok":true,"t":1796080545.968947,"tool":"press_element"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796080548.777908,"tool":"press_key"}
+{"action":"press return","counted":false,"n":4,"ok":true,"t":1796080549.603288,"tool":"press_key"}
+{"action":"open file:///home/user/Desktop/annual-enterprise-survey-2021-financial-year-provisional.html","counted":true,"n":5,"ok":true,"t":1796080554.743812,"tool":"open_url"}
+{"action":"focus window 52428804","counted":true,"n":6,"ok":true,"t":1796080559.50017,"tool":"focus_window"}
+{"action":"press ctrl+t","counted":true,"n":7,"ok":true,"t":1796080560.594977,"tool":"press_key"}
+{"action":"type \"file:///home/user/Desktop/annual-enterprise-survey-2021-financial-year-provision\"…","counted":true,"n":8,"ok":true,"t":1796080563.315653,"tool":"type_text"}
