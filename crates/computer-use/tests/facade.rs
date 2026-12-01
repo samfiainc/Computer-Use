@@ -663,27 +663,33 @@ fn act_waits_out_the_reaction_window_when_nothing_happens() {
 
 #[test]
 fn settle_gives_up_on_a_screen_that_never_stops() {
-    let (computer, mock) = computer();
-    mock.set_frame(solid(0));
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = stop.clone();
-    let painter = std::thread::spawn(move || {
-        let mut shade = 0u8;
-        while !flag.load(std::sync::atomic::Ordering::Relaxed) {
-            shade = shade.wrapping_add(40);
-            mock.set_frame(solid(shade));
-            std::thread::sleep(Duration::from_millis(2));
+    use computer_use::core::{DisplayInfo, ScreenCapture};
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    /// A screen that shows a new shade at every capture. The change is driven by the captures
+    /// themselves, not by a painter thread: on a loaded CI machine (Windows runners above
+    /// all) a background thread can go unscheduled for longer than the quiet period, and
+    /// the screen then really does look still.
+    struct Flickering(AtomicU8);
+    impl ScreenCapture for Flickering {
+        fn displays(&self) -> computer_use::core::Result<Vec<DisplayInfo>> {
+            MockComputer::new().displays()
         }
-    });
+        fn capture(&self, _: &CaptureOptions) -> computer_use::core::Result<computer_use::Frame> {
+            Ok(solid(self.0.fetch_add(1, Ordering::Relaxed)))
+        }
+    }
+
+    let mut backend = MockComputer::new().backend();
+    backend.screen = std::sync::Arc::new(Flickering(AtomicU8::new(0)));
+    let computer = Computer::from_backend(backend);
     let options = SettleOptions {
         timeout: Duration::from_millis(150),
         quiet: Duration::from_millis(100),
         ..SettleOptions::default()
     };
     let result = computer.settle_with(&options).unwrap();
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    painter.join().unwrap();
-    assert!(!result.settled && result.changed);
+    assert!(!result.settled && result.changed, "{result:?}");
     assert!(result.elapsed >= Duration::from_millis(150));
 }
 
