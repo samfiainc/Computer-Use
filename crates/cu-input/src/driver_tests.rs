@@ -1039,6 +1039,64 @@ fn release_all_from_another_thread_cancels_a_long_operation() {
 }
 
 #[test]
+fn an_interrupt_stops_a_timed_drag_mid_path_and_releases_only_its_button() {
+    let sink = std::sync::Arc::new(HarshSink::new(true));
+    let d = std::sync::Arc::new(Driver::with_sink(
+        sink.clone(),
+        InputConfig { timing: Timing::ZERO, ..InputConfig::default() },
+    ));
+    // Held by an earlier operation: an interrupt is not release_all and leaves it alone.
+    d.key_down(Key::Shift, Modifiers::NONE).unwrap();
+    sink.inner.take();
+    let interrupt = Interrupt::new();
+    let dragger = {
+        let (d, interrupt) = (d.clone(), interrupt.clone());
+        // ~3600 drag events over 30 s if nothing stopped it.
+        let path = [p(0.0, 0.0), p(300.0, 300.0)];
+        std::thread::spawn(move || {
+            interrupt.run(|| d.drag(&path, MouseButton::Left, Duration::from_secs(30)))
+        })
+    };
+    std::thread::sleep(Duration::from_millis(40));
+    let tripped = std::time::Instant::now();
+    interrupt.trip();
+    let result = dragger.join().unwrap();
+    assert!(tripped.elapsed() < Duration::from_millis(500), "stopped late: {:?}", tripped.elapsed());
+    assert!(matches!(result, Err(Error::Cancelled(_))), "{result:?}");
+
+    let steps = sink.inner.take();
+    let events: Vec<SynthEvent> =
+        steps.iter().filter_map(|s| if let Step::Event(e) = s { Some(*e) } else { None }).collect();
+    assert!(events.len() < 100, "the drag stopped early ({} events)", events.len());
+    assert!(matches!(events[1], SynthEvent::Mouse(m) if m.kind == T::LeftMouseDown));
+    let last = events.last().unwrap();
+    assert!(matches!(last, SynthEvent::Mouse(m) if m.kind == T::LeftMouseUp), "{last:?}");
+    // Released where the pointer got to, not at the end of the path.
+    let SynthEvent::Mouse(up) = last else { unreachable!() };
+    assert!(up.at.x < 300.0, "released at {:?}", up.at);
+    // Pauses were sliced so the trip was seen part way through one.
+    assert!(steps.iter().all(|s| !matches!(s, Step::Sleep(t) if *t > Interrupt::SLICE)));
+    let held = d.held();
+    assert!(held.buttons.is_empty(), "{held:?}");
+    assert_eq!(held.keys, [kvk::SHIFT]);
+
+    // Outside the interrupt, the driver carries on normally.
+    d.drag(&[p(1.0, 1.0), p(2.0, 2.0)], MouseButton::Left, Duration::ZERO).unwrap();
+    d.release_all().unwrap();
+}
+
+#[test]
+fn an_already_tripped_interrupt_sends_nothing() {
+    let d = driver();
+    let interrupt = Interrupt::new();
+    interrupt.trip();
+    let result = interrupt.run(|| d.drag(&[p(0.0, 0.0), p(9.0, 9.0)], MouseButton::Left, Duration::ZERO));
+    assert!(matches!(result, Err(Error::Cancelled(_))), "{result:?}");
+    assert!(shown(&d).is_empty());
+    assert!(d.held().is_empty());
+}
+
+#[test]
 fn operations_after_release_all_run_normally() {
     let d = driver();
     d.release_all().unwrap();

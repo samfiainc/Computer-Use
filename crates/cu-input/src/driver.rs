@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
-use cu_core::{Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Point, Result};
+use cu_core::{Error, InputDriver, Interrupt, Key, KeyChord, Modifiers, MouseButton, Point, Result};
 
 use crate::config::{InputConfig, KeyRepeat, PasteOptions, PasteRestore, TextOptions, TextStrategy};
 use crate::event::{
@@ -39,6 +39,9 @@ const MAX_BUTTON: u8 = 31;
 /// * [`Driver::release_all`] (also reachable as [`InputDriver::release_all`]) interrupts an
 ///   operation running on another thread: that operation stops before its next press, move or
 ///   text event, rolls back with [`Error::Cancelled`], and then everything is released.
+/// * So does tripping a [`cu_core::Interrupt`] the operation runs inside
+///   ([`Interrupt::run`]), except that only what *that* operation pressed is released: a timed
+///   drag stops within [`Interrupt::SLICE`] with its button let go where the pointer is.
 pub struct Driver<S: EventSink> {
     sink: S,
     state: Mutex<State>,
@@ -186,15 +189,20 @@ struct Ctx<'a, S: EventSink> {
 }
 
 impl<S: EventSink> Ctx<'_, S> {
+    /// Whether this operation should stop: `release_all` ran since it started, or an
+    /// [`Interrupt`] installed around it on this thread tripped.
     #[inline]
     fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed) != self.generation
+        self.cancel.load(Ordering::Relaxed) != self.generation || Interrupt::interrupted()
     }
 
     #[inline]
     fn post(&mut self, event: SynthEvent) -> Result<()> {
         if !event.is_release() && self.cancelled() {
-            return Err(Error::Cancelled("input released by release_all".into()));
+            if self.cancel.load(Ordering::Relaxed) != self.generation {
+                return Err(Error::Cancelled("input released by release_all".into()));
+            }
+            return Err(Interrupt::error());
         }
         self.sink.post(&event)?;
         if let Some(p) = event.location() {
@@ -214,10 +222,22 @@ impl<S: EventSink> Ctx<'_, S> {
         Ok(())
     }
 
+    /// Pause through the sink. Skipped once cancelled; inside [`Interrupt::run`] it is taken in
+    /// slices of at most [`Interrupt::SLICE`] so a trip is noticed part way through.
     #[inline]
     fn sleep(&self, d: Duration) {
-        if !d.is_zero() && !self.cancelled() {
+        if d.is_zero() || self.cancelled() {
+            return;
+        }
+        if !Interrupt::active() {
             self.sink.sleep(d);
+            return;
+        }
+        let mut left = d;
+        while !left.is_zero() && !self.cancelled() {
+            let slice = left.min(Interrupt::SLICE);
+            self.sink.sleep(slice);
+            left -= slice;
         }
     }
 
@@ -1037,7 +1057,8 @@ impl<S: EventSink> InputDriver for Driver<S> {
     }
 
     /// With a non-zero `duration`, the path is resampled into evenly spaced drag events
-    /// (~120 Hz, or the eased-motion rate) so the target sees continuous movement.
+    /// (~120 Hz, or the eased-motion rate) so the target sees continuous movement. Inside
+    /// [`Interrupt::run`], a trip stops it between events and releases the button.
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         path.iter().try_for_each(|&p| check_point(p))?;
         let b = cg_button(button)?;
