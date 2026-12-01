@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
-    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, Element, ElementId,
-    Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result, Tree, TreeOptions,
-    WindowId, WindowInfo,
+    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
+    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
+    ScreenCapture, Tree, TreeOptions, WindowId, WindowInfo,
 };
 use cu_safety::{
     AbortHandle, AuditLog, AuditOptions, AuditReader, ConfirmRequest, GuardedBackend, ManualClock, Outcome,
@@ -849,6 +849,44 @@ fn region_evasion() {
         modifiers: Modifiers::NONE,
     }));
     assert!(mock.events().is_empty(), "{:?}", mock.events());
+}
+
+/// A screen whose display list cannot be read.
+struct NoDisplays(MockComputer);
+
+impl ScreenCapture for NoDisplays {
+    fn displays(&self) -> Result<Vec<DisplayInfo>> {
+        Err(Error::Unsupported("display list".into()))
+    }
+    fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
+        self.0.capture(options)
+    }
+}
+
+/// R1b: without display bounds an off-screen point (which the system moves to the screen
+/// edge) cannot be recognised, so pointer actions fail closed while regions or app rules
+/// depend on where they land.
+#[test]
+fn unknown_displays_fail_closed() {
+    let mock = world();
+    let blind = || Backend { screen: Arc::new(NoDisplays(mock.clone())), ..mock.backend() };
+    let menu_bar = Rect::new(0.0, 0.0, 1280.0, 24.0);
+    let (_g, backend) = guard_on(blind(), |p| p.regions.deny = vec![menu_bar]);
+    for attempt in [
+        Action::click(Point::new(640.0, -5.0)),
+        Action::click(SAFE),
+        Action::MouseMove { to: SAFE },
+        Action::Scroll { at: Some(SAFE), dx: 0.0, dy: 1.0 },
+    ] {
+        let reason = blocked(backend.perform(&attempt));
+        assert!(reason.contains("display list"), "{reason}");
+    }
+    let (_g, backend) = guard_on(blind(), |p| p.apps.deny = vec!["Terminal".into()]);
+    blocked(backend.perform(&Action::click(Point::new(1000.0, -40.0))));
+    assert!(mock.events().is_empty(), "{:?}", mock.events());
+    // With nothing that depends on where the pointer lands, there is nothing to protect.
+    let (_g, backend) = guard_on(blind(), |_| {});
+    backend.perform(&Action::click(SAFE)).unwrap();
 }
 
 // ---------------------------------------------------------------------------------------------

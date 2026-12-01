@@ -130,7 +130,8 @@ struct Snapshot {
     at: Duration,
     windows: Vec<WindowInfo>,
     apps: Vec<AppInfo>,
-    /// Display bounds; empty when the backend could not list them.
+    /// Display bounds; empty when the backend could not list them, in which case pointer
+    /// actions under region or app rules are refused.
     displays: Vec<Rect>,
     error: Option<String>,
 }
@@ -504,6 +505,15 @@ impl Shared {
         let (snapshot, fresh) = self.snapshot(now, false);
         if let (true, Some(error)) = (enforce, &snapshot.error) {
             return Ok(Decision::Deny(format!("cannot identify the target of {}: {error}", op.kind())));
+        }
+        if pointer && snapshot.displays.is_empty() && (regions || policy.has_target_rules()) {
+            // Without display bounds an off-screen point cannot be told apart, and the system
+            // moves such points to the nearest screen edge, into whatever region or window is
+            // there.
+            return Ok(Decision::Deny(format!(
+                "cannot check where {} lands: the display list is unavailable",
+                op.kind()
+            )));
         }
         if pointer {
             let off = match op {

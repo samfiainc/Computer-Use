@@ -134,6 +134,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 |---|---|---|
 | Off-screen points (the OS clamps `(640, -5)` into a menu-bar region) | fixed (points must be on a display) | `region_evasion` |
 | NaN / infinite coordinates and scroll deltas | fixed | same |
+| Off-screen points while the display list cannot be read (the on-screen check passed everything) | fixed (pointer actions refused while regions or app rules exist) | `unknown_displays_fail_closed` |
 | Drag through a region between two allowed points; drag through off-screen space | fixed | same, `off_limits_regions_and_safe_release` |
 | Scroll or click "at the cursor" with the cursor parked in a region | fixed (checked point is the delivered point) | same |
 
