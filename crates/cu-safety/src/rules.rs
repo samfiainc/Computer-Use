@@ -668,6 +668,13 @@ impl CompiledPolicy {
         let m = chord.modifiers;
         if keys.deny_non_ascii_shortcuts && (m.cmd || m.ctrl) {
             if let Key::Char(c) = key {
+                if c.is_control() {
+                    // Not on any layout: the driver sends it on another key's keycode.
+                    return Decision::Deny(format!(
+                        "key chord {chord} uses control character U+{:04X} as its key; send the named key",
+                        u32::from(c)
+                    ));
+                }
                 if !c.is_ascii() {
                     return Decision::Deny(format!(
                         "key chord {chord} uses a non-ASCII key with cmd/ctrl, which macOS may match to a different shortcut"

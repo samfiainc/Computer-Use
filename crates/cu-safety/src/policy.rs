@@ -131,7 +131,9 @@ pub struct KeyRules {
     pub deny_launchers: Option<bool>,
     /// Refuse `cmd` / `ctrl` chords whose key is a non-ASCII character. macOS matches
     /// shortcuts by key position on non-Latin layouts, so `cmd+й` is `cmd+q` on a Russian
-    /// layout; no real shortcut needs this.
+    /// layout; no real shortcut needs this. Control characters that are not a named key
+    /// (`\u{1}`, `\u{11}`, ...) are refused the same way: no layout has them, and the driver
+    /// sends them on another key's keycode.
     pub deny_non_ascii_shortcuts: bool,
     /// Let typed text contain control characters other than newline, carriage return and
     /// tab: escape, backspace, delete, the other C0 controls, and Unicode bidirectional

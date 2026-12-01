@@ -89,6 +89,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Modifiers handed to the low-level `key_down(key, modifiers)`, which the driver holds until that key is released, then `q` or typed text | fixed (held with the key) | `modifiers_held_by_a_key_down` |
 | `type_text` with escape, backspace, C0 controls, bidi overrides, zero-width chars | fixed (`keys.allow_text_control_chars`) | `control_characters_in_typed_text` |
 | Non-Latin layouts: `cmd+й` triggers `cmd+q` on a Russian layout | fixed (`keys.deny_non_ascii_shortcuts`) | `non_ascii_shortcuts` |
+| Unnamed control characters as chord keys: `cmd+\u{1}` goes out on the `a` key's keycode (`cmd+a` to the system) | fixed (same setting) | same |
 | Lock / log out / force quit / empty trash / screenshot shortcuts when a policy rewrites `deny_chords` | fixed (`keys.deny_system_shortcuts`) | `system_shortcuts_are_denied_regardless_of_the_chord_list` |
 | Spotlight, app switcher, Mission Control, Spaces, Dock / menu-bar keyboard focus, Globe-key shortcuts | fixed under allow lists (`keys.deny_launchers`) | `launchers_are_denied_under_an_allow_list` |
 | Media keys, F-keys | by design (no control gain) | `media_and_function_keys_pass` |

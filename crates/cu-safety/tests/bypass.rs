@@ -339,6 +339,14 @@ fn non_ascii_shortcuts() {
     backend.perform(&with(Key::Char('й'), Modifiers::NONE)).unwrap();
     backend.perform(&Action::type_text("привет")).unwrap();
     backend.perform(&with(Key::Char('é'), Modifiers::ALT)).unwrap();
+    // Control characters with no key of their own are not on any layout either: the driver
+    // sends them on the `a` key's keycode, which the system matches as `cmd+a`.
+    for c in ['\u{1}', '\u{3}', '\u{11}', '\u{1f}'] {
+        let reason = blocked(backend.perform(&with(Key::Char(c), Modifiers::CMD)));
+        assert!(reason.contains("control character"), "{c:?}: {reason}");
+    }
+    // Those that name a key are that key.
+    backend.perform(&with(Key::Char('\t'), Modifiers::SHIFT)).unwrap();
 }
 
 /// K7: system shortcuts stay denied when a policy replaces `deny_chords`.
