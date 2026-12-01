@@ -7,22 +7,28 @@ pub(crate) const MACHINE: &str = if cfg!(windows) {
     "this Windows PC"
 } else if cfg!(target_os = "macos") {
     "this Mac"
+} else if cfg!(target_os = "linux") {
+    "this Linux desktop"
 } else {
     "this computer"
 };
 
 /// The copy and save shortcuts, for examples.
-pub(crate) const COPY: &str = if cfg!(windows) { "ctrl+c" } else { "cmd+c" };
-pub(crate) const SAVE: &str = if cfg!(windows) { "ctrl+s" } else { "cmd+s" };
+pub(crate) const COPY: &str = if cfg!(any(windows, target_os = "linux")) { "ctrl+c" } else { "cmd+c" };
+pub(crate) const SAVE: &str = if cfg!(any(windows, target_os = "linux")) { "ctrl+s" } else { "cmd+s" };
 /// A shortcut with two modifiers, for examples.
-pub(crate) const REOPEN_TAB: &str = if cfg!(windows) { "ctrl+shift+t" } else { "cmd+shift+t" };
+pub(crate) const REOPEN_TAB: &str =
+    if cfg!(any(windows, target_os = "linux")) { "ctrl+shift+t" } else { "cmd+shift+t" };
 /// Modifiers to hold during a click, for examples.
-pub(crate) const HELD: &str = if cfg!(windows) { "ctrl+shift" } else { "cmd+shift" };
+pub(crate) const HELD: &str =
+    if cfg!(any(windows, target_os = "linux")) { "ctrl+shift" } else { "cmd+shift" };
 
 /// One sentence on the modifier names, for the key tools.
 pub(crate) const MODIFIER_NOTE: &str = if cfg!(windows) {
     "Modifiers: ctrl, shift, alt (cmd is accepted and also means Ctrl); super or win is the Windows key \
      (\"super+r\")."
+} else if cfg!(target_os = "linux") {
+    "Modifiers: ctrl, shift, alt; super or cmd is the desktop Super key (use ctrl for copy/save)."
 } else {
     "Modifiers: cmd, shift, alt, ctrl, fn."
 };

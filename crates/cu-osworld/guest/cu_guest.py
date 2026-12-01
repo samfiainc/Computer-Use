@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""In-guest helper for cu-osworld.
+"""OSWorld guest and local Linux helper for cu-osworld.
 
-Runs inside the OSWorld Ubuntu guest through the control server's /execute endpoint:
+Runs inside an OSWorld Ubuntu guest through /execute, or as a persistent local Linux helper:
 
     python3 /tmp/cu_guest_<hash>.py '<json request>'
+    python3 -u -c '<helper source>' --serve
 
 A request is {"ops": [op, ...]}; each op is {"op": name, ...}. Ops run in order and stop at the
 first failure. The reply, on stdout, is a JSON list with one {"ok": true, "result": ...} or
 {"ok": false, "kind": ..., "error": ...} per op that ran. Several ops in one request are how the
-Rust side batches input into a single HTTP round trip.
+Rust side batches operations into a single transport round trip.
 
-Everything here uses what the published image already ships: pyautogui (input, as OSWorld's own
-agents do), python-xlib (windows, cursor, characters pyautogui cannot type), pyatspi and lxml
-(the accessibility tree, in the same XML dialect as the server's /accessibility endpoint).
+Optional Python dependencies are imported only by the operations that need them.
 """
 import json
 import os
 import subprocess
 import sys
 import time
+import base64
+import io
 
 NS = {
     "st": "https://accessibility.ubuntu.example.org/ns/state",
@@ -41,6 +42,9 @@ class OpError(Exception):
 # --- X11: windows, cursor, screen -----------------------------------------------------------
 
 _display = None
+LOCAL_SERVE = False
+_held_keys = set()
+_held_buttons = set()
 
 
 def xdisplay():
@@ -138,6 +142,17 @@ def op_screen(op):
     return [s.width_in_pixels, s.height_in_pixels]
 
 
+def op_screenshot(op):
+    try:
+        from PIL import ImageGrab
+        image = ImageGrab.grab(xdisplay=os.environ.get("DISPLAY"))
+    except Exception as e:
+        raise OpError("platform", "local screenshot needs Pillow and an accessible X11 DISPLAY: %s" % e)
+    output = io.BytesIO()
+    image.save(output, format="PNG", compress_level=1)
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 def _wmctrl(*args):
     r = subprocess.run(["wmctrl", *args], capture_output=True, text=True, timeout=10)
     if r.returncode != 0:
@@ -166,11 +181,15 @@ def op_activate(op):
 
 def op_quit(op):
     pid = int(op["pid"])
+    if pid <= 0:
+        raise OpError("invalid_argument", "pid must be positive")
     wins = _windows_of(pid)
     if wins:
         for w in wins:
             _wmctrl("-i", "-c", hex(w["id"]))
         return None
+    if LOCAL_SERVE:
+        raise OpError("not_found", "pid %d has no window; refusing to signal an unverified process" % pid)
     try:
         os.kill(pid, 15)
     except ProcessLookupError:
@@ -351,9 +370,12 @@ _pag = None
 def pag():
     global _pag
     if _pag is None:
-        import pyautogui
-        pyautogui.FAILSAFE = False
-        pyautogui.PAUSE = 0.02
+        try:
+            import pyautogui
+        except Exception as e:
+            raise OpError("platform", "Linux input requires pyautogui: %s" % e)
+        pyautogui.FAILSAFE = LOCAL_SERVE
+        pyautogui.PAUSE = 0 if LOCAL_SERVE else 0.02
         # The same shift-character table OSWorld's controller patches in: on the image's
         # keymap "<" is produced without shift.
         linux_shift = '~!@#$%^&*()_+{}|:">?'
@@ -423,11 +445,15 @@ def _button(name):
 def _mods_down(mods):
     for m in mods:
         pag().keyDown(m)
+        if LOCAL_SERVE:
+            _held_keys.add(m)
 
 
 def _mods_up(mods):
     for m in reversed(mods):
         pag().keyUp(m)
+        if LOCAL_SERVE:
+            _held_keys.discard(m)
 
 
 def _key(name):
@@ -464,10 +490,16 @@ def run_event(ev):
     elif kind == "down":
         _, x, y, button, mods = ev
         _mods_down(mods)
-        p.mouseDown(x, y, button=_button(button))
+        button = _button(button)
+        p.mouseDown(x, y, button=button)
+        if LOCAL_SERVE:
+            _held_buttons.add(button)
     elif kind == "up":
         _, x, y, button, mods = ev
-        p.mouseUp(x, y, button=_button(button))
+        button = _button(button)
+        p.mouseUp(x, y, button=button)
+        if LOCAL_SERVE:
+            _held_buttons.discard(button)
         _mods_up(mods)
     elif kind == "drag_to":
         _drag_to(ev[1], ev[2], ev[3] if len(ev) > 3 else 120)
@@ -481,9 +513,15 @@ def run_event(ev):
             p.hscroll(int(dx))
     elif kind == "key_down":
         _mods_down(ev[2])
-        p.keyDown(_key(ev[1]))
+        key = _key(ev[1])
+        p.keyDown(key)
+        if LOCAL_SERVE:
+            _held_keys.add(key)
     elif kind == "key_up":
-        p.keyUp(_key(ev[1]))
+        key = _key(ev[1])
+        p.keyUp(key)
+        if LOCAL_SERVE:
+            _held_keys.discard(key)
         _mods_up(ev[2])
     elif kind == "chord":
         _, key, mods = ev
@@ -498,6 +536,19 @@ def run_event(ev):
     elif kind == "sleep":
         time.sleep(ev[1] / 1000.0)
     elif kind == "release_all":
+        if LOCAL_SERVE:
+            failsafe = p.FAILSAFE
+            p.FAILSAFE = False
+            try:
+                for button in tuple(_held_buttons):
+                    p.mouseUp(button=button)
+                    _held_buttons.discard(button)
+                for key in tuple(_held_keys):
+                    p.keyUp(key)
+                    _held_keys.discard(key)
+            finally:
+                p.FAILSAFE = failsafe
+            return None
         from Xlib import X
         from Xlib.ext import xtest
         d = xdisplay()
@@ -520,8 +571,24 @@ def op_input(op):
 
 # --- accessibility ------------------------------------------------------------------------------
 
+def require_atspi():
+    try:
+        import pyatspi
+    except Exception as e:
+        raise OpError("platform", "Linux accessibility requires pyatspi: %s" % e)
+    return pyatspi
+
+
+def require_lxml():
+    try:
+        import lxml.etree
+    except Exception as e:
+        raise OpError("platform", "Linux accessibility requires lxml: %s" % e)
+    return lxml.etree
+
+
 def _apps():
-    import pyatspi
+    pyatspi = require_atspi()
     desktop = pyatspi.Registry.getDesktop(0)
     out = []
     for i in range(desktop.childCount):
@@ -584,7 +651,7 @@ def _target_app(target):
     if app is None:
         # Some toolkits report a wrapper's pid on the window; fall back to the app whose
         # window is marked active.
-        import pyatspi
+        pyatspi = require_atspi()
         for cand in _apps():
             try:
                 for i in range(min(cand.childCount, 32)):
@@ -606,8 +673,8 @@ class Walk:
         self.truncated = False
 
     def node(self, acc, path, depth, in_calc):
-        import lxml.etree
-        import pyatspi
+        lxml = require_lxml()
+        pyatspi = require_atspi()
         self.count += 1
         attrs = {}
         try:
@@ -674,12 +741,12 @@ class Walk:
         except Exception:
             pass
         try:
-            xml = lxml.etree.Element(tag, attrib=attrs, nsmap=NS)
+            xml = lxml.Element(tag, attrib=attrs, nsmap=NS)
         except ValueError:
             # Control characters or an invalid role name: keep the node, drop what XML rejects.
             clean = {k: "".join(c for c in v if c >= " " or c in "\t\n") for k, v in attrs.items()}
             safe = "".join(c if c.isalnum() or c == "-" else "-" for c in tag) or "unknown"
-            xml = lxml.etree.Element(safe if safe[0].isalpha() else "unknown", attrib=clean, nsmap=NS)
+            xml = lxml.Element(safe if safe[0].isalpha() else "unknown", attrib=clean, nsmap=NS)
         if text:
             try:
                 xml.text = text
@@ -730,7 +797,7 @@ class Walk:
         window the other ordinary frames are left out too: they are behind it, and each can be
         asked for by window id.
         """
-        import pyatspi
+        pyatspi = require_atspi()
         try:
             states = child.getState()
             if depth >= 2:
@@ -747,7 +814,7 @@ class Walk:
         Same scan as the OSWorld server: walk rows from the top, and within a row the columns
         from the first showing one until one is not showing.
         """
-        import pyatspi
+        pyatspi = require_atspi()
         try:
             cols = table.queryTable().nColumns
         except Exception:
@@ -786,17 +853,17 @@ class Walk:
 
 
 def op_tree(op):
-    import lxml.etree
+    lxml = require_lxml()
     app, pid = _target_app(op.get("target", "active"))
     walk = Walk(bool(op.get("visible_only", True)), int(op.get("max_depth") or 60),
                 int(op.get("max_nodes") or 6000), time.time() + float(op.get("timeout") or 20.0))
-    root = lxml.etree.Element("desktop-frame", nsmap=NS)
+    root = lxml.Element("desktop-frame", nsmap=NS)
     node = walk.node(app, "", 1, False)
     node.set("pid", str(pid))
     root.append(node)
     if walk.truncated:
         root.set("truncated", "true")
-    return lxml.etree.tostring(root, encoding="unicode")
+    return lxml.tostring(root, encoding="unicode")
 
 
 def _resolve(element):
@@ -876,19 +943,37 @@ def op_focus(op):
 
 
 def op_ping(op):
-    return {"version": 1, "display": os.environ.get("DISPLAY", "")}
+    if not LOCAL_SERVE:
+        return {"version": 1, "display": os.environ.get("DISPLAY", "")}
+    if not os.environ.get("DISPLAY"):
+        raise OpError("platform", "local Linux helper requires an accessible X11 DISPLAY (DISPLAY is unset)")
+    try:
+        screen = xdisplay().screen()
+    except Exception as e:
+        raise OpError("platform", "local helper requires python-xlib and a reachable X11 DISPLAY=%r: %s" % (os.environ.get("DISPLAY", ""), e))
+    return {
+        "version": 1,
+        "display": os.environ.get("DISPLAY", ""),
+        "width": screen.width_in_pixels,
+        "height": screen.height_in_pixels,
+        "pid": os.getpid(),
+    }
 
 
 OPS = {
     "ping": op_ping, "windows": op_windows, "cursor": op_cursor, "screen": op_screen,
+    "screenshot": op_screenshot,
     "focus_window": op_focus_window, "activate": op_activate, "quit": op_quit,
     "launch": op_launch, "open": op_open, "input": op_input, "tree": op_tree,
     "action": op_action, "set_value": op_set_value, "focus": op_focus,
 }
 
 
-def main():
-    request = json.loads(sys.argv[1]) if len(sys.argv) > 1 else json.load(sys.stdin)
+MAX_REQUEST_BYTES = 64 * 1024 * 1024
+MAX_REPLY_BYTES = 256 * 1024 * 1024
+
+
+def run_request(request):
     out = []
     for op in request.get("ops", []):
         try:
@@ -902,7 +987,42 @@ def main():
         except Exception as e:  # noqa: BLE001 - reported to the caller, never swallowed
             out.append({"ok": False, "kind": "platform", "error": "%s: %s" % (type(e).__name__, e)})
             break
-    sys.stdout.write(json.dumps(out))
+    return out
+
+
+def serve():
+    global LOCAL_SERVE
+    LOCAL_SERVE = True
+    source = sys.stdin.buffer
+    sink = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.stdout = sys.stderr
+    while True:
+        line = source.readline(MAX_REQUEST_BYTES + 1)
+        if not line:
+            return
+        if len(line) > MAX_REQUEST_BYTES and not (len(line) == MAX_REQUEST_BYTES + 1 and line.endswith(b"\n")):
+            while line and not line.endswith(b"\n"):
+                line = source.readline(MAX_REQUEST_BYTES + 1)
+            response = [{"ok": False, "kind": "invalid_argument", "error": "request frame exceeds 64 MiB"}]
+        else:
+            try:
+                response = run_request(json.loads(line))
+            except Exception as e:
+                response = [{"ok": False, "kind": "invalid_argument", "error": "invalid JSON request: %s" % e}]
+        encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > MAX_REPLY_BYTES:
+            encoded = b'[{"ok":false,"kind":"platform","error":"reply frame exceeds 256 MiB"}]'
+        sink.write(encoded + b"\n")
+        sink.flush()
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--serve":
+        serve()
+        return
+    request = json.loads(sys.argv[1]) if len(sys.argv) > 1 else json.load(sys.stdin)
+    sys.stdout.write(json.dumps(run_request(request)))
 
 
 if __name__ == "__main__":
