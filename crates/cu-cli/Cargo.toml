@@ -27,6 +27,7 @@ cu-daemon = { path = "../cu-daemon", version = "0.1.0" }
 cu-image = { path = "../cu-image", version = "0.1.0" }
 cu-mcp = { path = "../cu-mcp", version = "0.1.0", features = ["full"] }
 cu-observe = { path = "../cu-observe", version = "0.1.0" }
+cu-osworld = { path = "../cu-osworld", version = "0.1.0" }
 cu-query = { path = "../cu-query", version = "0.1.0" }
 cu-record = { path = "../cu-record", version = "0.1.0" }
 cu-safety = { path = "../cu-safety", version = "0.1.0" }
