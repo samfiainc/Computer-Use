@@ -398,9 +398,8 @@ jobs:
         run: scripts/doctest-docs.sh
 
   linux:
-    # Platform crates must still compile off macOS (they return Error::Unsupported there).
-    # Compile only: there is nothing to exercise on Linux beyond what the macOS jobs test.
-    name: linux (compile only)
+    # Unit/protocol tests plus read-only capture and AT-SPI on an isolated X11 desktop.
+    name: linux (X11 and harnesses)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -409,12 +408,26 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: |
-          rustup toolchain install "$RUST_PINNED" --profile minimal --no-self-update
+          rustup toolchain install "$RUST_PINNED" --profile minimal --component clippy --no-self-update
           rustup default "$RUST_PINNED"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo check --workspace --all-targets --locked
+
+      - name: Clippy (Linux and harness paths)
+        run: cargo clippy -p cu-linux -p cu-osworld -p computer-use -p cu-cli -p cu-mcp --all-targets --locked -- -D warnings $MSRV_LINTS
+      - name: Unit and protocol tests (no desktop required)
+        run: cargo test -p cu-linux -p cu-osworld -p computer-use -p cu-cli -p cu-mcp --locked
+      - name: Minimal facade and transport features
+        run: |
+          cargo check -p computer-use --no-default-features --locked
+          cargo check -p computer-use --no-default-features --features remote --locked
+          cargo test -p cu-osworld --no-default-features --locked
+      - name: Install isolated desktop fixtures
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb xauth dbus-x11 openbox python3-xlib python3-pil python3-pyatspi python3-lxml python3-gi gir1.2-gtk-3.0
+      - name: Read-only X11 integration (no input injection)
+        run: scripts/linux-smoke.sh
 
   msrv:
     # Proves `rust-version` in the root manifest: everything, tests and benches included,
