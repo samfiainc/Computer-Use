@@ -148,11 +148,15 @@ binary encoding of an existing message never changes within a revision.
   `"cancelled"`;
 * if it is a running `perform` of a `wait` action, or an `act_and_observe` that is waiting, it
   answers `cancelled`;
+* if it is a running `drag` (or `perform` of a `drag` action) with a non-zero `duration_ms`, the
+  drag stops within a few milliseconds, before its next move, with its button released where
+  the pointer got to, and the request answers `cancelled`; a timed `drag` step inside a `batch`
+  or `act_and_observe` stops the same way and the batch reports `"cancelled"`;
 * otherwise (already finished, unknown id, or a call that cannot be interrupted) nothing
   happens and the request's normal answer stands.
 
-A client that closes its connection while a `batch` or wait is running has the request stopped
-at the next step, as if cancelled (a client that only shut down its sending side, and is still
+A client that closes its connection while a `batch`, wait or timed drag is running has the
+request stopped at the next step, as if cancelled (a client that only shut down its sending side, and is still
 reading, is left alone).
 
 ## 4. Errors
@@ -467,7 +471,9 @@ Subscriptions end with `unsubscribe` or with the connection.
 
 A daemon-wide emergency stop, meant to be wired to a global hotkey by the hosting process. While
 engaged, every ✎ method except `release_all` fails with `blocked`, a running `batch` stops
-before its next step, and observation (capture, tree, queries) keeps working. Engaging it
+before its next step, a timed drag in progress stops before its next move (its button released
+where the pointer got to; the request answers `blocked`), and observation (capture, tree,
+queries) keeps working. Engaging it
 releases every key and button the input driver holds; so does shutting the daemon down. Any client may engage it with
 `set_kill_switch {engaged: true}`; releasing it over the wire is refused unless the daemon was
 configured to allow it.

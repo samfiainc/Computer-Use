@@ -122,6 +122,7 @@ over, with these differences:
 | Cancel floods | Pending cancel ids live in a hash set (previously a vector scanned per message). |
 | Abandoned long requests | A client that disconnects during a `batch` or wait has it stopped at the next step instead of holding the input lock on behalf of nobody (detected with a zero-byte send, so half-closed clients that still read are unaffected). A lone `wait` does not take the input lock at all. |
 | Held keys | Engaging the kill switch and shutting down call `InputDriver::release_all`; `release_all` is allowed while the kill switch is engaged. |
+| A drag in progress | A timed drag (`drag`, or a `drag` action in `perform`, `batch` or `act_and_observe`) is still one `InputDriver::drag` call, so wrapping backends see what they always did (cu-safety checks the whole path, cu-record records one drag), but it runs inside a `cu_core::Interrupt` on a helper thread while the connection thread watches for `cancel` and hang-ups. The kill switch and shutdown trip it directly, before `release_all`. The drag stops before its next move (pauses are taken in 2 ms slices), releases its button where the pointer got to, and returns, freeing the input lock: about 1-2 ms for the kill switch and 2-5 ms for a `cancel` round trip in the mock-backed tests (`kill_switch_stops_a_drag_mid_path_and_frees_the_input_lock`, `cancel_stops_a_drag_mid_path_and_frees_the_input_lock`, `daemon_kill_switch_stops_a_guarded_recorded_drag_mid_path`). A `cancel` releases only the drag's own button; the kill switch still releases everything. |
 
 ## Verification
 
@@ -191,6 +192,14 @@ Found in a later review of the IPC surface, all fixed:
     ring's initialisation. Both now open with `O_NOFOLLOW | O_NONBLOCK` and require a regular
     file of the user's (`planted_fifos_and_links_are_refused_without_blocking`).
 
+Previously listed as not defended, now fixed:
+
+24. The kill switch and `cancel` could not stop a drag already in progress: `InputDriver::drag`
+    is one backend call that sleeps between points for up to `duration_ms`, so the pointer kept
+    moving to the end of the path with the input lock held (the kill switch only released the
+    button). Timed drags now run inside a `cu_core::Interrupt` that the kill switch, shutdown,
+    `cancel` and a hang-up trip; see "A drag in progress" above.
+
 ## Not defended
 
 * **Same-user processes** are trusted completely (see the threat model). They can also open the
@@ -204,12 +213,11 @@ Found in a later review of the IPC surface, all fixed:
 * **Denial of service by another local user** who pre-creates `/tmp/cu-<uid>` when the daemon
   falls back to it (no usable `HOME`): the daemon refuses the directory and does not start, and
   clients refuse to talk to an impostor.
+* **Drags in backends that ignore `cu_core::Interrupt`.** Stopping a drag part way needs the
+  backend's own `drag` to pace with `Interrupt::sleep` or check `Interrupt::interrupted`.
+  cu-input's driver, cu-core's default `drag` and cu-safety's guard do; a backend that sends a
+  whole drag in one go elsewhere (cu-osworld's guest and VNC drivers, or another daemon behind
+  a `cu_daemon::Client`) still runs it to the end, with only `release_all` (kill switch) to
+  cut it short.
 * **Input-lock fairness.** A same-user client may hold the input lock for as long as its batch
   says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it between steps.
-* **A drag already in progress.** `drag` (and a `drag` action inside a `batch`) is one backend
-  call, `InputDriver::drag`, which sleeps between points for up to `duration_ms` (a `u32`).
-  The kill switch releases the held button at once (`release_all`) and blocks every later
-  step, but the backend call itself runs to the end of its path, moving the pointer, and keeps
-  the input lock meanwhile; `cancel` cannot interrupt it either. Interrupting it would mean
-  the daemon decomposing drags into primitive calls, which would change what wrapping
-  backends (`cu-safety` path checks, `cu-record`) see.
