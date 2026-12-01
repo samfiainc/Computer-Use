@@ -494,17 +494,19 @@ fn uia_speed_matrix_e_release_apps() {
     }
 }
 
-/// Shows the speed matrices in the CI log. Passing tests' output is not shown there and the job
-/// summary is not readable through the API, so this one reports by failing, with the tables
-/// as its message, whenever any were produced.
+/// Echoes the speed matrices. Passing tests' output is not shown in the CI log, so the tables
+/// are read from the job summary (`$GITHUB_STEP_SUMMARY`), where each group appends its own.
 #[test]
 #[ignore = "reports the speed matrix; Windows CI only (CU_LIVE_TESTS=1)"]
 fn uia_speed_matrix_z_report() {
     if !live() {
         return;
     }
-    let tables: Vec<String> = speed_tables().iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
-    assert!(tables.is_empty(), "REPORT ONLY, not a defect: the UIA speed matrices\n\n{}", tables.join("\n"));
+    for table in speed_tables() {
+        if let Ok(text) = std::fs::read_to_string(table) {
+            report(&text);
+        }
+    }
 }
 
 /// A window with one of each classic control kind (and a few the Win32 fast path must leave
