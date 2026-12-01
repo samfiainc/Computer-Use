@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796018150.246417,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Papers; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 $f - | he\"…","counted":true,"n":2,"ok":true,"t":1796018154.229719,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796018156.444449,"tool":"press_key"}
+{"action":"type \"clear; for f in deng* koh* niu*; do echo \\\"== $f\\\"; pdftotext -l 1 $f - | grep -v \"…","counted":true,"n":4,"ok":true,"t":1796018162.10435,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -l 1 niu*.pdf - | grep -B4 -A2 '@'; python3 -c 'import openpyxl\"…","counted":true,"n":5,"ok":true,"t":1796018168.827445,"tool":"type_text"}
+{"action":"type \"clear; python3 -c 'import openpyxl,os; wb=openpyxl.Workbook(); ws=wb.active; [ws\"…","counted":true,"n":6,"ok":true,"t":1796018184.819055,"tool":"type_text"}

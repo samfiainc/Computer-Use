@@ -1,0 +1,19 @@
+{"action":"click at (147, 186)","counted":true,"n":1,"ok":true,"t":1796014582.429429,"tool":"click"}
+{"action":"type \"A1\\n\"","counted":true,"n":2,"ok":true,"t":1796014582.681008,"tool":"type_text"}
+{"action":"click at (229, 76)","counted":true,"n":3,"ok":true,"t":1796014588.236313,"tool":"click"}
+{"action":"click at (371, 152)","counted":true,"n":4,"ok":true,"t":1796014591.398611,"tool":"click"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796014591.85555,"tool":"press_key"}
+{"action":"click at (1095, 633)","counted":true,"n":6,"ok":true,"t":1796014593.770366,"tool":"click"}
+{"action":"drag","counted":true,"n":7,"ok":true,"t":1796014598.484204,"tool":"drag"}
+{"action":"drag","counted":true,"n":8,"ok":true,"t":1796014599.619608,"tool":"drag"}
+{"action":"multi-click at (955, 579)","counted":true,"n":9,"ok":true,"t":1796014599.760971,"tool":"click"}
+{"action":"click at (898, 535)","counted":true,"n":10,"ok":true,"t":1796014602.783632,"tool":"click"}
+{"action":"click at (1082, 797)","counted":true,"n":11,"ok":true,"t":1796014603.559907,"tool":"click"}
+{"action":"click at (1270, 785)","counted":true,"n":12,"ok":true,"t":1796014603.943088,"tool":"click"}
+{"action":"click at (404, 76)","counted":true,"n":13,"ok":true,"t":1796014607.134187,"tool":"click"}
+{"action":"click at (566, 556)","counted":true,"n":14,"ok":true,"t":1796014608.08975,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":15,"ok":true,"t":1796014608.503677,"tool":"press_key"}
+{"action":"type \"Sheet2\\n\"","counted":true,"n":16,"ok":true,"t":1796014608.860864,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":17,"ok":true,"t":1796014609.118044,"tool":"press_key"}
+{"action":"press return","counted":true,"n":18,"ok":true,"t":1796014609.497972,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796014612.820766,"tool":"press_key"}

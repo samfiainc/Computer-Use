@@ -1,0 +1,12 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796017885.679129,"tool":"launch_app"}
+{"action":"type \"cd $(dirname $(find ~ -name answer_sheet0.docx | head -1)) && pwd && clear && py\"…","counted":true,"n":2,"ok":true,"t":1796017897.477775,"tool":"type_text"}
+{"action":"type \"clear && python3 -I -c \\\"import zipfile,re,glob\\nfor f in sorted(glob.glob('*.docx\"…","counted":true,"n":3,"ok":true,"t":1796017907.585782,"tool":"type_text"}
+{"action":"focus window 56623256","counted":true,"n":4,"ok":true,"t":1796017915.915099,"tool":"focus_window"}
+{"action":"multi-click at (147, 186)","counted":true,"n":5,"ok":true,"t":1796017922.61474,"tool":"click"}
+{"action":"type \"C3\\n\"","counted":true,"n":6,"ok":true,"t":1796017922.809203,"tool":"type_text"}
+{"action":"type \"1\\t1\\t0\\t1\\t1\\t0\\t1\\t0\\t1\\t1\\t70\\n1\\t1\\t1\\t1\\t0\\t0\\t1\\t0\\t1\\t1\\t70\\n0\\t1\\t1\\t1\\t1\\t1\\t1\\t0\\t1\\t1\\t80\\n1\\t1\\t1\\t1\\t0\\t1\"…","counted":true,"n":7,"ok":true,"t":1796017925.792802,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":8,"ok":true,"t":1796017926.004602,"tool":"press_key"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796017926.189262,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796017931.108542,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":11,"ok":true,"t":1796017938.055273,"tool":"launch_app"}
+{"action":"type \"clear; date; ls -l --time-style=full-iso ~/exam/\\n\"","counted":true,"n":12,"ok":true,"t":1796017939.947144,"tool":"type_text"}

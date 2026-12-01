@@ -1,0 +1,9 @@
+{"action":"multi-click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796015314.912247,"tool":"click"}
+{"action":"type \"C2\\n\"","counted":true,"n":2,"ok":true,"t":1796015315.097022,"tool":"type_text"}
+{"action":"click at (176, 76)","counted":true,"n":3,"ok":true,"t":1796015315.312877,"tool":"click"}
+{"action":"click at (266, 431)","counted":true,"n":4,"ok":true,"t":1796015318.344584,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796015318.518588,"tool":"press_key"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796015319.652977,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":7,"ok":true,"t":1796015324.667695,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":8,"ok":true,"t":1796015335.496677,"tool":"launch_app"}
+{"action":"type \"date; ls -l --time-style=full-iso ~/Freeze_row_column.xlsx; unzip -p ~/Freeze_ro\"…","counted":true,"n":9,"ok":true,"t":1796015339.917086,"tool":"type_text"}

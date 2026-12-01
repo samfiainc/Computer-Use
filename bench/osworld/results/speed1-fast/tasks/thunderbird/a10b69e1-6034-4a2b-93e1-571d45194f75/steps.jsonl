@@ -1,0 +1,10 @@
+{"action":"click at (247, 470)","counted":true,"n":1,"ok":true,"t":1796018625.507541,"tool":"click"}
+{"action":"press escape","counted":true,"n":2,"ok":true,"t":1796018632.220689,"tool":"press_key"}
+{"action":"click at (212, 431)","counted":true,"n":3,"ok":true,"t":1796018635.752884,"tool":"click"}
+{"action":"click at (315, 534)","counted":true,"n":4,"ok":true,"t":1796018636.30577,"tool":"click"}
+{"action":"type \"COMPANY\"","counted":true,"n":5,"ok":true,"t":1796018636.590456,"tool":"type_text"}
+{"action":"click at (1044, 636)","counted":true,"n":6,"ok":true,"t":1796018636.968351,"tool":"click"}
+{"action":"click at (212, 431)","counted":true,"n":7,"ok":true,"t":1796018637.48066,"tool":"click"}
+{"action":"click at (315, 534)","counted":true,"n":8,"ok":true,"t":1796018637.860208,"tool":"click"}
+{"action":"type \"UNIVERSITY\"","counted":true,"n":9,"ok":true,"t":1796018638.601682,"tool":"type_text"}
+{"action":"click at (1044, 636)","counted":true,"n":10,"ok":true,"t":1796018638.852258,"tool":"click"}

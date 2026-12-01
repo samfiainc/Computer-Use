@@ -1,0 +1,11 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796013808.350013,"tool":"click"}
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":2,"ok":true,"t":1796013808.901561,"tool":"type_text"}
+{"action":"click at (682, 392)","counted":true,"n":3,"ok":true,"t":1796013813.834016,"tool":"click"}
+{"action":"click at (682, 296)","counted":true,"n":4,"ok":true,"t":1796013820.02039,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796013820.361873,"tool":"launch_app"}
+{"action":"type \"clear; grep -rl funbrain ~/.config ~/.local/share/applications ~/snap/chromium/c\"…","counted":true,"n":6,"ok":true,"t":1796013829.656699,"tool":"type_text"}
+{"action":"type \"clear; grep -rli funbrain ~/snap/chromium/common/chromium --exclude-dir='*Cache*\"…","counted":true,"n":7,"ok":true,"t":1796013841.588564,"tool":"type_text"}
+{"action":"type \"clear; sleep 3; grep -o '\\\"session\\\":{[^}]*}' ~/snap/chromium/common/chromium/Defa\"…","counted":true,"n":8,"ok":true,"t":1796013859.678412,"tool":"type_text"}
+{"action":"type \"clear; cd ~/snap/chromium/common/chromium/Default; grep -o '\\\"session\\\":{[^}]*}' P\"…","counted":true,"n":9,"ok":true,"t":1796013873.65088,"tool":"type_text"}
+{"action":"type \"clear; python3 -c \\\"import json,os;d=os.path.expanduser('~/snap/chromium/common/c\"…","counted":true,"n":10,"ok":true,"t":1796013883.372088,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":11,"ok":true,"t":1796013887.954803,"tool":"type_text"}

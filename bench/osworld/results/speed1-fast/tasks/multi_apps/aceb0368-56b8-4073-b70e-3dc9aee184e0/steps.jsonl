@@ -1,0 +1,14 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796018019.642435,"tool":"launch_app"}
+{"action":"type \"clear; F=$(find ~ / -name grades.xlsx 2>/dev/null | head -1); D=$(dirname \\\"$F\\\");\"…","counted":true,"n":2,"ok":true,"t":1796018028.337465,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796018035.454018,"tool":"press_key"}
+{"action":"type \"clear; for f in ReferenceAnswers.docx answer_sheet?.docx; do echo \\\"$f: $(unzip -\"…","counted":true,"n":4,"ok":true,"t":1796018038.258759,"tool":"type_text"}
+{"action":"type \"clear; for f in ReferenceAnswers.docx answer_sheet?.docx; do echo \\\"$f: $(unzip -\"…","counted":true,"n":5,"ok":true,"t":1796018046.673977,"tool":"type_text"}
+{"action":"focus window 56623258","counted":true,"n":6,"ok":true,"t":1796018055.721488,"tool":"focus_window"}
+{"action":"multi-click at (141, 186)","counted":true,"n":7,"ok":true,"t":1796018056.278443,"tool":"click"}
+{"action":"type \"C3\\n\"","counted":true,"n":8,"ok":true,"t":1796018056.65389,"tool":"type_text"}
+{"action":"type \"1\\t1\\t0\\t1\\t1\\t0\\t1\\t0\\t1\\t1\\t70\\n1\\t1\\t1\\t1\\t0\\t0\\t1\\t0\\t1\\t1\\t70\\n0\\t1\\t1\\t1\\t1\\t1\\t1\\t0\\t1\\t1\\t80\\n1\\t1\\t1\\t1\\t0\\t1\"…","counted":true,"n":9,"ok":true,"t":1796018060.338978,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796018060.440133,"tool":"press_key"}
+{"action":"press return","counted":true,"n":11,"ok":true,"t":1796018061.203131,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796018064.665857,"tool":"press_key"}
+{"action":"click at (34, 814)","counted":true,"n":13,"ok":true,"t":1796018072.470792,"tool":"click"}
+{"action":"type \"clear; date; ls -l grades.xlsx; unzip -p grades.xlsx xl/worksheets/sheet1.xml | \"…","counted":true,"n":14,"ok":true,"t":1796018074.8496,"tool":"type_text"}

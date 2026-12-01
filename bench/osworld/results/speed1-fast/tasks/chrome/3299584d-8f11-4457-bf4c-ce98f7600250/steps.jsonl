@@ -1,0 +1,11 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796013962.571423,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796013969.951784,"tool":"press_key"}
+{"action":"type \"chrome://settings/onStartup\\n\"","counted":true,"n":3,"ok":true,"t":1796013970.81824,"tool":"type_text"}
+{"action":"click at (682, 392)","counted":true,"n":4,"ok":true,"t":1796013976.297694,"tool":"click"}
+{"action":"click at (682, 296)","counted":true,"n":5,"ok":true,"t":1796013980.598107,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796013981.064925,"tool":"press_key"}
+{"action":"type \"chrome://version\\n\"","counted":true,"n":7,"ok":true,"t":1796013981.911204,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":8,"ok":true,"t":1796013986.35092,"tool":"launch_app"}
+{"action":"type \"clear; grep -rlis funbrain ~/snap/chromium/common/chromium ~/.config ~/.local/sh\"…","counted":true,"n":9,"ok":true,"t":1796014000.884537,"tool":"type_text"}
+{"action":"type \"clear; grep -rlis funbrain ~/snap/chromium ~/.config ~/.local/share/applications\"…","counted":true,"n":10,"ok":true,"t":1796014011.786015,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":11,"ok":true,"t":1796014016.797432,"tool":"type_text"}

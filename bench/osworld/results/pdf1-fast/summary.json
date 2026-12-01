@@ -1,0 +1,79 @@
+{
+ "run_id": "pdf1-fast",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "fable",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 2400,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "profile": "fast",
+ "system_prompt": "system_prompt_fast.md",
+ "mcp_bin": "/Users/sam/Computer-Use/target/cu-osworld-fast/release/cu-osworld-mcp",
+ "vnc": "127.0.0.1:27900",
+ "claude_config": "/Users/sam/Computer-Use/bench/latency/recommended.json",
+ "claude_extra_args": [],
+ "claude_extra_env": [
+  "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+  "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+  "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+  "CLAUDE_CODE_DISABLE_CRON",
+  "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS",
+  "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+  "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "CLAUDE_CODE_DISABLE_TERMINAL_TITLE",
+  "DISABLE_AUTOUPDATER",
+  "DISABLE_ERROR_REPORTING",
+  "DISABLE_TELEMETRY",
+  "ENABLE_CLAUDEAI_MCP_SERVERS"
+ ],
+ "model": "claude-fable-5-2",
+ "stopped": null,
+ "tasks_completed": 1,
+ "tasks_errored": 0,
+ "score_sum": 1.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "chrome": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 9.0,
+ "mean_agent_seconds": 38.4,
+ "mean_wall_seconds": 100.9,
+ "total_cost_usd_list_price": 0.39,
+ "tokens": {
+  "input_tokens": 20,
+  "cache_creation_input_tokens": 25653,
+  "cache_read_input_tokens": 150480,
+  "output_tokens": 1189
+ },
+ "models": [
+  "claude-fable-5-2"
+ ],
+ "tasks": [
+  {
+   "domain": "chrome",
+   "id": "e1e75309-3ddb-4d09-92ec-de869c928143",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 9,
+   "tool_calls": 9,
+   "turns": 13,
+   "agent_seconds": 38.4,
+   "wall_seconds": 100.9,
+   "cost_usd": 0.389054,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}

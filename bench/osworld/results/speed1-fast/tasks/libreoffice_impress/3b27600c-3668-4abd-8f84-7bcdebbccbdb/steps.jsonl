@@ -1,0 +1,32 @@
+{"action":"click at (347, 76)","counted":true,"n":1,"ok":true,"t":1796016148.160147,"tool":"click"}
+{"action":"click at (480, 278)","counted":true,"n":2,"ok":true,"t":1796016149.02487,"tool":"click"}
+{"action":"click at (700, 295)","counted":true,"n":3,"ok":true,"t":1796016149.382471,"tool":"click"}
+{"action":"multi-click at (1271, 595)","counted":true,"n":4,"ok":true,"t":1796016156.493939,"tool":"click"}
+{"action":"type \"0000FF\\t\"","counted":true,"n":5,"ok":true,"t":1796016156.970219,"tool":"type_text"}
+{"action":"click at (1371, 850)","counted":true,"n":6,"ok":true,"t":1796016157.277286,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":7,"ok":true,"t":1796016159.952856,"tool":"click"}
+{"action":"click at (1231, 737)","counted":true,"n":8,"ok":true,"t":1796016185.335827,"tool":"click"}
+{"action":"multi-click at (1851, 885)","counted":true,"n":9,"ok":true,"t":1796016185.637759,"tool":"click"}
+{"action":"click at (993, 362)","counted":true,"n":10,"ok":true,"t":1796016188.30214,"tool":"click"}
+{"action":"click at (1231, 737)","counted":true,"n":11,"ok":true,"t":1796016188.594452,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":12,"ok":true,"t":1796016195.4611,"tool":"launch_app"}
+{"action":"type \"pkill -9 -f soffice; sleep 1; (soffice --norestore --impress ~/Desktop/lec17-gui\"…","counted":true,"n":13,"ok":false,"t":1796016197.461042,"tool":"type_text"}
+{"action":"click at (1228, 731)","counted":true,"n":14,"ok":true,"t":1796016200.790155,"tool":"click"}
+{"action":"click at (1150, 602)","counted":true,"n":15,"ok":true,"t":1796016208.851311,"tool":"click"}
+{"action":"click at (998, 720)","counted":true,"n":16,"ok":true,"t":1796016241.999375,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":17,"ok":true,"t":1796016246.209863,"tool":"click"}
+{"action":"click at (480, 278)","counted":true,"n":18,"ok":true,"t":1796016247.010248,"tool":"click"}
+{"action":"click at (700, 295)","counted":true,"n":19,"ok":true,"t":1796016247.469945,"tool":"click"}
+{"action":"click at (836, 339)","counted":true,"n":20,"ok":true,"t":1796016247.575523,"tool":"click"}
+{"action":"multi-click at (1271, 595)","counted":true,"n":21,"ok":true,"t":1796016247.925939,"tool":"click"}
+{"action":"type \"0000FF\\t\"","counted":true,"n":22,"ok":true,"t":1796016248.296262,"tool":"type_text"}
+{"action":"click at (1371, 850)","counted":true,"n":23,"ok":true,"t":1796016251.375986,"tool":"click"}
+{"action":"click at (153, 345)","counted":true,"n":24,"ok":true,"t":1796016265.10245,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":25,"ok":true,"t":1796016265.389496,"tool":"press_key"}
+{"action":"click at (347, 76)","counted":true,"n":26,"ok":true,"t":1796016265.531541,"tool":"click"}
+{"action":"click at (490, 367)","counted":true,"n":27,"ok":true,"t":1796016305.894251,"tool":"click"}
+{"action":"type \"pkill -9 -f soffice; clear\\n\"","counted":true,"n":28,"ok":false,"t":1796016306.875094,"tool":"type_text"}
+{"action":"type \"python3 -c '\\nimport zipfile,re,shutil,os\\np=os.path.expanduser(\\\"~/Desktop/lec17-g\"…","counted":true,"n":29,"ok":true,"t":1796016321.94207,"tool":"type_text"}
+{"action":"type \"(libreoffice --impress ~/Desktop/lec17-gui-events.pptx >/dev/null 2>&1 &)\\n\"","counted":true,"n":30,"ok":true,"t":1796016327.711935,"tool":"type_text"}
+{"action":"click at (1230, 731)","counted":true,"n":31,"ok":true,"t":1796016329.261434,"tool":"click"}
+{"action":"click at (1151, 602)","counted":true,"n":32,"ok":true,"t":1796016330.665823,"tool":"click"}
