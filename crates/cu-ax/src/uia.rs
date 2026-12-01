@@ -777,7 +777,6 @@ pub mod classic {
     const BS_ICON: u32 = 0x40;
     const BS_BITMAP: u32 = 0x80;
     const SS_TYPEMASK: u32 = 0x1F;
-    const SS_NOPREFIX: u32 = 0x80;
     const SS_NOTIFY: u32 = 0x100;
     const ES_MULTILINE: u32 = 0x4;
     const ES_PASSWORD: u32 = 0x20;
@@ -794,8 +793,9 @@ pub mod classic {
         RadioButton,
         /// `BS_GROUPBOX`.
         Group,
-        /// A text `Static` (left, centred, right, simple or no-wrap).
-        Text { prefix: bool },
+        /// A text `Static` (left, centred, right, simple or no-wrap). Its name drops `&` even
+        /// with `SS_NOPREFIX`: the proxies strip mnemonics regardless of the style.
+        Text,
         /// A single-line `Edit`.
         Edit { password: bool, read_only: bool },
     }
@@ -830,9 +830,7 @@ pub mod classic {
                 }
             }
             "Static" => match style & SS_TYPEMASK {
-                0 | 1 | 2 | 0xB | 0xC if style & SS_NOTIFY == 0 => {
-                    Some(Leaf::Text { prefix: style & SS_NOPREFIX == 0 })
-                }
+                0 | 1 | 2 | 0xB | 0xC if style & SS_NOTIFY == 0 => Some(Leaf::Text),
                 _ => None,
             },
             "Edit" if style & ES_MULTILINE == 0 => {
@@ -864,7 +862,7 @@ pub mod classic {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Label<'a> {
         /// A visible text `Static`: its text names the edit.
-        Static { text: &'a str, prefix: bool },
+        Static { text: &'a str },
         /// A window that is not a label (another edit, a push, check or radio button):
         /// the edit has no name.
         NotALabel,
@@ -927,17 +925,16 @@ pub mod classic {
                 props.control_type = control::GROUP;
                 props.name = strip_mnemonic(info.text)?;
             }
-            Leaf::Text { prefix } => {
+            Leaf::Text => {
                 props.class_name = "Static".into();
                 props.control_type = control::TEXT;
-                props.name = if prefix { strip_mnemonic(info.text)? } else { info.text.to_owned() };
+                props.name = strip_mnemonic(info.text)?;
             }
             Leaf::Edit { password, read_only } => {
                 props.class_name = "Edit".into();
                 props.control_type = control::EDIT;
                 props.name = match info.label? {
-                    Label::Static { text, prefix: true } => strip_mnemonic(text)?,
-                    Label::Static { text, prefix: false } => text.to_owned(),
+                    Label::Static { text } => strip_mnemonic(text)?,
                     Label::NotALabel => String::new(),
                 };
                 props.password = password;
@@ -1262,15 +1259,16 @@ mod tests {
         assert_eq!(group.control_type, control::GROUP);
         assert!(!group.pressable());
 
-        let label = leaf_props(Leaf::Text { prefix: true }, &info("Label:", visible, None)).unwrap();
+        let label = leaf_props(Leaf::Text, &info("Label:", visible, None)).unwrap();
         assert_eq!((label.control_type, label.class_name.as_str()), (control::TEXT, "Static"));
-        let literal = leaf_props(Leaf::Text { prefix: false }, &info("A&B", visible | 0x80, None)).unwrap();
-        assert_eq!(literal.name, "A&B");
+        // UIA reported "Centred  literal" for a centred SS_NOPREFIX static "Centred & literal".
+        let literal = leaf_props(Leaf::Text, &info("Centred & literal", visible | 0x81, None)).unwrap();
+        assert_eq!(literal.name, "Centred  literal");
 
         let edit = |label| LeafInfo { label, ..info("hello", visible, None) };
         let named = leaf_props(
             Leaf::Edit { password: false, read_only: false },
-            &edit(Some(Label::Static { text: "Label:", prefix: true })),
+            &edit(Some(Label::Static { text: "Label:" })),
         )
         .unwrap();
         assert_eq!((named.control_type, named.name.as_str()), (control::EDIT, "Label:"));

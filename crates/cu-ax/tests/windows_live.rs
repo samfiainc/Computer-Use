@@ -415,7 +415,10 @@ fn measure(what: &str, hwnd: usize) {
 /// Run one group of the `uia_speed` example (the tree-read speed matrix: this backend against
 /// raw UI Automation strategies and plain Win32 on the fixture, Notepad, Explorer, the taskbar
 /// and Edge). It appends its table to `$GITHUB_STEP_SUMMARY`. Each group is a test of its own
-/// so that each gets the full per-test deadline (tests run in name order, one at a time).
+/// so that each gets the full per-test deadline (tests run in name order, one at a time). The
+/// `zoo`, `nonclient` and `native-properties` groups are for investigating and are run by hand
+/// on a disposable Windows machine: `CU_LIVE_TESTS=1 cargo run --release -p cu-ax --example
+/// uia_speed -- --only zoo`.
 fn speed_matrix(cargo_command: &str, release: bool, group: Option<&str>) {
     let mut command = std::process::Command::new(env!("CARGO"));
     command.args([cargo_command, "-q", "-p", "cu-ax", "--example", "uia_speed"]);
@@ -468,14 +471,6 @@ fn uia_speed_matrix_a_build_release() {
 }
 
 #[test]
-#[ignore = "drives UI Automation; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_b_release_zoo() {
-    if live() {
-        speed_matrix("run", true, Some("zoo"));
-    }
-}
-
-#[test]
 #[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
 fn uia_speed_matrix_c_release_phases() {
     if live() {
@@ -496,22 +491,6 @@ fn uia_speed_matrix_d_release_fixtures() {
 fn uia_speed_matrix_e_release_apps() {
     if live() {
         speed_matrix("run", true, Some("apps"));
-    }
-}
-
-#[test]
-#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_f_release_native_properties() {
-    if live() {
-        speed_matrix("run", true, Some("native-properties"));
-    }
-}
-
-#[test]
-#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_g_release_nonclient() {
-    if live() {
-        speed_matrix("run", true, Some("nonclient"));
     }
 }
 

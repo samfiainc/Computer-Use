@@ -350,9 +350,9 @@ pub fn leaf(window: &Window, pid: Pid, focus: isize, timeout: Duration) -> Optio
             let previous = unsafe { GetWindow(window.hwnd, GW_HWNDPREV) }.ok().filter(|h| !h.0.is_null())?;
             let previous = Window::of(previous);
             match model::leaf_kind(&previous.class, &previous.real_class, previous.style)? {
-                Leaf::Text { prefix } if previous.visible() => {
+                Leaf::Text if previous.visible() => {
                     label_text = text(previous.hwnd, timeout)?;
-                    Some(Label::Static { text: &label_text, prefix })
+                    Some(Label::Static { text: &label_text })
                 }
                 Leaf::Edit { .. } => Some(Label::NotALabel),
                 _ => return None,
