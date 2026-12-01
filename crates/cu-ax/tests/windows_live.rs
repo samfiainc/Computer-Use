@@ -544,8 +544,9 @@ fn zoo() -> usize {
                 ..Default::default()
             };
             RegisterClassW(&class);
+            // Topmost, so windows other tests left behind do not cover its title bar.
             let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_TOPMOST,
                 w!("CuAxLiveZoo"),
                 w!("cu-ax live zoo"),
                 WS_OVERLAPPEDWINDOW | WS_VISIBLE,
@@ -674,7 +675,7 @@ fn first_difference(a: &Element, b: &Element, at: &str) -> Option<String> {
 /// level by level. (Not whole-subtree reads: on the 600-button window, UI Automation's
 /// whole-subtree cache leaves out the title bar's children, which level-by-level reads and
 /// the fast path both list.) Returns both times.
-fn assert_same_tree(what: &str, options: &TreeOptions) -> (Duration, Duration) {
+fn assert_same_tree(what: &str, options: &TreeOptions) -> (Duration, Duration, u64) {
     let fast = AxBackend::new();
     let slow = AxBackend::with_config(AxConfig { whole_subtree: Some(false), ..Default::default() })
         .with_win32_controls(false);
@@ -686,15 +687,16 @@ fn assert_same_tree(what: &str, options: &TreeOptions) -> (Duration, Duration) {
     let started = Instant::now();
     let b = slow.tree(options).unwrap();
     let slow_time = started.elapsed();
+    let built = fast.win32_built();
     report(&format!(
-        "{what}: {} elements, Win32 fast path {fast_time:?}, UI Automation only {slow_time:?}",
+        "{what}: {} elements, Win32 fast path {fast_time:?} ({built} built from Win32 over two snapshots), UI Automation only {slow_time:?}",
         a.root.count()
     ));
     let (a, b) = (comparable(&a.root), comparable(&b.root));
     if let Some(difference) = first_difference(&a, &b, "") {
         panic!("{what}: the Win32 fast path changed the tree {difference}");
     }
-    (fast_time, slow_time)
+    (fast_time, slow_time, built)
 }
 
 #[test]
@@ -709,11 +711,14 @@ fn uia_win32_fast_path_reads_the_same_tree() {
         ..TreeOptions::default()
     };
     let zoo = zoo();
-    let (fast, slow) = assert_same_tree("zoo window", &window(zoo));
-    assert!(fast < slow, "the fast path did not engage on the zoo: {fast:?} against {slow:?}");
+    let (_, _, built) = assert_same_tree("zoo window", &window(zoo));
+    assert!(built > 0, "the fast path did not engage on the zoo");
     let fixture = Fixture::new(600);
-    let (fast, slow) = assert_same_tree("600 buttons", &window(fixture.hwnd));
-    assert!(fast * 3 < slow, "the fast path did not engage: {fast:?} against {slow:?}");
+    let (fast, slow, built) = assert_same_tree("600 buttons", &window(fixture.hwnd));
+    assert!(
+        built >= 1200 && fast * 3 < slow,
+        "the fast path did not engage: {built} built, {fast:?} against {slow:?}"
+    );
     let pid = std::process::id() as i32;
     assert_same_tree(
         "this process",

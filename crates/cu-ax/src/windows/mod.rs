@@ -228,6 +228,8 @@ pub struct AxBackend {
     window_paths: Mutex<HashMap<(Pid, u32), WindowPath>>,
     /// See [`with_win32_controls`](Self::with_win32_controls).
     win32_controls: bool,
+    /// Elements built from Win32 so far.
+    pub(crate) win32_built: std::sync::atomic::AtomicU64,
 }
 
 impl Default for AxBackend {
@@ -288,6 +290,7 @@ impl AxBackend {
             sizes: Mutex::new(HashMap::new()),
             window_paths: Mutex::new(HashMap::new()),
             win32_controls: true,
+            win32_built: Default::default(),
         }
     }
 
@@ -700,6 +703,12 @@ impl AxBackend {
     pub fn with_win32_controls(mut self, on: bool) -> Self {
         self.win32_controls = on;
         self
+    }
+
+    /// How many elements snapshots have built from Win32 instead of UI Automation so far
+    /// (see [`with_win32_controls`](Self::with_win32_controls)).
+    pub fn win32_built(&self) -> u64 {
+        self.win32_built.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Mint the id for a cached element (used by the walker source).

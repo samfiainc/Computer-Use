@@ -312,6 +312,7 @@ impl Source for UiaSource<'_> {
                 Ok(Fetched { hidden: props.offscreen, partial, ..Fetched::new(out, children) })
             }
             Node::Win32 { props, .. } => {
+                self.backend.win32_built.fetch_add(1, Ordering::Relaxed);
                 let out = self.element_of(props, Context::Normal);
                 Ok(Fetched { hidden: props.offscreen, ..Fetched::new(out, Vec::new()) })
             }

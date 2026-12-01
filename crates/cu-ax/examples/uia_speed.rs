@@ -785,6 +785,9 @@ mod speed {
             let _ = host.kill();
             let _ = host.wait();
         }
+        for hwnd in OPENED.lock().map(|l| l.clone()).unwrap_or_default() {
+            close(HWND(hwnd as *mut _));
+        }
         let markdown = report.markdown(group_name(group));
         if let Ok(path) = std::env::var("GITHUB_STEP_SUMMARY") {
             if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
@@ -838,16 +841,34 @@ mod speed {
         }
     }
 
+    /// Windows of applications this run opened, closed when it ends.
+    static OPENED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+    fn opened(hwnd: Option<HWND>) -> Option<HWND> {
+        if let (Some(h), Ok(mut list)) = (hwnd, OPENED.lock()) {
+            list.push(h.0 as usize);
+        }
+        hwnd
+    }
+
+    /// Ask a window this run opened to close, so it does not cover later tests' windows.
+    fn close(hwnd: HWND) {
+        // SAFETY: posting a close request to a window; any handle value is accepted.
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+
     fn notepad(launched: &mut Vec<std::process::Child>) -> Option<HWND> {
         if let Ok(child) = std::process::Command::new("notepad.exe").spawn() {
             launched.push(child);
         }
-        find_window(w!("Notepad"), Duration::from_secs(10))
+        opened(find_window(w!("Notepad"), Duration::from_secs(10)))
     }
 
     fn explorer() -> Option<HWND> {
         let _ = std::process::Command::new("explorer.exe").arg(r"C:\Windows").spawn();
-        let hwnd = find_window(w!("CabinetWClass"), Duration::from_secs(15))?;
+        let hwnd = opened(find_window(w!("CabinetWClass"), Duration::from_secs(15)))?;
         std::thread::sleep(Duration::from_secs(2));
         Some(hwnd)
     }
@@ -1327,7 +1348,7 @@ mod speed {
                 return None;
             }
         }
-        let hwnd = window_titled("cuaxspeed", Duration::from_secs(30))?;
+        let hwnd = opened(window_titled("cuaxspeed", Duration::from_secs(30)))?;
         // Chromium builds its accessibility tree once a client asks: ask, then let it settle.
         let _ = backend_read(hwnd, true);
         std::thread::sleep(Duration::from_secs(3));
