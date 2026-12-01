@@ -35,8 +35,9 @@ which takes precedence where the two differ.
     nothing. It is bumped deliberately. Use it locally if you want exactly CI's lints.
   - **Latest stable**: a non-blocking "latest stable (advisory)" job runs clippy with whatever
     stable is current, so what the next bump will need is visible beforehand.
-- macOS for the real backends. The workspace also has to compile on Linux, where platform
-  crates return `Error::Unsupported`.
+- A supported desktop session for real backends: macOS, Windows, or Linux/X11.
+  [Linux setup](linux.md) lists the Python dependencies and the isolated read-only smoke test.
+  Other unsupported targets still compile and return `Error::Unsupported`.
 - For the bindings: Python 3.11 or later with `maturin`; Node.js 18.17 or later (CI uses 22).
 - For the fixture app and the `cu-ffi` Swift example: the Xcode command-line tools.
 - Optional: [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) for the dependency

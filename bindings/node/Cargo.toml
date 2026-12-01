@@ -3,7 +3,7 @@ name = "computer-use-node"
 description = "Node.js bindings (napi-rs) for the computer-use toolkit"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.88"
 repository = "https://github.com/samfiainc/Computer-Use"
 publish = false
 
@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["system"]
-# The real macOS backend. Without it only mock and daemon-connected computers are available.
+# The real platform backend. Without it only mock and daemon-connected computers are available.
 system = ["dep:computer-use"]
 
 [dependencies]

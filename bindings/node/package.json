@@ -1,14 +1,14 @@
 {
   "name": "computer-use-native",
   "version": "0.1.0",
-  "description": "Fast native computer use for macOS from Node.js: screen capture, input, accessibility, OCR, and tool adapters for Anthropic, OpenAI and the AI SDK",
+  "description": "Fast native computer use for macOS, Windows and Linux from Node.js: screen capture, input, accessibility, OCR, and tool adapters for Anthropic, OpenAI and the AI SDK",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/samfiainc/Computer-Use.git",
     "directory": "bindings/node"
   },
-  "keywords": ["computer-use", "macos", "automation", "accessibility", "screenshot", "napi-rs", "agent"],
+  "keywords": ["computer-use", "macos", "linux", "automation", "accessibility", "screenshot", "napi-rs", "agent"],
   "main": "./lib/index.cjs",
   "module": "./lib/index.mjs",
   "types": "./lib/index.d.ts",
@@ -26,7 +26,7 @@
     "./package.json": "./package.json"
   },
   "files": ["lib", "README.md"],
-  "os": ["darwin", "win32"],
+  "os": ["darwin", "win32", "linux"],
   "cpu": ["arm64", "x64"],
   "engines": {
     "node": ">=18.17"
@@ -34,12 +34,12 @@
   "napi": {
     "binaryName": "computer-use",
     "packageName": "computer-use-native",
-    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
+    "targets": ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
   },
   "scripts": {
     "build": "napi build --platform --release --no-js --dts lib/native.d.ts",
     "build:debug": "napi build --platform --no-js --dts lib/native.d.ts",
-    "test": "node --test test/",
+    "test": "node --test",
     "typecheck": "tsc -p tsconfig.json",
     "bench": "node bench/overhead.mjs",
     "artifacts": "napi artifacts",
