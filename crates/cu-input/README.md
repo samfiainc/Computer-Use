@@ -53,6 +53,11 @@ input.type_text("hello 👋\n")?;
   thread at any time. It cancels an operation that is in flight on another thread before that
   operation's next press, move or text event (it returns `Error::Cancelled`), then releases
   every key, modifier, media key and button.
+- An operation run inside a `cu_core::Interrupt` (`Interrupt::run`) stops the same way once
+  the interrupt is tripped from another thread, but releases only what that operation
+  pressed. Pauses are then taken in 2 ms slices, so a 30 s timed drag stops within a few
+  milliseconds with its button let go where the pointer is. The daemon uses this for its kill
+  switch and `cancel`.
 - Releases are never refused: not by cancellation and not by background window checks.
   Button releases go to wherever the last mouse event went.
 - Dropping the driver releases anything still held. `Driver::retarget` releases before it
