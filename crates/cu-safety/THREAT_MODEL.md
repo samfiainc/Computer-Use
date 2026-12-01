@@ -97,6 +97,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Dictation (double-press fn) | by design: needs the user's voice; `fn` alone is a modifier |  |
 | Quit / Log Out / Shut Down **menu items** (same effect as the denied chord) | fixed (`elements.deny_titles`, AX press and menu clicks) | `menu_items_behind_denied_chords` |
 | The same items picked by one `drag` action: press on the menu bar (or the Dock, or right-press for a context menu), drag to *Log Out…*, release | fixed (release point checked once the button is down; let go where it went down) | `drag_through_a_menu_to_a_denied_item` |
+| The same items picked from the keyboard: open a menu (click its title, `ctrl+F2`, Help-menu search), arrow or type to *Log Out…*, press Return / Space | fixed (the highlighted item of an open menu is checked; needs the backend to report it as selected, R4) | `keyboard_picks_in_an_open_menu` |
 
 ### Reaching denied apps indirectly (P2, P3)
 
@@ -223,7 +224,8 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
   are lists of names. A password manager or terminal not on the list, a localized menu, or a
   banking site with a bland title is not recognised. Without Screen Recording, window titles
   are empty and title rules fail open. Without Accessibility, secure-field detection fails
-  open and Dock / menu element checks are skipped.
+  open and Dock / menu element checks are skipped. Keyboard picks in an open menu are checked
+  only when the backend reports the highlighted item (`AXSelected`).
 - **R5 — the audit log is tamper-evident only against deletion and replacement.** An editor
   that writes in place could alter records undetected, and a long run can rotate old records
   out (bounded by the rate limit: ~500 bytes per action). Keep the log outside directories the

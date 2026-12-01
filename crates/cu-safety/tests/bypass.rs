@@ -963,6 +963,37 @@ fn menu_items_behind_denied_chords() {
     backend.perform(&Action::click(Point::new(300.0, 30.0))).unwrap();
 }
 
+/// E2c: an open menu answers to the keyboard too: arrow keys or type-select highlight an
+/// item, Return or Space picks it.
+#[test]
+fn keyboard_picks_in_an_open_menu() {
+    let mock = menu_world();
+    let highlight = |title: &str| {
+        let mut tree = cu_core::Accessibility::tree(&mock, &TreeOptions::default()).unwrap();
+        for item in tree.root.children.iter_mut().filter(|e| e.role == "AXMenuItem") {
+            item.selected = item.title.as_deref() == Some(title);
+        }
+        mock.set_tree(tree);
+    };
+    let (_g, backend) = guarded(&mock, |_| {});
+    highlight("Log Out Sam…");
+    for attempt in
+        [key("return"), key("space"), key("enter"), Action::type_text("\n"), Action::type_text("x y")]
+    {
+        let reason = blocked(backend.perform(&attempt));
+        assert!(reason.contains("Log Out Sam") && reason.contains("open menu"), "{reason}");
+    }
+    blocked(backend.input.key_down(Key::Return, Modifiers::NONE));
+    // Moving the highlight is fine, and so is picking a harmless item.
+    backend.perform(&key("down")).unwrap();
+    highlight("About MockApp");
+    backend.perform(&key("return")).unwrap();
+    // With the menu closed nothing is looked up.
+    highlight("Quit MockApp");
+    mock.set_windows(windows());
+    backend.perform(&key("return")).unwrap();
+}
+
 /// E2b: the same press-drag-release as one drag action, from the menu bar or an open menu
 /// (and with any button, which opens context menus). The menu only opens once the button is
 /// down, so the release point is checked then, and the button let go where it went down.

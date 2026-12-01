@@ -125,6 +125,26 @@ const ESCAPE_SPACING: Duration = Duration::from_secs(1);
 /// revalidating) the frontmost app checked between them.
 const TEXT_CHUNK: usize = 256;
 
+/// `kCGPopUpMenuWindowLevel`: the layer of open menus (menu-bar, context, pop-up and Dock).
+const POPUP_MENU_LEVEL: i32 = 101;
+
+/// How deep and how long the guard looks for the highlighted item of an open menu. Menu
+/// items sit a few levels below the application (menu bar, menu bar item, menu, item, and
+/// two more per submenu).
+const MENU_DEPTH: u32 = 12;
+const MENU_TIMEOUT_MS: u32 = 250;
+
+/// Whether a keyboard operation would pick the highlighted item of an open menu.
+fn selects_menu_item(op: &Op<'_>) -> bool {
+    match op {
+        Op::Key { chord } | Op::KeyDown { chord } => {
+            matches!(canonical_key(chord.key), Key::Return | Key::Space | Key::Char('\u{3}'))
+        }
+        Op::TypeText { text } => text.contains(['\n', '\r', ' ', '\u{3}']),
+        _ => false,
+    }
+}
+
 /// One fetch of the window, app and display lists.
 struct Snapshot {
     at: Duration,
@@ -494,8 +514,10 @@ impl Shared {
                 | Op::Drag { .. }
         );
         let regions = pointer && !policy.policy().regions.deny.is_empty();
+        let picks = selects_menu_item(op);
         let titles = policy.checks_element_titles()
-            && matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. } | Op::Drag { .. });
+            && (picks
+                || matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. } | Op::Drag { .. }));
         let audited = self.audit.is_some() && (!op.is_read() || self.reads().audited);
         if !enforce && !regions && !titles && !audited {
             return Ok(decision);
@@ -603,6 +625,11 @@ impl Shared {
                     element = self.inner.accessibility.focused_element().ok();
                 }
                 consider(snapshot.frontmost(), element.as_ref(), &mut worst);
+                if titles && picks && !matches!(worst, Decision::Deny(_)) {
+                    if let Some(reason) = self.check_open_menu(&snapshot) {
+                        worst = Decision::Deny(reason);
+                    }
+                }
             }
             Op::Press { element: id, .. } | Op::SetValue { element: id, .. } | Op::Focus { element: id } => {
                 let press = matches!(op, Op::Press { .. });
@@ -714,6 +741,42 @@ impl Shared {
         let window = candidate.window.map(|i| &snapshot.windows[i]);
         let menu = window.is_none_or(|w| w.layer != 0) || button != MouseButton::Left;
         dock || (self.policy.checks_element_titles() && menu)
+    }
+
+    /// For a key that picks the highlighted item of an open menu (Return, Space): the
+    /// element-title rules applied to that item. Menus are reachable from the keyboard (a
+    /// click on the menu bar, `ctrl+F2`, the Help menu's search), and arrow keys or type-select
+    /// highlight *Log Out…* as surely as the pointer does. Relies on the backend reporting the
+    /// highlighted item as selected; an app that cannot be read is not checked.
+    fn check_open_menu(&self, snapshot: &Snapshot) -> Option<String> {
+        let mut owners: Vec<Pid> = snapshot
+            .windows
+            .iter()
+            .filter(|w| w.on_screen && w.layer == POPUP_MENU_LEVEL)
+            .map(|w| w.pid)
+            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        for pid in owners {
+            let options = TreeOptions {
+                target: TreeTarget::App(pid),
+                max_depth: Some(MENU_DEPTH),
+                timeout_ms: MENU_TIMEOUT_MS,
+                ..TreeOptions::default()
+            };
+            let Ok(tree) = self.inner.accessibility.tree(&options) else { continue };
+            let reason = tree
+                .root
+                .iter()
+                .map(|(e, _)| e)
+                .filter(|e| e.selected && e.role == "AXMenuItem")
+                .find_map(|e| self.policy.element_denied(element_label(e)));
+            dismantle(tree.root);
+            if let Some(reason) = reason {
+                return Some(format!("{reason} (it is highlighted in an open menu)"));
+            }
+        }
+        None
     }
 
     /// Element-title rules, and for Dock items the app rules applied to the item's name.
