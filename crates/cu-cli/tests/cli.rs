@@ -36,6 +36,57 @@ fn help_version_and_usage_errors() {
 }
 
 #[test]
+fn osworld_target_is_global_persistent_in_mcp_config_and_validated_from_env() {
+    let o = raw(&[
+        "--osworld",
+        "http://guest.example:15000",
+        "--vnc",
+        "guest.example:5900",
+        "mcp",
+        "config",
+        "cursor",
+        "--json",
+    ]);
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let v = json_of(&o);
+    let args = v["result"]["args"].as_array().unwrap();
+    assert!(args.windows(2).any(|pair| pair == ["--osworld", "http://guest.example:15000"]));
+    assert!(args.windows(2).any(|pair| pair == ["--vnc", "guest.example:5900"]));
+
+    let o = command()
+        .env("CU_OSWORLD_URL", "http://guest.example:15000")
+        .env("CU_OSWORLD_VNC", "guest.example:5900")
+        .args(["mcp", "config", "cursor", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 0, "{}", stderr(&o));
+    let args = json_of(&o)["result"]["args"].as_array().unwrap().clone();
+    assert!(args.windows(2).any(|pair| pair == ["--osworld", "http://guest.example:15000"]));
+    assert!(args.windows(2).any(|pair| pair == ["--vnc", "guest.example:5900"]));
+
+    let o = command()
+        .env("CU_OSWORLD_URL", "http://guest.example:15000")
+        .args(["--mock", "version"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 2);
+    assert!(stderr(&o).contains("different backends"));
+}
+
+#[test]
+fn doctor_uses_linux_diagnostics_without_macos_permissions() {
+    if std::env::consts::OS != "linux" {
+        return;
+    }
+    let v = mock_json(&["doctor", "--no-latency"]);
+    let checks = v["result"]["checks"].as_array().unwrap();
+    let names: Vec<_> = checks.iter().filter_map(|check| check["name"].as_str()).collect();
+    assert!(names.contains(&"Linux"), "{names:?}");
+    assert!(!names.contains(&"macOS"), "{names:?}");
+    assert!(!names.iter().any(|name| name.starts_with("permission ")), "{names:?}");
+}
+
+#[test]
 fn listing_commands() {
     let v = mock_json(&["displays"]);
     assert_eq!(v["result"]["displays"][0]["scale"], 2.0);
