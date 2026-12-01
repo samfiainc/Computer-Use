@@ -131,6 +131,11 @@ pub struct Uia {
     pub action: IUIAutomationCacheRequest,
     /// The few properties that identify an element (events, path finding).
     pub identity: IUIAutomationCacheRequest,
+    /// [`element`](Self::element) plus `IsControlElement`, for windows read one by one by
+    /// the classic-window path (which must know whether the control view shows them).
+    pub classic_element: IUIAutomationCacheRequest,
+    /// [`subtree`](Self::subtree) plus `IsControlElement`, likewise.
+    pub classic_subtree: IUIAutomationCacheRequest,
 }
 
 // SAFETY: every field is a free-threaded UIA object (see `Agile`), and `Uia` is only used from
@@ -187,7 +192,11 @@ impl Uia {
             let identity = build(SCOPE_ELEMENT, IDENTITY_PROPERTIES, &[])?;
             // Read with the identity request, so its runtime id is cached.
             let root = automation.GetRootElementBuildCache(&identity)?;
+            let mut classic = uia::ELEMENT_PROPERTIES.to_vec();
+            classic.push(property::IS_CONTROL_ELEMENT);
             Ok(Self {
+                classic_element: build(SCOPE_ELEMENT, &classic, &[])?,
+                classic_subtree: build(SCOPE_SUBTREE, &classic, &[])?,
                 element: build(SCOPE_ELEMENT, uia::ELEMENT_PROPERTIES, &[])?,
                 children: build(SCOPE_CHILDREN, uia::ELEMENT_PROPERTIES, &[])?,
                 subtree: build(SCOPE_SUBTREE, uia::ELEMENT_PROPERTIES, &[])?,
@@ -352,6 +361,11 @@ pub fn process_id(element: &IUIAutomationElement) -> i32 {
 /// The cached control type (0 if it was not cached).
 pub fn control_type(element: &IUIAutomationElement) -> i32 {
     int(element, property::CONTROL_TYPE).unwrap_or(0)
+}
+
+/// The cached `IsControlElement` (`true` when it was not cached).
+pub fn is_control_element(element: &IUIAutomationElement) -> bool {
+    boolean(element, property::IS_CONTROL_ELEMENT).unwrap_or(true)
 }
 
 /// The cached native window handle (0 for elements that are not windows).

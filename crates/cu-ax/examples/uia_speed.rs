@@ -531,7 +531,12 @@ mod speed {
     ];
 
     fn backend_read(hwnd: HWND, whole: bool) -> Option<(usize, Duration)> {
-        let backend = AxBackend::with_config(AxConfig { whole_subtree: Some(whole), ..Default::default() });
+        backend_read_with(hwnd, whole, true)
+    }
+
+    fn backend_read_with(hwnd: HWND, whole: bool, win32: bool) -> Option<(usize, Duration)> {
+        let backend = AxBackend::with_config(AxConfig { whole_subtree: Some(whole), ..Default::default() })
+            .with_win32_controls(win32);
         let options = TreeOptions {
             target: TreeTarget::Window(WindowId(hwnd.0 as usize as u32)),
             visible_only: false,
@@ -560,6 +565,11 @@ mod speed {
         let hwnd = target.hwnd;
         report.add(name, "cu-ax backend, whole subtree", backend_read(hwnd, true));
         report.add(name, "cu-ax backend, level by level", backend_read(hwnd, false));
+        report.add(
+            name,
+            "cu-ax backend, whole subtree, Win32 fast path off",
+            backend_read_with(hwnd, true, false),
+        );
         let full = ELEMENT_PROPERTIES;
         let none = AutomationElementMode_None;
         let fullm = AutomationElementMode_Full;
@@ -740,6 +750,11 @@ mod speed {
             let target = Target { name: "600 buttons, other process".into(), hwnd: *hwnd, win32: true };
             if group == Group::Backend {
                 report.add(&target.name, "cu-ax backend, whole subtree", backend_read(*hwnd, true));
+                report.add(
+                    &target.name,
+                    "cu-ax backend, Win32 fast path off",
+                    backend_read_with(*hwnd, true, false),
+                );
             }
             if wants(Group::Fixtures) {
                 measure(&mut report, &raw, &target);
@@ -977,6 +992,11 @@ mod speed {
                 best(N, || raw.subtree(hwnd, &subtree_request, ELEMENT_PROPERTIES)),
             );
             report.add(&name, "phase: cu-ax backend, whole subtree", backend_read(hwnd, true));
+            report.add(
+                &name,
+                "phase: cu-ax backend, Win32 fast path off",
+                backend_read_with(hwnd, true, false),
+            );
             report.add(&name, "phase: cu-ax backend, whole subtree, first snapshot", backend_first(hwnd));
         }
         for mut child in launched {

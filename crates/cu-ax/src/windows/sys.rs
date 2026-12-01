@@ -176,6 +176,13 @@ pub struct TopLevel {
     ex_style: u32,
 }
 
+impl TopLevel {
+    /// The window handle, as a raw value.
+    pub fn hwnd(&self) -> isize {
+        self.hwnd
+    }
+}
+
 struct StateSearch {
     pid: u32,
     out: Vec<TopLevel>,

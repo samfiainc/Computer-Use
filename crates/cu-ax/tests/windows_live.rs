@@ -16,6 +16,7 @@ use cu_core::{Accessibility, Element, Error, TreeOptions, TreeTarget, WindowId};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 static PRESSES: AtomicU32 = AtomicU32::new(0);
@@ -525,4 +526,213 @@ fn uia_speed_matrix_z_report() {
     }
     let tables: Vec<String> = speed_tables().iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     assert!(tables.is_empty(), "REPORT ONLY, not a defect: the UIA speed matrices\n\n{}", tables.join("\n"));
+}
+
+/// A window with one of each classic control kind (and a few the Win32 fast path must leave
+/// to UI Automation), on a thread of its own. Returns the window and its edit after a label.
+fn zoo() -> usize {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        // SAFETY: plain Win32 window creation and a message loop on this thread; every pointer
+        // argument is a static wide string or a local.
+        unsafe {
+            let instance = GetModuleHandleW(None).unwrap();
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance.into(),
+                lpszClassName: w!("CuAxLiveZoo"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("CuAxLiveZoo"),
+                w!("cu-ax live zoo"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                60,
+                60,
+                900,
+                600,
+                None,
+                None,
+                Some(instance.into()),
+                None,
+            )
+            .unwrap();
+            let make = |parent: HWND, class: PCWSTR, text: PCWSTR, style: u32, id: usize, x, y, w, h| {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    class,
+                    text,
+                    WS_CHILD | WINDOW_STYLE(style),
+                    x,
+                    y,
+                    w,
+                    h,
+                    Some(parent),
+                    Some(HMENU(id as *mut _)),
+                    Some(instance.into()),
+                    None,
+                )
+                .unwrap_or_default()
+            };
+            let shown = (WS_VISIBLE | WS_TABSTOP).0;
+            let child = |class, text, style: i32, id, x, y, w, h| {
+                make(hwnd, class, text, shown | style as u32, id, x, y, w, h)
+            };
+            child(w!("BUTTON"), w!("&Save"), BS_DEFPUSHBUTTON, 1, 10, 10, 100, 30);
+            child(w!("BUTTON"), w!("Push"), BS_PUSHBUTTON, 2, 120, 10, 100, 30);
+            child(w!("BUTTON"), w!("Off"), BS_PUSHBUTTON | WS_DISABLED.0 as i32, 3, 230, 10, 100, 30);
+            let check = child(w!("BUTTON"), w!("Agree"), BS_AUTOCHECKBOX, 4, 340, 10, 100, 30);
+            SendMessageW(check, BM_SETCHECK, Some(WPARAM(1)), None);
+            child(w!("BUTTON"), w!("Tri"), BS_AUTO3STATE, 5, 450, 10, 100, 30);
+            let radio =
+                child(w!("BUTTON"), w!("One"), BS_AUTORADIOBUTTON | WS_GROUP.0 as i32, 6, 10, 50, 100, 30);
+            SendMessageW(radio, BM_SETCHECK, Some(WPARAM(1)), None);
+            child(w!("BUTTON"), w!("Two"), BS_AUTORADIOBUTTON, 7, 120, 50, 100, 30);
+            child(w!("BUTTON"), w!("Group"), BS_GROUPBOX, 8, 230, 50, 200, 60);
+            child(w!("STATIC"), w!("&Label:"), 0, 9, 10, 90, 100, 20);
+            let edit =
+                child(w!("EDIT"), w!("hello"), ES_AUTOHSCROLL | WS_BORDER.0 as i32, 10, 10, 120, 150, 24);
+            child(w!("EDIT"), w!("secret"), ES_PASSWORD | WS_BORDER.0 as i32, 11, 170, 120, 150, 24);
+            child(w!("EDIT"), w!("fixed"), ES_READONLY | WS_BORDER.0 as i32, 12, 330, 120, 150, 24);
+            child(w!("BUTTON"), w!("Before edit"), BS_PUSHBUTTON, 21, 490, 120, 100, 24);
+            child(w!("EDIT"), w!("after a button"), WS_BORDER.0 as i32, 22, 600, 120, 150, 24);
+            child(w!("STATIC"), w!("Centred & literal"), 1 | 0x80, 23, 10, 290, 150, 20);
+            child(w!("STATIC"), w!("No id"), 0, 0xFFFF, 170, 290, 100, 20);
+            child(
+                w!("EDIT"),
+                w!("line one\r\nline two"),
+                ES_MULTILINE | WS_VSCROLL.0 as i32 | WS_BORDER.0 as i32,
+                13,
+                10,
+                150,
+                200,
+                60,
+            );
+            let list = child(w!("LISTBOX"), w!(""), LBS_NOTIFY | WS_BORDER.0 as i32, 15, 380, 150, 120, 80);
+            for item in [w!("first"), w!("second")] {
+                SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(item.0 as isize)));
+            }
+            make(hwnd, w!("BUTTON"), w!("Hidden"), BS_PUSHBUTTON as u32, 16, 10, 220, 100, 30);
+            let panel = child(w!("CuAxLiveZoo"), w!("panel"), 0, 18, 10, 320, 300, 100);
+            make(panel, w!("BUTTON"), w!("Inner"), shown | BS_PUSHBUTTON as u32, 19, 10, 10, 100, 30);
+            make(panel, w!("STATIC"), w!("Inner label"), shown, 20, 120, 10, 100, 20);
+            let off = child(w!("CuAxLiveZoo"), w!("off panel"), WS_DISABLED.0 as i32, 24, 320, 320, 300, 100);
+            make(off, w!("BUTTON"), w!("In disabled"), shown | BS_PUSHBUTTON as u32, 25, 10, 10, 100, 30);
+            let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
+            let _ = SetFocus(Some(edit));
+            tx.send(hwnd.0 as usize).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+    let hwnd = rx.recv_timeout(Duration::from_secs(10)).expect("zoo window");
+    std::thread::sleep(Duration::from_millis(300));
+    hwnd
+}
+
+/// An element tree with ids reduced to their paths (registry handles differ per backend).
+fn comparable(element: &Element) -> Element {
+    let mut e = element.clone();
+    e.id = element.id.as_ref().map(|id| {
+        let parsed = cu_ax::id::parse(id).unwrap();
+        cu_core::ElementId::new(format!("{:?}", parsed.path))
+    });
+    e.children = element.children.iter().map(comparable).collect();
+    e
+}
+
+/// The first difference between two trees, as a path of child indices and both elements.
+fn first_difference(a: &Element, b: &Element, at: &str) -> Option<String> {
+    let shallow = |e: &Element| Element { children: Vec::new(), ..e.clone() };
+    if shallow(a) != shallow(b) || a.children.len() != b.children.len() {
+        return Some(format!(
+            "at {at}: {:?} ({} children)\n  vs {:?} ({} children)",
+            shallow(a),
+            a.children.len(),
+            shallow(b),
+            b.children.len()
+        ));
+    }
+    a.children
+        .iter()
+        .zip(&b.children)
+        .enumerate()
+        .find_map(|(i, (x, y))| first_difference(x, y, &format!("{at}/{i}")))
+}
+
+/// Snapshots with the Win32 fast path equal snapshots read entirely through UI Automation.
+fn assert_same_tree(what: &str, options: &TreeOptions) {
+    let fast = AxBackend::new();
+    let slow = AxBackend::new().with_win32_controls(false);
+    let _ = fast.tree(options);
+    let _ = slow.tree(options);
+    let started = Instant::now();
+    let a = fast.tree(options).unwrap();
+    let fast_time = started.elapsed();
+    let started = Instant::now();
+    let b = slow.tree(options).unwrap();
+    let slow_time = started.elapsed();
+    report(&format!(
+        "{what}: {} elements, Win32 fast path {fast_time:?}, UI Automation only {slow_time:?}",
+        a.root.count()
+    ));
+    let (a, b) = (comparable(&a.root), comparable(&b.root));
+    if let Some(difference) = first_difference(&a, &b, "") {
+        panic!("{what}: the Win32 fast path changed the tree {difference}");
+    }
+}
+
+#[test]
+#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_win32_fast_path_reads_the_same_tree() {
+    if !live() {
+        return;
+    }
+    let window = |hwnd: usize| TreeOptions {
+        target: TreeTarget::Window(WindowId(hwnd as u32)),
+        visible_only: false,
+        ..TreeOptions::default()
+    };
+    let zoo = zoo();
+    assert_same_tree("zoo window", &window(zoo));
+    let fixture = Fixture::new(600);
+    assert_same_tree("600 buttons", &window(fixture.hwnd));
+    let pid = std::process::id() as i32;
+    assert_same_tree(
+        "this process",
+        &TreeOptions { target: TreeTarget::App(pid), visible_only: false, ..TreeOptions::default() },
+    );
+    // Level by level, and with a node budget.
+    let level = TreeOptions { max_nodes: Some(40), ..window(zoo) };
+    assert_same_tree("zoo window, 40 nodes", &level);
+
+    // Actions on an element built from Win32 reach the control.
+    let backend = AxBackend::new();
+    let tree = backend.tree(&window(fixture.hwnd)).unwrap();
+    let save = find(&tree.root, "AXButton", Some("Save")).id.clone().unwrap();
+    let before = PRESSES.load(Ordering::SeqCst);
+    backend.perform_action(&save, "AXPress").unwrap();
+    assert!(wait_until(|| PRESSES.load(Ordering::SeqCst) > before), "the button was not pressed");
+    backend.set_value(&find(&tree.root, "AXTextField", None).id.clone().unwrap(), "typed").unwrap();
+    assert!(wait_until(|| fixture.text() == "typed"));
+
+    // Notepad, a real classic application (its edit and status bar are read through UIA).
+    if let Ok(mut notepad) = std::process::Command::new("notepad.exe").spawn() {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut hwnd = None;
+        while hwnd.is_none() && Instant::now() < until {
+            // SAFETY: plain Win32 lookup with a static wide string.
+            hwnd = unsafe { FindWindowW(w!("Notepad"), PCWSTR::null()) }.ok().filter(|h| !h.0.is_null());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        if let Some(hwnd) = hwnd {
+            assert_same_tree("Notepad", &window(hwnd.0 as usize));
+        }
+        let _ = notepad.kill();
+    }
 }

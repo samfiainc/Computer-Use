@@ -110,6 +110,7 @@ pub mod property {
     pub const AUTOMATION_ID: i32 = 30011;
     pub const CLASS_NAME: i32 = 30012;
     pub const HELP_TEXT: i32 = 30013;
+    pub const IS_CONTROL_ELEMENT: i32 = 30017;
     pub const IS_PASSWORD: i32 = 30019;
     pub const NATIVE_WINDOW_HANDLE: i32 = 30020;
     pub const IS_OFFSCREEN: i32 = 30022;

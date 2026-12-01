@@ -32,7 +32,7 @@ block2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", features = ["CFRunLoop", "CFDate"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-windows = { version = "0.62", features = ["Win32_System_LibraryLoader"] }
+windows = { version = "0.62", features = ["Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [[test]]
 name = "inprocess"

@@ -9,13 +9,19 @@
 //! * [`Kids::Fetch`]: one `BuildUpdatedCache` with `TreeScope_Children` per expanded element,
 //!   so depth / node limits and culling stop reading early (used for small budgets and for
 //!   applications whose trees are too large to fetch whole).
+//! * [`Kids::Classic`]: a window whose children are plain child windows: they are listed
+//!   from Win32 and classic controls are built without UI Automation (see
+//!   [`classic`](super::classic)); they become [`Node::Win32`] leaves.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use ::windows::Win32::Foundation::{HWND, POINT};
 use ::windows::Win32::UI::Accessibility::IUIAutomationElement;
-use cu_core::{Element, Pid, Result};
+use cu_core::{Element, Error, Pid, Result};
 
+use super::classic;
 use super::com::{self, Agile, Uia};
 use super::AxBackend;
 use crate::uia::{self, control, Context, Monitor};
@@ -34,6 +40,9 @@ pub enum Kids {
     Fetch,
     /// Ask for the whole subtree, one round trip; descendants are then `Cached`.
     Subtree,
+    /// The element is a window whose children are its child windows: list them from Win32
+    /// (falling back to `Subtree` when the window turns out not to qualify).
+    Classic,
 }
 
 /// A walker handle.
@@ -49,6 +58,11 @@ pub enum Node {
         element: Agile<IUIAutomationElement>,
         kids: Kids,
     },
+    /// A classic control built from Win32 alone: no UI Automation element was read for it.
+    Win32 {
+        hwnd: isize,
+        props: Arc<uia::UiaProps>,
+    },
 }
 
 pub struct UiaSource<'a> {
@@ -61,6 +75,8 @@ pub struct UiaSource<'a> {
     pub foreground: isize,
     /// Elements listed by the provider during this walk.
     pub listed: AtomicUsize,
+    /// Read classic windows' children from Win32 ([`Kids::Classic`]).
+    pub classic: bool,
 }
 
 impl UiaSource<'_> {
@@ -81,20 +97,114 @@ impl UiaSource<'_> {
         kids: Kids,
         hint: u8,
     ) -> (Vec<Child<Node>>, bool) {
-        self.listed.fetch_add(elements.len(), Ordering::Relaxed);
+        self.nodes(
+            elements.into_iter().map(|element| Node::Element { element: Agile(element), kids }).collect(),
+            hint,
+        )
+    }
+
+    fn nodes(&self, nodes: Vec<Node>, hint: u8) -> (Vec<Child<Node>>, bool) {
+        self.listed.fetch_add(nodes.len(), Ordering::Relaxed);
         let cap = self.cap();
-        let partial = elements.len() > cap;
-        let children = elements
+        let partial = nodes.len() > cap;
+        let children = nodes
             .into_iter()
             .take(cap)
             .enumerate()
-            .map(|(i, element)| Child {
-                handle: Node::Element { element: Agile(element), kids },
-                index: Some(i as u32),
-                hint,
-            })
+            .map(|(i, handle)| Child { handle, index: Some(i as u32), hint })
             .collect();
         (children, partial)
+    }
+
+    /// Whether a top-level window's children are read the classic way.
+    pub fn classic_window(&self, hwnd: HWND) -> bool {
+        self.classic && classic::container(&classic::Window::of(hwnd), true, self.timeout()).is_some()
+    }
+
+    /// The children of a window read the classic way (see [`classic`]), or `None` when it does
+    /// not qualify after all and UI Automation must list them.
+    fn classic_children(&self, element: &IUIAutomationElement) -> Result<Option<Vec<Node>>> {
+        let hwnd = HWND(com::native_window(element) as *mut std::ffi::c_void);
+        if hwnd.0.is_null() {
+            return Ok(None);
+        }
+        let window = classic::Window::of(hwnd);
+        let top_level = window.style & uia::classic::WS_CHILD == 0;
+        let Some(non_client) = classic::container(&window, top_level, self.timeout()) else {
+            return Ok(None);
+        };
+        let focus = classic::focus();
+        let mut nodes = Vec::new();
+        for child in classic::children(hwnd) {
+            let child = classic::Window::of(child);
+            if child.style & uia::classic::WS_VISIBLE == 0 {
+                continue;
+            }
+            if let Some(props) = classic::leaf(&child, self.pid, focus, self.timeout()) {
+                nodes.push(Node::Win32 { hwnd: child.hwnd.0 as isize, props: Arc::new(props) });
+                continue;
+            }
+            let nested = classic::container(&child, false, self.timeout()).is_some();
+            let request = if nested { &self.uia.classic_element } else { &self.uia.classic_subtree };
+            // SAFETY: plain COM call on live interfaces; a window gone meanwhile is an error.
+            let read = unsafe { self.uia.automation.ElementFromHandleBuildCache(child.hwnd, request) };
+            let element = match read {
+                Ok(element) => element,
+                Err(e) => match com::error(&e, "read window", self.timeout()) {
+                    e @ Error::Timeout(..) => return Err(e),
+                    _ => return Ok(None),
+                },
+            };
+            if !com::is_control_element(&element) {
+                return Ok(None);
+            }
+            let kids = if nested { Kids::Classic } else { Kids::Cached };
+            nodes.push(Node::Element { element: Agile(element), kids });
+        }
+        if non_client.title_bar {
+            let Some(bar) = self.hit(hwnd, classic::title_bar_point(hwnd), uia::control::TITLE_BAR)? else {
+                return Ok(None);
+            };
+            nodes.push(bar);
+        }
+        if non_client.menu_bar {
+            let Some(bar) = self.hit(hwnd, classic::menu_bar_point(hwnd), uia::control::MENU_BAR)? else {
+                return Ok(None);
+            };
+            nodes.push(bar);
+        }
+        Ok(Some(nodes))
+    }
+
+    /// A non-client element of `hwnd` of control type `wanted`, with its subtree: the element
+    /// at `point` or its parent (a menu bar is hit through its first item).
+    fn hit(&self, hwnd: HWND, point: Option<POINT>, wanted: i32) -> Result<Option<Node>> {
+        let Some(point) = point else { return Ok(None) };
+        let request = &self.uia.classic_subtree;
+        // SAFETY: plain COM calls on live interfaces.
+        let hit = unsafe { self.uia.automation.ElementFromPointBuildCache(point, request) };
+        let mut element = match hit {
+            Ok(e) => e,
+            Err(e) => {
+                return match com::error(&e, "hit-test", self.timeout()) {
+                    e @ Error::Timeout(..) => Err(e),
+                    _ => Ok(None),
+                }
+            }
+        };
+        if com::control_type(&element) != wanted {
+            // SAFETY: as above.
+            match unsafe { self.uia.walker.GetParentElementBuildCache(&element, request) } {
+                Ok(parent) => element = parent,
+                Err(_) => return Ok(None),
+            }
+        }
+        let rid = com::runtime_id(&element);
+        let ours = rid.len() > 2 && rid[0] == 42 && rid[1] == hwnd.0 as isize as i32;
+        if com::control_type(&element) != wanted || !ours || com::native_window(&element) != 0 {
+            return Ok(None);
+        }
+        Ok(Some(Node::Element { element: Agile(element), kids: Kids::Cached }))
     }
 
     /// The element for a cached UIA element (no id, no children).
@@ -130,13 +240,35 @@ impl Source for UiaSource<'_> {
                 if context.skip_children {
                     return Ok(Fetched::new(app, Vec::new()));
                 }
+                // Classic windows must not be read whole: ask for the windows alone then.
+                let classic: Vec<isize> = if self.classic {
+                    super::sys::top_level_state(*pid)
+                        .into_iter()
+                        .map(|w| w.hwnd())
+                        .filter(|&h| self.classic_window(HWND(h as *mut std::ffi::c_void)))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let (request, child_kids) = match kids {
-                    Kids::Subtree | Kids::Cached => (&self.uia.subtree, Kids::Cached),
                     Kids::Fetch => (&self.uia.element, Kids::Fetch),
+                    _ if !classic.is_empty() => (&self.uia.classic_element, Kids::Subtree),
+                    _ => (&self.uia.subtree, Kids::Cached),
                 };
                 let windows =
                     self.uia.windows_of(*pid, request).map_err(|e| com::error(&e, what, self.timeout()))?;
-                let (children, partial) = self.children(windows, child_kids, 0);
+                let nodes = windows
+                    .into_iter()
+                    .map(|element| {
+                        let kids = if classic.contains(&com::native_window(&element)) {
+                            Kids::Classic
+                        } else {
+                            child_kids
+                        };
+                        Node::Element { element: Agile(element), kids }
+                    })
+                    .collect();
+                let (children, partial) = self.nodes(nodes, 0);
                 Ok(Fetched { partial, ..Fetched::new(app, children) })
             }
             Node::Element { element, kids } => {
@@ -147,9 +279,14 @@ impl Source for UiaSource<'_> {
                 let (children, partial) = if context.skip_children {
                     (Vec::new(), false)
                 } else {
+                    let classic = match kids {
+                        Kids::Classic => self.classic_children(element)?,
+                        _ => None,
+                    };
                     match kids {
+                        _ if classic.is_some() => self.nodes(classic.unwrap_or_default(), hint),
                         Kids::Cached => self.children(com::cached_children(element), Kids::Cached, hint),
-                        Kids::Fetch | Kids::Subtree => {
+                        Kids::Fetch | Kids::Subtree | Kids::Classic => {
                             let (request, child_kids) = if *kids == Kids::Fetch {
                                 (&self.uia.children, Kids::Fetch)
                             } else {
@@ -163,6 +300,10 @@ impl Source for UiaSource<'_> {
                     }
                 };
                 Ok(Fetched { hidden: props.offscreen, partial, ..Fetched::new(out, children) })
+            }
+            Node::Win32 { props, .. } => {
+                let out = self.element_of(props, Context::Normal);
+                Ok(Fetched { hidden: props.offscreen, ..Fetched::new(out, Vec::new()) })
             }
         }
     }
@@ -179,6 +320,7 @@ impl Source for UiaSource<'_> {
                 };
                 self.backend.mint_id(pid, e, &element.role, path)
             }
+            Node::Win32 { hwnd, .. } => self.backend.mint_hwnd(self.pid, *hwnd, &element.role, path),
         });
     }
 

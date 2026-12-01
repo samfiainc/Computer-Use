@@ -29,6 +29,7 @@
 //!   already single-threaded (an STA UI thread) runs on a short-lived helper thread instead.
 //!   Do not inspect windows owned by a thread that is blocked waiting for this call.
 
+mod classic;
 mod com;
 mod events;
 mod source;
@@ -123,6 +124,37 @@ pub(crate) fn mint(
     id
 }
 
+/// Mint the id for a classic control built from Win32 (see [`classic`]): keyed by the
+/// `RuntimeId` UI Automation gives a window, `[42, hwnd]`, with no element object.
+pub(crate) fn mint_window(
+    registry: &Mutex<Registry>,
+    pid: Pid,
+    hwnd: isize,
+    role: &str,
+    path: Option<&str>,
+) -> ElementId {
+    let key = RegKey { rid: Arc::from([HWND_RUNTIME_ID, hwnd as i32]), pid, element: None };
+    let mut registry = lock(registry);
+    let handle = registry.intern(&key);
+    let id = id::encode(pid, Some(handle), path.map(|p| (id::role_hash(role), p)));
+    if let Some(tail) = id::tail_of(id.as_str()) {
+        registry.set_note(handle.0, handle.1, tail);
+    }
+    registry.set_tag(handle.0, handle.1, RoleClass::of(role).tag());
+    id
+}
+
+/// The first part of the `RuntimeId` UI Automation gives an element that is a window.
+const HWND_RUNTIME_ID: i32 = 42;
+
+/// The element of a classic control known by its window's `RuntimeId` (`[42, hwnd]`).
+fn window_element(uia: &Uia, rid: &[i32]) -> Option<Agile<IUIAutomationElement>> {
+    let &[HWND_RUNTIME_ID, hwnd] = rid else { return None };
+    let hwnd = ::windows::Win32::Foundation::HWND(hwnd as isize as *mut std::ffi::c_void);
+    // SAFETY: plain COM call; a window handle that is gone is an error result.
+    unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, &uia.element) }.ok().map(Agile)
+}
+
 /// What a cached snapshot is a snapshot of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CacheKey {
@@ -187,6 +219,8 @@ pub struct AxBackend {
     sizes: Mutex<HashMap<Pid, (usize, Instant)>>,
     /// Top-level windows' id paths, with the Win32 state they were computed in.
     window_paths: Mutex<HashMap<(Pid, u32), WindowPath>>,
+    /// See [`with_win32_controls`](Self::with_win32_controls).
+    win32_controls: bool,
 }
 
 impl Default for AxBackend {
@@ -246,6 +280,7 @@ impl AxBackend {
             latency: Mutex::new(HashMap::new()),
             sizes: Mutex::new(HashMap::new()),
             window_paths: Mutex::new(HashMap::new()),
+            win32_controls: false,
         }
     }
 
@@ -471,10 +506,11 @@ impl AxBackend {
         let kids = if whole { Kids::Subtree } else { Kids::Fetch };
         let root = match root {
             Node::App { pid, .. } => Node::App { pid: *pid, kids },
-            Node::Element { element, kids: Kids::Cached } => {
-                Node::Element { element: element.clone(), kids: Kids::Cached }
+            Node::Element { element, kids: kept @ (Kids::Cached | Kids::Classic) } => {
+                Node::Element { element: element.clone(), kids: *kept }
             }
             Node::Element { element, .. } => Node::Element { element: element.clone(), kids },
+            Node::Win32 { .. } => root.clone(),
         };
         let foreground = sys::foreground();
         let prioritise = self.config.prioritise && (deadline.is_some() || options.max_nodes.is_some());
@@ -514,6 +550,7 @@ impl AxBackend {
             monitors,
             foreground: foreground.map_or(0, |(hwnd, _)| hwnd.0 as isize),
             listed: Default::default(),
+            classic: self.win32_controls,
         };
         let walked = walk::walk(&source, root, &params);
         let listed = source.listed.load(std::sync::atomic::Ordering::Relaxed);
@@ -579,6 +616,16 @@ impl AxBackend {
         let (hwnd, _) =
             sys::window(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
         let whole = self.whole_subtrees(pid, options);
+        if self.win32_controls
+            && classic::container(&classic::Window::of(hwnd), true, self.config.messaging_timeout).is_some()
+        {
+            // SAFETY: as below.
+            let element = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, &uia.classic_element) }
+                .map_err(|e| self.read_failed(pid, self.err(&e, "read window")))?;
+            let root_path = self.window_path(uia, pid, window, &element);
+            let root = Node::Element { element: Agile(element), kids: Kids::Classic };
+            return Ok(Target { pid, root, root_path, whole: Some(whole) });
+        }
         let request = if whole { &uia.subtree } else { &uia.element };
         // SAFETY: plain COM call on live interfaces; `hwnd` names a window (checked above, and a
         // window gone since then is an error result, not undefined behaviour).
@@ -630,6 +677,21 @@ impl AxBackend {
         }
         paths.insert((pid, window), (state, path.clone()));
         path
+    }
+
+    /// Mint the id for a classic control built from Win32 (used by the walker source).
+    pub(crate) fn mint_hwnd(&self, pid: Pid, hwnd: isize, role: &str, path: Option<&str>) -> ElementId {
+        mint_window(&self.registry, pid, hwnd, role, path)
+    }
+
+    /// Whether snapshots build classic Win32 controls (`Button`, `Static`, `Edit` child
+    /// windows of plain windows and dialogs) from Win32 instead of reading them through UI
+    /// Automation's proxies (see the `classic` module). The tree is meant to be the same
+    /// either way: anything the fast path is unsure about is read through UI Automation.
+    /// Off by default until the live comparison on CI has confirmed it.
+    pub fn with_win32_controls(mut self, on: bool) -> Self {
+        self.win32_controls = on;
+        self
     }
 
     /// Mint the id for a cached element (used by the walker source).
@@ -1075,7 +1137,8 @@ impl AxBackend {
             let path = parsed.path.as_ref().map(|(_, indices)| id::join_path(indices));
             if let Some((slot, generation)) = parsed.handle {
                 let known = lock(&self.registry).get(slot, generation).filter(|k| k.pid == parsed.pid);
-                if let Some(element) = known.and_then(|k| k.element) {
+                let element = known.and_then(|k| k.element.or_else(|| window_element(&uia, &k.rid)));
+                if let Some(element) = element {
                     match op(Some(&element), path.as_deref()) {
                         Err(Error::StaleElement(_)) if parsed.path.is_some() => {
                             lock(&self.registry).remove(slot, generation);
