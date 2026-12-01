@@ -477,6 +477,7 @@ dependencies = [
  "cu-record",
  "cu-safety",
  "cu-wait",
+ "libc",
  "serde",
  "serde_json",
 ]
