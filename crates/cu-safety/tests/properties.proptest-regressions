@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0cf928c25bcb2db51f139a30c7ed50a21bd2b482fce970974edd55f67c180a31 # shrinks to steps = [ActionDown(Raw(55)), Down(Raw(55), Modifiers { cmd: false, shift: false, alt: false, ctrl: false, function: false }), Up(Raw(55)), Down(Char('q'), Modifiers { cmd: false, shift: false, alt: false, ctrl: false, function: false })]

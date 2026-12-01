@@ -386,13 +386,11 @@ impl Shared {
             .fold(Modifiers::NONE, Modifiers::union)
     }
 
-    /// Record a key as held, with the modifiers the driver pressed along with it.
+    /// Record one press of a key, with the modifiers the driver pressed along with it. Every
+    /// press is kept: a driver that counts presses keeps a key pressed twice down until it has
+    /// been released twice.
     fn hold_key(&self, key: Key, with: Modifiers) {
-        let mut held = lock(&self.held);
-        match held.keys.iter_mut().find(|(k, _)| *k == key) {
-            Some(entry) => entry.1 = entry.1.union(with),
-            None => held.keys.push((key, with)),
-        }
+        lock(&self.held).keys.push((key, with));
         self.keys_held.store(true, Ordering::Release);
     }
 
@@ -1077,10 +1075,13 @@ impl Shared {
                     entry.1 = *to;
                 }
             }
-            Op::KeyDown { chord } if ok => self.hold_key(chord.key, Modifiers::NONE),
+            // Presses are recorded by the code that delivers them, which knows the modifiers.
             Op::KeyUp { key } => {
                 let mut held = lock(&self.held);
-                held.keys.retain(|(k, _)| k != key);
+                // One release lets go of the latest press of that key.
+                if let Some(i) = held.keys.iter().rposition(|(k, _)| k == key) {
+                    held.keys.remove(i);
+                }
                 self.keys_held.store(!held.keys.is_empty(), Ordering::Release);
             }
             _ => {}
@@ -1359,6 +1360,15 @@ impl Shared {
                 done,
             ),
             (Action::TypeText { text }, _) => self.gate(&op, |r| self.type_text(text, r.candidate.pid), done),
+            (Action::KeyDown { key }, _) => self.gate(
+                &op,
+                |_| {
+                    input.perform(action)?;
+                    self.hold_key(*key, Modifiers::NONE);
+                    Ok(())
+                },
+                done,
+            ),
             _ => self.gate(&op, |_| input.perform(action), done),
         }
     }
@@ -1456,9 +1466,7 @@ impl InputDriver for GuardedInput {
             s.inner.input.key_down(key, modifiers)?;
             // The driver keeps these modifiers down until the key comes up: whatever is sent
             // meanwhile is sent with them, so the guard must judge it with them.
-            if !modifiers.is_empty() {
-                s.hold_key(key, modifiers);
-            }
+            s.hold_key(key, modifiers);
             Ok(())
         };
         s.gate(&Op::KeyDown { chord }, exec, || Ok(()))

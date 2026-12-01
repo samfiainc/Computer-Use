@@ -301,6 +301,12 @@ fn modifiers_held_by_a_key_down() {
     blocked(backend.perform(&key("q")));
     blocked(backend.perform(&Action::type_text("q")));
     backend.input.key_up(Key::Shift, Modifiers::CMD).unwrap();
+    // A key pressed twice is down until it is released twice (the driver counts presses).
+    backend.perform(&Action::KeyDown { key: Key::Command }).unwrap();
+    backend.input.key_down(Key::Command, Modifiers::NONE).unwrap();
+    backend.perform(&Action::KeyUp { key: Key::Command }).unwrap();
+    blocked(backend.perform(&key("q")));
+    backend.perform(&Action::KeyUp { key: Key::Command }).unwrap();
     // Once everything is up, plain keys are plain again.
     backend.perform(&key("q")).unwrap();
     backend.perform(&Action::type_text("q")).unwrap();

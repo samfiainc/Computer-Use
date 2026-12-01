@@ -31,6 +31,7 @@ windows = { version = "0.62", optional = true, features = [
 [dev-dependencies]
 cu-wait = { path = "../cu-wait" }
 criterion = { version = "0.5", default-features = false }
+proptest.workspace = true
 
 [[bench]]
 name = "overhead"
