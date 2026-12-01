@@ -142,7 +142,7 @@ class AsyncComputer:
 
     def __init__(self, computer: Optional[Computer] = None, *,
                  executor: Optional[Executor] = None) -> None:
-        """Wrap ``computer`` (default: this Mac). ``executor`` replaces the private
+        """Wrap ``computer`` (default: this machine). ``executor`` replaces the private
         single-thread FIFO; ordering is only guaranteed with a single-thread executor."""
         self._computer = Computer() if computer is None else computer
         self._closed = False
@@ -152,7 +152,7 @@ class AsyncComputer:
 
     @classmethod
     def system(cls) -> "AsyncComputer":
-        """This Mac."""
+        """The real system computer."""
         return cls(Computer.system())
 
     @classmethod
@@ -231,7 +231,8 @@ class AsyncComputer:
             await _run(self._executor, self._computer.release_all, (), {})
         finally:
             if self._owns_executor:
-                self._executor.shutdown(wait=False, cancel_futures=True)
+                await asyncio.to_thread(
+                    self._executor.shutdown, wait=True, cancel_futures=True)
 
     async def __aenter__(self) -> "AsyncComputer":
         return self

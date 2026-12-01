@@ -1108,9 +1108,9 @@ export class Computer {
   private constructor();
 
   /**
-   * The real machine. Cheap, and never shows a permission prompt: missing permissions surface
-   * later as {@link PermissionDeniedError} from the calls that need them.
-   * @throws {UnsupportedError} off macOS.
+   * The real machine. Never shows a permission prompt. Linux connects its X11 helper during
+   * construction; macOS/Windows permission errors surface from calls that need them.
+   * @throws {UnsupportedError} when the platform or desktop session is unsupported.
    */
   static system(): Computer;
   /**

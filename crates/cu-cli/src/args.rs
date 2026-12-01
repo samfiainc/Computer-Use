@@ -61,6 +61,8 @@ pub static GLOBAL_OPTS: &[Opt] = &[
     sw("daemon", "Require the daemon; fail if it is not running"),
     sw("no-daemon", "Never use the daemon; drive the machine in-process"),
     val("socket", "PATH", "Daemon socket (default: $CU_DAEMON_SOCKET or ~/.cu/run/daemon.sock)"),
+    val("osworld", "URL", "Connect to an OSWorld Linux guest (also CU_OSWORLD_URL)"),
+    val("vnc", "ADDR", "Use the guest VNC screen/input at HOST:PORT (also CU_OSWORLD_VNC)"),
     sw("dry-run", "Validate and log actions without performing them"),
     val(
         "policy",
@@ -409,6 +411,8 @@ pub struct Globals {
     pub mock: bool,
     pub daemon: DaemonMode,
     pub socket: Option<PathBuf>,
+    pub osworld_url: Option<String>,
+    pub osworld_vnc: Option<String>,
     pub dry_run: bool,
     pub policy: Option<PathBuf>,
     pub quiet: bool,
@@ -417,15 +421,38 @@ pub struct Globals {
 }
 
 impl Globals {
-    /// Defaults from the environment (`CU_MOCK`, `CU_POLICY`).
+    /// Defaults from the environment (`CU_MOCK`, `CU_POLICY`, `CU_OSWORLD_URL`, `CU_OSWORLD_VNC`).
     pub fn from_env() -> Self {
         let truthy =
             |k: &str| std::env::var(k).is_ok_and(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"));
         Globals {
             mock: truthy("CU_MOCK"),
             policy: std::env::var_os("CU_POLICY").filter(|p| !p.is_empty()).map(PathBuf::from),
+            osworld_url: std::env::var("CU_OSWORLD_URL").ok().filter(|v| !v.is_empty()),
+            osworld_vnc: std::env::var("CU_OSWORLD_VNC").ok().filter(|v| !v.is_empty()),
             ..Globals::default()
         }
+    }
+
+    fn validate_target(&self) -> Result<()> {
+        if let Some(url) = &self.osworld_url {
+            validate_osworld_url(url)?;
+        }
+        if let Some(addr) = &self.osworld_vnc {
+            validate_vnc_addr(addr)?;
+            if self.osworld_url.is_none() {
+                return Err(Error::InvalidArgument(
+                    "--vnc / CU_OSWORLD_VNC requires --osworld / CU_OSWORLD_URL".into(),
+                ));
+            }
+        }
+        if self.osworld_url.is_some() && self.mock {
+            return Err(Error::InvalidArgument("OSWorld and --mock select different backends".into()));
+        }
+        if self.osworld_url.is_some() && self.daemon == DaemonMode::Force {
+            return Err(Error::InvalidArgument("OSWorld and --daemon select different backends".into()));
+        }
+        Ok(())
     }
 
     fn apply(&mut self, long: &str, value: Option<String>) -> Result<()> {
@@ -435,6 +462,16 @@ impl Globals {
             "daemon" => self.daemon = DaemonMode::Force,
             "no-daemon" => self.daemon = DaemonMode::Never,
             "socket" => self.socket = value.map(PathBuf::from),
+            "osworld" => {
+                let url = value.ok_or_else(|| Error::InvalidArgument("--osworld needs a URL".into()))?;
+                validate_osworld_url(&url)?;
+                self.osworld_url = Some(url);
+            }
+            "vnc" => {
+                let addr = value.ok_or_else(|| Error::InvalidArgument("--vnc needs an address".into()))?;
+                validate_vnc_addr(&addr)?;
+                self.osworld_vnc = Some(addr);
+            }
             "dry-run" => self.dry_run = true,
             "policy" => self.policy = value.map(PathBuf::from),
             "quiet" => self.quiet = true,
@@ -444,6 +481,78 @@ impl Globals {
         }
         Ok(())
     }
+}
+
+fn validate_osworld_url(url: &str) -> Result<()> {
+    if url.starts_with("https://") {
+        return Err(Error::InvalidArgument(
+            "--osworld / CU_OSWORLD_URL: HTTPS is unsupported; the guest control client has TLS disabled, use http://".into(),
+        ));
+    }
+    if url.contains('?') || url.contains('#') {
+        return Err(Error::InvalidArgument(
+            "--osworld / CU_OSWORLD_URL must not contain query parameters or fragments".into(),
+        ));
+    }
+    let authority = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|authority| !authority.is_empty() && !authority.contains('@'));
+    let valid = authority.is_some_and(|authority| {
+        let (valid_host, port) = if let Some(rest) = authority.strip_prefix('[') {
+            let Some((host, suffix)) = rest.split_once(']') else { return false };
+            if host.parse::<std::net::Ipv6Addr>().is_err() {
+                return false;
+            }
+            match suffix.strip_prefix(':') {
+                Some(port) => (true, Some(port)),
+                None if suffix.is_empty() => (true, None),
+                None => return false,
+            }
+        } else {
+            let mut parts = authority.split(':');
+            let host = parts.next().unwrap_or_default();
+            let port = parts.next();
+            if parts.next().is_some() {
+                return false;
+            }
+            (
+                !host.is_empty()
+                    && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')),
+                port,
+            )
+        };
+        valid_host && port.is_none_or(valid_port)
+    });
+    if !valid {
+        return Err(Error::InvalidArgument(
+            "--osworld / CU_OSWORLD_URL must be an http:// URL with a host and no credentials".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_vnc_addr(addr: &str) -> Result<()> {
+    let valid = if let Some(rest) = addr.strip_prefix('[') {
+        rest.split_once("]:")
+            .is_some_and(|(host, port)| host.parse::<std::net::Ipv6Addr>().is_ok() && valid_port(port))
+    } else {
+        addr.rsplit_once(':').is_some_and(|(host, port)| {
+            !host.is_empty()
+                && host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+                && valid_port(port)
+        })
+    };
+    if !valid {
+        return Err(Error::InvalidArgument(
+            "--vnc / CU_OSWORLD_VNC must be HOST:PORT (or [IPv6]:PORT)".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn valid_port(port: &str) -> bool {
+    port.parse::<u16>().is_ok_and(|port| port != 0)
 }
 
 /// A parsed command line for one command.
@@ -561,8 +670,12 @@ pub fn parse(argv: &[String], mut globals: Globals) -> Result<Invocation> {
         cmd = Some(found);
         break;
     }
-    let Some(cmd) = cmd else { return Ok(Invocation::Help(globals, None)) };
+    let Some(cmd) = cmd else {
+        globals.validate_target()?;
+        return Ok(Invocation::Help(globals, None));
+    };
     let parsed = parse_command(cmd, &argv[i..], &mut globals)?;
+    globals.validate_target()?;
     if globals.help {
         return Ok(Invocation::Help(globals, Some(cmd)));
     }
@@ -789,7 +902,7 @@ pub fn command_help(cmd: &Command) -> String {
         push_opts(&mut out, &all);
     }
     out.push_str(
-        "\nGlobal options: --json --mock --daemon --no-daemon --socket --dry-run --policy -q --timing\n",
+        "\nGlobal options: --json --mock --daemon --no-daemon --socket --osworld --vnc --dry-run --policy -q --timing\n",
     );
     out
 }
@@ -820,6 +933,34 @@ mod tests {
         let (g, _) = run("displays --no-daemon --socket /tmp/x.sock");
         assert_eq!(g.daemon, DaemonMode::Never);
         assert_eq!(g.socket.as_deref(), Some(std::path::Path::new("/tmp/x.sock")));
+    }
+
+    #[test]
+    fn osworld_globals_validate_url_and_vnc_and_resolve_target_conflicts() {
+        let args = argv("--osworld http://[::1]:15000/ --vnc [::1]:5900 doctor");
+        let Invocation::Run(g, _) = parse(&args, Globals::default()).unwrap() else { panic!() };
+        assert_eq!(g.osworld_url.as_deref(), Some("http://[::1]:15000/"));
+        assert_eq!(g.osworld_vnc.as_deref(), Some("[::1]:5900"));
+
+        for args in [
+            "--osworld file:///guest doctor",
+            "--osworld https://guest:15000 doctor",
+            "--osworld http://guest:not-a-port doctor",
+            "--osworld http://guest/path?token=redacted doctor",
+            "--vnc guest:5900 doctor",
+            "--osworld http://guest --mock doctor",
+            "--osworld http://guest --daemon doctor",
+            "--osworld http://guest --vnc guest:0 doctor",
+        ] {
+            assert!(parse(&argv(args), Globals::default()).is_err(), "accepted {args}");
+        }
+        let https = parse(&argv("--osworld https://guest:15000 doctor"), Globals::default()).unwrap_err();
+        assert!(https.to_string().contains("HTTPS is unsupported"), "{https}");
+
+        let mut globals = Globals::default();
+        globals.apply("osworld", Some("http://guest:15000".into())).unwrap();
+        globals.apply("vnc", Some("guest:5900".into())).unwrap();
+        globals.validate_target().unwrap();
     }
 
     #[test]

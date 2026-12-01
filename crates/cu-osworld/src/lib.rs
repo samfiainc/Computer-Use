@@ -26,8 +26,9 @@
 //! # Ok::<(), cu_core::Error>(())
 //! ```
 //!
-//! The `cu-osworld-mcp` binary serves this backend over MCP stdio; [`StepGate`] counts and
-//! caps the actions it performs, for the benchmark's step budget.
+//! The `cu-osworld-mcp` binary serves this backend over MCP stdio; `StepGate` counts and
+//! caps the actions it performs, for the benchmark's step budget. The binary and step gate
+//! require the default `mcp` feature; disable default features to use just the transports.
 
 pub mod a11y;
 pub mod apps;
@@ -37,6 +38,7 @@ pub mod input;
 pub mod keys;
 pub mod linux_keys;
 pub mod screen;
+#[cfg(feature = "mcp")]
 pub mod steps;
 pub mod vnc;
 
@@ -47,6 +49,7 @@ pub use apps::GuestApps;
 pub use guest::Guest;
 pub use input::GuestInput;
 pub use screen::GuestScreen;
+#[cfg(feature = "mcp")]
 pub use steps::StepGate;
 pub use vnc::{VncClient, VncInput, VncScreen};
 

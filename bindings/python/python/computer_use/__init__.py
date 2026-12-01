@@ -1,10 +1,10 @@
-"""Fast macOS computer use for AI agents.
+"""Fast macOS, Windows and Linux computer use for AI agents.
 
 Quick start::
 
     from computer_use import Computer
 
-    computer = Computer()                 # this Mac (Computer.mock() for tests)
+    computer = Computer()                 # this machine (Computer.mock() for tests)
     shot = computer.screenshot()          # Screenshot: .png(), .jpeg(), numpy / PIL views
     obs = computer.observe()              # numbered interactive elements for an LLM
     print(obs)
