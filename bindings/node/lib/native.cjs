@@ -9,9 +9,20 @@
 const path = require('node:path');
 
 const { platform, arch } = process;
-// napi-rs names a Windows build after its ABI as well (`win32-x64-msvc`); macOS has none.
-const triple = platform === 'win32' ? `${platform}-${arch}-msvc` : `${platform}-${arch}`;
-const SUPPORTED = new Set(['darwin-arm64', 'darwin-x64', 'win32-x64-msvc']);
+// napi-rs names Windows builds by ABI and Linux builds by libc; macOS has neither suffix.
+const isGlibc = platform === 'linux' && Boolean(process.report?.getReport().header.glibcVersionRuntime);
+const triple = platform === 'win32'
+  ? `${platform}-${arch}-msvc`
+  : platform === 'linux'
+    ? `linux-${arch}-${isGlibc ? 'gnu' : 'musl'}`
+    : `${platform}-${arch}`;
+const SUPPORTED = new Set([
+  'darwin-arm64',
+  'darwin-x64',
+  'win32-x64-msvc',
+  'linux-arm64-gnu',
+  'linux-x64-gnu',
+]);
 
 /** Where the addon may be, in order of preference. */
 function candidates() {
@@ -42,7 +53,7 @@ function load(list = candidates(), req = require) {
     }
   }
   const hint = !SUPPORTED.has(triple)
-    ? `Prebuilt binaries exist for ${[...SUPPORTED].join(', ')} only.`
+    ? `Supported builds are ${[...SUPPORTED].join(', ')}; Linux support currently requires glibc.`
     : broken
       ? 'A binary was found but could not be loaded; rebuild it with `npm run build` in the package directory (needs a Rust toolchain) or reinstall the package.'
       : 'Reinstall so the optional dependency for this platform is fetched, or run `npm run build` in the package directory (needs a Rust toolchain).';
