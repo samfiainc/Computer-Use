@@ -152,6 +152,9 @@ struct CacheEntry {
     tree: Arc<Tree>,
 }
 
+/// A top-level window's id path, with the Win32 state it was computed in.
+type WindowPath = (Vec<sys::TopLevel>, Option<String>);
+
 /// The process and window a [`TreeTarget`] names.
 struct Located {
     pid: Pid,
@@ -182,6 +185,8 @@ pub struct AxBackend {
     latency: Mutex<HashMap<Pid, Duration>>,
     /// Elements the last whole-subtree read of a process listed, and when.
     sizes: Mutex<HashMap<Pid, (usize, Instant)>>,
+    /// Top-level windows' id paths, with the Win32 state they were computed in.
+    window_paths: Mutex<HashMap<(Pid, u32), WindowPath>>,
 }
 
 impl Default for AxBackend {
@@ -240,6 +245,7 @@ impl AxBackend {
             previous: Mutex::new(Vec::new()),
             latency: Mutex::new(HashMap::new()),
             sizes: Mutex::new(HashMap::new()),
+            window_paths: Mutex::new(HashMap::new()),
         }
     }
 
@@ -557,7 +563,9 @@ impl AxBackend {
     /// A window is read here already: with its whole subtree when the snapshot reads whole
     /// subtrees (so the walk starts from memory), else on its own. Its id path — its index
     /// among the process's top-level windows — needs a round trip to the desktop that costs
-    /// about as much as reading a small window, so that is asked on a second thread meanwhile.
+    /// about as much as reading a small window (it visits every top-level window), so it is
+    /// remembered together with the Win32 state it depends on (the process's top-level windows
+    /// in z-order, with visibility and owner) and asked again only when that state changed.
     fn resolve(&self, uia: &Uia, located: &Located, options: &TreeOptions) -> Result<Target> {
         let pid = located.pid;
         let Some(window) = located.window else {
@@ -571,25 +579,16 @@ impl AxBackend {
         let (hwnd, _) =
             sys::window(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
         let whole = self.whole_subtrees(pid, options);
-        let (read, siblings) = std::thread::scope(|scope| {
-            let helper = scope.spawn(|| {
-                com::ensure_mta();
-                uia.windows_of(pid, &uia.identity)
-                    .ok()
-                    .map(|ws| ws.iter().map(com::runtime_id).collect::<Vec<_>>())
-            });
-            let request = if whole { &uia.subtree } else { &uia.element };
-            // SAFETY: plain COM call on live interfaces; `hwnd` names a window (checked above,
-            // and a window gone since then is an error result, not undefined behaviour).
-            let read = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, request) };
-            (read, helper.join().ok().flatten())
-        });
+        let request = if whole { &uia.subtree } else { &uia.element };
+        // SAFETY: plain COM call on live interfaces; `hwnd` names a window (checked above, and a
+        // window gone since then is an error result, not undefined behaviour).
+        let read = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, request) };
         let (element, kids, whole) = match read {
             Ok(element) => (element, if whole { Kids::Cached } else { Kids::Fetch }, whole),
             Err(e) => match self.err(&e, "read window") {
                 // The whole-subtree request did not finish in time. If the application still
                 // answers small requests, it is just big: read it level by level.
-                Error::Timeout(..) if whole && siblings.is_some() => {
+                Error::Timeout(..) if whole && uia.windows_of(pid, &uia.identity).is_ok() => {
                     lock(&self.sizes).insert(pid, (usize::MAX, Instant::now()));
                     // SAFETY: as above.
                     let element = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, &uia.element) }
@@ -599,15 +598,38 @@ impl AxBackend {
                 e => return Err(self.read_failed(pid, e)),
             },
         };
-        let rid = com::runtime_id(&element);
-        let root_path =
-            siblings.and_then(|ws| ws.iter().position(|w| *w == rid)).map(|i| id::push_index("", i as u32));
+        let root_path = self.window_path(uia, pid, window, &element);
         Ok(Target {
             pid,
             root: Node::Element { element: Agile(element), kids },
             root_path,
             whole: Some(whole),
         })
+    }
+
+    /// The id path of a top-level window: its index among its process's top-level windows in
+    /// UI Automation's order (see [`resolve`](Self::resolve) for the memo).
+    fn window_path(
+        &self,
+        uia: &Uia,
+        pid: Pid,
+        window: u32,
+        element: &IUIAutomationElement,
+    ) -> Option<String> {
+        let state = sys::top_level_state(pid);
+        if let Some((_, path)) = lock(&self.window_paths).get(&(pid, window)).filter(|(s, _)| *s == state) {
+            return path.clone();
+        }
+        let rid = com::runtime_id(element);
+        let siblings = uia.windows_of(pid, &uia.identity).ok()?;
+        let path =
+            siblings.iter().position(|w| com::runtime_id(w) == rid).map(|i| id::push_index("", i as u32));
+        let mut paths = lock(&self.window_paths);
+        if paths.len() >= 256 {
+            paths.clear();
+        }
+        paths.insert((pid, window), (state, path.clone()));
+        path
     }
 
     /// Mint the id for a cached element (used by the walker source).

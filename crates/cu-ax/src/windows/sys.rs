@@ -14,7 +14,8 @@ use ::windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsWindow,
+    EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsWindow, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
 };
 use cu_core::{Pid, Point, Rect};
 
@@ -163,4 +164,50 @@ pub fn point(p: Point) -> POINT {
 pub fn desktop_window() -> isize {
     // SAFETY: plain Win32 call without arguments.
     unsafe { GetDesktopWindow() }.0 as isize
+}
+
+/// One top-level window of a process as Win32 sees it: what UI Automation's list of the
+/// process's top-level windows (and so a window's index in it) depends on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TopLevel {
+    hwnd: isize,
+    owner: isize,
+    style: u32,
+    ex_style: u32,
+}
+
+struct StateSearch {
+    pid: u32,
+    out: Vec<TopLevel>,
+}
+
+unsafe extern "system" fn collect_top_level(hwnd: HWND, data: LPARAM) -> BOOL {
+    // SAFETY: `data` is the `&mut StateSearch` passed by `top_level_state`, alive and exclusively
+    // ours for the duration of the enumeration.
+    let search = unsafe { &mut *(data.0 as *mut StateSearch) };
+    let mut pid = 0u32;
+    // SAFETY: plain Win32 reads; out-pointer to a local.
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == search.pid {
+            search.out.push(TopLevel {
+                hwnd: hwnd.0 as isize,
+                owner: GetWindow(hwnd, GW_OWNER).map_or(0, |h| h.0 as isize),
+                style: GetWindowLongW(hwnd, GWL_STYLE) as u32,
+                ex_style: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+            });
+        }
+    }
+    true.into()
+}
+
+/// A process's top-level windows in z-order, with owner and styles (tens of microseconds).
+pub fn top_level_state(pid: Pid) -> Vec<TopLevel> {
+    let Ok(pid) = u32::try_from(pid) else { return Vec::new() };
+    let mut search = StateSearch { pid, out: Vec::new() };
+    // SAFETY: the callback only touches `search` through the pointer, synchronously.
+    unsafe {
+        let _ = EnumWindows(Some(collect_top_level), LPARAM(&mut search as *mut StateSearch as isize));
+    }
+    search.out
 }
