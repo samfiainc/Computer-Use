@@ -411,7 +411,8 @@ mod tests {
     fn modifier_keys_in_any_spelling() {
         assert_eq!(modifier_of(Key::Command), Some(Modifiers::CMD));
         assert_eq!(modifier_of(Key::Raw(55)), Some(Modifiers::CMD));
-        assert_eq!(modifier_of(Key::Raw(54)), Some(Modifiers::CMD));
+        // On Windows raw:54 is the Windows key, refused outright rather than read as cmd.
+        assert_eq!(modifier_of(Key::Raw(54)), (!cfg!(windows)).then_some(Modifiers::CMD));
         assert_eq!(modifier_of(Key::Raw(61)), Some(Modifiers::ALT));
         assert_eq!(modifier_of(Key::Raw(63)).map(|m| m.function), Some(true));
         assert_eq!(modifier_of(Key::Char('a')), None);
