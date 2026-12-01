@@ -498,6 +498,11 @@ fn frames_from_caller_pixels_are_validated_and_copied() {
         // The last row may omit its padding: 16 + 4*4 = 32 bytes is enough for 4x2 at stride 16.
         assert_eq!(cu_frame_create(p, 32, 4, 2, 16, CU_PIXEL_FORMAT_BGRA8, bounds, &mut out), CU_OK);
         cu_frame_destroy(out);
+        // Only the bytes the image needs are ever touched: an over-stated length (here one no
+        // allocation can have) is not turned into a slice.
+        assert_eq!(cu_frame_create(p, usize::MAX, 4, 2, 16, CU_PIXEL_FORMAT_BGRA8, bounds, &mut out), CU_OK);
+        assert_eq!(frame_info(out).len, 32);
+        cu_frame_destroy(out);
         cu_frame_destroy(frame);
     }
 }

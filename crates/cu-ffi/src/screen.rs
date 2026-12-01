@@ -184,11 +184,15 @@ pub unsafe extern "C" fn cu_frame_create(
         if len < needed {
             return Err(invalid(format!("pixel buffer is {len} bytes but the image needs {needed}")));
         }
-        // SAFETY: the caller provides `len` readable bytes at `pixels`.
-        let data = unsafe { slice_arg(pixels, len, "pixels") }?;
+        if pixels.is_null() && len != 0 {
+            return Err(invalid(format!("array argument `pixels` is NULL but its length is {len}")));
+        }
+        // Only the bytes the image uses are borrowed (and kept), however long the caller says
+        // its buffer is, so an over-stated `len` never makes a slice over memory it lacks.
+        // SAFETY: `needed <= len`, and the caller provides `len` readable bytes at `pixels`.
+        let data = unsafe { slice_arg(pixels, needed, "pixels") }?;
         let bounds = crate::types::finite_rect(bounds, "bounds")?;
-        // Only the bytes the image uses are kept, however long the caller's buffer is.
-        let frame = Frame::new(width, height, stride, format, bounds, data[..needed].to_vec());
+        let frame = Frame::new(width, height, stride, format, bounds, data.to_vec());
         // SAFETY: `out` was checked above.
         unsafe { handle_out(out, frame) }
     })
