@@ -28,7 +28,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
-use cu_core::{Backend, Error, Frame, Result};
+use cu_core::{Backend, Error, Frame, Interrupt, Result};
 
 use crate::codec::{encode, Encoding};
 use crate::framing::{begin_frame, finish_frame, Limits};
@@ -205,6 +205,9 @@ struct Shared {
     kill_reason: Mutex<Option<String>>,
     /// Serializes everything that changes the machine.
     input: Mutex<()>,
+    /// The interrupt of the long input call (a timed drag) running under the input lock, if
+    /// any: the kill switch and shutdown trip it so the call stops part way.
+    in_flight: Mutex<Option<Interrupt>>,
     counters: Counters,
     conns: Mutex<HashMap<u64, Arc<Conn>>>,
     next_session: AtomicU64,
@@ -229,10 +232,18 @@ impl Shared {
         self.wake.poke();
     }
 
+    /// Stop the long input call in flight, if there is one, before its next step.
+    fn interrupt_in_flight(&self) {
+        if let Some(interrupt) = lock(&self.in_flight).as_ref() {
+            interrupt.trip();
+        }
+    }
+
     fn request_shutdown(&self, reason: &str) {
         if !self.shutdown.swap(true, Ordering::SeqCst) {
             *lock(&self.shutdown_reason) = reason.to_string();
         }
+        self.interrupt_in_flight();
         self.wake();
         let _subs = lock(&self.subs);
         self.subs_changed.notify_all();
@@ -246,8 +257,10 @@ impl Shared {
             return;
         }
         if engaged {
-            // Whatever a client was holding down when the switch tripped is let go. The input
-            // lock is not taken: a running batch holds it, and stops at its next step anyway.
+            // A drag in progress stops before its next move and lets go of its button, and
+            // then whatever a client was holding down is let go. The input lock is not taken:
+            // a running batch holds it, and stops at its next step anyway.
+            self.interrupt_in_flight();
             let _ = self.backend.input.release_all();
         }
         let listeners: Vec<Arc<Sub>> =
@@ -443,8 +456,9 @@ impl ServerHandle {
     }
 
     /// Engage or release the kill switch. While engaged, every request that would change the
-    /// machine fails with `blocked`, running batches stop at the next step, and `kill_switch`
-    /// subscribers are notified. Wire this to a global hotkey.
+    /// machine fails with `blocked`, running batches stop at the next step, a drag in progress
+    /// stops before its next move with its button released, and `kill_switch` subscribers are
+    /// notified. Wire this to a global hotkey.
     pub fn set_kill_switch(&self, engaged: bool, reason: Option<&str>) {
         self.shared.set_kill_switch(engaged, reason.map(str::to_owned));
     }
@@ -563,6 +577,7 @@ impl Server {
             kill: AtomicBool::new(false),
             kill_reason: Mutex::new(None),
             input: Mutex::new(()),
+            in_flight: Mutex::new(None),
             counters: Counters::default(),
             conns: Mutex::new(HashMap::new()),
             next_session: AtomicU64::new(0),

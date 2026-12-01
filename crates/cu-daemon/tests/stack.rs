@@ -14,7 +14,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cu_core::mock::MockComputer;
+use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
     Accessibility, AppControl, AppInfo, Backend, CaptureOptions, Element, ElementId, Error, InputDriver,
     MouseButton, Point, Rect, ScreenCapture, Tree, TreeOptions, WindowId, WindowInfo,
@@ -163,6 +163,48 @@ fn daemon_kill_switch_reaches_the_rust_client_as_cancelled() {
         client.release_all().unwrap();
         client.capture(&CaptureOptions::default()).unwrap();
     }
+}
+
+#[test]
+fn daemon_kill_switch_stops_a_guarded_recorded_drag_mid_path() {
+    // The drag stays one call through every layer — the guard checked its whole path, the
+    // recorder records one drag — yet the daemon's kill switch stops it part way.
+    let mut stack = Stack::new(Policy::default());
+    let client = Arc::new(stack.client(Encoding::Binary));
+    let path = [OK, Point::new(360.0, 430.0), Point::new(380.0, 450.0)];
+    let dragger = {
+        let client = client.clone();
+        std::thread::spawn(move || client.drag(&path, MouseButton::Left, Duration::from_secs(30)))
+    };
+    let mock = stack.probe.mock();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !mock.events().iter().any(|e| matches!(e, InputEvent::MouseDown { .. })) {
+        assert!(std::time::Instant::now() < deadline, "the drag never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let tripped = std::time::Instant::now();
+    stack.server.as_ref().unwrap().handle().set_kill_switch(true, Some("hotkey"));
+    let err = dragger.join().unwrap().unwrap_err();
+    assert!(tripped.elapsed() < Duration::from_secs(2), "{:?}", tripped.elapsed());
+    assert!(matches!(&err, Error::Cancelled(m) if m.contains("hotkey")), "{err:?}");
+
+    let events = mock.take_events();
+    assert!(!events.iter().any(|e| matches!(e, InputEvent::MouseDrag { .. })), "{events:?}");
+    assert_eq!(events.iter().filter(|e| matches!(e, InputEvent::MouseUp { .. })).count(), 1, "{events:?}");
+    assert!(matches!(events.last(), Some(InputEvent::MouseUp { at, .. }) if *at == OK), "{events:?}");
+
+    // The input lock is free again once the switch is released.
+    stack.server.as_ref().unwrap().handle().set_kill_switch(false, None);
+    client.mouse_move(OK).unwrap();
+
+    let trajectory = stack.finish();
+    let drags: Vec<_> = trajectory.calls().filter(|(_, c)| c.call.op() == "drag").collect();
+    assert_eq!(drags.len(), 1, "recorded as one drag");
+    assert!(
+        matches!(&drags[0].1.result, Outcome::Err(e) if e.code == "cancelled"),
+        "{:?}",
+        drags[0].1.result
+    );
 }
 
 #[test]

@@ -9,10 +9,10 @@ use common::Daemon;
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
     Action, AppControl, AppInfo, CaptureOptions, CaptureTarget, DisplayId, Error, Frame, InputDriver,
-    PixelFormat, Point, Rect, ScreenCapture,
+    Modifiers, MouseButton, PixelFormat, Point, Rect, ScreenCapture,
 };
 use cu_daemon::shm::ShmReader;
-use cu_daemon::{Call, Event, FrameData, Reply, StepStatus, Subscribe, Topic, Transport};
+use cu_daemon::{Call, Client, Event, FrameData, Reply, StepStatus, Subscribe, Topic, Transport};
 
 fn opts() -> CaptureOptions {
     CaptureOptions::default()
@@ -408,6 +408,147 @@ fn cancel_interrupts_a_running_request() {
         assert_eq!(raw.unwrap_err().code, "cancelled");
         assert!(matches!(client.call(Call::Ping), Ok(Reply::Pong { .. })));
     }
+}
+
+/// A drag that would take 30 s if nothing stopped it.
+const LONG_DRAG: [Point; 3] = [Point::new(10.0, 10.0), Point::new(200.0, 200.0), Point::new(400.0, 400.0)];
+
+fn long_drag() -> Action {
+    Action::Drag { path: LONG_DRAG.to_vec(), button: MouseButton::Left, duration_ms: 30_000 }
+}
+
+/// Block until the mock has seen the drag's button go down.
+fn wait_for_press(mock: &MockComputer) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !mock.events().iter().any(|e| matches!(e, InputEvent::MouseDown { .. })) {
+        assert!(Instant::now() < deadline, "the drag never started");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The drag was stopped before its first move: pressed, released where it went down, and
+/// nothing else (no move toward the rest of the path).
+#[track_caller]
+fn assert_stopped_at_the_start(events: Vec<InputEvent>) {
+    let start = LONG_DRAG[0];
+    let expected = [
+        InputEvent::MouseMove(start),
+        InputEvent::MouseDown {
+            at: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::NONE,
+        },
+        InputEvent::MouseUp {
+            at: start,
+            button: MouseButton::Left,
+            click_count: 1,
+            modifiers: Modifiers::NONE,
+        },
+    ];
+    assert_eq!(events, expected);
+}
+
+/// Each way a drag reaches the daemon, run on its own thread. Returns the outcome (the error,
+/// or the batch's abort reason and step outcomes) and when the answer arrived.
+fn spawn_drag(client: Arc<Client>, how: usize) -> std::thread::JoinHandle<(String, Instant)> {
+    std::thread::spawn(move || {
+        let code = |r: Result<(), Error>| r.map_or_else(|e| e.to_string(), |()| "ok".into());
+        let outcome = match how {
+            0 => code(client.drag(&LONG_DRAG, MouseButton::Left, Duration::from_secs(30))),
+            1 => code(client.perform(&long_drag())),
+            _ => {
+                let report = client.batch(vec![long_drag(), Action::type_text("after")], true).unwrap();
+                let codes: Vec<String> = report
+                    .steps
+                    .iter()
+                    .map(|s| s.error.as_ref().map_or_else(|| format!("{:?}", s.status), |e| e.code.clone()))
+                    .collect();
+                format!("{} {}", report.aborted.unwrap_or_default(), codes.join(","))
+            }
+        };
+        (outcome, Instant::now())
+    })
+}
+
+#[test]
+fn kill_switch_stops_a_drag_mid_path_and_frees_the_input_lock() {
+    let daemon = Daemon::start();
+    let client = daemon.arc_client();
+    let other = daemon.client();
+    for how in 0..3 {
+        let releases = daemon.mock.release_all_count();
+        let dragger = spawn_drag(client.clone(), how);
+        wait_for_press(&daemon.mock);
+        let tripped = Instant::now();
+        daemon.handle().set_kill_switch(true, Some("hotkey"));
+        let (outcome, answered) = dragger.join().unwrap();
+        let took = answered.duration_since(tripped);
+        assert!(took < Duration::from_secs(2), "how {how}: the drag ran on for {took:?}");
+        let expected = ["cancelled: kill switch engaged: hotkey"; 2]
+            .into_iter()
+            .chain(["kill_switch blocked,Skipped"])
+            .nth(how)
+            .unwrap();
+        assert_eq!(outcome, expected, "how {how}");
+        assert_stopped_at_the_start(daemon.mock.take_events());
+        assert_eq!(daemon.mock.release_all_count(), releases + 1, "the switch still releases everything");
+
+        // The input lock was freed with the answer: another client acts at once.
+        daemon.handle().set_kill_switch(false, None);
+        let started = Instant::now();
+        other.mouse_move(Point::new(5.0, 5.0)).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(daemon.mock.take_events(), [InputEvent::MouseMove(Point::new(5.0, 5.0))]);
+    }
+}
+
+#[test]
+fn cancel_stops_a_drag_mid_path_and_frees_the_input_lock() {
+    for json in [false, true] {
+        let daemon = Daemon::start();
+        let client = Arc::new(if json { daemon.json_client() } else { daemon.client() });
+        let other = daemon.client();
+        for how in 0..3 {
+            let dragger = spawn_drag(client.clone(), how);
+            wait_for_press(&daemon.mock);
+            let cancelled = Instant::now();
+            assert!(client.cancel_in_flight(), "the drag is in flight");
+            let (outcome, answered) = dragger.join().unwrap();
+            let took = answered.duration_since(cancelled);
+            assert!(took < Duration::from_secs(2), "json {json} how {how}: the drag ran on for {took:?}");
+            if how < 2 {
+                assert!(outcome.ends_with(" was cancelled"), "json {json} how {how}: {outcome}");
+            } else {
+                assert_eq!(outcome, "cancelled cancelled,Skipped", "json {json}");
+            }
+            assert_stopped_at_the_start(daemon.mock.take_events());
+            assert_eq!(daemon.mock.release_all_count(), 0, "a cancel lets go of the drag's button only");
+
+            let started = Instant::now();
+            other.mouse_move(Point::new(5.0, 5.0)).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(2));
+            assert_eq!(daemon.mock.take_events(), [InputEvent::MouseMove(Point::new(5.0, 5.0))]);
+            // The connection carries on.
+            client.ping().unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_drag_nobody_stops_still_runs_its_whole_path() {
+    let daemon = Daemon::start();
+    let client = daemon.client();
+    let path = [Point::new(1.0, 1.0), Point::new(2.0, 2.0), Point::new(3.0, 3.0)];
+    client.drag(&path, MouseButton::Left, Duration::from_millis(20)).unwrap();
+    let events = daemon.mock.take_events();
+    assert_eq!(events.len(), 5, "{events:?}");
+    assert!(matches!(events[4], InputEvent::MouseUp { at, .. } if at == path[2]));
+    let report = client
+        .batch(vec![Action::Drag { path: path.to_vec(), button: MouseButton::Left, duration_ms: 10 }], true)
+        .unwrap();
+    assert_eq!(report.completed, 1);
+    assert_eq!(daemon.mock.take_events().len(), 5);
 }
 
 #[test]

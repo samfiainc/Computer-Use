@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cu_core::{Action, CaptureOptions, Error, Frame, Result};
+use cu_core::{Action, CaptureOptions, Error, Frame, Interrupt, Result};
 
 use crate::codec::{cancel_id_hint, decode_client, encode, request_id_hint, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
@@ -41,6 +41,15 @@ impl Abort {
             Abort::ShuttingDown => "shutting_down",
         }
     }
+}
+
+/// How often the connection thread looks for a `cancel` (or a hang-up) while a long input call
+/// runs on a helper thread.
+const WATCH_INTERVAL: Duration = Duration::from_millis(2);
+
+/// Whether performing `action` may take long enough to need stopping part way: a timed drag.
+fn is_long(action: &Action) -> bool {
+    matches!(action, Action::Drag { duration_ms, .. } if *duration_ms > 0)
 }
 
 /// Flush pipelined responses once this many bytes are pending.
@@ -398,7 +407,71 @@ impl Session {
         }
     }
 
+    /// Run one backend input call that can take a while (a timed drag) so that it can be stopped
+    /// part way. It runs on a helper thread inside a fresh [`Interrupt`], which the kill switch
+    /// and shutdown trip directly (see `Shared::in_flight`) and this thread trips when it sees
+    /// a `cancel` for `id` or the client hanging up. The backend still gets one call — a guard
+    /// checks the whole path, a recorder records one drag — and stops at its next step with
+    /// its button released. Returns the call's result and, if it was stopped, why.
+    ///
+    /// Must be called with the input lock held.
+    fn interruptible(
+        &mut self,
+        id: u64,
+        call: impl FnOnce() -> Result<()> + Send,
+    ) -> (Result<()>, Option<Abort>) {
+        let interrupt = Interrupt::new();
+        *lock(&self.shared.in_flight) = Some(interrupt.clone());
+        // Tripped before it was registered: the backend must not start.
+        if let Some(why) = self.aborted(id) {
+            *lock(&self.shared.in_flight) = None;
+            return (Err(Interrupt::error()), Some(why));
+        }
+        let slot = Mutex::new(Some(call));
+        let run = || lock(&slot).take().map_or(Ok(()), |call| interrupt.run(call));
+        let done = AtomicBool::new(false);
+        let me = thread::current();
+        let work = || {
+            let result = run();
+            done.store(true, Ordering::Release);
+            me.unpark();
+            result
+        };
+        let outcome = thread::scope(|scope| {
+            let worker = match thread::Builder::new().name("cu-daemon-input".into()).spawn_scoped(scope, work)
+            {
+                Ok(worker) => worker,
+                // No thread to spare: run it here. The kill switch and shutdown still stop it;
+                // a `cancel` is only seen once it returns.
+                Err(_) => return (run(), None),
+            };
+            let mut why = None;
+            while !done.load(Ordering::Acquire) {
+                if why.is_none() {
+                    why = self.aborted(id);
+                    if why.is_some() {
+                        interrupt.trip();
+                    }
+                }
+                thread::park_timeout(WATCH_INTERVAL);
+            }
+            let result = match worker.join() {
+                Ok(result) => result,
+                Err(panic) => std::panic::resume_unwind(panic),
+            };
+            // The kill switch and shutdown trip the interrupt themselves, so the call can end
+            // before this thread has looked: their flags are set first, so look once more.
+            if result.is_err() && why.is_none() {
+                why = self.aborted(id);
+            }
+            (result, why)
+        });
+        *lock(&self.shared.in_flight) = None;
+        outcome
+    }
+
     fn batch(&mut self, id: u64, actions: &[Action], stop_on_error: bool) -> BatchReport {
+        let shared = self.shared.clone();
         let mut steps = Vec::with_capacity(actions.len());
         let mut completed = 0u32;
         let mut aborted: Option<&'static str> = None;
@@ -416,7 +489,14 @@ impl Session {
                     aborted = Some(why.name());
                     self.abort_error(id, why)
                 }),
-                other => self.shared.backend.perform(other).map_err(WireError::from),
+                long if is_long(long) => match self.interruptible(id, || shared.backend.perform(long)) {
+                    (Err(_), Some(why)) => {
+                        aborted = Some(why.name());
+                        Err(self.abort_error(id, why))
+                    }
+                    (result, _) => result.map_err(WireError::from),
+                },
+                other => shared.backend.perform(other).map_err(WireError::from),
             };
             let elapsed_us = started.elapsed().as_micros() as u64;
             match result {
@@ -727,11 +807,26 @@ impl Session {
             }
             Call::KeyChord { chord } => done(backend.input.key_chord(chord))?,
             Call::Drag { path, button, duration_ms } => {
-                done(backend.input.drag(&path, button, Duration::from_millis(u64::from(duration_ms))))?
+                let duration = Duration::from_millis(u64::from(duration_ms));
+                let result = if duration_ms > 0 {
+                    match self.interruptible(id, || backend.input.drag(&path, button, duration)) {
+                        (Err(_), Some(why)) => return Err(self.abort_error(id, why)),
+                        (result, _) => result,
+                    }
+                } else {
+                    backend.input.drag(&path, button, duration)
+                };
+                done(result)?
             }
             Call::Perform { action: Action::Wait { ms } } => {
                 self.wait(id, ms).map_err(|why| self.abort_error(id, why))?;
                 Reply::Unit
+            }
+            Call::Perform { action } if is_long(&action) => {
+                match self.interruptible(id, || backend.perform(&action)) {
+                    (Err(_), Some(why)) => return Err(self.abort_error(id, why)),
+                    (result, _) => done(result)?,
+                }
             }
             Call::Perform { action } => done(backend.perform(&action))?,
             Call::Batch { actions, stop_on_error } => Reply::Batch(self.batch(id, &actions, stop_on_error)),
