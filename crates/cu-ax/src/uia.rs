@@ -751,6 +751,204 @@ pub fn to_logical_rect(monitors: &[Monitor], r: Rect) -> Rect {
     Rect::new(r.x / s, r.y / s, r.width / s, r.height / s)
 }
 
+/// Classic Win32 controls (`Button`, `Static`, `Edit` windows) as UI Automation's built-in
+/// proxies present them, computed from what Win32 says about the window.
+///
+/// UI Automation reads such a control through its HWND and MSAA proxies, which cost about
+/// 1.5 ms per control on a CI runner (a 600-button window takes 0.9 s), while the same facts
+/// come from a handful of Win32 calls in about a microsecond. The Windows backend therefore
+/// builds these leaves itself. Everything here is the platform-free part: which windows
+/// qualify and what each property is. A window this module is not sure about is left to UI
+/// Automation (`None`), so the output stays what UI Automation would have said.
+pub mod classic {
+    use super::{control, Patterns, UiaProps};
+    use cu_core::Rect;
+
+    pub const WS_VISIBLE: u32 = 0x1000_0000;
+    pub const WS_DISABLED: u32 = 0x0800_0000;
+    pub const WS_CHILD: u32 = 0x4000_0000;
+    pub const WS_CAPTION: u32 = 0x00C0_0000;
+    pub const WS_SYSMENU: u32 = 0x0008_0000;
+    pub const WS_VSCROLL: u32 = 0x0020_0000;
+    pub const WS_HSCROLL: u32 = 0x0010_0000;
+
+    const BS_TYPEMASK: u32 = 0xF;
+    const BS_ICON: u32 = 0x40;
+    const BS_BITMAP: u32 = 0x80;
+    const SS_TYPEMASK: u32 = 0x1F;
+    const SS_NOPREFIX: u32 = 0x80;
+    const SS_NOTIFY: u32 = 0x100;
+    const ES_MULTILINE: u32 = 0x4;
+    const ES_PASSWORD: u32 = 0x20;
+    const ES_READONLY: u32 = 0x800;
+
+    /// The kinds of leaf this module can reproduce.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Leaf {
+        /// `BS_PUSHBUTTON` / `BS_DEFPUSHBUTTON`.
+        Button,
+        /// `BS_CHECKBOX` / `BS_AUTOCHECKBOX` / `BS_3STATE` / `BS_AUTO3STATE`.
+        CheckBox,
+        /// `BS_RADIOBUTTON` / `BS_AUTORADIOBUTTON`.
+        RadioButton,
+        /// `BS_GROUPBOX`.
+        Group,
+        /// A text `Static` (left, centred, right, simple or no-wrap).
+        Text { prefix: bool },
+        /// A single-line `Edit`.
+        Edit { password: bool, read_only: bool },
+    }
+
+    impl Leaf {
+        /// Whether the check state (`BM_GETCHECK`) is needed.
+        pub fn needs_check(self) -> bool {
+            matches!(self, Leaf::CheckBox | Leaf::RadioButton)
+        }
+    }
+
+    /// The leaf kind of a window with this class (as `GetClassName` and `RealGetWindowClass`
+    /// report it) and style, if it is one this module reproduces. Windows with scroll bars
+    /// (UIA gives them scroll-bar children), image buttons and owner-drawn, split or
+    /// command-link buttons, image or notifying statics, multi-line edits (a `Document`) and
+    /// superclassed controls (whose class name UIA reports differently) are not.
+    pub fn leaf_kind(class: &str, real_class: &str, style: u32) -> Option<Leaf> {
+        if class != real_class || style & (WS_VSCROLL | WS_HSCROLL) != 0 {
+            return None;
+        }
+        match class {
+            "Button" => {
+                if style & (BS_ICON | BS_BITMAP) != 0 {
+                    return None;
+                }
+                match style & BS_TYPEMASK {
+                    0 | 1 => Some(Leaf::Button),
+                    2 | 3 | 5 | 6 => Some(Leaf::CheckBox),
+                    4 | 9 => Some(Leaf::RadioButton),
+                    7 => Some(Leaf::Group),
+                    _ => None,
+                }
+            }
+            "Static" => match style & SS_TYPEMASK {
+                0 | 1 | 2 | 0xB | 0xC if style & SS_NOTIFY == 0 => {
+                    Some(Leaf::Text { prefix: style & SS_NOPREFIX == 0 })
+                }
+                _ => None,
+            },
+            "Edit" if style & ES_MULTILINE == 0 => {
+                Some(Leaf::Edit { password: style & ES_PASSWORD != 0, read_only: style & ES_READONLY != 0 })
+            }
+            _ => None,
+        }
+    }
+
+    /// A control's text as its accessible name: `&` marks the mnemonic and is dropped, `&&`
+    /// is a literal `&`. `None` for text whose treatment is uncertain (a trailing `&`, tabs).
+    pub fn strip_mnemonic(text: &str) -> Option<String> {
+        if text.contains('\t') {
+            return None;
+        }
+        let mut out = String::with_capacity(text.len());
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            if c == '&' {
+                out.push(chars.next()?);
+            } else {
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+
+    /// The window before an `Edit` in z-order, which the MSAA proxy names the edit after.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Label<'a> {
+        /// A visible text `Static`: its text names the edit.
+        Static { text: &'a str, prefix: bool },
+        /// A window that is not a label (another edit, a push, check or radio button):
+        /// the edit has no name.
+        NotALabel,
+    }
+
+    /// What Win32 says about a leaf window.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct LeafInfo<'a> {
+        /// `WM_GETTEXT`.
+        pub text: &'a str,
+        /// `GetDlgCtrlID`, the UIA `AutomationId`.
+        pub id: i32,
+        /// `GetWindowRect`, physical pixels.
+        pub rect: Rect,
+        pub style: u32,
+        /// The window has the foreground thread's keyboard focus.
+        pub focused: bool,
+        /// `BM_GETCHECK` for check boxes and radio buttons.
+        pub check: Option<i32>,
+        /// For an `Edit`: the window before it, if that decides its name.
+        pub label: Option<Label<'a>>,
+    }
+
+    /// The properties UI Automation reports for a leaf, or `None` when unsure.
+    pub fn leaf_props(kind: Leaf, info: &LeafInfo<'_>) -> Option<UiaProps> {
+        if info.id <= 0 || info.id > 0x7FFF || info.style & WS_VISIBLE == 0 {
+            return None;
+        }
+        let mut props = UiaProps {
+            automation_id: info.id.to_string(),
+            bounds: Some(info.rect),
+            enabled: info.style & WS_DISABLED == 0,
+            focused: info.focused,
+            patterns: Patterns::LEGACY,
+            ..UiaProps::default()
+        };
+        // The legacy default action only matters where no other pattern presses (see
+        // `press_plan`); every button kind here has Invoke, and the others have no action.
+        match kind {
+            Leaf::Button | Leaf::CheckBox | Leaf::RadioButton => {
+                props.class_name = "Button".into();
+                props.name = strip_mnemonic(info.text)?;
+                props.patterns.insert(Patterns::INVOKE);
+                match kind {
+                    Leaf::Button => props.control_type = control::BUTTON,
+                    Leaf::CheckBox => {
+                        props.control_type = control::CHECK_BOX;
+                        props.patterns.insert(Patterns::TOGGLE);
+                        props.toggle_state = Some(info.check?.clamp(0, 2));
+                    }
+                    _ => {
+                        props.control_type = control::RADIO_BUTTON;
+                        props.patterns.insert(Patterns::SELECTION_ITEM);
+                        props.selected = Some(info.check? == 1);
+                    }
+                }
+            }
+            Leaf::Group => {
+                props.class_name = "Button".into();
+                props.control_type = control::GROUP;
+                props.name = strip_mnemonic(info.text)?;
+            }
+            Leaf::Text { prefix } => {
+                props.class_name = "Static".into();
+                props.control_type = control::TEXT;
+                props.name = if prefix { strip_mnemonic(info.text)? } else { info.text.to_owned() };
+            }
+            Leaf::Edit { password, read_only } => {
+                props.class_name = "Edit".into();
+                props.control_type = control::EDIT;
+                props.name = match info.label? {
+                    Label::Static { text, prefix: true } => strip_mnemonic(text)?,
+                    Label::Static { text, prefix: false } => text.to_owned(),
+                    Label::NotALabel => String::new(),
+                };
+                props.password = password;
+                props.patterns.insert(Patterns::VALUE);
+                props.value = Some(if password { String::new() } else { info.text.to_owned() });
+                props.value_read_only = read_only;
+            }
+        }
+        Some(props)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1013,4 +1211,90 @@ mod tests {
         // No monitors at all: identity.
         assert_eq!(to_logical_point(&[], Point::new(7.0, 8.0)), Point::new(7.0, 8.0));
     }
+
+    #[test]
+    fn classic_leaves_match_what_the_uia_proxies_report() {
+        use classic::*;
+        // The values below are what UI Automation reported for these controls on windows-latest
+        // (crates/cu-ax/examples/uia_speed.rs, `--only zoo`).
+        let rect = Rect::new(58.0, 81.0, 100.0, 30.0);
+        let info =
+            |text, style, check| LeafInfo { text, id: 1, rect, style, focused: false, check, label: None };
+        let visible = WS_VISIBLE | WS_CHILD;
+
+        let save = leaf_props(
+            leaf_kind("Button", "Button", visible | 1).unwrap(),
+            &info("&Save", visible | 1, None),
+        )
+        .unwrap();
+        assert_eq!(
+            (save.control_type, save.name.as_str(), save.automation_id.as_str()),
+            (control::BUTTON, "Save", "1")
+        );
+        assert!(
+            save.enabled
+                && save.patterns.contains(Patterns::INVOKE)
+                && save.patterns.contains(Patterns::LEGACY)
+        );
+        assert_eq!(save.bounds, Some(rect));
+        let e = save.to_element(Context::Normal, |r| r, true, None);
+        assert_eq!((e.role.as_str(), e.title.as_deref()), ("AXButton", Some("Save")));
+        assert_eq!(e.actions, ["AXPress"]);
+
+        let off = leaf_props(Leaf::Button, &info("Off", visible | WS_DISABLED, None)).unwrap();
+        assert!(!off.enabled);
+
+        let agree = leaf_props(Leaf::CheckBox, &info("Agree", visible | 3, Some(1))).unwrap();
+        assert_eq!((agree.control_type, agree.toggle_state), (control::CHECK_BOX, Some(1)));
+        assert_eq!(agree.to_element(Context::Normal, |r| r, false, None).value.as_deref(), Some("1"));
+        assert!(leaf_props(Leaf::CheckBox, &info("Agree", visible | 3, None)).is_none());
+
+        let one = leaf_props(Leaf::RadioButton, &info("One", visible | 9, Some(1))).unwrap();
+        assert_eq!((one.control_type, one.selected), (control::RADIO_BUTTON, Some(true)));
+        assert!(one.patterns.contains(Patterns::SELECTION_ITEM));
+
+        let group = leaf_props(
+            leaf_kind("Button", "Button", visible | 7).unwrap(),
+            &info("Group", visible | 7, None),
+        )
+        .unwrap();
+        assert_eq!(group.control_type, control::GROUP);
+        assert!(!group.pressable());
+
+        let label = leaf_props(Leaf::Text { prefix: true }, &info("Label:", visible, None)).unwrap();
+        assert_eq!((label.control_type, label.class_name.as_str()), (control::TEXT, "Static"));
+        let literal = leaf_props(Leaf::Text { prefix: false }, &info("A&B", visible | 0x80, None)).unwrap();
+        assert_eq!(literal.name, "A&B");
+
+        let edit = |label| LeafInfo { label, ..info("hello", visible, None) };
+        let named = leaf_props(
+            Leaf::Edit { password: false, read_only: false },
+            &edit(Some(Label::Static { text: "Label:", prefix: true })),
+        )
+        .unwrap();
+        assert_eq!((named.control_type, named.name.as_str()), (control::EDIT, "Label:"));
+        assert_eq!((named.value.as_deref(), named.value_read_only), (Some("hello"), false));
+        let secret =
+            leaf_props(Leaf::Edit { password: true, read_only: false }, &edit(Some(Label::NotALabel)))
+                .unwrap();
+        assert!(secret.password && secret.name.is_empty());
+        assert_eq!(secret.value.as_deref(), Some(""));
+        assert_eq!(secret.to_element(Context::Normal, |r| r, false, None).value, None);
+        // An edit whose label is unknown is left to UI Automation.
+        assert!(leaf_props(Leaf::Edit { password: false, read_only: true }, &edit(None)).is_none());
+
+        // Not leaves: scroll bars, multi-line edits, owner-drawn buttons, superclasses.
+        assert_eq!(leaf_kind("Edit", "Edit", visible | ES_MULTILINE_FOR_TESTS), None);
+        assert_eq!(leaf_kind("Edit", "Edit", visible | WS_VSCROLL), None);
+        assert_eq!(leaf_kind("Button", "Button", visible | 0xB), None);
+        assert_eq!(leaf_kind("TButton", "Button", visible), None);
+        assert_eq!(leaf_kind("Static", "Static", visible | 0x100), None);
+        // Hidden windows and controls without a usable id are not leaves either.
+        assert!(leaf_props(Leaf::Button, &info("x", WS_CHILD, None)).is_none());
+        assert!(leaf_props(Leaf::Button, &LeafInfo { id: 0, ..info("x", visible, None) }).is_none());
+        assert_eq!(strip_mnemonic("a&&b&c"), Some("a&bc".to_owned()));
+        assert_eq!(strip_mnemonic("trailing&"), None);
+    }
+
+    const ES_MULTILINE_FOR_TESTS: u32 = 0x4;
 }
