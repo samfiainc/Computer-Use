@@ -4,15 +4,16 @@ build-backend = "maturin"
 
 [project]
 name = "computer-use"
-description = "Fast macOS computer use for AI agents: screenshots, input, accessibility, OCR"
+description = "Fast macOS and Linux computer use for AI agents: screenshots, input, accessibility, OCR"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT OR Apache-2.0" }
-keywords = ["computer-use", "automation", "accessibility", "macos", "agents", "pyautogui"]
+keywords = ["computer-use", "automation", "accessibility", "macos", "linux", "agents", "pyautogui"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Rust",
