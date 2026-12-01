@@ -259,6 +259,38 @@ fn connection_cap() {
 }
 
 #[test]
+fn json_rpc_batches_are_bounded_and_cancelled_by_a_disconnect() {
+    let h = Http::start(HttpConfig::default());
+    // (No MCP-Protocol-Version header: served as 2025-03-26, the revision with batches.)
+    let pings = |n: i64| Value::Array((0..n).map(|i| rpc(i, "ping", json!({}))).collect());
+    assert_eq!(h.post(&[], &pings(64)).json().as_array().unwrap().len(), 64);
+    let r = h.post(&[], &pings(65));
+    assert_eq!(r.status, 400);
+    assert!(r.json()["error"]["message"].as_str().unwrap().contains("more than 64"), "{}", r.json());
+    let mut c = Client::new();
+    c.initialize("2025-03-26");
+    c.send(&pings(65));
+    assert_eq!(c.recv()["error"]["code"], -32600);
+
+    // A batch of long waits whose client hangs up must not keep the (only) connection slot.
+    let h = Http::start(HttpConfig { max_connections: 1, ..HttpConfig::default() });
+    let wait = |id: i64| rpc(id, "tools/call", json!({ "name": "wait", "arguments": { "ms": 60_000 } }));
+    let body = Value::Array((1..=3).map(wait).collect()).to_string();
+    let mut conn = h.connect();
+    Http::send(&mut conn, "POST", "/mcp", &[JSON, ("Accept", "application/json")], &body);
+    std::thread::sleep(Duration::from_millis(200));
+    drop(conn);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if h.raw("POST", "/mcp", &[JSON], &ping()).status == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the abandoned batch still holds the connection");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn deeply_nested_and_oversized_json() {
     let mut c = Client::new();
     // 100k nested arrays must not overflow the stack: it is a parse error, and life goes on.

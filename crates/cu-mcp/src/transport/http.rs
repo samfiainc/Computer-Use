@@ -691,21 +691,40 @@ fn handle(
             if let Some(refusal) = Server::batch_error(&session) {
                 return json_response(w, 400, &cors, &refusal, ka).map(|_| ka);
             }
-            let replies: Vec<Value> = items
-                .into_iter()
-                .filter_map(|item| match classify(item) {
-                    Inbound::Request { id, method, params } => shared.server.handle_request(
-                        &id,
-                        &method,
-                        params.as_ref(),
-                        &session,
-                        &CancelToken::new(),
-                        &|_| {},
-                    ),
-                    Inbound::Reply(v) => Some(v),
-                    _ => None,
-                })
-                .collect();
+            // The items may be tool calls that wait: run them where a disconnect cancels them,
+            // as for a single request, so an abandoned batch cannot hold this connection's slot.
+            let token = CancelToken::new();
+            let server = shared.server.clone();
+            let cancel = token.clone();
+            let run = move || -> Vec<Value> {
+                items
+                    .into_iter()
+                    .map_while(|item| {
+                        if cancel.is_cancelled() {
+                            return None;
+                        }
+                        Some(match classify(item) {
+                            Inbound::Request { id, method, params } => server.handle_request(
+                                &id,
+                                &method,
+                                params.as_ref(),
+                                &session,
+                                &cancel,
+                                &|_| {},
+                            ),
+                            Inbound::Reply(v) => Some(v),
+                            _ => None,
+                        })
+                    })
+                    .flatten()
+                    .collect()
+            };
+            let replies =
+                if nothing_buffered { run_watched(shared, probe, &token, run)? } else { Some(run()) };
+            let Some(replies) = replies.filter(|_| !token.is_cancelled()) else {
+                // The client went away: there is no one to answer.
+                return Ok(false);
+            };
             if replies.is_empty() {
                 write_response(w, 202, &cors, b"", ka).map(|_| ka)
             } else {
@@ -891,31 +910,12 @@ fn serve_rpc(
     };
 
     let resp = if long_running && nothing_buffered {
-        // Run on a worker while this thread watches the socket: a client disconnect cancels.
-        let (tx, rx) = channel();
         let (server, token2, session2) = (shared.server.clone(), token.clone(), session.clone());
         let notify2 = notify.clone();
-        shared.pool.lock().unwrap_or_else(|e| e.into_inner()).execute(move || {
-            let r = server.handle_request(&id, &method, params.as_ref(), &session2, &token2, &notify2);
-            let _ = tx.send(r);
-        });
-        probe.set_read_timeout(Some(Duration::from_millis(1)))?;
-        let mut byte = [0u8; 1];
-        let resp = loop {
-            match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(r) => break r,
-                Err(RecvTimeoutError::Disconnected) => break None,
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-            match probe.peek(&mut byte) {
-                Ok(0) => token.cancel(),
-                Ok(_) => {}
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                Err(_) => token.cancel(),
-            }
-        };
-        probe.set_read_timeout(Some(shared.config.idle_timeout))?;
-        resp
+        run_watched(shared, probe, &token, move || {
+            server.handle_request(&id, &method, params.as_ref(), &session2, &token2, &notify2)
+        })?
+        .flatten()
     } else {
         shared.server.handle_request(&id, &method, params.as_ref(), &session, &token, &notify)
     };
@@ -939,6 +939,37 @@ fn serve_rpc(
     }
     json_response(w, status_for(&resp, modern || meta_version.is_some()), cors, &resp, ka)?;
     Ok(ka)
+}
+
+/// Run `job` on a worker while this thread watches the socket: the client closing the
+/// connection cancels `token`. `None` when the worker went away without an answer.
+fn run_watched<T: Send + 'static>(
+    shared: &Shared,
+    probe: &TcpStream,
+    token: &CancelToken,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<Option<T>> {
+    let (tx, rx) = channel();
+    shared.pool.lock().unwrap_or_else(|e| e.into_inner()).execute(move || {
+        let _ = tx.send(job());
+    });
+    probe.set_read_timeout(Some(Duration::from_millis(1)))?;
+    let mut byte = [0u8; 1];
+    let result = loop {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(r) => break Some(r),
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        match probe.peek(&mut byte) {
+            Ok(0) => token.cancel(),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(_) => token.cancel(),
+        }
+    };
+    probe.set_read_timeout(Some(shared.config.idle_timeout))?;
+    Ok(result)
 }
 
 /// Hold a `subscriptions/listen` stream open: acknowledge, then keep the connection alive with

@@ -504,7 +504,9 @@ into misusing it by what it reads on screen.
   (`max_body_bytes`), 10 s to deliver the header and 30 s to deliver the body measured on the
   wall clock (a client trickling bytes cannot extend them), at most 64 connections
   (`max_connections`, then `503`), and a 30 s write timeout. JSON nesting is limited to 128
-  levels by the parser. The stdio transport drops lines over 32 MiB.
+  levels by the parser, and a JSON-RPC batch to 64 messages (on any transport). Closing the
+  connection cancels a running request or batch, which frees its slot. The stdio transport
+  drops lines over 32 MiB.
 
 The stdio transport trusts its parent process, which is the client that launched it.
 
