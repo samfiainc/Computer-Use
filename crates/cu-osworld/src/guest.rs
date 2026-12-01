@@ -1,4 +1,4 @@
-//! HTTP client for the OSWorld guest control server, and the in-guest helper it runs.
+//! HTTP client for the OSWorld guest control server, or a local Linux helper process.
 //!
 //! The control server (OSWorld's `desktop_env/server/main.py`, a Flask app on guest port 5000)
 //! offers `GET /screenshot` and `POST /execute` among others. Everything except the screenshot
@@ -7,7 +7,14 @@
 //! operations, which is how several input events share one HTTP round trip.
 
 use std::io::Read;
+#[cfg(target_os = "linux")]
+use std::io::{self, BufRead, BufReader, Write};
+#[cfg(target_os = "linux")]
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use cu_core::{Error, Result};
@@ -21,6 +28,12 @@ const EXECUTE_TIMEOUT: Duration = Duration::from_secs(130);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A 1920x1080 screenshot is about 1.5 MB of PNG; refuse anything absurd.
 const MAX_BODY: u64 = 256 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MAX_LOCAL_REQUEST: usize = 64 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const MAX_LOCAL_REPLY: usize = 256 * 1024 * 1024;
+#[cfg(target_os = "linux")]
+const LOCAL_REQUEST_TIMEOUT: Duration = Duration::from_secs(130);
 
 /// What `/execute` reports about a finished command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,14 +43,126 @@ pub struct ExecOutput {
     pub returncode: i64,
 }
 
-/// A connection to one guest's control server.
+/// A connection to a guest control server or to a local Linux desktop.
 pub struct Guest {
     base: String,
     agent: ureq::Agent,
     helper_path: String,
     helper_ready: AtomicBool,
+    local: Option<Mutex<Option<LocalHelper>>>,
     /// Bumped by everything that can change the guest's UI; caches compare against it.
     generation: AtomicU64,
+}
+
+struct LocalHelper {
+    #[cfg(target_os = "linux")]
+    child: Child,
+    #[cfg(target_os = "linux")]
+    stdin: ChildStdin,
+    #[cfg(target_os = "linux")]
+    replies: Receiver<io::Result<Vec<u8>>>,
+}
+
+impl LocalHelper {
+    #[cfg(target_os = "linux")]
+    fn spawn() -> Result<Self> {
+        let python = std::env::var_os("CU_LINUX_PYTHON").unwrap_or_else(|| "python3".into());
+        let mut child = Command::new(&python)
+            .args(["-u", "-c", HELPER_SOURCE, "--serve"])
+            .env("PYTHONUNBUFFERED", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| {
+                Error::other(format!(
+                    "could not start local Linux helper with {}: {e}",
+                    python.to_string_lossy()
+                ))
+            })?;
+        let stdin = child.stdin.take().ok_or_else(|| Error::other("local helper stdin was unavailable"))?;
+        let stdout =
+            child.stdout.take().ok_or_else(|| Error::other("local helper stdout was unavailable"))?;
+        let (sender, replies) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("cu-linux-helper-reader".into())
+            .spawn(move || read_replies(stdout, sender))
+            .map_err(|e| Error::other(format!("could not start local helper reader: {e}")))?;
+        Ok(Self { child, stdin, replies })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn request(&mut self, request: &[u8]) -> io::Result<Vec<u8>> {
+        self.request_with_timeout(request, LOCAL_REQUEST_TIMEOUT)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn request_with_timeout(&mut self, request: &[u8], timeout: Duration) -> io::Result<Vec<u8>> {
+        if request.len() > MAX_LOCAL_REQUEST {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "local helper request exceeds 64 MiB"));
+        }
+        self.stdin.write_all(request)?;
+        self.stdin.write_all(b"\n")?;
+        self.stdin.flush()?;
+        match self.replies.recv_timeout(timeout) {
+            Ok(reply) => reply,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("local helper timed out after {timeout:?}; child was stopped"),
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(io::Error::new(io::ErrorKind::UnexpectedEof, "local helper reader stopped"))
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_replies(stdout: ChildStdout, sender: mpsc::Sender<io::Result<Vec<u8>>>) {
+    let mut stdout = BufReader::new(stdout);
+    loop {
+        let reply = read_bounded_line(&mut stdout, MAX_LOCAL_REPLY);
+        let failed = reply.is_err();
+        if sender.send(reply).is_err() || failed {
+            return;
+        }
+    }
+}
+
+impl Drop for LocalHelper {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Vec<u8>> {
+    let mut line = Vec::with_capacity(4096);
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "local helper exited before replying"));
+        }
+        let take = available.iter().position(|byte| *byte == b'\n').map_or(available.len(), |n| n + 1);
+        if line.len().saturating_add(take) > limit {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "local helper reply exceeds 256 MiB"));
+        }
+        let ended = available.get(take - 1) == Some(&b'\n');
+        line.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if ended {
+            line.pop();
+            return Ok(line);
+        }
+    }
 }
 
 impl std::fmt::Debug for Guest {
@@ -70,8 +195,40 @@ impl Guest {
             agent,
             helper_path: format!("/tmp/cu_guest_{:016x}.py", fnv1a(HELPER_SOURCE.as_bytes())),
             helper_ready: AtomicBool::new(false),
+            local: None,
             generation: AtomicU64::new(0),
         }
+    }
+
+    /// Start a persistent Python helper using the current Linux X11 display.
+    ///
+    /// Requires `CU_LINUX_PYTHON` (or `python3` on `PATH`), Xlib, and an accessible `DISPLAY`.
+    /// Pillow is needed for screenshots; pyautogui is needed for input; pyatspi and lxml are
+    /// needed for accessibility. These optional packages are checked only by their operations.
+    /// Requests are serialized through one long-lived Python process; no process is started
+    /// for individual operations.
+    pub fn local() -> Result<Self> {
+        #[cfg(not(target_os = "linux"))]
+        return Err(Error::Unsupported("local Linux guests are only supported on Linux".into()));
+
+        #[cfg(target_os = "linux")]
+        {
+            let guest = Self {
+                base: "local".into(),
+                agent: ureq::AgentBuilder::new().build(),
+                helper_path: String::new(),
+                helper_ready: AtomicBool::new(true),
+                local: Some(Mutex::new(Some(LocalHelper::spawn()?))),
+                generation: AtomicU64::new(0),
+            };
+            guest.call_one(json!({ "op": "ping" }))?;
+            Ok(guest)
+        }
+    }
+
+    /// Whether this guest uses the persistent local Python helper rather than HTTP.
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
     }
 
     pub fn url(&self) -> &str {
@@ -90,6 +247,15 @@ impl Guest {
 
     /// `GET /screenshot`: the whole screen as PNG bytes (the server draws the cursor in).
     pub fn screenshot_png(&self) -> Result<Vec<u8>> {
+        if self.is_local() {
+            let encoded = self
+                .call_one(json!({ "op": "screenshot" }))?
+                .as_str()
+                .ok_or_else(|| Error::other("local helper returned a malformed screenshot"))?
+                .to_owned();
+            return cu_image::base64::decode(&encoded)
+                .map_err(|e| Error::other(format!("local helper returned invalid screenshot data: {e}")));
+        }
         let response = self
             .agent
             .get(&format!("{}/screenshot", self.base))
@@ -128,6 +294,23 @@ impl Guest {
     /// Run helper operations in one round trip. Returns one result per operation, or the
     /// first operation's error.
     pub fn call(&self, ops: &[Value]) -> Result<Vec<Value>> {
+        if let Some(local) = &self.local {
+            let request = json!({ "ops": ops }).to_string();
+            let mut local = local.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(helper) = local.as_mut() else {
+                return Err(Error::other("local Linux helper process has stopped"));
+            };
+            let reply = match helper.request(request.as_bytes()) {
+                Ok(reply) => reply,
+                Err(e) => {
+                    *local = None;
+                    return Err(Error::other(format!("local Linux helper communication failed: {e}")));
+                }
+            };
+            let reply: Vec<Value> = serde_json::from_slice(&reply)
+                .map_err(|e| Error::other(format!("local helper returned invalid JSON: {e}")))?;
+            return parse_reply_values(reply, ops.len());
+        }
         let request = json!({ "ops": ops }).to_string();
         // Two attempts: the second only after re-uploading a helper that has gone missing
         // (the guest was reverted to its snapshot under a long-lived client).
@@ -181,6 +364,10 @@ pub fn parse_execute(body: &str) -> Result<ExecOutput> {
 pub fn parse_reply(stdout: &str, expected: usize) -> Result<Vec<Value>> {
     let items: Vec<Value> = serde_json::from_str(stdout.trim())
         .map_err(|e| Error::other(format!("guest helper returned invalid JSON: {e}")))?;
+    parse_reply_values(items, expected)
+}
+
+fn parse_reply_values(items: Vec<Value>, expected: usize) -> Result<Vec<Value>> {
     let mut results = Vec::with_capacity(items.len());
     for item in items {
         if item.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -244,5 +431,41 @@ mod tests {
         assert_eq!(g.generation(), 0);
         g.touch();
         assert_eq!(g.generation(), 1);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn local_helper_process_handles_multiple_requests() {
+        let mut helper = LocalHelper::spawn().unwrap();
+        let request = br#"{"ops":[{"op":"does_not_exist"}]}"#;
+        for _ in 0..2 {
+            let reply = helper.request(request).unwrap();
+            let reply: Vec<Value> = serde_json::from_slice(&reply).unwrap();
+            assert_eq!(parse_reply_values(reply, 1).unwrap_err().code(), "invalid_argument");
+        }
+        assert!(helper.child.try_wait().unwrap().is_none());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn local_helper_timeout_kills_the_child_without_replay() {
+        let source = "import sys,time; sys.stdin.readline(); time.sleep(30)";
+        let mut child = Command::new(std::env::var_os("CU_LINUX_PYTHON").unwrap_or_else(|| "python3".into()))
+            .args(["-u", "-c", source])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, replies) = mpsc::channel();
+        std::thread::spawn(move || read_replies(stdout, sender));
+        let mut helper = LocalHelper { child, stdin, replies };
+        let error = helper
+            .request_with_timeout(br#"{"ops":[{"op":"input"}]}"#, Duration::from_millis(20))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(helper.child.try_wait().unwrap().is_some());
     }
 }
