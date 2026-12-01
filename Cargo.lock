@@ -659,6 +659,7 @@ dependencies = [
  "criterion 0.5.1",
  "cu-core",
  "cu-wait",
+ "proptest",
  "serde",
  "serde_json",
  "toml 0.8.23",
