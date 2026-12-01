@@ -541,6 +541,20 @@ mod speed {
         best(N, || backend.tree(&options).ok().map(|t| t.root.count()))
     }
 
+    /// A new backend's first snapshot of the window (nothing remembered).
+    fn backend_first(hwnd: HWND) -> Option<(usize, Duration)> {
+        let options = TreeOptions {
+            target: TreeTarget::Window(WindowId(hwnd.0 as usize as u32)),
+            visible_only: false,
+            ..TreeOptions::default()
+        };
+        best(N, || {
+            let backend =
+                AxBackend::with_config(AxConfig { whole_subtree: Some(true), ..Default::default() });
+            backend.tree(&options).ok().map(|t| t.root.count())
+        })
+    }
+
     fn measure(report: &mut Report, raw: &Raw, target: &Target) {
         let name = target.name.as_str();
         let hwnd = target.hwnd;
@@ -963,6 +977,7 @@ mod speed {
                 best(N, || raw.subtree(hwnd, &subtree_request, ELEMENT_PROPERTIES)),
             );
             report.add(&name, "phase: cu-ax backend, whole subtree", backend_read(hwnd, true));
+            report.add(&name, "phase: cu-ax backend, whole subtree, first snapshot", backend_first(hwnd));
         }
         for mut child in launched {
             let _ = child.kill();
