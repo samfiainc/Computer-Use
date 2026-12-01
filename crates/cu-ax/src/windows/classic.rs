@@ -134,11 +134,14 @@ fn serves_itself(hwnd: HWND, timeout: Duration) -> Option<bool> {
     Some(provider != 0)
 }
 
+/// A window's text (`WM_GETTEXT`): one message for the usual short text, three for long text.
 fn text(hwnd: HWND, timeout: Duration) -> Option<String> {
-    let len = send(hwnd, WM_GETTEXTLENGTH, 0, 0, timeout)?;
-    if len == 0 {
-        return Some(String::new());
+    let mut buffer = [0u16; 256];
+    let copied = send(hwnd, WM_GETTEXT, buffer.len(), buffer.as_mut_ptr() as isize, timeout)?;
+    if copied + 1 < buffer.len() {
+        return Some(String::from_utf16_lossy(&buffer[..copied]));
     }
+    let len = send(hwnd, WM_GETTEXTLENGTH, 0, 0, timeout)?;
     if len > 1 << 20 {
         return None;
     }

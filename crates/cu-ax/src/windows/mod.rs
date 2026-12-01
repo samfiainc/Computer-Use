@@ -280,7 +280,7 @@ impl AxBackend {
             latency: Mutex::new(HashMap::new()),
             sizes: Mutex::new(HashMap::new()),
             window_paths: Mutex::new(HashMap::new()),
-            win32_controls: false,
+            win32_controls: true,
         }
     }
 
@@ -686,9 +686,10 @@ impl AxBackend {
 
     /// Whether snapshots build classic Win32 controls (`Button`, `Static`, `Edit` child
     /// windows of plain windows and dialogs) from Win32 instead of reading them through UI
-    /// Automation's proxies (see the `classic` module). The tree is meant to be the same
-    /// either way: anything the fast path is unsure about is read through UI Automation.
-    /// Off by default until the live comparison on CI has confirmed it.
+    /// Automation's proxies (see the `classic` module): on by default. The tree is the same
+    /// either way — anything the fast path is unsure about is read through UI Automation, and
+    /// the live test `uia_win32_fast_path_reads_the_same_tree` compares both. Off is for
+    /// comparing.
     pub fn with_win32_controls(mut self, on: bool) -> Self {
         self.win32_controls = on;
         self
