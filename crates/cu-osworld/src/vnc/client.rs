@@ -221,7 +221,8 @@ impl State {
                         let first = src.iter().zip(dst.iter()).position(|(a, b)| a != b).unwrap_or(0) / 4;
                         let last =
                             src.iter().zip(dst.iter()).rposition(|(a, b)| a != b).unwrap_or(cols * 4 - 1) / 4;
-                        dst.copy_from_slice(src);
+                        let changed_bytes = first * 4..(last + 1) * 4;
+                        dst[changed_bytes.clone()].copy_from_slice(&src[changed_bytes]);
                         let changed = Area {
                             x0: x + first as u32,
                             y0: y + row,
