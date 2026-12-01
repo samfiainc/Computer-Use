@@ -20,6 +20,7 @@ use crate::args::{DaemonMode, Globals};
 pub enum Source {
     Mock,
     Daemon(PathBuf),
+    OsWorld,
     System,
 }
 
@@ -28,6 +29,7 @@ impl Source {
         match self {
             Source::Mock => "mock",
             Source::Daemon(_) => "daemon",
+            Source::OsWorld => "osworld",
             Source::System => "system",
         }
     }
@@ -221,6 +223,14 @@ impl Ctx {
     }
 
     fn base_backend(&mut self) -> Result<Backend> {
+        if let Some(url) = &self.g.osworld_url {
+            let backend = match &self.g.osworld_vnc {
+                Some(addr) => cu_osworld::connect_vnc(url, addr)?.0,
+                None => cu_osworld::connect(url)?,
+            };
+            self.source = Some(Source::OsWorld);
+            return Ok(backend);
+        }
         let socket = self.socket_path();
         let (source, backend) = match (self.g.daemon, self.g.mock) {
             (DaemonMode::Force, _) => {
@@ -320,6 +330,67 @@ impl Ctx {
     pub fn take_mock_events(&self) -> Option<Vec<String>> {
         let mock = self.mock.as_ref()?;
         Some(mock.take_events().iter().map(|e| format!("{e:?}")).collect())
+    }
+}
+
+#[cfg(test)]
+mod osworld_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn fake_guest() -> (String, thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            for (index, stream) in listener.incoming().take(3).enumerate() {
+                let mut stream = stream.unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0u8; 1];
+                while !request.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let headers = String::from_utf8_lossy(&request);
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        line.to_ascii_lowercase().strip_prefix("content-length: ").map(str::to_string)
+                    })
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0; length];
+                stream.read_exact(&mut body).unwrap();
+                let output = if index == 2 { "[{\"ok\":true,\"result\":null}]" } else { "" };
+                let returncode = if index == 0 { 1 } else { 0 };
+                let response = serde_json::json!({
+                    "status": "success",
+                    "output": output,
+                    "error": "",
+                    "returncode": returncode
+                })
+                .to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    response.len(), response
+                )
+                .unwrap();
+            }
+        });
+        (format!("http://{addr}"), server)
+    }
+
+    #[test]
+    fn osworld_target_connects_once_and_is_cached_for_the_session() {
+        let (url, server) = fake_guest();
+        let mut ctx = Ctx::new(Globals { osworld_url: Some(url), ..Globals::default() });
+        let first = ctx.backend().unwrap();
+        let second = ctx.backend().unwrap();
+        assert_eq!(ctx.source(), Some(&Source::OsWorld));
+        assert!(std::sync::Arc::ptr_eq(&first.input, &second.input));
+        server.join().unwrap();
     }
 }
 
