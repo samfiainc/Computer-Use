@@ -77,11 +77,12 @@
 //! macOS grants Screen Recording and Accessibility to the *responsible* app, usually the
 //! terminal or IDE that launched your binary. Windows has nothing to grant; there
 //! [`Permissions::limits`] reports what does restrict a process — a locked session, and
-//! windows of elevated apps, which a process that is not elevated cannot drive (UIPI). Nothing
-//! in this crate prompts on its own:
+//! windows of elevated apps, which a process that is not elevated cannot drive (UIPI). Linux
+//! uses the current X11 session; Wayland is not yet supported. Nothing in this crate prompts
+//! on its own:
 //! missing permissions come back as [`core::Error::PermissionDenied`], [`Computer::observe`]
-//! degrades to a partial observation with notes, and [`Computer::request_permission`] is the
-//! one call that may show the system dialog.
+//! degrades to a partial observation with notes. On macOS, [`Computer::request_permission`]
+//! is the one call that may show the system dialog.
 
 mod builder;
 mod computer;
@@ -108,6 +109,10 @@ pub use cu_ax as ax;
 
 /// Apps, windows, displays and permissions (`cu-apps`).
 pub use cu_apps as apps;
+
+/// Local Linux desktop backend (`cu-linux`, available on Linux builds).
+#[cfg(target_os = "linux")]
+pub use cu_linux as linux;
 
 /// Frame encoding, scaling, diffing and annotation (`cu-image`).
 pub use cu_image as image;

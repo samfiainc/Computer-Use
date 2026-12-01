@@ -1,6 +1,6 @@
 # computer-use-native
 
-Fast native computer use for macOS from Node.js and TypeScript: screen capture, synthetic
+Fast native computer use for macOS and Linux from Node.js and TypeScript: screen capture, synthetic
 mouse and keyboard input, the accessibility tree, app and window control, on-device OCR, and
 ready-made adapters for the Anthropic, OpenAI and AI SDK computer tools.
 
@@ -8,7 +8,9 @@ It is a thin [napi-rs](https://napi.rs) layer over the Rust toolkit in this repo
 calls run on the libuv thread pool and return Promises; calls that take microseconds also have
 `*Sync` twins. Screenshot pixels are handed to JavaScript without copying.
 
-> Status: not published to npm. Build it from source (below). macOS on Apple silicon or Intel.
+> Status: not published to npm. Build it from source (below). macOS on Apple silicon or Intel;
+> Linux x64 and arm64 with glibc. Linux connects to the current X11 desktop; Wayland is not
+> supported. Linux prebuilts are not published.
 
 ## Quick start
 
@@ -508,8 +510,9 @@ the objects you then send to a provider yourself. The test suite and benchmark u
 | `npm run bench` | Call-overhead benchmark against the mock |
 | `scripts/verify-pack.sh` | Packs both npm packages as a release would, installs the tarballs into a throwaway project and checks them through `require`, `import`, the conformance vectors and `tsc` |
 
-Requirements: Node.js >= 18.17 and a Rust toolchain. `cargo build --no-default-features` (or
-`npm run build -- --no-default-features`) leaves out the real macOS backend and builds only the
+Requirements: Node.js >= 18.17 and Rust 1.88+. Linux builds target x64/arm64 with glibc and
+require an X11 desktop session at runtime. `cargo build --no-default-features` (or
+`npm run build -- --no-default-features`) leaves out the real system backend and builds only the
 mock and the daemon client, which is enough to run the tests.
 
 The package is laid out for prebuilt binaries the usual napi-rs way: `npm/darwin-arm64` and
