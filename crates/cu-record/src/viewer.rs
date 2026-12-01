@@ -512,9 +512,10 @@ impl Trajectory {
         h
     }
 
-    /// Write [`to_viewer_html`](Self::to_viewer_html) to `path`.
+    /// Write [`to_viewer_html`](Self::to_viewer_html) to `path` (created `0600` on Unix: the
+    /// page embeds the recorded screenshots).
     pub fn write_viewer(&self, path: impl AsRef<Path>, opts: &ViewerOptions) -> Result<()> {
-        std::fs::write(path, self.to_viewer_html(opts))?;
+        crate::fsio::write_user(path.as_ref(), self.to_viewer_html(opts).as_bytes())?;
         Ok(())
     }
 }

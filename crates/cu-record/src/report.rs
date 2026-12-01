@@ -397,10 +397,12 @@ impl Trajectory {
         md
     }
 
-    /// Write `report.md` plus PNG thumbnails under `dir/frames/`. Returns the report path.
+    /// Write `report.md` plus PNG thumbnails under `dir/frames/`. Returns the report path. On
+    /// Unix, directories it creates are `0700` and the files `0600`; symlinks planted at those
+    /// names are refused rather than written through.
     pub fn write_markdown_report(&self, dir: impl AsRef<Path>, opts: &ReportOptions) -> Result<PathBuf> {
         let dir = dir.as_ref();
-        std::fs::create_dir_all(dir.join("frames"))?;
+        crate::fsio::create_dir_all_private(&dir.join("frames"))?;
         let mut written = HashSet::new();
         let mut err = None;
         let md = self.markdown_with(opts, &mut |f| {
@@ -409,7 +411,7 @@ impl Trajectory {
                 return true;
             }
             match self.thumb_png(f, opts.thumbnail_max) {
-                Some(png) => match std::fs::write(dir.join(thumb_name(f)), png) {
+                Some(png) => match crate::fsio::write_owned(&dir.join(thumb_name(f)), &png) {
                     Ok(()) => {
                         written.insert(h);
                         true
@@ -426,7 +428,7 @@ impl Trajectory {
             return Err(e.into());
         }
         let path = dir.join("report.md");
-        std::fs::write(&path, md)?;
+        crate::fsio::write_owned(&path, md.as_bytes())?;
         Ok(path)
     }
 

@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::codec::Codecs;
 use crate::error::{RecordError, Result};
+use crate::fsio;
 use crate::hash::{checksum, ContentHash};
 
 pub(crate) const MAGIC: &[u8; 8] = b"CUTRAJ\0\x01";
@@ -37,9 +38,10 @@ const TAG_TREE: u8 = b'T';
 /// Where a trajectory is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sink {
-    /// Directory layout at this path (created if missing).
+    /// Directory layout at this path (created if missing). On Unix, directories it creates are
+    /// `0700` and files `0600`; a symlink at `events.jsonl` is refused, not followed.
     Dir(PathBuf),
-    /// Packed single-file layout at this path (truncated if it exists).
+    /// Packed single-file layout at this path (truncated if it exists; created `0600` on Unix).
     Packed(PathBuf),
     /// Keep everything in memory; the finished [`Trajectory`](crate::Trajectory) is returned
     /// by [`Recorder::finish`](crate::Recorder::finish).
@@ -74,9 +76,10 @@ struct DirWriter {
 
 impl DirWriter {
     fn create(root: &Path) -> io::Result<Self> {
-        fs::create_dir_all(root.join("frames"))?;
-        fs::create_dir_all(root.join("trees"))?;
-        let events = BufWriter::with_capacity(64 * 1024, File::create(root.join(EVENTS_FILE))?);
+        // Owner-only: frames are screenshots, trees and events carry what was on screen.
+        fsio::create_dir_all_private(&root.join("frames"))?;
+        fsio::create_dir_all_private(&root.join("trees"))?;
+        let events = BufWriter::with_capacity(64 * 1024, fsio::create_owned(&root.join(EVENTS_FILE))?);
         Ok(DirWriter { root: root.to_path_buf(), events })
     }
 
@@ -91,7 +94,7 @@ impl DirWriter {
         // Never write through something already sitting at the temporary name (a leftover from
         // a crash, or a planted symlink): remove it, then insist on creating the file.
         let _ = fs::remove_file(&tmp);
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let mut f = fsio::create_new_private(&tmp)?;
         f.write_all(bytes)?;
         drop(f);
         fs::rename(tmp, path)
@@ -152,9 +155,9 @@ struct PackedWriter {
 impl PackedWriter {
     fn create(path: &Path) -> io::Result<Self> {
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)?;
+            fsio::create_dir_all_private(dir)?;
         }
-        let mut out = BufWriter::with_capacity(256 * 1024, File::create(path)?);
+        let mut out = BufWriter::with_capacity(256 * 1024, fsio::create_user(path)?);
         out.write_all(MAGIC)?;
         Ok(PackedWriter { out })
     }

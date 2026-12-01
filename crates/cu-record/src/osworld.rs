@@ -386,14 +386,15 @@ pub(crate) fn parse_osworld_timestamp(s: &str) -> Option<u64> {
     u64::try_from(secs).ok().and_then(|s| s.checked_mul(1_000_000)?.checked_add(us))
 }
 
-/// Write `dir/traj.jsonl` (and screenshots) in OSWorld's result layout.
+/// Write `dir/traj.jsonl` (and screenshots) in OSWorld's result layout. On Unix, `dir` is
+/// created `0700` if missing and the files `0600`; symlinks at those names are refused.
 pub fn export_osworld(
     traj: &Trajectory,
     dir: impl AsRef<Path>,
     opts: &OsWorldOptions,
 ) -> Result<OsWorldExport> {
     let dir = dir.as_ref();
-    std::fs::create_dir_all(dir)?;
+    crate::fsio::create_dir_all_private(dir)?;
     let conv = Conv { o: opts };
     let mut out = OsWorldExport::default();
     let mut lines = String::new();
@@ -472,9 +473,9 @@ pub fn export_osworld(
                     if let (true, Some(f)) = (j + 1 == k, shot) {
                         if let Ok(frame) = traj.frame(f) {
                             let name = format!("step_{}_{ts}.png", out.steps);
-                            std::fs::write(
-                                dir.join(&name),
-                                encode_png_rgba(frame.width, frame.height, &frame.to_rgba()),
+                            crate::fsio::write_owned(
+                                &dir.join(&name),
+                                &encode_png_rgba(frame.width, frame.height, &frame.to_rgba()),
                             )?;
                             line["screenshot_file"] = json!(name);
                             out.screenshots += 1;
@@ -487,7 +488,7 @@ pub fn export_osworld(
             _ => {}
         }
     }
-    std::fs::write(dir.join("traj.jsonl"), lines)?;
+    crate::fsio::write_owned(&dir.join("traj.jsonl"), lines.as_bytes())?;
     Ok(out)
 }
 
