@@ -266,6 +266,101 @@ impl cu_tree_options_t {
     }
 }
 
+// Caller-filled option structs are read through byte-for-byte mirrors whose `bool` fields are
+// `u8`. A Rust `bool` holding anything but 0 or 1 is undefined behaviour, and a C caller can
+// easily hand one over: a struct declared without `cu_*_options_init` and only partly filled,
+// or a binding that writes an int into the flag byte. Read as `u8`, any non-zero byte is true.
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawCaptureOptions {
+    target: cu_capture_target_t,
+    id: u32,
+    region: cu_rect_t,
+    max_dimension: u32,
+    max_age_ms: u32,
+    show_cursor: u8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct RawTreeOptions {
+    target: cu_tree_target_t,
+    pid: i32,
+    window_id: u32,
+    max_depth: u32,
+    max_nodes: u32,
+    timeout_ms: u32,
+    visible_only: u8,
+}
+
+macro_rules! same_layout {
+    ($public:ty, $raw:ty, $($field:ident),+) => {
+        const _: () = {
+            assert!(size_of::<$public>() == size_of::<$raw>());
+            assert!(align_of::<$public>() == align_of::<$raw>());
+            $(assert!(std::mem::offset_of!($public, $field) == std::mem::offset_of!($raw, $field));)+
+        };
+    };
+}
+same_layout!(
+    cu_capture_options_t,
+    RawCaptureOptions,
+    target,
+    id,
+    region,
+    max_dimension,
+    max_age_ms,
+    show_cursor
+);
+same_layout!(
+    cu_tree_options_t,
+    RawTreeOptions,
+    target,
+    pid,
+    window_id,
+    max_depth,
+    max_nodes,
+    timeout_ms,
+    visible_only
+);
+
+/// Read caller-provided capture options; NULL is `None`.
+///
+/// # Safety
+/// `ptr` must be NULL or valid for reading one `cu_capture_options_t` (any flag byte value).
+pub(crate) unsafe fn read_capture_options(ptr: *const cu_capture_options_t) -> Option<cu_capture_options_t> {
+    // SAFETY: per the contract the pointer is NULL or readable for one struct; the mirror has
+    // the same layout (checked above) and every bit pattern of each of its fields is valid.
+    let raw = unsafe { ptr.cast::<RawCaptureOptions>().as_ref() }?;
+    Some(cu_capture_options_t {
+        target: raw.target,
+        id: raw.id,
+        region: raw.region,
+        max_dimension: raw.max_dimension,
+        max_age_ms: raw.max_age_ms,
+        show_cursor: raw.show_cursor != 0,
+    })
+}
+
+/// Read caller-provided tree options; NULL is `None`.
+///
+/// # Safety
+/// `ptr` must be NULL or valid for reading one `cu_tree_options_t` (any flag byte value).
+pub(crate) unsafe fn read_tree_options(ptr: *const cu_tree_options_t) -> Option<cu_tree_options_t> {
+    // SAFETY: as for `read_capture_options`.
+    let raw = unsafe { ptr.cast::<RawTreeOptions>().as_ref() }?;
+    Some(cu_tree_options_t {
+        target: raw.target,
+        pid: raw.pid,
+        window_id: raw.window_id,
+        max_depth: raw.max_depth,
+        max_nodes: raw.max_nodes,
+        timeout_ms: raw.timeout_ms,
+        visible_only: raw.visible_only != 0,
+    })
+}
+
 /// Set `options` to the defaults: main display, native resolution, fresh capture, no cursor.
 ///
 /// Thread-safe. NULL is ignored.
@@ -311,6 +406,62 @@ mod tests {
         assert!(pixel_format(2).is_err());
         assert!(cu_capture_options_t { target: 9, ..cu_capture_options_t::DEFAULT }.to_core().is_err());
         assert!(cu_tree_options_t { target: 9, ..cu_tree_options_t::DEFAULT }.to_core().is_err());
+    }
+
+    #[test]
+    fn option_flags_accept_any_non_zero_byte() {
+        let capture = RawCaptureOptions {
+            target: CU_CAPTURE_DISPLAY,
+            id: 7,
+            region: cu_rect_t { x: 1.0, y: 2.0, width: 3.0, height: 4.0 },
+            max_dimension: 640,
+            max_age_ms: 50,
+            show_cursor: 2,
+        };
+        let tree = RawTreeOptions {
+            target: CU_TREE_APP,
+            pid: 42,
+            window_id: 3,
+            max_depth: 4,
+            max_nodes: 5,
+            timeout_ms: 6,
+            visible_only: 0xff,
+        };
+        // SAFETY: each mirror has the public struct's layout and lives for the call.
+        let (capture, tree) = unsafe {
+            (
+                read_capture_options((&raw const capture).cast()).unwrap(),
+                read_tree_options((&raw const tree).cast()).unwrap(),
+            )
+        };
+        assert_eq!(
+            capture,
+            cu_capture_options_t {
+                target: CU_CAPTURE_DISPLAY,
+                id: 7,
+                region: cu_rect_t { x: 1.0, y: 2.0, width: 3.0, height: 4.0 },
+                max_dimension: 640,
+                max_age_ms: 50,
+                show_cursor: true,
+            }
+        );
+        assert_eq!(
+            tree,
+            cu_tree_options_t {
+                target: CU_TREE_APP,
+                pid: 42,
+                window_id: 3,
+                max_depth: 4,
+                max_nodes: 5,
+                timeout_ms: 6,
+                visible_only: true,
+            }
+        );
+        // SAFETY: NULL is allowed.
+        unsafe {
+            assert!(read_capture_options(std::ptr::null()).is_none());
+            assert!(read_tree_options(std::ptr::null()).is_none());
+        }
     }
 
     #[test]

@@ -410,6 +410,31 @@ fn capture_targets_and_errors() {
     }
 }
 
+#[test]
+fn option_flag_bytes_other_than_0_and_1_are_read_as_true() {
+    // A C caller may leave a `bool` field holding any byte (an int written into it, a struct
+    // only partly filled). The library must read it, not assume it is 0 or 1.
+    let pc = Computer::mock();
+    let mut capture = std::mem::MaybeUninit::<cu_capture_options_t>::uninit();
+    let mut tree_options = std::mem::MaybeUninit::<cu_tree_options_t>::uninit();
+    let (mut frame, mut tree) = (null_mut(), null_mut());
+    // SAFETY: both structs are initialised by their `*_init` function, then one flag byte is
+    // overwritten through a byte pointer; they are only ever passed by pointer afterwards.
+    unsafe {
+        cu_capture_options_init(capture.as_mut_ptr());
+        let flag = std::mem::offset_of!(cu_capture_options_t, show_cursor);
+        capture.as_mut_ptr().cast::<u8>().add(flag).write(2);
+        assert_eq!(cu_capture(pc.0, capture.as_ptr(), &mut frame), CU_OK);
+        cu_frame_destroy(frame);
+
+        cu_tree_options_init(tree_options.as_mut_ptr());
+        let flag = std::mem::offset_of!(cu_tree_options_t, visible_only);
+        tree_options.as_mut_ptr().cast::<u8>().add(flag).write(0x80);
+        assert_eq!(cu_tree_capture(pc.0, tree_options.as_ptr(), &mut tree), CU_OK);
+        cu_tree_destroy(tree);
+    }
+}
+
 fn small_frame() -> *mut cu_frame_t {
     // 3x2 RGBA with 4 bytes of row padding.
     let (width, height, stride) = (3u32, 2u32, 16usize);
