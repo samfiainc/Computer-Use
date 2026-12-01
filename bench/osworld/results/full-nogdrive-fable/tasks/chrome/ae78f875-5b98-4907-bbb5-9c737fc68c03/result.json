@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "ae78f875-5b98-4907-bbb5-9c737fc68c03",
+ "instruction": "Could you please change the number of search results displayed on one page to 50? I find that having more results visible at once significantly enhances my research efficiency, as it reduces the need to constantly click through multiple pages. ",
+ "infeasible_by_design": true,
+ "needs_proxy": false,
+ "started_at": "2026-11-29T21:43:51",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 6.0,
+ "marker": "FAIL",
+ "steps": 4,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 5,
+ "turns": 9,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 20.4,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 10,
+  "cache_creation_input_tokens": 8947,
+  "cache_read_input_tokens": 51020,
+  "output_tokens": 747,
+  "output_tokens_details": {
+   "thinking_tokens": 179
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 782,
+   "ephemeral_5m_input_tokens": 8165
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 165,
+    "cache_read_input_tokens": 14116,
+    "cache_creation_input_tokens": 1993,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1993,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.13445659999999998,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "This can't be done: neither the browser nor Google Search has a setting for the number of results per page. Google's Search settings page now offers only Privacy & Safety, Language & region, Dark theme, Results in a new window and Autocomplete; the old \"results per page\" option is gone. Chromium's own settings have never had one.\n\nI changed nothing. The settings page opened in Firefox rather than Chromium, so there are two Google \"Search Settings\" tabs left open in a Firefox window.\n\nRESULT: FAIL",
+ "score": 1.0,
+ "evaluate_seconds": 0.0,
+ "wall_seconds": 77.1
+}

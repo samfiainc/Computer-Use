@@ -1,0 +1,5 @@
+{"action":"press f5","counted":true,"n":1,"ok":true,"t":1796007319.500261,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796007324.039935,"tool":"press_key"}
+{"action":"type \"help.ticketek.com.au\\n\"","counted":true,"n":3,"ok":true,"t":1796007324.42761,"tool":"type_text"}
+{"action":"click at (1357, 1026)","counted":true,"n":4,"ok":true,"t":1796007330.693891,"tool":"click"}
+{"action":"click at (512, 631)","counted":true,"n":5,"ok":true,"t":1796007336.415459,"tool":"click"}

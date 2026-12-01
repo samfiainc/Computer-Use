@@ -1,0 +1,65 @@
+{
+ "run_id": "cmp-computer-smoke",
+ "osworld_revision": "98c0c7082d428ab7c713446b7e740b9c502374d9",
+ "max_steps": 100,
+ "model_flag": "fable",
+ "effort": null,
+ "observe": "diff",
+ "max_dimension": 1568,
+ "tree_tokens": 6000,
+ "ready_wait": 30,
+ "settle": 20,
+ "timeout": 1500.0,
+ "claude_code_version": "2.1.332 (Claude Code)",
+ "guest": "official Ubuntu-arm image under QEMU/HVF (aarch64), 1920x1080",
+ "profile": "computer",
+ "system_prompt": "system_prompt_computer.md",
+ "mcp_bin": "/Users/sam/Computer-Use/target/cu-osworld/release/cu-osworld-mcp",
+ "vnc": null,
+ "claude_config": null,
+ "claude_extra_args": [],
+ "claude_extra_env": [],
+ "model": "claude-fable-5-2",
+ "stopped": null,
+ "tasks_completed": 1,
+ "tasks_errored": 0,
+ "score_sum": 1.0,
+ "success_rate": 1.0,
+ "by_domain": {
+  "chrome": {
+   "n": 1,
+   "score": 1.0
+  }
+ },
+ "mean_steps": 4.0,
+ "mean_agent_seconds": 26.3,
+ "mean_wall_seconds": 84.4,
+ "total_cost_usd_list_price": 0.19,
+ "tokens": {
+  "input_tokens": 12,
+  "cache_creation_input_tokens": 13441,
+  "cache_read_input_tokens": 35728,
+  "output_tokens": 709
+ },
+ "models": [
+  "claude-fable-5-2"
+ ],
+ "tasks": [
+  {
+   "domain": "chrome",
+   "id": "bb5e4c0d-f964-439c-97b6-bdb9747de3f4",
+   "score": 1.0,
+   "marker": "DONE",
+   "steps": 4,
+   "tool_calls": 9,
+   "turns": 11,
+   "agent_seconds": 26.3,
+   "wall_seconds": 84.4,
+   "cost_usd": 0.18816290000000002,
+   "timed_out": false,
+   "infeasible_by_design": false,
+   "status": "completed",
+   "error": null
+  }
+ ]
+}

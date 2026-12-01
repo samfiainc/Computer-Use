@@ -1,0 +1,14 @@
+{"action":"open https://chrome://password-manager/passwords","counted":true,"n":1,"ok":true,"t":1796006394.190309,"tool":"open_url"}
+{"action":"click at (980, 126)","counted":true,"n":2,"ok":true,"t":1796006397.038701,"tool":"click"}
+{"action":"type \"chrome://password-manager/passwords\"","counted":true,"n":3,"ok":true,"t":1796006397.685297,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796006397.895125,"tool":"type_text"}
+{"action":"press ctrl+q","counted":true,"n":5,"ok":true,"t":1796006403.496201,"tool":"press_key"}
+{"action":"click at (34, 65)","counted":true,"n":6,"ok":true,"t":1796006405.25985,"tool":"click"}
+{"action":"click at (980, 126)","counted":true,"n":7,"ok":true,"t":1796006409.517771,"tool":"click"}
+{"action":"type \"chrome://password-manager/passwords\"","counted":true,"n":8,"ok":true,"t":1796006410.192393,"tool":"type_text"}
+{"action":"press return","counted":true,"n":9,"ok":true,"t":1796006410.40621,"tool":"type_text"}
+{"action":"click at (1004, 179)","counted":true,"n":10,"ok":true,"t":1796006416.695207,"tool":"click"}
+{"action":"type \"Etsy\"","counted":true,"n":11,"ok":true,"t":1796006416.910854,"tool":"type_text"}
+{"action":"focus window 77594668","counted":true,"n":12,"ok":true,"t":1796006420.885279,"tool":"focus_window"}
+{"action":"press ctrl+shift+w","counted":true,"n":13,"ok":true,"t":1796006421.922549,"tool":"press_key"}
+{"action":"click at (1133, 293)","counted":true,"n":14,"ok":true,"t":1796006425.522083,"tool":"click"}

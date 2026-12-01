@@ -1,0 +1,17 @@
+{"action":"click at (987, 691)","counted":true,"n":1,"ok":true,"t":1796007845.700166,"tool":"click"}
+{"action":"click at (535, 300)","counted":true,"n":2,"ok":true,"t":1796007846.037118,"tool":"click"}
+{"action":"click at (612, 365)","counted":true,"n":3,"ok":true,"t":1796007846.33248,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796007846.61289,"tool":"press_key"}
+{"action":"type \"Dublin\"","counted":true,"n":5,"ok":true,"t":1796007846.845403,"tool":"type_text"}
+{"action":"click at (535, 300)","counted":true,"n":6,"ok":true,"t":1796007852.655874,"tool":"click"}
+{"action":"click at (551, 366)","counted":true,"n":7,"ok":true,"t":1796007852.924607,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":8,"ok":true,"t":1796007857.230016,"tool":"press_key"}
+{"action":"type \"Dublin\"","counted":true,"n":9,"ok":true,"t":1796007857.535468,"tool":"type_text"}
+{"action":"click at (1051, 479)","counted":true,"n":10,"ok":true,"t":1796007863.061397,"tool":"click"}
+{"action":"type \"Vienna\"","counted":true,"n":11,"ok":true,"t":1796007864.30688,"tool":"type_text"}
+{"action":"click at (1053, 562)","counted":true,"n":12,"ok":true,"t":1796007869.026453,"tool":"click"}
+{"action":"click at (1069, 642)","counted":true,"n":13,"ok":true,"t":1796007872.668958,"tool":"click"}
+{"action":"click at (1270, 637)","counted":true,"n":14,"ok":true,"t":1796007876.523569,"tool":"click"}
+{"action":"click at (1262, 834)","counted":true,"n":15,"ok":true,"t":1796007876.740158,"tool":"click"}
+{"action":"click at (1296, 369)","counted":true,"n":16,"ok":true,"t":1796007876.979975,"tool":"click"}
+{"action":"click at (1425, 421)","counted":true,"n":17,"ok":true,"t":1796007880.669871,"tool":"click"}

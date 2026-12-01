@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "f79439ad-3ee8-4f99-a518-0eb60e5652b0",
+ "instruction": "Search for a one way flight from Dublin to Vienna on 10th next month for 2 adults.",
+ "infeasible_by_design": false,
+ "needs_proxy": true,
+ "started_at": "2026-11-29T22:03:25",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 5.3,
+ "marker": "DONE",
+ "steps": 17,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 9,
+ "turns": 13,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 46.2,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 20,
+  "cache_creation_input_tokens": 19033,
+  "cache_read_input_tokens": 152021,
+  "output_tokens": 1257,
+  "output_tokens_details": {
+   "thinking_tokens": 132
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 754,
+   "ephemeral_5m_input_tokens": 18279
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 209,
+    "cache_read_input_tokens": 24206,
+    "cache_creation_input_tokens": 1989,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1989,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.2758292,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "The Ryanair search results for a one-way flight from Dublin to Vienna on Thursday 10 December 2026 for 2 adults are now showing in Chromium. Two flights are listed: 09:20\u201313:05 at \u20ac118.99 and 18:15\u201322:00 at \u20ac88.99.\n\nThe summary line at the top of the results page reads \"9 Dec\", but the search URL carries 2026-12-10 and the 10 Dec tab is the one selected.\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 2.6,
+ "wall_seconds": 104.4
+}

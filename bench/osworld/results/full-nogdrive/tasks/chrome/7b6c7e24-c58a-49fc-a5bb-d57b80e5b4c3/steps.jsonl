@@ -1,0 +1,4 @@
+{"action":"press ctrl+t","counted":true,"n":1,"ok":true,"t":1796004303.506436,"tool":"press_key"}
+{"action":"type \"chrome://settings/content/all?searchSubpage=amazon\\n\"","counted":true,"n":2,"ok":true,"t":1796004304.863194,"tool":"type_text"}
+{"action":"click at (1217, 354)","counted":true,"n":3,"ok":true,"t":1796004309.970921,"tool":"click"}
+{"action":"click at (1199, 683)","counted":true,"n":4,"ok":true,"t":1796004313.287532,"tool":"click"}

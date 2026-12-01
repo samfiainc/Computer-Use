@@ -1,0 +1,6 @@
+{"action":"click at (1010, 127)","counted":true,"n":1,"ok":true,"t":1796006019.413595,"tool":"click"}
+{"action":"type \"chrome://settings/manageProfile\\n\"","counted":true,"n":2,"ok":true,"t":1796006019.971032,"tool":"type_text"}
+{"action":"click at (851, 339)","counted":true,"n":3,"ok":true,"t":1796006027.204137,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796006027.366331,"tool":"press_key"}
+{"action":"type \"Thomas\\n\"","counted":true,"n":5,"ok":true,"t":1796006027.620092,"tool":"type_text"}
+{"action":"press tab","counted":true,"n":6,"ok":true,"t":1796006031.878056,"tool":"press_key"}
