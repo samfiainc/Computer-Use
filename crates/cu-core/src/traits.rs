@@ -70,6 +70,10 @@ pub trait InputDriver: Send + Sync {
         self.key_up(chord.key, chord.modifiers)
     }
 
+    /// Press at the first point, move through the rest spending `duration` in total, release
+    /// at the last. Implementations should pace with [`Interrupt::sleep`](crate::Interrupt::sleep)
+    /// and stop early, still releasing the button, when an installed interrupt trips; this
+    /// default does.
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         let (&first, rest) =
             path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
@@ -77,10 +81,9 @@ pub trait InputDriver: Send + Sync {
         let pause = duration.checked_div(rest.len().max(1) as u32).unwrap_or_default();
         self.mouse_move(first)?;
         self.mouse_down(first, button, 1, Modifiers::NONE)?;
+        // Interruptible pauses: inside `Interrupt::run`, a trip stops the drag between steps.
         let moved = rest.iter().try_for_each(|&p| {
-            if !pause.is_zero() {
-                std::thread::sleep(pause);
-            }
+            crate::Interrupt::sleep(pause)?;
             self.mouse_drag_to(p, button)
         });
         // Always release, even if a move failed, so the button is never left held.

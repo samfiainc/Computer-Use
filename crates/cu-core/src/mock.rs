@@ -486,6 +486,30 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupt_stops_a_drag_mid_path_and_releases() {
+        let mock = MockComputer::new();
+        let interrupt = crate::Interrupt::new();
+        let remote = interrupt.clone();
+        let tripper = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            remote.trip();
+        });
+        let path = [Point::new(0.0, 0.0), Point::new(5.0, 5.0), Point::new(10.0, 10.0)];
+        let started = std::time::Instant::now();
+        let dragged =
+            interrupt.run(|| mock.drag(&path, MouseButton::Left, std::time::Duration::from_secs(60)));
+        tripper.join().unwrap();
+        assert!(matches!(dragged, Err(Error::Cancelled(_))), "{dragged:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+        // Pressed, never moved on, released where the last event went down.
+        let events = mock.events();
+        assert_eq!(events.len(), 3, "{events:?}");
+        assert!(matches!(events[1], InputEvent::MouseDown { .. }));
+        assert!(matches!(events[2], InputEvent::MouseUp { .. }));
+        assert_eq!(mock.cursor_position().unwrap(), Point::new(0.0, 0.0));
+    }
+
+    #[test]
     fn capture_and_permissions() {
         let mock = MockComputer::new();
         let backend = mock.backend();
