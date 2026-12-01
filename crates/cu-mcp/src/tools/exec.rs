@@ -1179,6 +1179,13 @@ fn batch(engine: &Engine, a: BatchArgs, ctx: &Ctx<'_>) -> R {
                         ctx.in_batch.set(true);
                         let result = run(engine, &name, &Value::Object(args), ctx);
                         ctx.in_batch.set(false);
+                        // A person's answer covers the step it was asked for, whose action the
+                        // prompt described, and not later steps: once a step has acted, the next
+                        // action that needs confirmation is asked about on its own (or, when
+                        // the protocol cannot ask mid-call, decided by the host).
+                        if ctx.performed.get() {
+                            ctx.confirmation.set(None);
+                        }
                         match result {
                             Ok(out) => {
                                 let text = out

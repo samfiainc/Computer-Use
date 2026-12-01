@@ -263,6 +263,63 @@ fn a_confirmation_first_in_a_batch_stops_it_before_anything_runs() {
 }
 
 #[test]
+fn a_confirmation_in_a_batch_covers_only_the_step_it_was_asked_for() {
+    // The person is shown "type \"hello\"" and approves that. A later step that also needs
+    // confirmation must not ride on that answer.
+    let args = json!({ "actions": [
+        { "tool": "type_text", "text": "hello" },
+        { "tool": "click", "x": 5, "y": 5 },
+        { "tool": "type_text", "text": "rm -rf ~" },
+    ], "observe": "none" });
+    let typed = |c: &Client| -> Vec<String> {
+        c.mock
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                InputEvent::TypeText(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // 2026-07-28 multi round-trip: the retry's answer is spent on the first step; the third
+    // cannot be asked about once the call has acted, so the host decides (and refuses).
+    let (gate, mut c) = gated(Mode::ConfirmTyping);
+    let first = elicit_capable(&mut c, "batch", args.clone(), Value::Null)["result"].clone();
+    assert_eq!(first["resultType"], "input_required", "{first}");
+    let state = first["requestState"].as_str().unwrap().to_string();
+    let accept = json!({ "requestState": state, "inputResponses": { "confirm": { "action": "accept", "content": { "approve": true } } } });
+    let r = elicit_capable(&mut c, "batch", args.clone(), accept)["result"].clone();
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(text(&r).contains("3. type_text: ERROR: not executed"), "{}", text(&r));
+    assert_eq!(typed(&c), ["hello"]);
+    assert_eq!(gate.audits(), ["performed", "performed", "not confirmed: typing"]);
+
+    // Legacy stdio elicitation: each step that needs confirmation is asked about separately.
+    let (_gate, mut c) = gated(Mode::ConfirmTyping);
+    c.request(
+        "initialize",
+        json!({ "protocolVersion": "2025-11-25", "capabilities": { "elicitation": {} }, "clientInfo": { "name": "t", "version": "0" } }),
+    );
+    c.send(&json!({ "jsonrpc": "2.0", "id": 70, "method": "tools/call", "params": { "name": "batch", "arguments": args } }));
+    for (expected, answer) in [("hello", true), ("rm -rf ~", false)] {
+        let ask = c.recv();
+        assert_eq!(ask["method"], "elicitation/create", "{ask}");
+        let message = ask["params"]["message"].as_str().unwrap();
+        assert!(message.contains(&format!("type {expected:?}")), "{message}");
+        let result = if answer {
+            json!({ "action": "accept", "content": { "approve": true } })
+        } else {
+            json!({ "action": "decline" })
+        };
+        c.send(&json!({ "jsonrpc": "2.0", "id": ask["id"], "result": result }));
+    }
+    let r = c.wait_response(&json!(70))["result"].clone();
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(typed(&c), ["hello"]);
+}
+
+#[test]
 fn clients_without_elicitation_fall_back_to_the_host() {
     for (answer, ok) in [(false, false), (true, true)] {
         let (_gate, mut c) = gated(Mode::Confirm(answer));

@@ -85,6 +85,10 @@ let server = cu_mcp::Server::new(backend, config)
     sessions), or a confirmation needed after the call already acted — `ActionGate::confirm`
     decides; its default refuses.
 
+  An answer covers the call it was asked for; inside a `batch`, only the step it was asked
+  for. A later step that needs confirmation is asked about again (or left to
+  `ActionGate::confirm`), so approving one described action never approves another.
+
 > **Permissions.** macOS gives Screen Recording and Accessibility permissions to the app that
 > *launches* the server: your terminal, Claude Desktop, Cursor, and so on. Grant both to that app
 > in System Settings → Privacy & Security. Without them, tools return a clear "permission
