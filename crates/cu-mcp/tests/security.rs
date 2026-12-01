@@ -190,6 +190,11 @@ fn ambiguous_framing_is_rejected() {
         "Content-Length : 5\r\n".to_string(),
         "X-A: 1\r\n folded: continuation\r\n".to_string(),
         "Host: evil.example\r\n".to_string(),
+        // Control characters in a value: a bare CR in an otherwise loopback origin would be
+        // echoed into Access-Control-Allow-Origin.
+        "Origin: http://[::1]\rSet-Cookie: a=b\r\n".to_string(),
+        "Origin: http://localhost:1\0\r\n".to_string(),
+        "X-A: a\u{7f}b\r\n".to_string(),
     ] {
         let mut c = h.connect();
         c.get_mut()

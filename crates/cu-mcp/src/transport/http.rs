@@ -334,7 +334,13 @@ fn read_request(r: &mut Reader, config: &HttpConfig) -> Result<Request, ReadErro
         if name.is_empty() || name.bytes().any(|b| b <= b' ' || b >= 0x7f) {
             return Err(ReadError::Bad(400, "bad header"));
         }
-        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        // A field value never holds control characters (RFC 9110 5.5); a bare CR or a NUL
+        // would otherwise travel on into the CORS header this server echoes back.
+        let value = value.trim_matches([' ', '\t']);
+        if value.bytes().any(|b| (b < b' ' && b != b'\t') || b == 0x7f) {
+            return Err(ReadError::Bad(400, "bad header"));
+        }
+        headers.push((name.to_ascii_lowercase(), value.to_string()));
     }
     let count = |n: &str| headers.iter().filter(|(k, _)| k == n).count();
     let get = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
@@ -479,14 +485,24 @@ fn rpc_error(code: i64, msg: impl Into<String>) -> Value {
 
 /// Is `host` (a URL host, possibly bracketed IPv6) a loopback name?
 fn is_local_host(host: &str) -> bool {
-    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let h = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).to_ascii_lowercase();
     h == "localhost" || h == "::1" || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Split a `Host` header or URL authority into its host part.
 fn authority_host(authority: &str) -> &str {
-    if authority.starts_with('[') {
-        return authority.split(']').next().map(|h| &h[1..]).unwrap_or(authority);
+    if let Some(rest) = authority.strip_prefix('[') {
+        // `[v6]` or `[v6]:port`, nothing else: anything after the bracket leaves the authority
+        // whole, which no loopback check accepts.
+        return match rest.split_once(']') {
+            Some((h, "")) => h,
+            Some((h, port))
+                if port.strip_prefix(':').is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                h
+            }
+            _ => authority,
+        };
     }
     authority.rsplit_once(':').map_or(authority, |(h, port)| {
         if port.chars().all(|c| c.is_ascii_digit()) {
@@ -1021,6 +1037,10 @@ const LISTEN_KEEPALIVE: Duration = Duration::from_secs(15);
 fn write_sse_head(w: &Writer, headers: &[(&str, String)]) -> io::Result<()> {
     let mut head = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\n");
     for (k, v) in headers {
+        // As in `write_response`: never let a value break the framing.
+        if v.contains(['\r', '\n']) {
+            continue;
+        }
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
@@ -1047,6 +1067,11 @@ mod tests {
         assert_eq!(authority_host("localhost:8765"), "localhost");
         assert_eq!(authority_host("[::1]:80"), "::1");
         assert_eq!(authority_host("127.0.0.1"), "127.0.0.1");
+        // Text after a bracketed address is not a port: the authority is not loopback.
+        for bad in ["[::1]evil.example", "[::1]:80x", "[::1", "[::1]\rX: y"] {
+            assert!(!is_local_host(authority_host(bad)), "{bad:?}");
+            assert!(!origin_allowed(&HttpConfig::default(), true, &format!("http://{bad}")), "{bad:?}");
+        }
         assert!(is_local_host("127.0.0.1") && is_local_host("[::1]") && is_local_host("LOCALHOST"));
         assert!(!is_local_host("evil.example") && !is_local_host("localhost.evil.example"));
         assert_eq!(decode_header_value("=?base64?SGVsbG8sIOS4lueVjA==?=").unwrap(), "Hello, 世界");

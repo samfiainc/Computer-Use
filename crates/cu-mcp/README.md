@@ -498,8 +498,8 @@ into misusing it by what it reads on screen.
 - **CORS.** An allowed origin is echoed back with `Vary: Origin`. `*` is never sent.
 - **Bearer token.** Compared in time independent of where the values differ and of the expected
   length. Duplicate `Authorization`, `Host`, `Origin`, `Content-Length` or `Transfer-Encoding`
-  headers, `Content-Length` together with `Transfer-Encoding`, and folded header lines are
-  rejected with `400`.
+  headers, `Content-Length` together with `Transfer-Encoding`, folded header lines, and header
+  values holding control characters are rejected with `400`.
 - **Resource limits.** 64 KiB of headers in at most 100 fields, an 8 MiB body
   (`max_body_bytes`), 10 s to deliver the header and 30 s to deliver the body measured on the
   wall clock (a client trickling bytes cannot extend them), at most 64 connections
