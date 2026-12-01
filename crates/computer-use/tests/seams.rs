@@ -3,6 +3,9 @@
 // Which of these each module uses depends on the enabled features.
 #![allow(unused_imports, dead_code)]
 
+#[cfg(all(feature = "daemon", feature = "wait", unix))]
+mod common;
+
 use std::time::{Duration, Instant};
 
 use computer_use::core::mock::MockComputer;
@@ -72,7 +75,8 @@ mod daemon {
 
     #[test]
     fn a_hosted_daemon_hears_about_changes_at_once() {
-        let socket = std::env::temp_dir().join(format!("cu-facade-push-{}.sock", std::process::id()));
+        let socket_dir = crate::common::PrivateSocketDir::new();
+        let socket = socket_dir.socket();
         let host = Computer::mock();
         let mock = host.mock_computer().unwrap().clone();
         let running = host.daemon_server(ServerConfig::at(&socket)).unwrap().spawn();

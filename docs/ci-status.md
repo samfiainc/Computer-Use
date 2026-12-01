@@ -65,12 +65,12 @@ last step: the tests still run, and the job still fails on a stale lock.
 | macos-26, macos-15 | each | yes | clippy with warnings denied, then the tests (see below) |
 | rustdoc | macos-26 | yes | `cargo doc --workspace --no-deps --keep-going`, warnings denied |
 | docs examples | macos-26 | yes | `scripts/doctest-docs.sh`: the Rust blocks in `README.md` and `docs/*.md` |
-| linux (compile only) | ubuntu-24.04 | yes | `cargo check --workspace --all-targets`: platform crates compile off macOS |
+| linux (X11 and harnesses) | ubuntu-24.04 | yes | Workspace check; Linux/facade/CLI/MCP unit tests and clippy; minimal feature builds; isolated read-only Xvfb/GTK capture and AT-SPI check (`scripts/linux-smoke.sh`) |
 | msrv | macos-26 | yes | `rust-version` equals `RUST_MSRV`, and everything type-checks on it |
 | latest stable (advisory) | macos-26 | no | clippy on current stable, with no allow-list |
 | cu-ffi (header drift, C example) | macos-26 | yes | the checked-in C header matches the Rust source; the C example builds and runs on the mock |
-| python binding (3.11, 3.13) | macos-26 | yes | maturin wheel, installed, `pytest` on the mock; lock file |
-| node binding | macos-26, Node 22 | yes | addon build, generated typings drift, tests, typecheck; lock file |
+| python binding (3.11, 3.13 on macOS; 3.13 on Linux) | macos-26, ubuntu-24.04 | yes | maturin wheel, installed, `pytest` on the mock; lock file |
+| node binding | macos-26, ubuntu-24.04, Node 22 | yes | addon build, generated typings drift, tests, typecheck; lock file |
 | fixture app (macos-26, macos-15) | each | yes | `testapp/build.sh --force`; the bundle is complete and signed. Never launched. |
 | windows-latest | windows-latest | yes | clippy, then the tests under cargo-nextest (profile `ci-windows` in `.config/nextest.toml`) minus `HOSTED_SKIP`, and doc tests |
 | windows (cross clippy from linux) | ubuntu-24.04 | yes | clippy for `x86_64-pc-windows-gnu` |
