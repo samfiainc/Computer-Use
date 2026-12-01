@@ -1,6 +1,6 @@
 # Computer-Use
 
-A Rust toolkit that lets AI agents see and control a Mac or a Windows PC: screen capture, synthetic mouse and
+A Rust toolkit that lets AI agents see and control a Mac, a Windows PC or a Linux/X11 desktop: screen capture, synthetic mouse and
 keyboard input, the accessibility tree, app and window control, and on-device OCR, plus the
 frontends that expose them: a Rust facade, the `cu` command line, an MCP server, a daemon, a C
 ABI, Python and Node bindings, and adapters for LLM providers' computer-use tool schemas.
@@ -31,6 +31,7 @@ It is a library first. Every capability sits behind a small trait in one platfor
 - [Measured numbers](#measured-numbers)
 - [Building and testing](#building-and-testing)
 - [macOS permissions](#macos-permissions)
+- [Linux](#linux)
 - [Windows](#windows)
 - [Open items](#open-items)
 - [Documentation](#documentation)
@@ -41,6 +42,8 @@ Each line is taken from the crate's own manifest description, README or crate do
 
 | Path | What it is |
 | --- | --- |
+| [`crates/cu-linux`](crates/cu-linux) | Local Linux/X11 backend: persistent helper, capture, input, AT-SPI and window control, reusing the OSWorld transports. |
+| [`crates/cu-osworld`](crates/cu-osworld) | Remote benchmark/harness backend over HTTP or persistent VNC; optional standalone MCP server. |
 | [`crates/cu-core`](crates/cu-core) | Core types and backend traits. No platform dependencies: points and rectangles, the action vocabulary, frames, elements and trees, the five backend traits (`ScreenCapture`, `InputDriver`, `Accessibility`, `AppControl`, `TextRecognizer`), the `Backend` bundle and the in-memory `mock::MockComputer`. |
 | [`crates/cu-capture`](crates/cu-capture) | Low-latency macOS screen capture (ScreenCaptureKit / CoreGraphics). `ScreenCapturer` implements `ScreenCapture` on persistent streams. |
 | [`crates/cu-input`](crates/cu-input) | Synthetic mouse and keyboard input for macOS (CGEvent). `SystemInput` implements `InputDriver`. |
@@ -417,9 +420,9 @@ Several crate READMEs carry their own tables, each with the conditions it was ta
 
 ## Building and testing
 
-The workspace declares `rust-version = "1.88"`. The real backends target macOS and Windows
-([building on Windows](docs/windows.md#building-and-running)); the workspace also compiles on
-Linux, where platform crates return `Error::Unsupported`.
+The workspace declares `rust-version = "1.88"`. The real backends target macOS, Windows and Linux/X11
+([Windows setup](docs/windows.md#building-and-running), [Linux setup](docs/linux.md)).
+Linux uses a persistent local Python helper; native Wayland and bundled Linux OCR are not supported.
 
 ```sh
 cargo build --workspace
@@ -449,6 +452,23 @@ A missing permission is reported as `Error::PermissionDenied(Permission::…)`; 
 in a loop and tests skip rather than fail. [docs/permissions.md](docs/permissions.md) covers how
 to grant each permission to a terminal, an app bundle or a daemon, and how absence is detected.
 
+## Linux
+
+Linux/X11 is now a first-class system backend: `Computer::new()`, `cu mcp` and `cu session`
+use the existing benchmark-tested X11/AT-SPI implementation through a persistent local helper.
+No OSWorld VM or HTTP server is needed for local use. [Linux setup](docs/linux.md) covers
+Python dependencies, desktop requirements, the capability matrix and verification limits.
+Native Wayland and bundled OCR are not supported yet.
+
+For a remote benchmark VM, connect your existing harness directly:
+
+```sh
+cu --osworld http://127.0.0.1:15000 mcp
+cu --osworld http://127.0.0.1:15000 --vnc 127.0.0.1:15900 session
+```
+
+Keep the process alive across steps to reuse connections, helper state and buffers.
+
 ## Windows
 
 The same crates, types and `system_backend()` run on Windows 10 (1903+) and 11. Each platform
@@ -470,7 +490,7 @@ MCP configuration for Claude Desktop and Claude Code.
 | Daemon transport | Unix socket | AF_UNIX socket with SID checks |
 | Verified on real hardware | read paths (one session) | not yet: unit tests and live tests on CI runners only |
 
-Other systems (Linux) compile, and the platform crates return `Error::Unsupported`.
+Other unsupported systems compile, and their system backend returns `Error::Unsupported`.
 
 ## Open items
 
@@ -493,6 +513,7 @@ Other systems (Linux) compile, and the platform crates return `Error::Unsupporte
 - [docs/ci-status.md](docs/ci-status.md): the CI jobs and their current state
 - [docs/architecture.md](docs/architecture.md): layering, data flow, threading, latency, testing
 - [docs/permissions.md](docs/permissions.md): TCC permissions and how to grant them
+- [docs/linux.md](docs/linux.md): Linux/X11 setup, harness connections, capabilities and limitations
 - [docs/windows.md](docs/windows.md): the Windows backends, coordinates, UIPI, keys, building
 - [docs/contributing.md](docs/contributing.md): toolchain, build, test, bench, live tests, commits
 - [docs/benchmarks/README.md](docs/benchmarks/README.md): benchmark results and methodology

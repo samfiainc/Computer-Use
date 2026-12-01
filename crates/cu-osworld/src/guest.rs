@@ -1,4 +1,4 @@
-//! HTTP client for the OSWorld guest control server, and the in-guest helper it runs.
+//! HTTP client for the OSWorld guest control server, or a local Linux helper process.
 //!
 //! The control server (OSWorld's `desktop_env/server/main.py`, a Flask app on guest port 5000)
 //! offers `GET /screenshot` and `POST /execute` among others. Everything except the screenshot
@@ -6,8 +6,10 @@
 //! the guest's `/tmp` the first time it is needed. One helper invocation carries a list of
 //! operations, which is how several input events share one HTTP round trip.
 
-use std::io::Read;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use cu_core::{Error, Result};
@@ -21,6 +23,8 @@ const EXECUTE_TIMEOUT: Duration = Duration::from_secs(130);
 const SCREENSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 /// A 1920x1080 screenshot is about 1.5 MB of PNG; refuse anything absurd.
 const MAX_BODY: u64 = 256 * 1024 * 1024;
+const MAX_LOCAL_REQUEST: usize = 64 * 1024 * 1024;
+const MAX_LOCAL_REPLY: usize = 256 * 1024 * 1024;
 
 /// What `/execute` reports about a finished command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,14 +34,79 @@ pub struct ExecOutput {
     pub returncode: i64,
 }
 
-/// A connection to one guest's control server.
+/// A connection to a guest control server or to a local Linux desktop.
 pub struct Guest {
     base: String,
     agent: ureq::Agent,
     helper_path: String,
     helper_ready: AtomicBool,
+    local: Option<Mutex<Option<LocalHelper>>>,
     /// Bumped by everything that can change the guest's UI; caches compare against it.
     generation: AtomicU64,
+}
+
+struct LocalHelper {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+impl LocalHelper {
+    fn spawn() -> Result<Self> {
+        let mut child = Command::new("python3")
+            .args(["-u", "-c", HELPER_SOURCE, "--serve"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Protocol output uses stdout; discard diagnostics so an unread pipe cannot block.
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| Error::other(format!("could not start local Linux helper with python3: {e}")))?;
+        let stdin = child.stdin.take().ok_or_else(|| Error::other("local helper stdin was unavailable"))?;
+        let stdout =
+            child.stdout.take().ok_or_else(|| Error::other("local helper stdout was unavailable"))?;
+        Ok(Self { child, stdin, stdout: BufReader::new(stdout) })
+    }
+
+    fn request(&mut self, request: &[u8]) -> io::Result<Vec<Value>> {
+        if request.len() > MAX_LOCAL_REQUEST {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "local helper request exceeds 64 MiB"));
+        }
+        self.stdin.write_all(request)?;
+        self.stdin.write_all(b"\n")?;
+        self.stdin.flush()?;
+        let frame = read_bounded_line(&mut self.stdout, MAX_LOCAL_REPLY)?;
+        serde_json::from_slice(&frame).map_err(|e| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("invalid local helper reply: {e}"))
+        })
+    }
+}
+
+impl Drop for LocalHelper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Vec<u8>> {
+    let mut line = Vec::with_capacity(4096);
+    loop {
+        let available = reader.fill_buf()?;
+        if available.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "local helper exited before replying"));
+        }
+        let take = available.iter().position(|byte| *byte == b'\n').map_or(available.len(), |n| n + 1);
+        if line.len().saturating_add(take) > limit {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "local helper reply exceeds 256 MiB"));
+        }
+        let ended = available.get(take - 1) == Some(&b'\n');
+        line.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if ended {
+            line.pop();
+            return Ok(line);
+        }
+    }
 }
 
 impl std::fmt::Debug for Guest {
@@ -70,8 +139,32 @@ impl Guest {
             agent,
             helper_path: format!("/tmp/cu_guest_{:016x}.py", fnv1a(HELPER_SOURCE.as_bytes())),
             helper_ready: AtomicBool::new(false),
+            local: None,
             generation: AtomicU64::new(0),
         }
+    }
+
+    /// Start a persistent Python helper using the current Linux X11 display.
+    ///
+    /// Requires `python3` and the helper's Python packages, plus an accessible `DISPLAY`.
+    /// Requests are serialized through one long-lived Python process; no process is started
+    /// for individual operations.
+    pub fn local() -> Result<Self> {
+        let guest = Self {
+            base: "local".into(),
+            agent: ureq::AgentBuilder::new().build(),
+            helper_path: String::new(),
+            helper_ready: AtomicBool::new(true),
+            local: Some(Mutex::new(Some(LocalHelper::spawn()?))),
+            generation: AtomicU64::new(0),
+        };
+        guest.call_one(json!({ "op": "ping" }))?;
+        Ok(guest)
+    }
+
+    /// Whether this guest uses the persistent local Python helper rather than HTTP.
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
     }
 
     pub fn url(&self) -> &str {
@@ -90,6 +183,15 @@ impl Guest {
 
     /// `GET /screenshot`: the whole screen as PNG bytes (the server draws the cursor in).
     pub fn screenshot_png(&self) -> Result<Vec<u8>> {
+        if self.is_local() {
+            let encoded = self
+                .call_one(json!({ "op": "screenshot" }))?
+                .as_str()
+                .ok_or_else(|| Error::other("local helper returned a malformed screenshot"))?
+                .to_owned();
+            return cu_image::base64::decode(&encoded)
+                .map_err(|e| Error::other(format!("local helper returned invalid screenshot data: {e}")));
+        }
         let response = self
             .agent
             .get(&format!("{}/screenshot", self.base))
@@ -128,6 +230,23 @@ impl Guest {
     /// Run helper operations in one round trip. Returns one result per operation, or the
     /// first operation's error.
     pub fn call(&self, ops: &[Value]) -> Result<Vec<Value>> {
+        if let Some(local) = &self.local {
+            let request = json!({ "ops": ops }).to_string();
+            let mut local = local.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(helper) = local.as_mut() else {
+                return Err(Error::other("local Linux helper process has stopped"));
+            };
+            let reply = match helper.request(request.as_bytes()) {
+                Ok(reply) => reply,
+                Err(e) => {
+                    *local = None;
+                    return Err(Error::other(format!("local Linux helper communication failed: {e}")));
+                }
+            };
+            let body = serde_json::to_string(&reply)
+                .map_err(|e| Error::other(format!("local helper reply could not be encoded: {e}")))?;
+            return parse_reply(&body, ops.len());
+        }
         let request = json!({ "ops": ops }).to_string();
         // Two attempts: the second only after re-uploading a helper that has gone missing
         // (the guest was reverted to its snapshot under a long-lived client).
@@ -244,5 +363,17 @@ mod tests {
         assert_eq!(g.generation(), 0);
         g.touch();
         assert_eq!(g.generation(), 1);
+    }
+
+    #[test]
+    fn local_helper_process_handles_multiple_requests() {
+        let mut helper = LocalHelper::spawn().unwrap();
+        let request = br#"{"ops":[{"op":"does_not_exist"}]}"#;
+        for _ in 0..2 {
+            let reply = helper.request(request).unwrap();
+            let body = serde_json::to_string(&reply).unwrap();
+            assert_eq!(parse_reply(&body, 1).unwrap_err().code(), "invalid_argument");
+        }
+        assert!(helper.child.try_wait().unwrap().is_none());
     }
 }

@@ -25,6 +25,7 @@ struct Server {
     dirty: Option<(u16, u16, u16, u16)>,
     pending: bool,
     fill: u8,
+    sparse: bool,
 }
 
 impl Server {
@@ -33,7 +34,15 @@ impl Server {
             out.extend_from_slice(&v.to_be_bytes());
         }
         out.extend_from_slice(&0i32.to_be_bytes());
-        out.resize(out.len() + w as usize * h as usize * 4, self.fill);
+        let pixels = out.len();
+        out.resize(pixels + w as usize * h as usize * 4, if self.sparse { 0 } else { self.fill });
+        if self.sparse {
+            let marker = (w as usize / 2) * 4;
+            for row in 0..h as usize {
+                let start = pixels + row * w as usize * 4 + marker;
+                out[start..start + 4].fill(self.fill);
+            }
+        }
     }
 
     fn send(&mut self, rect: (u16, u16, u16, u16)) {
@@ -109,11 +118,12 @@ fn bench(c: &mut Criterion) {
         }
     });
     let vnc = VncClient::connect(&addr, Duration::from_secs(5)).unwrap();
-    let change = |rect: (u16, u16, u16, u16)| {
+    let change = |rect: (u16, u16, u16, u16), sparse: bool| {
         let before = vnc.sequence();
         {
             let mut s = server.lock().unwrap();
-            s.fill = s.fill.wrapping_add(1);
+            s.fill = s.fill.wrapping_add(1).max(1);
+            s.sparse = sparse;
             s.dirty = Some(rect);
             s.flush();
         }
@@ -122,8 +132,11 @@ fn bench(c: &mut Criterion) {
     };
 
     c.bench_function("vnc/frame_unchanged", |b| b.iter(|| vnc.frame(Duration::ZERO).unwrap()));
-    c.bench_function("vnc/small_change_to_frame", |b| b.iter(|| change((400, 300, 64, 64))));
-    c.bench_function("vnc/full_frame_change_to_frame", |b| b.iter(|| change((0, 0, W, H))));
+    c.bench_function("vnc/small_change_to_frame", |b| b.iter(|| change((400, 300, 64, 64), false)));
+    c.bench_function("vnc/full_frame_change_to_frame", |b| b.iter(|| change((0, 0, W, H), false)));
+    c.bench_function("vnc/sparse_full_frame_change_to_frame", |b| {
+        b.iter(|| change((0, 0, W, H), true))
+    });
 }
 
 criterion_group! {
