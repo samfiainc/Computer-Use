@@ -359,6 +359,44 @@ fn malformed_input_gets_a_fatal_error_or_an_error_reply_never_a_crash() {
     assert!(daemon.mock.take_events().is_empty());
 }
 
+/// A fatal is always followed by end of stream, at once, however the client's reads and the
+/// daemon's close interleave: straight after the handshake or after a request, with the client
+/// already waiting for the answer or reading it only after the daemon has closed.
+#[test]
+fn every_fatal_is_followed_by_end_of_stream() {
+    let daemon = Daemon::start();
+    for i in 0..400 {
+        let second_hello = i % 2 == 0;
+        let after_request = i % 3 == 1;
+        let read_late = i % 4 >= 2;
+        let mut raw = daemon.raw();
+        raw.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        raw.hello(&[]);
+        if after_request {
+            assert_eq!(raw.request(1, "ping", Value::Null)["kind"], "pong");
+        }
+        raw.send(if second_hello { json!({"type": "hello"}) } else { json!({"type": "nonsense"}) });
+        if read_late {
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert_eq!(raw.recv()["type"], "fatal");
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        let outcome = raw.stream.read(&mut byte);
+        let took = started.elapsed();
+        if !matches!(outcome, Ok(0)) {
+            // Was the connection still open on the daemon's side, or closed without the
+            // client seeing it?
+            let open = daemon.handle().stats().connections;
+            panic!(
+                "round {i} (second hello: {second_hello}, after a request: {after_request}, read late: \
+                 {read_late}): {outcome:?} after {took:?} instead of end of stream; the daemon has \
+                 {open} connection(s) open"
+            );
+        }
+    }
+}
+
 #[test]
 fn slow_handshakes_are_cut_off() {
     let daemon = Daemon::with(|c| c.handshake_timeout = Duration::from_millis(50));
