@@ -1,6 +1,7 @@
 //! Per-connection state and request execution, owned by the connection's thread.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,7 +11,7 @@ use cu_core::{Action, CaptureOptions, Error, Frame, Result};
 
 use crate::codec::{cancel_id_hint, decode_client, encode, request_id_hint, Encoding};
 use crate::framing::{begin_frame, finish_frame, FrameError, FrameReader, Limits};
-use crate::net::constant_time_eq;
+use crate::net::{constant_time_eq, Stream};
 use crate::proto::{
     capability, code, ActAndObserve, BatchReport, Call, ClientMessage, Condition, HelloOk, Observation,
     OcrSource, Reply, ServerMessage, StepResult, StepStatus, Subscribe, Transport, VersionInfo, WaitOutcome,
@@ -99,8 +100,11 @@ impl Session {
     fn handshake(&mut self) -> bool {
         let shared = self.shared.clone();
         let conn = self.conn.clone();
-        let _ = conn.stream.set_read_timeout(Some(shared.config.handshake_timeout));
-        let (encoding, message) = match self.reader.read_frame(&mut &conn.stream, &Limits::HANDSHAKE) {
+        // The whole hello must arrive within the timeout, not each read: a peer dribbling a
+        // byte at a time would otherwise hold its slot (for TCP, before presenting a token)
+        // for as long as it likes.
+        let mut source = Deadline::after(&conn.stream, shared.config.handshake_timeout);
+        let (encoding, message) = match self.reader.read_frame(&mut source, &Limits::HANDSHAKE) {
             Ok(Some(frame)) => (frame.encoding, decode_client(frame.encoding, frame.payload)),
             Ok(None) | Err(FrameError::Io(_)) => return false,
             Err(FrameError::Protocol(m)) => {
@@ -765,6 +769,30 @@ impl Session {
             Call::ActAndObserve(_) => unreachable!("handled above"),
         };
         Ok((reply, None))
+    }
+}
+
+/// Reads from a stream until a fixed instant: each read waits only for the time left, and
+/// once it is gone every read fails with `TimedOut`.
+struct Deadline<'a> {
+    stream: &'a Stream,
+    deadline: Instant,
+}
+
+impl<'a> Deadline<'a> {
+    fn after(stream: &'a Stream, timeout: Duration) -> Self {
+        Deadline { stream, deadline: Instant::now() + timeout }
+    }
+}
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        (&mut &*self.stream).read(buf)
     }
 }
 

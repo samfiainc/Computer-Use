@@ -372,6 +372,41 @@ fn slow_handshakes_are_cut_off() {
     daemon.client().ping().unwrap();
 }
 
+/// The handshake timeout bounds the whole hello, not each read: a peer that keeps the
+/// connection busy with one byte at a time is still cut off on time.
+#[test]
+fn a_hello_dribbled_byte_by_byte_is_cut_off_at_the_deadline() {
+    let daemon = Daemon::with(|c| c.handshake_timeout = Duration::from_millis(200));
+    let stream = Arc::new(UnixStream::connect(&daemon.path).unwrap());
+    // A valid header announcing a 4 KiB payload, then the payload, a byte every 20 ms: each
+    // read the daemon makes succeeds well within the timeout, for well over a minute.
+    let mut hello = vec![MAGIC, 1, 0, 0];
+    hello.extend_from_slice(&4096u32.to_le_bytes());
+    hello.extend_from_slice(&0u32.to_le_bytes());
+    hello.resize(HEADER_LEN + 4096, b' ');
+    let dribbler = {
+        let stream = stream.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            for byte in hello {
+                if (&*stream).write_all(&[byte]).is_err() || started.elapsed() > Duration::from_secs(5) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+    };
+    let started = Instant::now();
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut sink = [0u8; 64];
+    // The daemon closes without a word (a timed-out hello gets no answer).
+    while matches!((&*stream).read(&mut sink), Ok(n) if n > 0) {}
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "connection held for {took:?}");
+    dribbler.join().unwrap();
+    daemon.client().ping().unwrap();
+}
+
 #[test]
 fn connection_limit_is_enforced() {
     let daemon = Daemon::with(|c| c.max_connections = 2);

@@ -111,7 +111,7 @@ over, with these differences:
 | Huge frames | Header limits before the handshake (64 KiB, no blob) and after (16 MiB payload, 256 MiB blob, both advertised in `hello_ok`); violations end the connection with `fatal`. |
 | Memory pinned by a stalled upload | Blob memory on the server grows as bytes arrive (`FrameReader::for_untrusted_peer`), so announcing 256 MiB and sending nothing costs nothing. Read buffers that one large message grew are released afterwards. |
 | Decode amplification | The binary decoder charges every collection and string against a budget of 16 bytes per payload byte + 1 MiB (`codec::client_budget`); a payload of 2-byte `wait` actions cannot become gigabytes of `Vec<Action>`. The lenient JSON retry (for omitted `params`) only runs on payloads up to 64 KiB. JSON nesting is bounded by serde_json (128), binary element trees by an explicit 512-level limit and an iterative decoder. |
-| Connection floods | `max_connections` (64), `max_tcp_connections` (8), `handshake_timeout` (5 s). |
+| Connection floods | `max_connections` (64), `max_tcp_connections` (8), `handshake_timeout` (5 s) — a deadline for the whole hello, not a per-read timeout, so a peer dribbling a byte at a time is cut off on time too. |
 | Slow readers | Events are queued per connection and written by that connection's thread only; a client that stops reading delays nobody else and is disconnected after `write_timeout` (5 s). The queue is bounded (`max_queued_events`, `max_queued_blob_bytes`); frame events are dropped first, visible as `seq` gaps. |
 | Subscription floods | `max_subscriptions` per connection (16), `min_event_interval` (2 ms); subscribers with identical capture options share one capture per tick. |
 | Cancel floods | Pending cancel ids live in a hash set (previously a vector scanned per message). |
@@ -169,6 +169,13 @@ Problems found in the review of the first version, all fixed unless marked:
 19. The kill switch and shutdown did not release held keys and buttons.
 20. A refused client reported `EPIPE` instead of the daemon's reason (flaky
     `connection_limit_is_enforced`).
+
+Found in a later review of the IPC surface, all fixed:
+
+21. The handshake timeout was a per-read socket timeout, so a peer sending its hello a byte
+    at a time (up to the 64 KiB handshake limit) kept its slot indefinitely — for TCP, without
+    ever presenting a token, locking out real TCP clients. The hello now has one deadline
+    (`a_hello_dribbled_byte_by_byte_is_cut_off_at_the_deadline`).
 
 ## Not defended
 
