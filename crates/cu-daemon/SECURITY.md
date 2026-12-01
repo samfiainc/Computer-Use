@@ -205,4 +205,11 @@ Found in a later review of the IPC surface, all fixed:
   falls back to it (no usable `HOME`): the daemon refuses the directory and does not start, and
   clients refuse to talk to an impostor.
 * **Input-lock fairness.** A same-user client may hold the input lock for as long as its batch
-  says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it.
+  says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it between steps.
+* **A drag already in progress.** `drag` (and a `drag` action inside a `batch`) is one backend
+  call, `InputDriver::drag`, which sleeps between points for up to `duration_ms` (a `u32`).
+  The kill switch releases the held button at once (`release_all`) and blocks every later
+  step, but the backend call itself runs to the end of its path, moving the pointer, and keeps
+  the input lock meanwhile; `cancel` cannot interrupt it either. Interrupting it would mean
+  the daemon decomposing drags into primitive calls, which would change what wrapping
+  backends (`cu-safety` path checks, `cu-record`) see.
