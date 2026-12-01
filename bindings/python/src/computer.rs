@@ -263,7 +263,7 @@ impl Computer {
 
 #[pymethods]
 impl Computer {
-    /// Open a computer. `backend` is `"system"` (this Mac; the default), `"mock"` (in-memory,
+    /// Open a computer. `backend` is `"system"` (this machine; the default), `"mock"` (in-memory,
     /// for tests) or `"daemon"` (a running cu-daemon at `socket`, or the default socket).
     #[new]
     #[pyo3(signature = (backend="system", *, socket=None))]
@@ -276,9 +276,9 @@ impl Computer {
         }
     }
 
-    /// This Mac. Construction is cheap and never prompts for permissions; missing permissions
-    /// surface as `PermissionDeniedError` from the calls that need them. Raises
-    /// `UnsupportedError` off macOS.
+    /// The real machine. Construction is cheap and never prompts for permissions; missing
+    /// permissions surface as `PermissionDeniedError` from the calls that need them. Linux uses
+    /// the current X11 desktop and raises `UnsupportedError` on Wayland.
     #[staticmethod]
     fn system(py: Python<'_>) -> PyResult<Self> {
         Self::open_system(py)

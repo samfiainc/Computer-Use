@@ -1,5 +1,8 @@
 //! `Computer::step`: act, settle, observe — over the mock, with a UI that reacts to input.
 
+#[cfg(all(feature = "daemon", any(unix, windows)))]
+mod common;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -358,7 +361,8 @@ fn the_kill_switch_stops_a_step() {
 fn connected_to_a_daemon_the_step_is_one_round_trip() {
     use computer_use::daemon::ServerConfig;
 
-    let socket = std::env::temp_dir().join(format!("cu-facade-step-{}.sock", std::process::id()));
+    let socket_dir = common::PrivateSocketDir::new();
+    let socket = socket_dir.socket();
     let (backend, mock, armed) = reacting();
     let host = Computer::from_backend(backend);
     let running = host.daemon_server(ServerConfig::at(&socket)).unwrap().spawn();
