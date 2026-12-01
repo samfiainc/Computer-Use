@@ -467,26 +467,26 @@ fn uia_speed_matrix_a_build_release() {
 }
 
 #[test]
-#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_b_debug_backend() {
+#[ignore = "drives UI Automation; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_b_release_zoo() {
     if live() {
-        speed_matrix("run", false, Some("backend"));
+        speed_matrix("run", true, Some("zoo"));
     }
 }
 
 #[test]
-#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_c_release_fixtures() {
+#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_c_release_phases() {
+    if live() {
+        speed_matrix("run", true, Some("phases"));
+    }
+}
+
+#[test]
+#[ignore = "drives UI Automation; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_d_release_fixtures() {
     if live() {
         speed_matrix("run", true, Some("fixtures"));
-    }
-}
-
-#[test]
-#[ignore = "drives UI Automation on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
-fn uia_speed_matrix_d_release_properties() {
-    if live() {
-        speed_matrix("run", true, Some("properties"));
     }
 }
 
@@ -495,6 +495,14 @@ fn uia_speed_matrix_d_release_properties() {
 fn uia_speed_matrix_e_release_apps() {
     if live() {
         speed_matrix("run", true, Some("apps"));
+    }
+}
+
+#[test]
+#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_f_release_native_properties() {
+    if live() {
+        speed_matrix("run", true, Some("native-properties"));
     }
 }
 
