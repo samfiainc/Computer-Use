@@ -96,7 +96,7 @@ impl Session {
         let shared = &self.shared;
         shared.drop_subscriptions(&self.conn, None);
         shared.retire(&self.conn);
-        self.conn.close();
+        self.conn.kill();
         shared.wake();
     }
 

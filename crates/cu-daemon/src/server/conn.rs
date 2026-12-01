@@ -115,21 +115,8 @@ impl Conn {
         write_all_vectored(&self.stream, &[&scratch, blob.unwrap_or_default()])
     }
 
-    /// End the connection from another thread, waking the connection thread if it is blocked
-    /// reading (on Windows by cancelling the read).
     pub(super) fn kill(&self) {
         self.stream.shutdown(Shutdown::Both);
-    }
-
-    /// End the connection from its own thread, after its last write: the client sees end of
-    /// stream right after whatever it was sent last (a `fatal`, say).
-    ///
-    /// Unlike [`kill`](Self::kill) this cancels nothing: the connection thread is the socket's
-    /// only reader and is not reading. On Windows, cancelling the socket's I/O right after the
-    /// shutdown occasionally left the `AF_UNIX` peer waiting for an end of stream that never
-    /// came, although the daemon had closed its side.
-    pub(super) fn close(&self) {
-        self.stream.shutdown_without_cancel(Shutdown::Both);
     }
 
     /// The channel producers poke, created on first use.
