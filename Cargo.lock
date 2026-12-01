@@ -215,6 +215,7 @@ dependencies = [
  "cu-mcp",
  "cu-observe",
  "cu-ocr",
+ "cu-osworld",
  "cu-query",
  "cu-record",
  "cu-safety",
