@@ -25,7 +25,7 @@ use crate::target::{AppRef, Found, IntoChord, Located, Target, TextHit};
 /// Where a [`Computer`]'s backend lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Mode {
-    /// In-process operating-system backends (macOS or Windows).
+    /// In-process operating-system backends (macOS, Windows, or Linux).
     System,
     /// An in-memory [`MockComputer`].
     Mock,
@@ -56,12 +56,13 @@ pub(crate) struct Inner {
     pub(crate) events: Arc<Events>,
     pub(crate) turns: Mutex<crate::step::Turns>,
     /// Input configuration for window-targeted delivery ([`Computer::for_window`]).
+    #[cfg(not(target_os = "linux"))]
     pub(crate) background_input: cu_input::InputConfig,
     #[cfg(feature = "safety")]
     pub(crate) confirmer: Option<Arc<dyn cu_safety::Confirmer>>,
     #[cfg(feature = "kill-switch")]
     pub(crate) watcher: Mutex<Option<cu_safety::KillSwitchWatcher>>,
-    #[cfg(feature = "ocr")]
+    #[cfg(all(feature = "ocr", not(target_os = "linux")))]
     pub(crate) text_tracker: std::sync::OnceLock<Option<cu_ocr::TextTracker>>,
     pub(crate) encoder: Mutex<cu_image::Encoder>,
     pub(crate) capture_options: CaptureOptions,
@@ -134,9 +135,11 @@ impl Computer {
         Self { inner: Arc::new(inner) }
     }
 
-    /// The real machine with default configuration. Cheap: nothing is captured, no other app
-    /// is contacted and no permission dialog appears until a method needs the OS. Returns
-    /// [`Error::Unsupported`] on operating systems other than macOS and Windows.
+    /// The real machine with default configuration. On macOS and Windows, nothing is captured,
+    /// no other app is contacted and no permission dialog appears until a method needs the OS.
+    /// On Linux, connects to the local X11 helper during construction. Returns
+    /// [`Error::Unsupported`] on operating systems other than macOS, Windows, and Linux, or
+    /// when the Linux process has no supported X11 desktop session.
     ///
     /// ```no_run
     /// let computer = computer_use::Computer::new()?;
@@ -164,6 +167,26 @@ impl Computer {
     /// Wrap any [`Backend`] with default facade settings.
     pub fn from_backend(backend: Backend) -> Self {
         ComputerBuilder::new().backend(backend).build().expect("wrapping a backend cannot fail")
+    }
+
+    /// Connect to an OSWorld guest's HTTP control server.
+    ///
+    /// Requires the `remote` feature. Use [`connect_vnc`](Self::connect_vnc) to route screen
+    /// capture and input through the guest's VNC server as well.
+    #[cfg(feature = "remote")]
+    pub fn connect_osworld(url: &str) -> Result<Self> {
+        Ok(Self::from_backend(cu_osworld::connect(url)?))
+    }
+
+    /// Connect to an OSWorld guest, using VNC for screen capture and input.
+    ///
+    /// `url` is the guest's HTTP control server and `addr` is its VNC `host:port`. Requires
+    /// the `remote` feature. VNC keeps a local framebuffer current and sends input directly
+    /// over the socket, avoiding per-action HTTP round trips.
+    #[cfg(feature = "remote")]
+    pub fn connect_vnc(url: &str, addr: &str) -> Result<Self> {
+        let (backend, _vnc) = cu_osworld::connect_vnc(url, addr)?;
+        Ok(Self::from_backend(backend))
     }
 
     /// Connect to the daemon at its default socket. See [`ComputerBuilder::daemon`].
@@ -242,11 +265,11 @@ impl Computer {
     /// dialog** (at most once per process, and only if the user has never decided), so call it
     /// in response to a user action, never in a loop. A new grant usually applies only after
     /// the responsible app restarts. Returns the state right after asking; in every mode but
-    /// [`Mode::System`] nothing is asked and the current state is returned. On Windows there
-    /// is nothing to ask for: the current state (granted) is returned and nothing is shown.
+    /// [`Mode::System`] nothing is asked and the current state is returned. On Windows and
+    /// Linux there is no permission prompt; the current state is returned unchanged.
     pub fn request_permission(&self, permission: Permission) -> PermissionState {
-        // Windows has nothing to ask for: report the current state, as for the other modes.
-        if self.inner.mode != Mode::System || cfg!(windows) {
+        // Windows and Linux have no permission prompt: report the current state unchanged.
+        if self.inner.mode != Mode::System || cfg!(windows) || cfg!(target_os = "linux") {
             let report = self.permissions();
             return match permission {
                 Permission::ScreenRecording => report.screen_recording,
@@ -678,21 +701,26 @@ impl Computer {
     /// or a recording wraps the backend (text is then read through them).
     #[cfg(feature = "ocr")]
     pub fn text_tracker(&self) -> Option<&cu_ocr::TextTracker> {
-        if self.is_guarded() || self.is_recording() {
-            return None;
+        #[cfg(target_os = "linux")]
+        return None;
+        #[cfg(not(target_os = "linux"))]
+        {
+            if self.is_guarded() || self.is_recording() {
+                return None;
+            }
+            self.inner
+                .text_tracker
+                .get_or_init(|| {
+                    let ocr = self.inner.system.as_ref()?.ocr.clone()?;
+                    // Measured word boxes are what make a hit's bounds exact.
+                    let options = cu_ocr::OcrOptions { word_boxes: true, ..ocr.options().clone() };
+                    Some(cu_ocr::TextTracker::new(
+                        ocr,
+                        cu_ocr::TrackerOptions { ocr: Some(options), ..cu_ocr::TrackerOptions::default() },
+                    ))
+                })
+                .as_ref()
         }
-        self.inner
-            .text_tracker
-            .get_or_init(|| {
-                let ocr = self.inner.system.as_ref()?.ocr.clone()?;
-                // Measured word boxes are what make a hit's bounds exact.
-                let options = cu_ocr::OcrOptions { word_boxes: true, ..ocr.options().clone() };
-                Some(cu_ocr::TextTracker::new(
-                    ocr,
-                    cu_ocr::TrackerOptions { ocr: Some(options), ..cu_ocr::TrackerOptions::default() },
-                ))
-            })
-            .as_ref()
     }
 
     /// Click text on screen. Shorthand for `click(Target::text(query))`.
