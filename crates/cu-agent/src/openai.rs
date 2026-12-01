@@ -463,7 +463,9 @@ impl Executor {
 }
 
 /// Everything that shapes a Responses API request apart from the turn's input.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Debug` prints `api_key` as `[redacted]`.
+#[derive(Clone, PartialEq)]
 pub struct OpenAiConfig {
     pub api_key: String,
     pub base_url: String,
@@ -486,6 +488,38 @@ pub struct OpenAiConfig {
     /// Declare the computer tool. Turn off to run on [`crate::fast`] tools (or your own
     /// functions) alone.
     pub include_computer_tool: bool,
+}
+
+impl std::fmt::Debug for OpenAiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field cannot be added without deciding how it is shown.
+        let Self {
+            api_key: _,
+            base_url,
+            model,
+            instructions,
+            computer_tool,
+            extra_tools,
+            reasoning_effort,
+            stream,
+            prompt_cache_key,
+            extra_body,
+            include_computer_tool,
+        } = self;
+        f.debug_struct("OpenAiConfig")
+            .field("api_key", &crate::transport::REDACTED)
+            .field("base_url", base_url)
+            .field("model", model)
+            .field("instructions", instructions)
+            .field("computer_tool", computer_tool)
+            .field("extra_tools", extra_tools)
+            .field("reasoning_effort", reasoning_effort)
+            .field("stream", stream)
+            .field("prompt_cache_key", prompt_cache_key)
+            .field("extra_body", extra_body)
+            .field("include_computer_tool", include_computer_tool)
+            .finish()
+    }
 }
 
 impl OpenAiConfig {
