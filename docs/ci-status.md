@@ -65,7 +65,7 @@ last step: the tests still run, and the job still fails on a stale lock.
 | macos-26, macos-15 | each | yes | clippy with warnings denied, then the tests (see below) |
 | rustdoc | macos-26 | yes | `cargo doc --workspace --no-deps --keep-going`, warnings denied |
 | docs examples | macos-26 | yes | `scripts/doctest-docs.sh`: the Rust blocks in `README.md` and `docs/*.md` |
-| linux (compile only) | ubuntu-24.04 | yes | `cargo check --workspace --all-targets`: platform crates compile off macOS |
+| linux (X11 and harnesses) | ubuntu-24.04 | yes | Workspace check; Linux/facade/CLI/MCP unit tests and clippy; minimal feature builds; isolated read-only Xvfb/GTK capture and AT-SPI check (`scripts/linux-smoke.sh`) |
 | msrv | macos-26 | yes | `rust-version` equals `RUST_MSRV`, and everything type-checks on it |
 | latest stable (advisory) | macos-26 | no | clippy on current stable, with no allow-list |
 | cu-ffi (header drift, C example) | macos-26 | yes | the checked-in C header matches the Rust source; the C example builds and runs on the mock |
