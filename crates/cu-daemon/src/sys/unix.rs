@@ -119,8 +119,17 @@ pub(crate) fn tune_socket(fd: Raw) {
 }
 
 /// True when the peer has closed the connection completely, as opposed to merely shutting
-/// down its write side. A zero-byte send tells the two apart without writing anything.
+/// down its write side. Linux reports full closure through POLLHUP; a zero-byte send
+/// catches broken connections on the other Unix implementations.
 pub(crate) fn peer_gone(fd: Raw) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut probe = libc::pollfd { fd, events: 0, revents: 0 };
+        // SAFETY: one valid pollfd; a zero timeout never waits or consumes peer data.
+        if unsafe { libc::poll(&mut probe, 1, 0) } > 0 && probe.revents & libc::POLLHUP != 0 {
+            return true;
+        }
+    }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     let flags = libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL;
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
