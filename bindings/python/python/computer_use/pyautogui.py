@@ -17,7 +17,7 @@ Coordinates are logical points, as with pyautogui on macOS. Behaviour follows py
   points.
 * ``screenshot()`` returns a ``PIL.Image`` (needs Pillow) at native resolution.
 
-By default the functions drive this Mac (``Computer.system()``, created on first use). Call
+By default the functions drive this machine (``Computer.system()``, created on first use). Call
 :func:`set_computer` to use another one, e.g. ``set_computer(Computer.mock())`` in tests.
 Image-search functions (``locateOnScreen`` and friends) and message boxes are not provided.
 """

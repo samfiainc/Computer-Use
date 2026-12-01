@@ -349,8 +349,8 @@ impl Stream {
 
     /// True when the peer has closed the connection completely, as opposed to merely
     /// shutting down its write side (a half-closed peer still reads its answers). A zero-byte
-    /// send tells the two apart without writing anything on Unix; Windows cannot, and answers
-    /// true (see `sys::peer_gone`).
+    /// send or POLLHUP tells the two apart without writing data on Unix; Windows cannot,
+    /// and answers true (see `sys::peer_gone`).
     pub(crate) fn peer_gone(&self) -> bool {
         crate::sys::peer_gone(self.fd())
     }
