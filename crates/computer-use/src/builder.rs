@@ -421,10 +421,11 @@ impl ComputerBuilder {
 
     // ------------------------------------------------------------------- build
 
-    /// Build the computer. Cheap: no capture stream starts and no permission dialog appears.
+    /// Build the computer. No permission dialog appears. The Linux system source connects to
+    /// its local X11 helper; other system sources do not start capture until requested.
     ///
-    /// Fails with [`cu_core::Error::Unsupported`] for the real machine on operating systems
-    /// other than macOS and Windows, with the
+    /// Fails with [`cu_core::Error::Unsupported`] for the real machine on unsupported
+    /// operating systems or Linux sessions, with the
     /// connection error when a daemon is not reachable, and with the I/O error when a
     /// recording or audit file cannot be opened.
     pub fn build(self) -> Result<Computer> {
@@ -433,6 +434,7 @@ impl ComputerBuilder {
         #[cfg(all(feature = "daemon", any(unix, windows)))]
         let mut client = None;
 
+        #[cfg(not(target_os = "linux"))]
         let background_input = self.system.input;
         let (mode, base) = match self.source {
             Source::System => {
@@ -561,12 +563,14 @@ impl ComputerBuilder {
             #[cfg(all(feature = "wait", feature = "safety"))]
             abort_flag,
             turns: Mutex::new(crate::step::Turns::new(self.observe.clone())),
+            #[cfg(not(target_os = "linux"))]
             background_input,
             #[cfg(feature = "safety")]
             confirmer,
             #[cfg(feature = "kill-switch")]
             watcher: Mutex::new(watcher),
             #[cfg(feature = "ocr")]
+            #[cfg(not(target_os = "linux"))]
             text_tracker: std::sync::OnceLock::new(),
             #[cfg(feature = "wait")]
             event_fallback: self.event_fallback,

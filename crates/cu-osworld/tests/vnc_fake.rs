@@ -295,6 +295,33 @@ fn damage_is_exact_and_only_real_changes_count() {
 }
 
 #[test]
+fn sparse_full_width_update_preserves_unchanged_pixels() {
+    let server = FakeServer::start(64, 40);
+    let vnc = server.client();
+    let before = vnc.frame(ZERO).unwrap();
+
+    {
+        let mut world = server.world.lock().unwrap();
+        for y in 0..world.height {
+            let x = 32usize;
+            let i = (y as usize * world.width as usize + x) * 4;
+            world.pixels[i..i + 3].copy_from_slice(&[200, y as u8, 50]);
+        }
+        let (width, height) = (world.width, world.height);
+        world.dirty.push((0, 0, width, height));
+        world.flush();
+    }
+
+    let change = vnc.wait_change(before.sequence, Duration::from_secs(5)).unwrap();
+    assert_eq!(change.rect, Some(Rect::new(32.0, 0.0, 1.0, 40.0)));
+    let after = vnc.frame(ZERO).unwrap();
+    assert_eq!(after.rgba(32, 17), [50, 17, 200, 255]);
+    assert_eq!(after.rgba(31, 17), before.rgba(31, 17));
+    assert_eq!(after.rgba(33, 17), before.rgba(33, 17));
+    assert_eq!(before.rgba(32, 17), [7, 17, 32, 255]);
+}
+
+#[test]
 fn wait_stable_returns_after_the_last_change() {
     let server = FakeServer::start(64, 40);
     let vnc = server.client();

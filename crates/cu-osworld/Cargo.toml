@@ -6,10 +6,15 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 
+[features]
+default = ["mcp"]
+# Keep the transport reusable without pulling in an MCP server.
+mcp = ["dep:cu-mcp"]
+
 [dependencies]
 cu-core.workspace = true
 cu-image.workspace = true
-cu-mcp = { workspace = true, features = ["full"] }
+cu-mcp = { workspace = true, features = ["full"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 # Blocking HTTP/1.1 client without TLS: the guest control server is plain HTTP on localhost.
@@ -20,6 +25,7 @@ roxmltree = "0.20"
 [[bin]]
 name = "cu-osworld-mcp"
 path = "src/bin/cu-osworld-mcp.rs"
+required-features = ["mcp"]
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }
