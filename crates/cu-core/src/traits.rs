@@ -77,17 +77,20 @@ pub trait InputDriver: Send + Sync {
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         let (&first, rest) =
             path.split_first().ok_or_else(|| Error::InvalidArgument("drag path is empty".into()))?;
-        let last = *path.last().unwrap_or(&first);
         let pause = duration.checked_div(rest.len().max(1) as u32).unwrap_or_default();
         self.mouse_move(first)?;
         self.mouse_down(first, button, 1, Modifiers::NONE)?;
         // Interruptible pauses: inside `Interrupt::run`, a trip stops the drag between steps.
+        let mut at = first;
         let moved = rest.iter().try_for_each(|&p| {
             crate::Interrupt::sleep(pause)?;
-            self.mouse_drag_to(p, button)
+            self.mouse_drag_to(p, button)?;
+            at = p;
+            Ok(())
         });
-        // Always release, even if a move failed, so the button is never left held.
-        let released = self.mouse_up(last, button, 1, Modifiers::NONE);
+        // Always release, even if a move failed or the drag was interrupted, so the button is
+        // never left held; and where the pointer got to, so stopping never moves it on.
+        let released = self.mouse_up(at, button, 1, Modifiers::NONE);
         moved.and(released)
     }
 

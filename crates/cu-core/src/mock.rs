@@ -481,7 +481,7 @@ mod tests {
         mock.drag(&path, MouseButton::Left, std::time::Duration::ZERO).unwrap();
         let events = mock.events();
         assert!(matches!(events[1], InputEvent::MouseDown { .. }));
-        assert!(matches!(events.last(), Some(InputEvent::MouseUp { .. })));
+        assert!(matches!(events.last(), Some(InputEvent::MouseUp { at, .. }) if *at == path[2]));
         assert_eq!(mock.cursor_position().unwrap(), Point::new(10.0, 10.0));
     }
 
@@ -501,11 +501,11 @@ mod tests {
         tripper.join().unwrap();
         assert!(matches!(dragged, Err(Error::Cancelled(_))), "{dragged:?}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
-        // Pressed, never moved on, released where the last event went down.
+        // Pressed, never moved on, released where it went down.
         let events = mock.events();
         assert_eq!(events.len(), 3, "{events:?}");
         assert!(matches!(events[1], InputEvent::MouseDown { .. }));
-        assert!(matches!(events[2], InputEvent::MouseUp { .. }));
+        assert!(matches!(events[2], InputEvent::MouseUp { at, .. } if at == path[0]), "{events:?}");
         assert_eq!(mock.cursor_position().unwrap(), Point::new(0.0, 0.0));
     }
 
