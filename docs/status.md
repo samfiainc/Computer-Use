@@ -124,3 +124,11 @@ Found while compiling this page, and left for the owners of the documents:
   (`MIT OR Apache-2.0`) and `bindings/node/package.json` (`MIT`) currently carry licence
   strings that the owner has not confirmed.
 - Nothing is published to crates.io, PyPI or npm.
+
+## Linux/X11 support
+
+`cu-linux` promotes the OSWorld X11/AT-SPI backend to local use through a persistent Python
+helper. The facade selects it on Linux, and the CLI accepts explicit OSWorld/VNC harness
+connections. [Linux setup and limits](linux.md) lists dependencies, unsupported Wayland/OCR,
+and the isolated read-only integration check. Unit and fake-transport tests do not establish
+input delivery on real desktops; the Xvfb smoke test exercises reads only.
