@@ -1,6 +1,7 @@
 //! What this process is allowed to do, and what to tell the user when it is not.
 //!
-//! On macOS the answers are the privacy (TCC) permissions. Windows has nothing to grant: any
+//! On macOS the answers are the privacy (TCC) permissions. Linux does not use macOS TCC and
+//! reports these grant states as unknown. Windows has nothing to grant: any
 //! process in the interactive session may capture the screen, read UI Automation and send
 //! input. What limits it instead is reported alongside — whether the process runs elevated
 //! (User Interface Privilege Isolation keeps a normal process away from administrator
@@ -303,7 +304,7 @@ pub fn explain(error: &Error) -> String {
         }
         Error::Unsupported(_) if !crate::system::SUPPORTED => {
             format!(
-                "{error}. Real backends need macOS or Windows; use Computer::mock() or connect to a daemon."
+                "{error}. Real backends need macOS, Windows, or a supported Linux X11 session; use Computer::mock() or connect to a daemon."
             )
         }
         other => other.to_string(),
@@ -402,5 +403,16 @@ mod tests {
         assert_eq!(report.scope, PermissionScope::Process);
         let json = serde_json::to_value(report).unwrap();
         assert!(json["screen_recording"].is_string());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_grants_are_unknown_not_tcc_denials() {
+        let report = Permissions::of_this_process();
+        assert_eq!(report.screen_recording, PermissionState::Unknown);
+        assert_eq!(report.accessibility, PermissionState::Unknown);
+        assert_eq!(report.post_events, PermissionState::Unknown);
+        assert_eq!(report.input_monitoring, PermissionState::Unknown);
+        assert!(report.missing().is_empty());
     }
 }

@@ -3,6 +3,9 @@
 // Which of these each module uses depends on the enabled features.
 #![allow(unused_imports, dead_code)]
 
+#[cfg(all(feature = "daemon", any(unix, windows)))]
+mod common;
+
 use computer_use::core::mock::{InputEvent, MockComputer};
 use computer_use::{Computer, Error, Point};
 
@@ -199,12 +202,14 @@ mod record {
 #[cfg(all(feature = "daemon", any(unix, windows)))]
 mod daemon {
     use super::*;
+    use crate::common::PrivateSocketDir;
     use computer_use::daemon::ServerConfig;
     use computer_use::{Mode, PermissionScope};
 
     #[test]
     fn serve_and_connect() {
-        let socket = std::env::temp_dir().join(format!("cu-facade-{}.sock", std::process::id()));
+        let socket_dir = PrivateSocketDir::new();
+        let socket = socket_dir.socket();
         let host = Computer::mock();
         let mock = host.mock_computer().unwrap().clone();
         let running = host.daemon_server(ServerConfig::at(&socket)).unwrap().spawn();
@@ -250,7 +255,8 @@ mod daemon {
 
     #[test]
     fn a_missing_daemon_is_a_clear_error() {
-        let socket = std::env::temp_dir().join(format!("cu-facade-absent-{}.sock", std::process::id()));
+        let socket_dir = PrivateSocketDir::new();
+        let socket = socket_dir.socket();
         let err = Computer::builder().daemon_at(&socket).build().unwrap_err();
         assert!(!err.to_string().is_empty());
     }

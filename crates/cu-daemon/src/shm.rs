@@ -146,7 +146,7 @@ mod os {
         if unsafe { libc::fstat(fd, &mut stat) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        if stat.st_uid != crate::net::euid() || u32::from(stat.st_mode) & 0o077 != 0 {
+        if stat.st_uid != crate::net::euid() || stat.st_mode & 0o077 != 0 {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "shared-memory object is not a private object owned by this user",

@@ -34,8 +34,10 @@ The rules that keep this shape:
 - **Platform crates depend on `cu-core` and on Apple frameworks, not on each other.** Each one
   implements one trait: `cu-capture` → `ScreenCapture`, `cu-input` → `InputDriver`, `cu-ax` →
   `Accessibility`, `cu-apps` → `AppControl`, `cu-ocr` → `TextRecognizer`. The real
-  implementation is behind `#[cfg(target_os = "macos")]`; on other targets the crate still
-  compiles and returns `Error::Unsupported`. CI enforces this with a Linux compile-only job.
+  implementations are platform-gated (macOS and Windows); unsupported implementations
+  return `Error::Unsupported`. Linux/X11 uses `cu-linux`, which composes the shared
+  `cu-osworld` adapters over a persistent local Python helper, without an HTTP service.
+  Linux CI runs unit/protocol tests and isolated read-only Xvfb/AT-SPI integration tests.
 - **Service and frontend crates never call the OS.** They take a `cu_core::Backend` (five
   `Arc<dyn Trait>` handles, OCR optional) and are therefore testable with `MockComputer` on any
   machine, with no permissions. Where a service can use a sibling (`cu-mcp` with `cu-image`,
