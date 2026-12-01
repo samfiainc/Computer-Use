@@ -91,7 +91,7 @@ impl ScreenCapture for GuestScreen {
             bounds: Rect::new(0.0, 0.0, w, h),
             scale: 1.0,
             is_main: true,
-            name: Some("OSWorld guest".into()),
+            name: Some(if self.guest.is_local() { "X11 desktop" } else { "OSWorld guest" }.into()),
         }])
     }
 

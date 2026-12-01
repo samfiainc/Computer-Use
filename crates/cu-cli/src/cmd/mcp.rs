@@ -316,6 +316,12 @@ fn client_config(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     if ctx.g.mock {
         args.push("--mock".into());
     }
+    if let Some(url) = &ctx.g.osworld_url {
+        args.extend(["--osworld".into(), url.clone()]);
+    }
+    if let Some(addr) = &ctx.g.osworld_vnc {
+        args.extend(["--vnc".into(), addr.clone()]);
+    }
     if let Some(policy) = &ctx.g.policy {
         let policy = if crate::cmd::policy::is_preset(policy) {
             policy.clone()
