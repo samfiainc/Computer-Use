@@ -141,8 +141,9 @@ pub unsafe extern "C" fn cu_observation_destroy(observation: *mut cu_observation
 /// ```
 ///
 /// `format` is a `CU_OBSERVE_*` value. `token_budget` keeps the output under roughly that many
-/// tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` adds
-/// each mark's click point in global points. The bracketed numbers are mark indices for
+/// tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` non-zero
+/// adds each mark's click point in global points; it is a flag byte, any non-zero value is
+/// true (a C `bool` converts as usual). The bracketed numbers are mark indices for
 /// `cu_observation_mark` and `cu_observation_click`.
 ///
 /// Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
@@ -151,9 +152,10 @@ pub unsafe extern "C" fn cu_observation_text(
     observation: *const cu_observation_t,
     format: cu_observe_format_t,
     token_budget: usize,
-    with_coordinates: bool,
+    with_coordinates: u8,
     out: *mut *mut c_char,
 ) -> cu_status_t {
+    let with_coordinates = with_coordinates != 0;
     guard(|| {
         // SAFETY: the caller passes NULL or storage for one pointer, and a live handle.
         unsafe { init_out(out, "out") }?;

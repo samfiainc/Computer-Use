@@ -53,7 +53,7 @@ func run() error {
 	}
 	defer C.cu_observation_destroy(observation)
 	var text *C.char
-	if err := check(C.cu_observation_text(observation, C.CU_OBSERVE_OUTLINE, 0, false, &text)); err != nil {
+	if err := check(C.cu_observation_text(observation, C.CU_OBSERVE_OUTLINE, 0, 0, &text)); err != nil {
 		return err
 	}
 	outline := take(text)

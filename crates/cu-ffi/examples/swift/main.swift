@@ -46,7 +46,7 @@ final class Computer {
         try check(cu_observe(handle, nil, &observation))
         defer { cu_observation_destroy(observation) }
         var text: UnsafeMutablePointer<CChar>?
-        try check(cu_observation_text(observation, cu_observe_format_t(CU_OBSERVE_OUTLINE), 0, false, &text))
+        try check(cu_observation_text(observation, cu_observe_format_t(CU_OBSERVE_OUTLINE), 0, 0, &text))
         return take(text)
     }
 

@@ -25,6 +25,11 @@
  *               the process instead: cu_panic_aborts() says which one you loaded.
  *   Cancelling  Blocking calls take an optional cu_cancel_t; cu_cancel_fire() from another
  *               thread makes them return CU_ERR_CANCELLED promptly.
+ *   Flags       Flag arguments are uint8_t: 0 is false, any other value is true. A C bool
+ *               may be passed as is (identical by-value ABI on every supported target).
+ *               bool fields of option structs you fill are read as bytes the same way.
+ *               bool values the library writes (struct fields, bool * out-parameters)
+ *               are always 0 or 1.
  *   Numbers     Coordinates and sizes must be finite; NaN and infinities are
  *               CU_ERR_INVALID_ARGUMENT before any input is sent.
  *   Coordinates Global logical points, origin top-left of the main display, y down.
@@ -855,12 +860,14 @@ cu_status_t cu_mock_clear_events(const cu_computer_t *computer);
  * `cu_core::mock::InputEvent`, which the Python and Node bindings also expose and the
  * conformance vectors compare: `[{"event":"mouse_move","data":{"x":10.0,"y":20.0}},
  * {"event":"mouse_down","data":{"at":{"x":10.0,"y":20.0},"button":"left","click_count":1,
- * "modifiers":{}}},{"event":"type_text","data":"hi"}]`. With `take` true the events are
+ * "modifiers":{}}},{"event":"type_text","data":"hi"}]`. With `take` non-zero the events are
  * removed as well. (`cu_mock_take_events_json` keeps its older flat shape.)
+ *
+ * `take` is a flag byte: 0 is false, any other value is true (a C `bool` converts as usual).
  *
  * Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
  */
-cu_status_t cu_mock_events_json(const cu_computer_t *computer, bool take, char **out);
+cu_status_t cu_mock_events_json(const cu_computer_t *computer, uint8_t take, char **out);
 
 /**
  * Mock only: how many times `cu_release_all` (or a `release_all` from any other path) has
@@ -870,10 +877,11 @@ cu_status_t cu_mock_events_json(const cu_computer_t *computer, bool take, char *
 cu_status_t cu_mock_release_all_count(const cu_computer_t *computer, uint64_t *out);
 
 /**
- * Mock only: simulate the Accessibility permission being granted (`true`) or revoked, to
- * exercise `CU_ERR_PERMISSION_DENIED` handling. Thread-safe.
+ * Mock only: simulate the Accessibility permission being granted (`trusted` non-zero) or
+ * revoked (0), to exercise `CU_ERR_PERMISSION_DENIED` handling. `trusted` is a flag byte: any
+ * non-zero value is true (a C `bool` converts as usual). Thread-safe.
  */
-cu_status_t cu_mock_set_trusted(const cu_computer_t *computer, bool trusted);
+cu_status_t cu_mock_set_trusted(const cu_computer_t *computer, uint8_t trusted);
 
 /**
  * Mock only: replace the accessibility tree with `tree_json`, in the format `cu_tree_json`
@@ -1155,8 +1163,9 @@ cu_status_t cu_perform(const cu_computer_t *computer, const char *action_json);
  * Execute several actions in order. `actions_json` is a JSON array of the objects
  * `cu_perform` accepts.
  *
- * With `stop_on_error` true, execution stops at the first failing action and the rest are
- * skipped; otherwise every action is attempted. The return value is `CU_OK` only if every
+ * With `stop_on_error` non-zero, execution stops at the first failing action and the rest are
+ * skipped; with 0 every action is attempted. `stop_on_error` is a flag byte: any non-zero
+ * value is true (a C `bool` converts as usual). The return value is `CU_OK` only if every
  * action succeeded; otherwise it is the status of the first failure, which is also the
  * thread's last error. Against a daemon backend the batch is sent in a single round trip.
  *
@@ -1172,7 +1181,7 @@ cu_status_t cu_perform(const cu_computer_t *computer, const char *action_json);
  */
 cu_status_t cu_perform_batch(const cu_computer_t *computer,
                              const char *actions_json,
-                             bool stop_on_error,
+                             uint8_t stop_on_error,
                              char **report_json,
                              size_t *completed);
 
@@ -1405,8 +1414,9 @@ void cu_observation_destroy(cu_observation_t *observation);
  * ```
  *
  * `format` is a `CU_OBSERVE_*` value. `token_budget` keeps the output under roughly that many
- * tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` adds
- * each mark's click point in global points. The bracketed numbers are mark indices for
+ * tokens by dropping the least relevant elements (0 = no limit). `with_coordinates` non-zero
+ * adds each mark's click point in global points; it is a flag byte, any non-zero value is
+ * true (a C `bool` converts as usual). The bracketed numbers are mark indices for
  * `cu_observation_mark` and `cu_observation_click`.
  *
  * Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
@@ -1414,7 +1424,7 @@ void cu_observation_destroy(cu_observation_t *observation);
 cu_status_t cu_observation_text(const cu_observation_t *observation,
                                 cu_observe_format_t format,
                                 size_t token_budget,
-                                bool with_coordinates,
+                                uint8_t with_coordinates,
                                 char **out);
 
 /**

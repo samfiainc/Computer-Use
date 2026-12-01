@@ -39,6 +39,11 @@ header = """
  *               the process instead: cu_panic_aborts() says which one you loaded.
  *   Cancelling  Blocking calls take an optional cu_cancel_t; cu_cancel_fire() from another
  *               thread makes them return CU_ERR_CANCELLED promptly.
+ *   Flags       Flag arguments are uint8_t: 0 is false, any other value is true. A C bool
+ *               may be passed as is (identical by-value ABI on every supported target).
+ *               bool fields of option structs you fill are read as bytes the same way.
+ *               bool values the library writes (struct fields, bool * out-parameters)
+ *               are always 0 or 1.
  *   Numbers     Coordinates and sizes must be finite; NaN and infinities are
  *               CU_ERR_INVALID_ARGUMENT before any input is sent.
  *   Coordinates Global logical points, origin top-left of the main display, y down.

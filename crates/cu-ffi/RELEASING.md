@@ -31,7 +31,10 @@ lib/cmake/ComputerUse/{ComputerUseConfig.cmake,ComputerUseVersion.txt,ComputerUs
      and Node packages built from the same commit must report the same number.
 4. **Header.** `scripts/generate-header.sh`, then `git diff --exit-code include/`. Review the
    diff of `include/computer_use.h` against the previous release tag: only additions unless
-   `CU_ABI_VERSION` was bumped.
+   `CU_ABI_VERSION` was bumped. Known exception: the flag arguments of `cu_mock_events_json`,
+   `cu_mock_set_trusted`, `cu_perform_batch` and `cu_observation_text` went from `bool` to
+   `uint8_t` without a bump — the two are passed identically by value on every supported
+   target and C callers compile unchanged; only Go/Swift sources passing `false` need `0`.
 5. **Tests** (mock backend only; nothing touches the machine):
 
    ```sh
