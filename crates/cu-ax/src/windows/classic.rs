@@ -9,7 +9,9 @@
 //!   single-line `Edit`) are built from Win32 calls: a few cross-process messages each
 //!   (two `WM_GETOBJECT` probes, `WM_GETTEXT`, `BM_GETCHECK` for check boxes and radio
 //!   buttons), about 0.1 ms;
-//! * every other child window is read by UI Automation, one round trip each;
+//! * self-contained system controls (list boxes, multi-line edits, list views…) are read by
+//!   UI Automation, one round trip each, and nested classic windows the same way as their
+//!   parent;
 //! * the non-client elements UI Automation lists after the child windows (title bar, menu
 //!   bar) are found by hit-testing their own rectangles, since asking a window for its last
 //!   child makes UI Automation visit every child first.
@@ -215,18 +217,83 @@ pub struct NonClient {
     pub menu_bar: bool,
 }
 
-/// Whether a window's UI Automation children can be listed from its child windows: an
-/// application-defined (or dialog) class served only by the built-in proxies, with child
-/// windows and no scroll bars; a child window also without caption or system menu (it then
-/// has no non-client elements), a top-level window visible and not minimised, with a full
-/// caption. `top_level` windows report which non-client elements follow their children.
+/// System control classes whose UI Automation subtree is their own window's: read through
+/// UI Automation with one round trip each when they are children of a classic window.
+fn self_contained(class: &str) -> bool {
+    const CLASSES: &[&str] = &[
+        "Button",
+        "Static",
+        "Edit",
+        "ComboBox",
+        "ListBox",
+        "ScrollBar",
+        "msctls_statusbar32",
+        "msctls_progress32",
+        "msctls_trackbar32",
+        "msctls_updown32",
+        "SysListView32",
+        "SysTreeView32",
+        "SysTabControl32",
+        "SysHeader32",
+        "SysLink",
+        "SysDateTimePick32",
+        "SysMonthCal32",
+        "SysIPAddress32",
+        "ToolbarWindow32",
+        "RichEdit20W",
+        "RICHEDIT50W",
+    ];
+    CLASSES.contains(&class)
+}
+
+/// How a classic window's children are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChildPlan {
+    /// Built from Win32 (if [`leaf`] agrees; else read through UI Automation).
+    Leaf,
+    /// A system control, read whole through UI Automation.
+    System,
+    /// A nested classic window, listed the same way.
+    Nested,
+}
+
+/// The plan for one visible child window, from Win32 styles and classes alone, or `None`
+/// when the child makes its parent unsuitable (an application-defined window that is not a
+/// classic container itself: it may host UI Automation fragments of its own).
+pub fn child_plan(child: &Window, timeout: Duration, depth: u32) -> Option<ChildPlan> {
+    if model::leaf_kind(&child.class, &child.real_class, child.style).is_some() && !has_children(child.hwnd) {
+        return Some(ChildPlan::Leaf);
+    }
+    if child.class == child.real_class && self_contained(&child.class) {
+        return Some(ChildPlan::System);
+    }
+    (depth < 4 && container_at(child, false, timeout, depth + 1).is_some()).then_some(ChildPlan::Nested)
+}
+
+/// Whether a window's UI Automation children can be listed from its child windows, and
+/// which non-client elements follow them. It must be an application-defined (or dialog)
+/// class served only by the built-in proxies, without scroll bars; a child window also
+/// without caption or system menu (it then has no non-client elements), a top-level window
+/// visible, not minimised, with a full caption whose title bar (and menu bar) can be
+/// hit-tested. Every visible child must be a classic leaf, a self-contained system control or
+/// such a window itself, and there must be enough leaves to repay the extra round trips (one
+/// per other child, two per non-client part): otherwise one UI Automation subtree read is
+/// faster.
 pub fn container(window: &Window, top_level: bool, timeout: Duration) -> Option<NonClient> {
+    container_at(window, top_level, timeout, 0)
+}
+
+/// [`container`] for a child window, judged as part of its parent's read.
+pub fn nested(window: &Window, timeout: Duration) -> Option<NonClient> {
+    container_at(window, false, timeout, 1)
+}
+
+fn container_at(window: &Window, top_level: bool, timeout: Duration, depth: u32) -> Option<NonClient> {
     let style = window.style;
     if !window.visible()
         || system_control(&window.class)
         || system_control(&window.real_class)
         || style & (model::WS_VSCROLL | model::WS_HSCROLL) != 0
-        || !has_children(window.hwnd)
     {
         return None;
     }
@@ -236,6 +303,10 @@ pub fn container(window: &Window, top_level: bool, timeout: Duration) -> Option<
         if iconic || style & model::WS_CAPTION != model::WS_CAPTION {
             return None;
         }
+        title_bar_point(window.hwnd)?;
+        if menu {
+            menu_bar_point(window.hwnd)?;
+        }
         NonClient { title_bar: true, menu_bar: menu }
     } else {
         if style & (model::WS_CAPTION | model::WS_SYSMENU) != 0 {
@@ -243,6 +314,22 @@ pub fn container(window: &Window, top_level: bool, timeout: Duration) -> Option<
         }
         NonClient { title_bar: false, menu_bar: false }
     };
+    let (mut leaves, mut others) = (0usize, 0usize);
+    for child in children(window.hwnd) {
+        let child = Window::of(child);
+        if !child.visible() {
+            continue;
+        }
+        match child_plan(&child, timeout, depth)? {
+            ChildPlan::Leaf => leaves += 1,
+            ChildPlan::System | ChildPlan::Nested => others += 1,
+        }
+    }
+    let round_trips = 1 + others + 2 * (usize::from(non_client.title_bar) + usize::from(non_client.menu_bar));
+    // Nested windows are judged as part of their parent's read, which already pays for them.
+    if leaves == 0 || (depth == 0 && (leaves < 8 || leaves < 2 * round_trips)) {
+        return None;
+    }
     match serves_itself(window.hwnd, timeout) {
         Some(false) => Some(non_client),
         _ => None,

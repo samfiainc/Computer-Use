@@ -130,9 +130,27 @@ impl UiaSource<'_> {
         }
         let window = classic::Window::of(hwnd);
         let top_level = window.style & uia::classic::WS_CHILD == 0;
-        let Some(non_client) = classic::container(&window, top_level, self.timeout()) else {
-            return Ok(None);
+        // A nested window was judged with its parent (which repays its round trips).
+        let qualifies = if top_level {
+            classic::container(&window, true, self.timeout())
+        } else {
+            classic::nested(&window, self.timeout())
         };
+        let Some(non_client) = qualifies else { return Ok(None) };
+        // The non-client elements first: if they cannot be hit-tested, nothing is wasted.
+        let mut trailing = Vec::new();
+        if non_client.title_bar {
+            let Some(bar) = self.hit(hwnd, classic::title_bar_point(hwnd), uia::control::TITLE_BAR)? else {
+                return Ok(None);
+            };
+            trailing.push(bar);
+        }
+        if non_client.menu_bar {
+            let Some(bar) = self.hit(hwnd, classic::menu_bar_point(hwnd), uia::control::MENU_BAR)? else {
+                return Ok(None);
+            };
+            trailing.push(bar);
+        }
         let focus = classic::focus();
         let mut nodes = Vec::new();
         for child in classic::children(hwnd) {
@@ -140,11 +158,14 @@ impl UiaSource<'_> {
             if child.style & uia::classic::WS_VISIBLE == 0 {
                 continue;
             }
-            if let Some(props) = classic::leaf(&child, self.pid, focus, self.timeout()) {
-                nodes.push(Node::Win32 { hwnd: child.hwnd.0 as isize, props: Arc::new(props) });
-                continue;
+            let Some(plan) = classic::child_plan(&child, self.timeout(), 1) else { return Ok(None) };
+            if plan == classic::ChildPlan::Leaf {
+                if let Some(props) = classic::leaf(&child, self.pid, focus, self.timeout()) {
+                    nodes.push(Node::Win32 { hwnd: child.hwnd.0 as isize, props: Arc::new(props) });
+                    continue;
+                }
             }
-            let nested = classic::container(&child, false, self.timeout()).is_some();
+            let nested = plan == classic::ChildPlan::Nested;
             let request = if nested { &self.uia.classic_element } else { &self.uia.classic_subtree };
             // SAFETY: plain COM call on live interfaces; a window gone meanwhile is an error.
             let read = unsafe { self.uia.automation.ElementFromHandleBuildCache(child.hwnd, request) };
@@ -161,18 +182,7 @@ impl UiaSource<'_> {
             let kids = if nested { Kids::Classic } else { Kids::Cached };
             nodes.push(Node::Element { element: Agile(element), kids });
         }
-        if non_client.title_bar {
-            let Some(bar) = self.hit(hwnd, classic::title_bar_point(hwnd), uia::control::TITLE_BAR)? else {
-                return Ok(None);
-            };
-            nodes.push(bar);
-        }
-        if non_client.menu_bar {
-            let Some(bar) = self.hit(hwnd, classic::menu_bar_point(hwnd), uia::control::MENU_BAR)? else {
-                return Ok(None);
-            };
-            nodes.push(bar);
-        }
+        nodes.extend(trailing);
         Ok(Some(nodes))
     }
 

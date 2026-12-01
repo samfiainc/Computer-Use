@@ -615,6 +615,11 @@ fn zoo() -> usize {
                 SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(item.0 as isize)));
             }
             make(hwnd, w!("BUTTON"), w!("Hidden"), BS_PUSHBUTTON as u32, 16, 10, 220, 100, 30);
+            // Enough plain buttons for the fast path to pay off on this window.
+            for i in 0..24usize {
+                let (x, y) = (520 + (i % 6) as i32 * 60, 300 + (i / 6) as i32 * 34);
+                child(w!("BUTTON"), w!("Z"), BS_PUSHBUTTON, 100 + i, x, y, 56, 30);
+            }
             let panel = child(w!("CuAxLiveZoo"), w!("panel"), 0, 18, 10, 320, 300, 100);
             make(panel, w!("BUTTON"), w!("Inner"), shown | BS_PUSHBUTTON as u32, 19, 10, 10, 100, 30);
             make(panel, w!("STATIC"), w!("Inner label"), shown, 20, 120, 10, 100, 20);
@@ -665,10 +670,14 @@ fn first_difference(a: &Element, b: &Element, at: &str) -> Option<String> {
         .find_map(|(i, (x, y))| first_difference(x, y, &format!("{at}/{i}")))
 }
 
-/// Snapshots with the Win32 fast path equal snapshots read entirely through UI Automation.
-fn assert_same_tree(what: &str, options: &TreeOptions) {
+/// Snapshots with the Win32 fast path equal snapshots read entirely through UI Automation,
+/// level by level. (Not whole-subtree reads: on the 600-button window, UI Automation's
+/// whole-subtree cache leaves out the title bar's children, which level-by-level reads and
+/// the fast path both list.) Returns both times.
+fn assert_same_tree(what: &str, options: &TreeOptions) -> (Duration, Duration) {
     let fast = AxBackend::new();
-    let slow = AxBackend::new().with_win32_controls(false);
+    let slow = AxBackend::with_config(AxConfig { whole_subtree: Some(false), ..Default::default() })
+        .with_win32_controls(false);
     let _ = fast.tree(options);
     let _ = slow.tree(options);
     let started = Instant::now();
@@ -685,6 +694,7 @@ fn assert_same_tree(what: &str, options: &TreeOptions) {
     if let Some(difference) = first_difference(&a, &b, "") {
         panic!("{what}: the Win32 fast path changed the tree {difference}");
     }
+    (fast_time, slow_time)
 }
 
 #[test]
@@ -699,9 +709,11 @@ fn uia_win32_fast_path_reads_the_same_tree() {
         ..TreeOptions::default()
     };
     let zoo = zoo();
-    assert_same_tree("zoo window", &window(zoo));
+    let (fast, slow) = assert_same_tree("zoo window", &window(zoo));
+    assert!(fast < slow, "the fast path did not engage on the zoo: {fast:?} against {slow:?}");
     let fixture = Fixture::new(600);
-    assert_same_tree("600 buttons", &window(fixture.hwnd));
+    let (fast, slow) = assert_same_tree("600 buttons", &window(fixture.hwnd));
+    assert!(fast * 3 < slow, "the fast path did not engage: {fast:?} against {slow:?}");
     let pid = std::process::id() as i32;
     assert_same_tree(
         "this process",
@@ -709,7 +721,7 @@ fn uia_win32_fast_path_reads_the_same_tree() {
     );
     // Level by level, and with a node budget.
     let level = TreeOptions { max_nodes: Some(40), ..window(zoo) };
-    assert_same_tree("zoo window, 40 nodes", &level);
+    let _ = assert_same_tree("zoo window, 40 nodes", &level);
 
     // Actions on an element built from Win32 reach the control.
     let backend = AxBackend::new();
@@ -731,7 +743,7 @@ fn uia_win32_fast_path_reads_the_same_tree() {
             std::thread::sleep(Duration::from_millis(200));
         }
         if let Some(hwnd) = hwnd {
-            assert_same_tree("Notepad", &window(hwnd.0 as usize));
+            let _ = assert_same_tree("Notepad", &window(hwnd.0 as usize));
         }
         let _ = notepad.kill();
     }

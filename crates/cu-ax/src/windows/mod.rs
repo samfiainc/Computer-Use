@@ -11,6 +11,13 @@
 //!   full fetch was far larger than the budget asked for, are read level by level instead
 //!   (one round trip per expanded element, children with all their properties), so a limit
 //!   stops the reading early.
+//! * **Classic windows** (plain windows and dialogs whose children are `Button`, `Static`,
+//!   `Edit`… child windows) are listed from Win32 instead: UI Automation's proxies cost about
+//!   1.5 ms per such control, Win32 about 0.1 ms, for the same tree (see `classic`; switch it
+//!   with [`AxBackend::with_win32_controls`]).
+//! * **A window's id path** (its index among its process's top-level windows) costs a round
+//!   trip that visits every top-level window (~20 ms); it is remembered while the process's
+//!   top-level windows are unchanged (z-order, owners, styles), so repeated snapshots skip it.
 //! * **Roles** are AX role names (`AXButton`, …) mapped from control types; see
 //!   [`crate::uia`] for the role and attribute tables.
 //! * **The application element** is synthetic: UIA has none, so `TreeTarget::App` /
