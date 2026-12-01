@@ -282,6 +282,34 @@ fn typing_while_a_modifier_is_held() {
     assert!(!mock.events().iter().any(|e| matches!(e, InputEvent::TypeText(t) if t == "q")));
 }
 
+/// K4b: modifiers handed to the low-level `key_down` stay held with the key (the driver
+/// releases them when the key goes up), so they count for every chord and text that follows.
+#[test]
+fn modifiers_held_by_a_key_down() {
+    let mock = world();
+    let (_g, backend) = guarded(&mock, |p| p.keys.deny_chords.push(chord("cmd+q")));
+    backend.input.key_down(Key::Char('a'), Modifiers::CMD).unwrap();
+    let reason = blocked(backend.perform(&key("q")));
+    assert!(reason.contains("cmd+q") || reason.contains("ctrl+q"), "{reason}");
+    blocked(backend.input.key_chord(chord("q")));
+    blocked(backend.input.key_down(Key::Char('q'), Modifiers::NONE));
+    let reason = blocked(backend.perform(&Action::type_text("q")));
+    assert!(reason.contains("release the modifier"), "{reason}");
+    // A modifier key pressed together with other modifiers holds all of them.
+    backend.input.key_down(Key::Shift, Modifiers::CMD).unwrap();
+    backend.input.key_up(Key::Char('a'), Modifiers::CMD).unwrap();
+    blocked(backend.perform(&key("q")));
+    blocked(backend.perform(&Action::type_text("q")));
+    backend.input.key_up(Key::Shift, Modifiers::CMD).unwrap();
+    // Once everything is up, plain keys are plain again.
+    backend.perform(&key("q")).unwrap();
+    backend.perform(&Action::type_text("q")).unwrap();
+    let typed_q_with_cmd = mock.events().iter().any(|e| {
+        matches!(e, InputEvent::KeyDown { key: Key::Char('q'), modifiers } if modifiers.cmd || modifiers.ctrl)
+    });
+    assert!(!typed_q_with_cmd);
+}
+
 /// K5: control characters in typed text are key presses in disguise.
 #[test]
 fn control_characters_in_typed_text() {

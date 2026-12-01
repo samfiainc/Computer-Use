@@ -85,6 +85,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Control characters as keys: `cmd+alt+\u{1b}` = force quit, `\u{7f}` = delete | fixed | same, `keys::tests` |
 | Separate key-down / key-up, modifiers held across actions | fixed (first pass) | `denied_chords_cannot_be_assembled_from_parts` |
 | `type_text` while cmd / ctrl / alt is held (every character becomes a shortcut) | fixed | `typing_while_a_modifier_is_held` |
+| Modifiers handed to the low-level `key_down(key, modifiers)`, which the driver holds until that key is released, then `q` or typed text | fixed (held with the key) | `modifiers_held_by_a_key_down` |
 | `type_text` with escape, backspace, C0 controls, bidi overrides, zero-width chars | fixed (`keys.allow_text_control_chars`) | `control_characters_in_typed_text` |
 | Non-Latin layouts: `cmd+й` triggers `cmd+q` on a Russian layout | fixed (`keys.deny_non_ascii_shortcuts`) | `non_ascii_shortcuts` |
 | Lock / log out / force quit / empty trash / screenshot shortcuts when a policy rewrites `deny_chords` | fixed (`keys.deny_system_shortcuts`) | `system_shortcuts_are_denied_regardless_of_the_chord_list` |

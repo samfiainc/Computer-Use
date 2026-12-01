@@ -253,7 +253,9 @@ impl Resolved {
 struct Held {
     /// Buttons pressed through the guard and where the pointer was last allowed to be.
     buttons: Vec<(MouseButton, Point)>,
-    keys: Vec<Key>,
+    /// Keys pressed through the guard, each with the modifiers pressed along with it: the
+    /// driver holds those until the key is released, so they are held too.
+    keys: Vec<(Key, Modifiers)>,
 }
 
 struct Shared {
@@ -348,7 +350,20 @@ impl Shared {
             return Modifiers::NONE;
         }
         let held = lock(&self.held);
-        held.keys.iter().filter_map(|k| modifier_of(*k)).fold(Modifiers::NONE, Modifiers::union)
+        held.keys
+            .iter()
+            .map(|(key, with)| modifier_of(*key).unwrap_or(Modifiers::NONE).union(*with))
+            .fold(Modifiers::NONE, Modifiers::union)
+    }
+
+    /// Record a key as held, with the modifiers the driver pressed along with it.
+    fn hold_key(&self, key: Key, with: Modifiers) {
+        let mut held = lock(&self.held);
+        match held.keys.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = entry.1.union(with),
+            None => held.keys.push((key, with)),
+        }
+        self.keys_held.store(true, Ordering::Release);
     }
 
     /// Release every button and key pressed through the guard. Called when the kill switch
@@ -363,8 +378,8 @@ impl Shared {
             let _ = self.inner.input.mouse_up(at, button, 1, Modifiers::NONE);
         }
         // Ordinary keys first, so no key is ever "typed" with fewer modifiers than intended.
-        keys.sort_by_key(|k| modifier_of(*k).is_some());
-        for key in keys {
+        keys.sort_by_key(|(k, _)| modifier_of(*k).is_some());
+        for (key, _) in keys {
             let _ = self.inner.input.key_up(key, Modifiers::NONE);
         }
     }
@@ -947,16 +962,10 @@ impl Shared {
                     entry.1 = *to;
                 }
             }
-            Op::KeyDown { chord } if ok => {
-                let mut held = lock(&self.held);
-                if !held.keys.contains(&chord.key) {
-                    held.keys.push(chord.key);
-                    self.keys_held.store(true, Ordering::Release);
-                }
-            }
+            Op::KeyDown { chord } if ok => self.hold_key(chord.key, Modifiers::NONE),
             Op::KeyUp { key } => {
                 let mut held = lock(&self.held);
-                held.keys.retain(|k| k != key);
+                held.keys.retain(|(k, _)| k != key);
                 self.keys_held.store(!held.keys.is_empty(), Ordering::Release);
             }
             _ => {}
@@ -1301,7 +1310,16 @@ impl InputDriver for GuardedInput {
     fn key_down(&self, key: Key, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
         let chord = KeyChord::new(key, modifiers.union(s.held_modifiers()));
-        s.gate(&Op::KeyDown { chord }, |_| s.inner.input.key_down(key, modifiers), || Ok(()))
+        let exec = |_: &Resolved| {
+            s.inner.input.key_down(key, modifiers)?;
+            // The driver keeps these modifiers down until the key comes up: whatever is sent
+            // meanwhile is sent with them, so the guard must judge it with them.
+            if !modifiers.is_empty() {
+                s.hold_key(key, modifiers);
+            }
+            Ok(())
+        };
+        s.gate(&Op::KeyDown { chord }, exec, || Ok(()))
     }
 
     fn key_up(&self, key: Key, modifiers: Modifiers) -> Result<()> {
