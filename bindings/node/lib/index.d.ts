@@ -1110,7 +1110,7 @@ export class Computer {
   /**
    * The real machine. Cheap, and never shows a permission prompt: missing permissions surface
    * later as {@link PermissionDeniedError} from the calls that need them.
-   * @throws {UnsupportedError} off macOS.
+   * @throws {UnsupportedError} when the platform or desktop session is unsupported.
    */
   static system(): Computer;
   /**
