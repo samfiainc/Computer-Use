@@ -77,7 +77,7 @@ height = 30.0                 # e.g. keep off the menu bar
 deny_chords = ["cmd+q", "cmd+alt+escape", "cmd+shift+delete"]
                               # Windows default: ["alt+f4", "cmd+q", "cmd+shift+delete"];
                               # there cmd is Ctrl and the rules treat the two as one
-allow_raw_keycodes = false    # raw:NN reaches power / eject (and the Windows key)
+allow_raw_keycodes = false    # raw:NN reaches power / eject; the Windows key is refused even then
 deny_system_shortcuts = true  # lock, log out, force quit, empty trash, screenshot shortcuts
                               # (Windows: ctrl+alt+delete, ctrl+shift+escape)
 # deny_launchers = true       # Spotlight, cmd+tab, Mission Control, Dock focus ...
