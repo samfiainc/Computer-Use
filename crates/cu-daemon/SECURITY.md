@@ -40,8 +40,10 @@ defended" below.
 * **Peer check, client side.** The Rust client (`client.rs`) and the Python client check the
   *daemon's* uid the same way before sending anything. Without it, anyone able to create the
   socket path first (the `/tmp/cu-<uid>` fallback, a planted directory) could pose as the
-  daemon, receive typed text and feed the agent fake screens. Node and Go cannot read peer
-  credentials from their standard libraries; their clients check the socket file's owner and
+  daemon, receive typed text and feed the agent fake screens. If the Rust client cannot read
+  the peer's credentials at all (a daemon that refuses a connection may already have closed
+  it), it believes only a refusal (`fatal`) and rejects a `hello_ok`; its hello carries no
+  secret. Node and Go cannot read peer credentials from their standard libraries; their clients check the socket file's owner and
   directory permissions instead, which is weaker (a check-then-connect race).
 * **Single instance** (`net::InstanceLock`). An exclusive `flock` on `<socket>.lock`, opened
   with `O_NOFOLLOW` and required to be a regular file owned by the user, so a planted symlink
@@ -176,6 +178,9 @@ Found in a later review of the IPC surface, all fixed:
     at a time (up to the 64 KiB handshake limit) kept its slot indefinitely — for TCP, without
     ever presenting a token, locking out real TCP clients. The hello now has one deadline
     (`a_hello_dribbled_byte_by_byte_is_cut_off_at_the_deadline`).
+22. The Rust client carried on with the handshake when reading the daemon's peer credentials
+    failed, so the identity check failed open. It now accepts only a refusal from a daemon
+    whose uid it could not read (`a_daemon_of_unknown_identity_is_believed_only_when_it_refuses`).
 
 ## Not defended
 

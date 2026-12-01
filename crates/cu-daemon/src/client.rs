@@ -108,6 +108,22 @@ fn is_timeout(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
+/// Judge the daemon's answer to our hello. `verified` says whether the peer's identity was
+/// established (its uid on a local socket; TCP relies on the token). An unverified peer is
+/// believed only when it refuses: a `hello_ok` from it could come from an impostor that
+/// grabbed the socket path, so it is rejected rather than trusted by default.
+fn accept_hello(verified: bool, answer: Result<(ServerMessage, Option<Arc<[u8]>>)>) -> Result<HelloOk> {
+    match answer? {
+        (ServerMessage::HelloOk(ok), _) if verified => Ok(ok),
+        (ServerMessage::HelloOk(_), _) => Err(Error::Io(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "cannot tell which user the process listening on the daemon socket runs as",
+        ))),
+        (ServerMessage::Fatal { error }, _) => Err(error.into_error()),
+        _ => Err(Error::other("daemon did not answer the hello")),
+    }
+}
+
 /// What the client accepts from the daemon: trees can be large, frames larger.
 pub(crate) const CLIENT_LIMITS: Limits = Limits { max_payload: 256 << 20, max_blob: u32::MAX };
 
@@ -133,9 +149,11 @@ impl Connection {
         // The server half of the peer check: whoever is listening on the socket path must be
         // this user. Otherwise anyone able to create the path first (a shared /tmp, a planted
         // directory) could pose as the daemon and receive our input or feed us fake screens.
+        // TCP daemons are authenticated by the token instead.
+        let mut verified = !stream.is_unix();
         if stream.is_unix() {
             match stream.peer_user() {
-                Ok(PeerUser::Same) => {}
+                Ok(PeerUser::Same) => verified = true,
                 Ok(PeerUser::Other(who)) => {
                     return Err(Error::Io(io::Error::new(
                         io::ErrorKind::PermissionDenied,
@@ -143,6 +161,7 @@ impl Connection {
                     )))
                 }
                 // The daemon may already have closed its end to refuse us; it says why below.
+                // Its identity is unknown, so a refusal is the only answer believed.
                 Err(_) => {}
             }
         }
@@ -180,15 +199,12 @@ impl Connection {
                 _ => e.into(),
             });
         }
-        match conn.recv() {
-            Ok((ServerMessage::HelloOk(ok), _)) => conn.hello = ok,
-            Ok((ServerMessage::Fatal { error }, _)) => return Err(error.into_error()),
-            Ok(_) => return Err(Error::other("daemon did not answer the hello")),
-            Err(Error::Io(e)) if is_timeout(&e) => {
-                return Err(Error::Timeout(options.connect_timeout, "waiting for the daemon's hello".into()))
+        conn.hello = accept_hello(verified, conn.recv()).map_err(|e| match e {
+            Error::Io(e) if is_timeout(&e) => {
+                Error::Timeout(options.connect_timeout, "waiting for the daemon's hello".into())
             }
-            Err(e) => return Err(e),
-        }
+            e => e,
+        })?;
         let _ = conn.stream.set_read_timeout(options.timeout);
         let _ = conn.stream.set_write_timeout(options.timeout);
         Ok(conn)
@@ -1240,6 +1256,35 @@ impl Subscription {
 /// Connect to the daemon at the default socket and return a [`Backend`] served by it.
 pub fn connect() -> Result<Backend> {
     Ok(Client::connect_default()?.into_backend())
+}
+
+#[cfg(test)]
+mod hello_tests {
+    use super::*;
+
+    fn hello_ok() -> ServerMessage {
+        ServerMessage::HelloOk(HelloOk {
+            protocol: crate::PROTOCOL_VERSION,
+            server: "cu-daemon/test".into(),
+            capabilities: Vec::new(),
+            session: 1,
+            pid: 1,
+            max_payload_len: 1,
+            max_blob_len: 0,
+        })
+    }
+
+    #[test]
+    fn a_daemon_of_unknown_identity_is_believed_only_when_it_refuses() {
+        assert_eq!(accept_hello(true, Ok((hello_ok(), None))).unwrap().session, 1);
+        let err = accept_hello(false, Ok((hello_ok(), None))).unwrap_err();
+        assert!(matches!(&err, Error::Io(e) if e.kind() == io::ErrorKind::PermissionDenied), "{err}");
+        let refusal = ServerMessage::Fatal { error: WireError::new(code::BUSY, "connection limit reached") };
+        for verified in [true, false] {
+            let err = accept_hello(verified, Ok((refusal.clone(), None))).unwrap_err();
+            assert!(err.to_string().contains("connection limit"), "{err}");
+        }
+    }
 }
 
 #[cfg(all(test, windows))]
