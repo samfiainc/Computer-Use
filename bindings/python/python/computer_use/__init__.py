@@ -1,4 +1,4 @@
-"""Fast macOS computer use for AI agents.
+"""Fast macOS and Linux computer use for AI agents.
 
 Quick start::
 
