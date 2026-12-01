@@ -152,12 +152,19 @@ struct CacheEntry {
     tree: Arc<Tree>,
 }
 
+/// The process and window a [`TreeTarget`] names.
+struct Located {
+    pid: Pid,
+    window: Option<u32>,
+}
+
 /// A resolved [`TreeTarget`].
 struct Target {
     pid: Pid,
     root: Node,
     root_path: Option<String>,
-    window: Option<u32>,
+    /// Whether the snapshot reads whole subtrees, when resolving already decided it.
+    whole: Option<bool>,
 }
 
 /// Accessibility backend over UI Automation. See the [crate docs](crate) and the module docs.
@@ -287,12 +294,12 @@ impl AxBackend {
             let started = Instant::now();
             let deadline = (options.timeout_ms > 0)
                 .then(|| started + Duration::from_millis(u64::from(options.timeout_ms)));
-            let target = self.resolve_target(&uia, options.target)?;
-            self.admit(target.pid)?;
-            let key = CacheKey::new(target.pid, target.window, options);
+            let located = self.locate_target(options.target)?;
+            self.admit(located.pid)?;
+            let key = CacheKey::new(located.pid, located.window, options);
             let changes = self.config.cache_max_age.and_then(|_| {
-                self.observe(target.pid).ok()?;
-                self.change_count(target.pid)
+                self.observe(located.pid).ok()?;
+                self.change_count(located.pid)
             });
             if let (Some(max_age), Some(changes)) = (self.config.cache_max_age, changes) {
                 let hit = lock(&self.cache)
@@ -307,6 +314,7 @@ impl AxBackend {
                     return Ok((tree, stats));
                 }
             }
+            let target = self.resolve(&uia, &located, options)?;
             let app_name = sys::process_name(target.pid);
             let walked = self.walk_from(
                 &uia,
@@ -316,6 +324,7 @@ impl AxBackend {
                 options,
                 deadline,
                 &app_name,
+                target.whole,
             )?;
             let stats = SnapshotStats {
                 walk: walked.stats,
@@ -403,8 +412,9 @@ impl AxBackend {
         options: &TreeOptions,
         deadline: Option<Instant>,
         app_name: &str,
+        whole: Option<bool>,
     ) -> Result<Walked> {
-        let whole = self.whole_subtrees(pid, options);
+        let whole = whole.unwrap_or_else(|| self.whole_subtrees(pid, options));
         let walked = self.walk_once(uia, pid, root, root_path.clone(), options, deadline, app_name, whole);
         let walked = match walked {
             // The whole-subtree request did not finish in time. If the application still
@@ -420,17 +430,23 @@ impl AxBackend {
                 self.breaker.record_hang(pid, Instant::now());
             }
             Ok(_) => self.breaker.record_answer(pid),
-            Err(Error::Timeout(..)) if sys::process_exists(pid) => {
-                self.breaker.record_hang(pid, Instant::now());
-            }
             Err(_) => {}
         }
-        walked.map_err(|e| match e {
+        walked.map_err(|e| self.read_failed(pid, e))
+    }
+
+    /// Record a failed read with the circuit breaker, and name an application that is gone.
+    fn read_failed(&self, pid: Pid, e: Error) -> Error {
+        match e {
+            Error::Timeout(..) if sys::process_exists(pid) => {
+                self.breaker.record_hang(pid, Instant::now());
+                e
+            }
             Error::StaleElement(_) | Error::Timeout(..) if !sys::process_exists(pid) => {
                 Error::NotFound(format!("no running application with pid {pid}"))
             }
             e => e,
-        })
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -513,50 +529,85 @@ impl AxBackend {
         walked
     }
 
-    fn resolve_target(&self, uia: &Uia, target: TreeTarget) -> Result<Target> {
+    /// The process (and window) a target names, from Win32 alone: enough for the snapshot
+    /// cache to answer before anything is asked of UI Automation.
+    fn locate_target(&self, target: TreeTarget) -> Result<Located> {
         match target {
             TreeTarget::FocusedApp => {
                 let (_, pid) =
                     sys::foreground().ok_or_else(|| Error::NotFound("no frontmost application".into()))?;
-                Ok(Target {
-                    pid,
-                    root: Node::App { pid, kids: Kids::Fetch },
-                    root_path: Some(String::new()),
-                    window: None,
-                })
+                Ok(Located { pid, window: None })
             }
             TreeTarget::App(pid) => {
                 if !sys::process_exists(pid) {
                     return Err(Error::NotFound(format!("no running application with pid {pid}")));
                 }
-                Ok(Target {
-                    pid,
-                    root: Node::App { pid, kids: Kids::Fetch },
-                    root_path: Some(String::new()),
-                    window: None,
-                })
+                Ok(Located { pid, window: None })
             }
             TreeTarget::Window(WindowId(window)) => {
-                let (hwnd, pid) = sys::window(window)
+                let (_, pid) = sys::window(window)
                     .ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
-                self.admit(pid)?;
-                // SAFETY: plain COM call on live interfaces; `hwnd` was just checked to be a window.
-                let element = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, &uia.element) }
-                    .map_err(|e| self.err(&e, "read window"))?;
-                let rid = com::runtime_id(&element);
-                let root_path = uia
-                    .windows_of(pid, &uia.identity)
-                    .ok()
-                    .and_then(|ws| ws.iter().position(|w| com::runtime_id(w) == rid))
-                    .map(|i| id::push_index("", i as u32));
-                Ok(Target {
-                    pid,
-                    root: Node::Element { element: Agile(element), kids: Kids::Fetch },
-                    root_path,
-                    window: Some(window),
-                })
+                Ok(Located { pid, window: Some(window) })
             }
         }
+    }
+
+    /// The walk's root for a located target.
+    ///
+    /// A window is read here already: with its whole subtree when the snapshot reads whole
+    /// subtrees (so the walk starts from memory), else on its own. Its id path — its index
+    /// among the process's top-level windows — needs a round trip to the desktop that costs
+    /// about as much as reading a small window, so that is asked on a second thread meanwhile.
+    fn resolve(&self, uia: &Uia, located: &Located, options: &TreeOptions) -> Result<Target> {
+        let pid = located.pid;
+        let Some(window) = located.window else {
+            return Ok(Target {
+                pid,
+                root: Node::App { pid, kids: Kids::Fetch },
+                root_path: Some(String::new()),
+                whole: None,
+            });
+        };
+        let (hwnd, _) =
+            sys::window(window).ok_or_else(|| Error::NotFound(format!("no window with id {window}")))?;
+        let whole = self.whole_subtrees(pid, options);
+        let (read, siblings) = std::thread::scope(|scope| {
+            let helper = scope.spawn(|| {
+                com::ensure_mta();
+                uia.windows_of(pid, &uia.identity)
+                    .ok()
+                    .map(|ws| ws.iter().map(com::runtime_id).collect::<Vec<_>>())
+            });
+            let request = if whole { &uia.subtree } else { &uia.element };
+            // SAFETY: plain COM call on live interfaces; `hwnd` names a window (checked above,
+            // and a window gone since then is an error result, not undefined behaviour).
+            let read = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, request) };
+            (read, helper.join().ok().flatten())
+        });
+        let (element, kids, whole) = match read {
+            Ok(element) => (element, if whole { Kids::Cached } else { Kids::Fetch }, whole),
+            Err(e) => match self.err(&e, "read window") {
+                // The whole-subtree request did not finish in time. If the application still
+                // answers small requests, it is just big: read it level by level.
+                Error::Timeout(..) if whole && siblings.is_some() => {
+                    lock(&self.sizes).insert(pid, (usize::MAX, Instant::now()));
+                    // SAFETY: as above.
+                    let element = unsafe { uia.automation.ElementFromHandleBuildCache(hwnd, &uia.element) }
+                        .map_err(|e| self.read_failed(pid, self.err(&e, "read window")))?;
+                    (element, Kids::Fetch, false)
+                }
+                e => return Err(self.read_failed(pid, e)),
+            },
+        };
+        let rid = com::runtime_id(&element);
+        let root_path =
+            siblings.and_then(|ws| ws.iter().position(|w| *w == rid)).map(|i| id::push_index("", i as u32));
+        Ok(Target {
+            pid,
+            root: Node::Element { element: Agile(element), kids },
+            root_path,
+            whole: Some(whole),
+        })
     }
 
     /// Mint the id for a cached element (used by the walker source).
@@ -652,7 +703,7 @@ impl AxBackend {
                 Some(e) => Node::Element { element: Agile(e.clone()), kids: Kids::Fetch },
                 None => Node::App { pid, kids: Kids::Fetch },
             };
-            self.walk_from(uia, pid, &root, path.map(str::to_owned), options, deadline, &app_name)
+            self.walk_from(uia, pid, &root, path.map(str::to_owned), options, deadline, &app_name, None)
         })?;
         Ok(Tree { pid, app_name, root: walked.root, truncated: walked.truncated })
     }
