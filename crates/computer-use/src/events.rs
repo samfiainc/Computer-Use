@@ -18,15 +18,20 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(feature = "wait")]
 use std::sync::Weak;
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(not(target_os = "linux"))]
 use std::time::{Duration, Instant};
 
-use cu_core::{CaptureOptions, Pid, Rect, ScreenCapture};
+#[cfg(not(target_os = "linux"))]
+use cu_core::ScreenCapture;
+use cu_core::{CaptureOptions, Pid, Rect};
 
 use crate::system::System;
 
 /// How long to leave a source alone after it refused to start.
+#[cfg(not(target_os = "linux"))]
 const RETRY_AFTER: Duration = Duration::from_secs(2);
 /// Accessibility observers kept at once; the least recently registered goes first.
+#[cfg(not(target_os = "linux"))]
 const MAX_AX_WATCHES: usize = 8;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -107,12 +112,18 @@ struct Tap {
 /// What keeps the real machine's sources subscribed.
 #[derive(Default)]
 struct Sources {
+    #[cfg(not(target_os = "linux"))]
     apps: Option<cu_apps::Subscription>,
+    #[cfg(not(target_os = "linux"))]
     screen_callback: Option<cu_capture::ChangeSubscription>,
     /// Keeps the capture stream running (and so delivering) between waits.
+    #[cfg(not(target_os = "linux"))]
     screen_pin: Option<cu_capture::ChangeSignal>,
+    #[cfg(not(target_os = "linux"))]
     screen_retry: Option<Instant>,
+    #[cfg(not(target_os = "linux"))]
     ax: Vec<(Pid, cu_ax::ChangeCallback)>,
+    #[cfg(not(target_os = "linux"))]
     ax_retry: Option<(Pid, Instant)>,
 }
 
@@ -344,6 +355,10 @@ impl Events {
         self.follow_frontmost(&mut sources, system);
     }
 
+    #[cfg(target_os = "linux")]
+    fn connect_apps(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn connect_apps(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         if sources.apps.is_some() {
             return;
@@ -366,6 +381,10 @@ impl Events {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    fn connect_frames(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn connect_frames(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         if sources.screen_callback.is_some() {
             return;
@@ -382,6 +401,10 @@ impl Events {
 
     /// Keep the stream behind `capture` running, so frames keep arriving between captures.
     /// Only then may a settle trust the absence of frame events.
+    #[cfg(target_os = "linux")]
+    fn pin_stream(&self, _sources: &mut Sources, _system: &System, _capture: &CaptureOptions) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn pin_stream(&self, sources: &mut Sources, system: &System, capture: &CaptureOptions) {
         if sources.screen_pin.as_ref().is_some_and(|pin| !pin.is_stopped()) {
             return;
@@ -410,6 +433,10 @@ impl Events {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn follow_frontmost(self: &Arc<Self>, _sources: &mut Sources, _system: &System) {}
+
+    #[cfg(not(target_os = "linux"))]
     fn follow_frontmost(self: &Arc<Self>, sources: &mut Sources, system: &System) {
         use cu_core::{Accessibility, AppControl};
         if !self.ax_stale.swap(false, Ordering::AcqRel) {
