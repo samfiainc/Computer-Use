@@ -178,6 +178,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Attack / gap | Status | Test |
 |---|---|---|
 | Abort during a long drag (pauses were inside the backend) | fixed (guard paces the drag, button released once) | `abort_stops_a_long_drag_and_releases_everything` |
+| A frontend's own stop (the daemon's kill switch or `cancel`) during a long guarded drag: the guard's pacing only watched its own switch | fixed (the pacing also honours a `cu_core::Interrupt` installed around the call; only the drag's button is released) | `a_frontend_interrupt_stops_a_long_guarded_drag` |
 | Abort during long typing | fixed (text delivered in 256-byte pieces) | `abort_and_focus_changes_stop_long_typing` |
 | Keys held inside the backend the guard did not see | fixed (`InputDriver::release_all` on abort) | same as drag |
 | Abort while a confirmation prompt is up | fixed (re-checked after the prompt) | `abort_while_waiting_for_confirmation` |

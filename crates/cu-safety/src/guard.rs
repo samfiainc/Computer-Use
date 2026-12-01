@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use cu_core::{
     Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
-    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
-    ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
+    ElementId, Error, Frame, InputDriver, Interrupt, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect,
+    Result, ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
 };
 
 use crate::abort::AbortHandle;
@@ -1180,14 +1180,16 @@ impl Shared {
         let _ = log.append(&mut record);
     }
 
-    /// Sleep that gives up as soon as the kill switch trips.
+    /// Sleep that gives up as soon as the kill switch, or a [`cu_core::Interrupt`] the call
+    /// runs inside (a frontend's own stop, such as the daemon's kill switch or `cancel`), trips.
     fn wait(&self, duration: Duration) -> Result<()> {
-        const SLICE: Duration = Duration::from_millis(10);
+        const SLICE: Duration = Interrupt::SLICE;
         let deadline = Instant::now() + duration;
         loop {
             if self.abort.is_aborted() {
                 return Err(self.cancelled());
             }
+            Interrupt::check()?;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(());
@@ -1279,6 +1281,11 @@ impl Shared {
                     return Err(Error::Cancelled(format!(
                         "{}; {typed} of {total} characters were typed",
                         self.abort_reason()
+                    )));
+                }
+                if Interrupt::interrupted() {
+                    return Err(Error::Cancelled(format!(
+                        "interrupted; {typed} of {total} characters were typed"
                     )));
                 }
                 if watch_focus && self.inner.apps.frontmost_app().ok().map(|a| a.pid) != target {

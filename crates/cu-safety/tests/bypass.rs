@@ -10,8 +10,8 @@ use std::time::Duration;
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
     Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
-    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
-    ScreenCapture, Tree, TreeOptions, WindowId, WindowInfo,
+    ElementId, Error, Frame, InputDriver, Interrupt, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect,
+    Result, ScreenCapture, Tree, TreeOptions, WindowId, WindowInfo,
 };
 use cu_safety::{
     AbortHandle, AuditLog, AuditOptions, AuditReader, ConfirmRequest, GuardedBackend, ManualClock, Outcome,
@@ -1365,6 +1365,38 @@ fn abort_stops_a_long_drag_and_releases_everything() {
         let drag = Action::Drag { path: path.to_vec(), button: MouseButton::Left, duration_ms: 30_000 };
         cancelled(backend.perform(&drag));
     });
+}
+
+#[test]
+fn a_frontend_interrupt_stops_a_long_guarded_drag() {
+    // The daemon's kill switch and `cancel` reach the guard as a cu_core::Interrupt around the
+    // one `drag` call: the whole path was checked up front, and the pacing stops part way.
+    let mock = world();
+    let rig = Rig::new(&mock);
+    let (_guard, backend) = guard_on(rig.backend(), |_| {});
+    let interrupt = Interrupt::new();
+    let started = std::time::Instant::now();
+    let path = [SAFE, Point::new(520.0, 320.0), Point::new(540.0, 340.0), Point::new(560.0, 360.0)];
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(60));
+            interrupt.trip();
+        });
+        let result = interrupt.run(|| backend.input.drag(&path, MouseButton::Left, Duration::from_secs(30)));
+        assert_eq!(cancelled(result), "interrupted");
+    });
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let events = mock.take_events();
+    let ups = events.iter().filter(|e| matches!(e, InputEvent::MouseUp { .. })).count();
+    assert_eq!(ups, 1, "{events:?}");
+    assert!(matches!(events.last(), Some(InputEvent::MouseUp { .. })));
+    assert!(!events.iter().any(|e| matches!(e, InputEvent::MouseDrag { to, .. } if *to == path[3])));
+    assert_eq!(rig.released.load(Ordering::SeqCst), 0, "only the drag's own button is let go");
+    // The guard no longer counts the button as held: the next drag starts cleanly.
+    backend.input.drag(&path, MouseButton::Left, Duration::ZERO).unwrap();
+    let events = mock.take_events();
+    assert_eq!(events.iter().filter(|e| matches!(e, InputEvent::MouseDown { .. })).count(), 1);
+    assert!(matches!(events.last(), Some(InputEvent::MouseUp { .. })));
 }
 
 #[test]
