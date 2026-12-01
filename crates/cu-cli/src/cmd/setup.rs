@@ -67,6 +67,8 @@ enum Scope {
     Process,
     /// The daemon commands go through: it is the process that touches the machine.
     Daemon,
+    /// An explicitly selected OSWorld guest, not the host running `cu`.
+    Remote,
 }
 
 impl Scope {
@@ -75,6 +77,7 @@ impl Scope {
             Scope::Mock => "mock",
             Scope::Process => "process",
             Scope::Daemon => "daemon",
+            Scope::Remote => "remote",
         }
     }
 }
@@ -110,6 +113,12 @@ fn remote_status(backend: &Backend) -> Status {
 fn current_status(ctx: &mut Ctx) -> Result<(Status, Scope)> {
     if ctx.g.mock {
         return Ok((mock_status(ctx)?, Scope::Mock));
+    }
+    if ctx.g.osworld_url.is_some() {
+        return Ok((unknown_status(), Scope::Remote));
+    }
+    if cfg!(target_os = "linux") {
+        return Ok((unknown_status(), Scope::Process));
     }
     // A daemon is "in use" when commands would go through it: forced, or its socket answers.
     let wants_daemon = match ctx.g.daemon {
@@ -187,6 +196,7 @@ fn grant_hint(ctx: &Ctx, scope: Scope, p: Permission) -> String {
         Scope::Process => system::explain(p).unwrap_or_else(|_| {
             format!("Enable the app that launched cu under System Settings > Privacy & Security > {p}.")
         }),
+        Scope::Remote => format!("{p} is managed by the selected OSWorld guest, not by the host running cu"),
     }
 }
 
@@ -258,6 +268,7 @@ pub fn permissions(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
                     }
                 }
                 Scope::Process => {}
+                Scope::Remote => {}
             }
             if scope != Scope::Mock {
                 if let Ok(attribution) = system::attribution() {
@@ -435,7 +446,11 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             if build == "thin" { ": drives the machine only through a daemon" } else { "" }
         ),
     );
-    if !ctx.g.mock {
+    if ctx.g.osworld_url.is_some() {
+        check("OSWorld", true, "Linux guest selected".into());
+    } else if cfg!(target_os = "linux") {
+        check("Linux", true, format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH));
+    } else if !ctx.g.mock {
         match system::os_version() {
             Ok((v, supported)) => check("macOS", supported, v),
             Err(e) => check("macOS", false, e.to_string()),
@@ -472,14 +487,16 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         Scope::Daemon => " (of the daemon)",
         _ => "",
     };
-    for (name, st) in [
-        ("screen-recording", status.screen_recording),
-        ("accessibility", status.accessibility),
-        ("post-events", status.post_events),
-    ] {
-        // Over a daemon, what cannot be asked without acting is not a warning.
-        let ok = st.is_granted() || (scope == Scope::Daemon && st == State::Unknown);
-        check(&format!("permission {name}{whose}"), ok, st.name().to_string());
+    if scope != Scope::Remote && !cfg!(target_os = "linux") {
+        for (name, st) in [
+            ("screen-recording", status.screen_recording),
+            ("accessibility", status.accessibility),
+            ("post-events", status.post_events),
+        ] {
+            // Over a daemon, what cannot be asked without acting is not a warning.
+            let ok = st.is_granted() || (scope == Scope::Daemon && st == State::Unknown);
+            check(&format!("permission {name}{whose}"), ok, st.name().to_string());
+        }
     }
     // The guided part: for everything that is missing, exactly what to enable and for whom.
     let mut todo: Vec<Value> = Vec::new();
@@ -524,7 +541,11 @@ pub fn doctor(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     };
 
     if todo.is_empty() {
-        lines.push("\nnothing to grant: cu can see and control this Mac".to_string());
+        lines.push(if scope == Scope::Remote || cfg!(target_os = "linux") {
+            "\nno host permission grants are required for the selected Linux target".to_string()
+        } else {
+            "\nnothing to grant: cu can see and control this Mac".to_string()
+        });
     } else {
         lines.push("\nwhat to grant:".to_string());
         for (i, t) in todo.iter().enumerate() {

@@ -166,6 +166,26 @@ impl Computer {
         ComputerBuilder::new().backend(backend).build().expect("wrapping a backend cannot fail")
     }
 
+    /// Connect to an OSWorld guest's HTTP control server.
+    ///
+    /// Requires the `remote` feature. Use [`connect_vnc`](Self::connect_vnc) to route screen
+    /// capture and input through the guest's VNC server as well.
+    #[cfg(feature = "remote")]
+    pub fn connect_osworld(url: &str) -> Result<Self> {
+        Ok(Self::from_backend(cu_osworld::connect(url)?))
+    }
+
+    /// Connect to an OSWorld guest, using VNC for screen capture and input.
+    ///
+    /// `url` is the guest's HTTP control server and `addr` is its VNC `host:port`. Requires
+    /// the `remote` feature. VNC keeps a local framebuffer current and sends input directly
+    /// over the socket, avoiding per-action HTTP round trips.
+    #[cfg(feature = "remote")]
+    pub fn connect_vnc(url: &str, addr: &str) -> Result<Self> {
+        let (backend, _vnc) = cu_osworld::connect_vnc(url, addr)?;
+        Ok(Self::from_backend(backend))
+    }
+
     /// Connect to the daemon at its default socket. See [`ComputerBuilder::daemon`].
     #[cfg(all(feature = "daemon", any(unix, windows)))]
     pub fn connect() -> Result<Self> {
