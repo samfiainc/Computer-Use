@@ -1,7 +1,7 @@
 # cu
 
 `cu` is the command-line front end of the computer-use toolkit. It lets a person, a shell script or
-an agent harness see and control a Mac: screenshots, mouse and keyboard, accessibility trees,
+an agent harness see and control a Linux or Mac desktop: screenshots, mouse and keyboard, accessibility trees,
 selectors, OCR, apps and windows, scripts, an MCP server and a persistent daemon. All of it runs
 through one binary that starts in a few milliseconds (see [Startup time](#startup-time)).
 
@@ -52,15 +52,19 @@ These work before or after the command name:
 | `--mock` / `CU_MOCK=1` | Run against an in-memory mock computer: for tests and demos, touches nothing |
 | `--daemon` / `--no-daemon` | Require the daemon, or never use it (default: use it if its socket is live) |
 | `--socket PATH` | Daemon socket (default `$CU_DAEMON_SOCKET`, else `~/.cu/run/daemon.sock`) |
+| `--osworld URL` / `CU_OSWORLD_URL` | Connect directly to an OSWorld Linux guest's control server (`http://host:port`; HTTPS is not supported) |
+| `--vnc ADDR` / `CU_OSWORLD_VNC` | Use that guest's VNC screen and input (`HOST:PORT` or `[IPv6]:PORT`); requires `--osworld` / `CU_OSWORLD_URL` |
 | `--dry-run` | Validate and log actions through the safety guard, but perform none |
 | `--policy FILE\|PRESET` / `CU_POLICY` | A cu-safety policy file (TOML or JSON), or a preset: `read-only`, `single-app:<bundle>`, `browser-only`, `supervised` (see [Safety](#safety)) |
 | `-q`, `--quiet` | Print nothing on success |
 | `--timing` | Print the command's wall time to stderr |
 
-**Backend selection.** `--mock` uses the mock computer. Otherwise, if a daemon socket exists and
-answers, commands go through it, so a one-shot `cu click` costs a socket round trip and skips
-building capture and accessibility state. Without a daemon, `cu` drives the machine in-process
-through `computer_use::system_backend()`. The backend is built lazily, so `cu --help`,
+**Backend selection.** `--mock` uses the mock computer. `--osworld` selects the remote guest (and
+cannot be combined with `--mock` or `--daemon`); `--vnc` optionally moves screen capture and input
+to VNC while accessibility and app control stay on the guest control server. Otherwise, if a
+daemon socket exists and answers, commands go through it, so a one-shot `cu click` costs a socket
+round trip and skips building capture and accessibility state. Without a daemon, `cu` drives the
+local desktop in-process through `computer_use::system_backend()`. The backend is built lazily, so `cu --help`,
 `completions`, `report` and `daemon status` never construct it.
 
 ## Commands
@@ -260,6 +264,12 @@ Exit codes are derived from `cu_core::Error::code()`:
 `cu run` (alias `cu session`, or `cu run -`) reads steps from stdin. It answers each step with one
 JSON line as soon as the step finishes, so a harness can keep one warm process open and pay
 microseconds per step instead of a process start. Any of these forms is a step:
+
+For a persistent Linux harness, set `CU_OSWORLD_URL` (and optionally `CU_OSWORLD_VNC`) in the
+process environment, then keep one `cu session` open. You can instead pass `--osworld URL` and
+`--vnc ADDR` to `cu`; these global flags also work with `cu mcp`. `cu mcp config CLIENT` preserves
+an explicitly selected OSWorld target in the generated command, so the MCP server reuses one
+guest connection for its lifetime.
 
 ```text
 click 640 400                                          # a command line, like the shell
