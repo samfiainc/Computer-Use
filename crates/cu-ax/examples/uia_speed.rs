@@ -683,6 +683,8 @@ mod speed {
         Phases,
         /// The zoo of classic controls: every UIA property beside the Win32 view.
         Zoo,
+        /// What a Win32 fast path would still ask UI Automation.
+        NonClient,
     }
 
     fn group() -> Group {
@@ -696,6 +698,7 @@ mod speed {
             Some("native-properties") => Group::NativeProperties,
             Some("phases") => Group::Phases,
             Some("zoo") => Group::Zoo,
+            Some("nonclient") => Group::NonClient,
             _ => Group::All,
         }
     }
@@ -745,6 +748,9 @@ mod speed {
         if wants(Group::Zoo) {
             zoo(&mut report, &raw);
         }
+        if wants(Group::NonClient) {
+            nonclient(&mut report, &raw);
+        }
         if let Some((mut host, _)) = host {
             drop(host.stdin.take());
             let _ = host.kill();
@@ -773,6 +779,7 @@ mod speed {
             Group::NativeProperties => "native-properties",
             Group::Phases => "phases",
             Group::Zoo => "zoo",
+            Group::NonClient => "nonclient",
         }
     }
 
@@ -1137,6 +1144,123 @@ mod speed {
         drop(host.stdin.take());
         let _ = host.kill();
         let _ = host.wait();
+    }
+
+    /// What a Win32 fast path would still have to ask UI Automation: a window's non-client
+    /// children (title bar, menu bar, scroll bars) through the control-view walker, starting
+    /// from the last child, and the two `WM_GETOBJECT` probes that tell whether a window has a
+    /// provider of its own.
+    fn nonclient(report: &mut Report, raw: &Raw) {
+        let mut launched = Vec::new();
+        let mut targets = Vec::new();
+        let mut hosts = Vec::new();
+        for zoo in [false, true] {
+            if let Some((host, hwnd)) = spawn_host(zoo) {
+                targets.push((
+                    if zoo { "zoo, other process" } else { "600 buttons, other process" }.to_owned(),
+                    hwnd,
+                ));
+                hosts.push(host);
+            }
+        }
+        if let Some(hwnd) = notepad(&mut launched) {
+            targets.push(("Notepad".to_owned(), hwnd));
+        }
+        let Ok(request) =
+            raw.request(ELEMENT_PROPERTIES, TreeScope_Subtree, &raw.control_view, AutomationElementMode_Full)
+        else {
+            return;
+        };
+        // SAFETY: plain COM call.
+        let Ok(walker) = (unsafe { raw.automation.ControlViewWalker() }) else { return };
+        for (name, hwnd) in &targets {
+            let started = Instant::now();
+            let mut chain = Vec::new();
+            // SAFETY (block): plain COM calls on live interfaces.
+            unsafe {
+                if let Ok(window) = raw.automation.ElementFromHandle(*hwnd) {
+                    let first = Instant::now();
+                    let mut current = walker.GetLastChildElementBuildCache(&window, &request).ok();
+                    chain.push(format!("last child in {:.2} ms", ms(first.elapsed())));
+                    while let Some(e) = current.take() {
+                        let ct = e.CachedControlType().map(|c| c.0).unwrap_or(0);
+                        let aid = e.CachedAutomationId().map(|b| b.to_string()).unwrap_or_default();
+                        let nwh = e.CachedNativeWindowHandle().map(|h| h.0 as usize).unwrap_or(0);
+                        let n = touch_tree(&e, &[]);
+                        chain.push(format!("{ct}/{aid:?}/hwnd={nwh}/{n} el"));
+                        if nwh != 0 || chain.len() > 8 {
+                            break;
+                        }
+                        let step = Instant::now();
+                        current = walker.GetPreviousSiblingElementBuildCache(&e, &request).ok();
+                        chain.push(format!("prev in {:.2} ms", ms(step.elapsed())));
+                    }
+                }
+            }
+            report.note(format!(
+                "{name}: non-client via walker in {:.2} ms: {}",
+                ms(started.elapsed()),
+                chain.join(" -> ")
+            ));
+            // The provider probes, on every child window.
+            let mut children = Vec::new();
+            // SAFETY: plain Win32 calls.
+            unsafe {
+                let mut child = GetWindow(*hwnd, GW_CHILD).unwrap_or_default();
+                while !child.0.is_null() {
+                    children.push(child);
+                    child = GetWindow(child, GW_HWNDNEXT).unwrap_or_default();
+                }
+            }
+            let mut nonzero = 0;
+            let probes = best(N, || {
+                for &child in &children {
+                    for object in [-4isize, -25] {
+                        let mut result = 0usize;
+                        // SAFETY: a system message with no pointers, with a timeout.
+                        unsafe {
+                            SendMessageTimeoutW(
+                                child,
+                                WM_GETOBJECT,
+                                WPARAM(0),
+                                LPARAM(object),
+                                SMTO_ABORTIFHUNG,
+                                500,
+                                Some(&mut result),
+                            );
+                        }
+                        if result != 0 {
+                            nonzero += 1;
+                        }
+                    }
+                }
+                Some(children.len())
+            });
+            report.add(name, "probe: WM_GETOBJECT client + UIA root, per child window", probes);
+            if nonzero > 0 {
+                report.note(format!("{name}: {nonzero} probe answers were non-zero"));
+            }
+        }
+        // Notepad's tree, for the order of client and non-client children.
+        if let Some((_, hwnd)) = targets.iter().find(|(n, _)| n == "Notepad") {
+            let mut out = String::from("\nNotepad:\n```text\n");
+            // SAFETY: plain COM calls on live interfaces.
+            if let Ok(root) =
+                unsafe { raw.automation.ElementFromHandle(*hwnd).and_then(|w| w.BuildUpdatedCache(&request)) }
+            {
+                dump_element(&mut out, &root, 0);
+            }
+            out.push_str("```\n");
+            report.raw.push_str(&out);
+        }
+        for mut host in hosts {
+            drop(host.stdin.take());
+            let _ = host.kill();
+            let _ = host.wait();
+        }
+        for mut child in launched {
+            let _ = child.kill();
+        }
     }
 
     fn edge(report: &mut Report, launched: &mut Vec<std::process::Child>) -> Option<HWND> {

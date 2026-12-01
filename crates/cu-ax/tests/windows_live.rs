@@ -506,6 +506,14 @@ fn uia_speed_matrix_f_release_native_properties() {
     }
 }
 
+#[test]
+#[ignore = "launches applications on a real desktop; Windows CI only (CU_LIVE_TESTS=1)"]
+fn uia_speed_matrix_g_release_nonclient() {
+    if live() {
+        speed_matrix("run", true, Some("nonclient"));
+    }
+}
+
 /// Shows the speed matrices in the CI log. Passing tests' output is not shown there and the job
 /// summary is not readable through the API, so this one reports by failing, with the tables
 /// as its message, whenever any were produced.
