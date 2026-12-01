@@ -1,7 +1,7 @@
 # computer-use for Python
 
 Native Python bindings (PyO3) for the computer-use toolkit: screenshots, synthetic input,
-accessibility trees, LLM-ready observations, app control and OCR on macOS, from one
+accessibility trees, LLM-ready observations, app control and OCR on macOS and Linux, from one
 `import computer_use`. Every call releases the GIL, errors are real Python exceptions, and
 screenshots expose their pixels to NumPy without copying.
 
@@ -12,7 +12,7 @@ One abi3 wheel covers CPython 3.11 and later.
 ```python
 from computer_use import Computer
 
-computer = Computer()                     # this Mac; Computer.mock() for tests,
+computer = Computer()                     # this machine; Computer.mock() for tests,
                                           # Computer.connect() for a running cu-daemon
 print(computer.permissions())             # {'accessibility': True, 'screen_recording': None}
 
@@ -398,7 +398,9 @@ to subscribers at once, and `daemon.set_kill_switch(True, "reason")` engages the
 
 ## Building from source
 
-Requires Rust 1.88+ (the workspace MSRV) and a Python 3.11+ virtualenv:
+Requires Rust 1.88+ (the workspace MSRV) and a Python 3.11+ virtualenv. Linux x86_64 and
+aarch64 are supported from source on glibc systems; the system backend connects to the current
+X11 desktop session (Wayland is not supported). Linux wheels are not published.
 
 ```sh
 cd bindings/python
@@ -414,5 +416,5 @@ against each installed artifact under every CPython 3.11+ on the machine; `RELEA
 the release steps.
 
 `cargo test` / `cargo clippy` need `PYO3_PYTHON=.venv/bin/python` so PyO3 can find an
-interpreter. The `system` Cargo feature (on by default) links the real macOS backend; build
+interpreter. The `system` Cargo feature (on by default) links the real platform backend; build
 with `--no-default-features` for a mock/daemon-only extension.

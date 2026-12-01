@@ -81,7 +81,7 @@ class TimedOutError(ComputerUseError, TimeoutError):
 
 
 class UnsupportedError(ComputerUseError, NotImplementedError):
-    """The backend cannot do this (e.g. the system backend off macOS, or no OCR engine)."""
+    """The backend cannot do this (e.g. an unsupported system platform or no OCR engine)."""
 
     code = "unsupported"
 

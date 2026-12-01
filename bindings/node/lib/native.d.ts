@@ -28,7 +28,7 @@ export declare class NativeComputer {
   step(request: string, observer?: NativeObserver | undefined | null, cancel?: NativeCancel | undefined | null): Promise<NativeReport>
   /** A stateful observer over this computer. `options` patches the observe options. */
   observer(options?: string | undefined | null): NativeObserver
-  /** The real machine. Fails with `unsupported` off macOS; never prompts for permissions. */
+  /** The real machine. Supports macOS, Windows, and Linux X11; never prompts for permissions. */
   static system(): NativeComputer
   /** An in-memory fake: one 1280x800 @2x display, one app, one window. Records input. */
   static mock(): NativeComputer
