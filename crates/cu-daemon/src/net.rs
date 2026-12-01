@@ -303,22 +303,14 @@ impl Stream {
     /// socket (it sees end of stream); Winsock does not, so on Windows the blocked read is
     /// cancelled as well (it fails instead of seeing end of stream, with the same effect).
     pub(crate) fn shutdown(&self, how: Shutdown) {
-        self.shutdown_without_cancel(how);
-        #[cfg(windows)]
-        if how != Shutdown::Write {
-            crate::sys::cancel_blocking_io(self.fd());
-        }
-    }
-
-    /// Shut down one or both directions and nothing more: for the thread that reads this
-    /// socket, once it is done with it. No read is in progress then, so there is nothing to
-    /// wake, and on Windows cancelling the socket's I/O right after the shutdown can swallow
-    /// the end of stream the peer is waiting for.
-    pub(crate) fn shutdown_without_cancel(&self, how: Shutdown) {
         let _ = match self {
             Stream::Unix(s) => s.shutdown(how),
             Stream::Tcp(s) => s.shutdown(how),
         };
+        #[cfg(windows)]
+        if how != Shutdown::Write {
+            crate::sys::cancel_blocking_io(self.fd());
+        }
     }
 
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
@@ -755,49 +747,42 @@ mod tests {
     /// Ways a server may end a connection after its last answer.
     #[derive(Clone, Copy, Debug)]
     enum Ending {
-        /// `Stream::shutdown(Both)`: on Windows the shutdown and then a cancel of the socket's I/O.
-        ShutdownAndCancel,
-        ShutdownBoth,
+        /// `Stream::shutdown(Both)`, as the daemon does (on Windows it also cancels the
+        /// socket's I/O), then close.
+        Shutdown,
         /// Just close the socket.
         CloseOnly,
+        /// Shut down the write side, then close.
         ShutdownWrite,
-        /// `ShutdownBoth`, without the read timeout set and cleared around the first read.
-        ShutdownBothNoReadTimeout,
-        /// `ShutdownBoth` on a socket without the daemon's tuning (buffer sizes).
-        ShutdownBothUntuned,
+        /// `Shutdown`, without a read timeout set and cleared around the first read (the
+        /// daemon's handshake deadline).
+        ShutdownNoReadTimeout,
     }
 
-    /// After a short exchange — a hello and its answer, then one more message and a last
-    /// answer (a fatal, say) — the peer, already waiting for that answer, sees end of stream,
-    /// whichever way the server ends the connection.
+    /// After a short exchange (a hello and its answer, then one more message and a last answer,
+    /// a fatal say) the peer, waiting for more, sees end of stream at once, whichever way the
+    /// server ends the connection. Windows' `AF_UNIX` occasionally leaves a blocked read asleep
+    /// although the end of stream has arrived (see `sys::windows::UnixStream`), which shows up
+    /// here within a few thousand rounds.
     #[test]
     fn the_peer_sees_end_of_stream_after_the_last_answer() {
         use std::io::{Read as _, Write as _};
         let dir = std::env::temp_dir().join(format!("cu-daemon-eos-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("e.sock");
-        let listener = bind_private_socket(&path).unwrap();
-        let endings = [
-            Ending::ShutdownAndCancel,
-            Ending::ShutdownBoth,
-            Ending::CloseOnly,
-            Ending::ShutdownWrite,
-            Ending::ShutdownBothNoReadTimeout,
-            Ending::ShutdownBothUntuned,
-        ];
-        let mut ok = [0u32; 6];
+        let listener = bind_private_socket(&dir.join("e.sock")).unwrap();
+        let endings =
+            [Ending::Shutdown, Ending::CloseOnly, Ending::ShutdownWrite, Ending::ShutdownNoReadTimeout];
+        let mut ended = [0u32; 4];
         let mut lost: Vec<Vec<String>> = vec![Vec::new(); endings.len()];
         for round in 0..2400 {
             let which = round % endings.len();
             let ending = endings[which];
-            let client = UnixStream::connect(&path).unwrap();
+            let client = UnixStream::connect(dir.join("e.sock")).unwrap();
             let server = Stream::Unix(listener.accept().unwrap().0);
             let worker = std::thread::spawn(move || {
-                if !matches!(ending, Ending::ShutdownBothUntuned) {
-                    server.tune().unwrap();
-                }
+                server.tune().unwrap();
                 server.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-                let timed = !matches!(ending, Ending::ShutdownBothNoReadTimeout);
+                let timed = !matches!(ending, Ending::ShutdownNoReadTimeout);
                 let mut buf = [0u8; 16];
                 if timed {
                     server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -810,12 +795,10 @@ mod tests {
                 (&mut &server).read_exact(&mut buf).unwrap();
                 (&server).write_all(&[2; 96]).unwrap();
                 match ending {
-                    Ending::ShutdownAndCancel => server.shutdown(Shutdown::Both),
                     Ending::CloseOnly => {}
-                    Ending::ShutdownWrite => server.shutdown_without_cancel(Shutdown::Write),
-                    _ => server.shutdown_without_cancel(Shutdown::Both),
+                    Ending::ShutdownWrite => server.shutdown(Shutdown::Write),
+                    Ending::Shutdown | Ending::ShutdownNoReadTimeout => server.shutdown(Shutdown::Both),
                 }
-                drop(server);
             });
             client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             let mut answer = [0u8; 96];
@@ -828,10 +811,11 @@ mod tests {
             let outcome = (&mut &client).read(&mut byte);
             let took = started.elapsed();
             worker.join().unwrap();
-            if matches!(outcome, Ok(0)) {
-                ok[which] += 1;
+            if matches!(outcome, Ok(0)) && took < Duration::from_secs(1) {
+                ended[which] += 1;
                 continue;
             }
+            // Is the end of stream there for a read that does not wait?
             let _ = client.set_nonblocking(true);
             let after = (&mut &client).read(&mut byte);
             lost[which].push(format!("round {round}: {outcome:?} after {took:?}, then {after:?}"));
@@ -839,14 +823,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let report: Vec<String> = endings
             .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                format!(
-                    "{e:?}: {} ended, {} did not {:?}",
-                    ok[i],
-                    lost[i].len(),
-                    lost[i].iter().take(3).collect::<Vec<_>>()
-                )
+            .zip(ended.iter().zip(&lost))
+            .map(|(e, (n, lost))| {
+                format!("{e:?}: {n} ended, {} did not {:?}", lost.len(), &lost[..lost.len().min(3)])
             })
             .collect();
         assert!(lost.iter().all(Vec::is_empty), "\n{}", report.join("\n"));
