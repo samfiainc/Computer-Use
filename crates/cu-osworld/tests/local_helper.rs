@@ -1,0 +1,88 @@
+#![cfg(target_os = "linux")]
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use cu_osworld::guest::{Guest, HELPER_SOURCE};
+use serde_json::{json, Value};
+
+#[test]
+fn serve_mode_keeps_running_after_operation_errors() {
+    let python = std::env::var_os("CU_LINUX_PYTHON").unwrap_or_else(|| "python3".into());
+    let mut child = Command::new(python)
+        .args(["-u", "-c", HELPER_SOURCE, "--serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("python3 is required to test the embedded helper");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    for _ in 0..2 {
+        writeln!(stdin, "{{\"ops\":[{{\"op\":\"does_not_exist\"}}]}}").unwrap();
+        stdin.flush().unwrap();
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply[0]["kind"], "invalid_argument");
+    }
+    assert!(child.try_wait().unwrap().is_none());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn serve_mode_keeps_python_stdout_noise_off_the_protocol() {
+    let source = HELPER_SOURCE.replace(
+        "if __name__ == \"__main__\":",
+        "OPS[\"noisy_test\"] = lambda op: print(\"library noise\")\n\nif __name__ == \"__main__\":",
+    );
+    let python = std::env::var_os("CU_LINUX_PYTHON").unwrap_or_else(|| "python3".into());
+    let mut child = Command::new(python)
+        .args(["-u", "-c", &source, "--serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("python3 is required to test the embedded helper");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    writeln!(stdin, "{{\"ops\":[{{\"op\":\"noisy_test\"}}]}}").unwrap();
+    stdin.flush().unwrap();
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), json!([{"ok": true, "result": null}]));
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[test]
+fn local_guest_reuses_one_helper_for_concurrent_calls() {
+    let guest = match Guest::local() {
+        Ok(guest) => Arc::new(guest),
+        Err(error) => {
+            let message = error.to_string();
+            assert!(
+                message.contains("DISPLAY")
+                    || message.contains("dependencies")
+                    || message.contains("python3"),
+                "unexpected local startup error: {message}"
+            );
+            return;
+        }
+    };
+    assert!(guest.is_local());
+
+    std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..4)
+            .map(|_| {
+                let guest = guest.clone();
+                scope.spawn(move || guest.call_one(json!({ "op": "ping" })).unwrap()["pid"].as_u64().unwrap())
+            })
+            .collect();
+        let pids: Vec<_> = calls.into_iter().map(|call| call.join().unwrap()).collect();
+        assert!(pids.iter().all(|pid| *pid == pids[0]));
+    });
+}
