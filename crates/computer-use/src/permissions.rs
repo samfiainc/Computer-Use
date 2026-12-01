@@ -303,7 +303,7 @@ pub fn explain(error: &Error) -> String {
         }
         Error::Unsupported(_) if !crate::system::SUPPORTED => {
             format!(
-                "{error}. Real backends need macOS or Windows; use Computer::mock() or connect to a daemon."
+                "{error}. Real backends need macOS, Windows, or a supported Linux X11 session; use Computer::mock() or connect to a daemon."
             )
         }
         other => other.to_string(),
