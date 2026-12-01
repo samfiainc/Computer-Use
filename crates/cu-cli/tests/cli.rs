@@ -641,7 +641,7 @@ fn screen_data_is_written_owner_only() {
     std::fs::write(dir.join("two.cu"), "click 1 2\nclick 3 4\n").unwrap();
     mock_json(&["record", &p("acts"), "run", &p("two.cu")]);
     std::fs::write(dir.join("checks.txt"), "at end: no errors\n").unwrap();
-    let v = mock_json(&["replay", &p("acts"), "--speed", "1e-300", "--check", &p("checks.txt")]);
+    let v = mock_json(&["replay", &p("acts"), "--yes", "--speed", "1e-300", "--check", &p("checks.txt")]);
     assert_eq!(v["result"]["checks_passed"], true, "{v}");
     let _ = std::fs::remove_dir_all(&dir);
 }

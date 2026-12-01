@@ -12,6 +12,7 @@ use cu_record::{
 use serde_json::{json, Value};
 
 use crate::args::{self, Parsed};
+use crate::cmd::replay_gate::{self, ReplayPlan};
 use crate::ctx::Ctx;
 use crate::output::Out;
 
@@ -212,10 +213,17 @@ pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let options =
         ReplayerOptions { speed, stop_on_error: !p.has("keep-going"), ..ReplayerOptions::default() };
     let stop_on_error = options.stop_on_error;
-    let backend = ctx.backend()?;
+    let skip_failed = options.skip_failed;
     let mut replayer = cu_record::Replayer::new(traj.clone(), options);
+    // The file is untrusted: say what it will do and get consent before the backend exists.
+    let plan = ReplayPlan::scan(&traj, replayer.steps(), skip_failed);
+    replay_gate::confirm(&plan, p.arg(0), ctx.g.dry_run, p.has("yes"))?;
+    let backend = ctx.backend()?;
     let total = replayer.steps().len();
     let mut lines = Vec::new();
+    if ctx.g.dry_run {
+        lines.extend(plan.describe(p.arg(0)).lines().map(str::to_string));
+    }
 
     let Some(assertions) = assertions else {
         let run = replayer.run(&backend);
@@ -233,7 +241,8 @@ pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
             )));
         }
         return Ok(Out::new(
-            json!({ "steps": steps, "total": total, "completed": run.completed, "cancelled": run.cancelled }),
+            json!({ "steps": steps, "total": total, "completed": run.completed, "cancelled": run.cancelled,
+                    "plan": plan.to_value() }),
             lines.join("\n"),
         ));
     };
@@ -312,7 +321,7 @@ pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     lines.push(format!("{} assertion(s) passed", checks.len()));
     Ok(Out::new(
         json!({ "steps": steps, "total": total, "completed": completed, "cancelled": false,
-                "checks": checks, "checks_passed": true }),
+                "checks": checks, "checks_passed": true, "plan": plan.to_value() }),
         lines.join("\n"),
     ))
 }

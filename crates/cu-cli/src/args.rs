@@ -349,12 +349,17 @@ per-user login item (HKCU Run key) that runs `cu daemon start`."),
         val("speed", "X", "Playback speed (1 = real time, 0 = back to back; default 1)"),
         sw("keep-going", "Continue after a failing step"),
         val("check", "FILE", "Evaluate these assertions against what the replay observes (- for stdin)"),
-    ], details = "--check re-records the replay in memory, looking at the UI tree, the screen or its text \
-after each action an assertion mentions, then evaluates the assertions (`after action 2: exists \
-AXButton[title=\"OK\"]`, `at end: screen matches baseline within 0.02`, `at end: no errors`; see \
-cu-record's check module). The replayed recording is the baseline. `after step N` positions refer to \
-recorder steps, which a replay does not have: use `after action N` or `at end`. A failed or inconclusive \
-assertion fails the command."),
+        Opt { long: "yes", short: Some('y'), value: None, help: "Replay without asking (you have reviewed the file)" },
+    ], details = "A trajectory file is untrusted input: it can open URLs and files, launch and quit apps, \
+click and type. Before anything runs, replay summarises the actions (input counts; every URL or file \
+opened, app launched and app quit) and asks `Replay these actions? [y/N]` on the terminal. When stdin \
+is not a terminal it refuses unless --yes is given. --dry-run never asks: nothing reaches the machine. \
+The same applies to `replay` steps inside `cu run` scripts and sessions.\n\n--check re-records the \
+replay in memory, looking at the UI tree, the screen or its text after each action an assertion \
+mentions, then evaluates the assertions (`after action 2: exists AXButton[title=\"OK\"]`, `at end: \
+screen matches baseline within 0.02`, `at end: no errors`; see cu-record's check module). The \
+replayed recording is the baseline. `after step N` positions refer to recorder steps, which a replay \
+does not have: use `after action N` or `at end`. A failed or inconclusive assertion fails the command."),
     cmd!("trajectory", "diff A B | scrub IN OUT | view PATH", 2, Some(3), "Compare, scrub or browse recorded trajectories", [
         val("point-tolerance", "PT", "diff: pointer positions this close count as equal"),
         sw("no-observations", "diff: compare actions only; view: leave observations out"),

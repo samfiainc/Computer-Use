@@ -177,7 +177,7 @@ fn record_replay_report() {
     assert!(v["result"]["recording"]["calls"].as_u64().unwrap() >= 3, "{v}");
     assert!(traj.join("events.jsonl").exists());
 
-    let v = mock_json(&["replay", t, "--speed", "0"]);
+    let v = mock_json(&["replay", t, "--yes", "--speed", "0"]);
     assert_eq!(v["result"]["completed"], true);
     assert!(events(&v).contains("TypeText(\"hello\")"), "{}", events(&v));
 
@@ -192,7 +192,7 @@ fn record_replay_report() {
     // By default typed text is stored as a hash: replay skips retyping it.
     let private = dir.join("private");
     mock_json(&["record", private.to_str().unwrap(), "run", script.to_str().unwrap()]);
-    let v = mock_json(&["replay", private.to_str().unwrap(), "--speed", "0"]);
+    let v = mock_json(&["replay", private.to_str().unwrap(), "-y", "--speed", "0"]);
     assert_eq!(v["result"]["steps"][1]["status"], "skipped", "{v}");
     assert!(!events(&v).contains("TypeText"));
 
@@ -454,14 +454,15 @@ fn recording_options_checks_and_trajectory_tools() {
         "checks.txt",
         "# regression checks\nafter action 0: exists AXButton[title=\"OK\"]\nafter action 1: count AXTextField == 1\nat end: absent AXSheet\nat end: screen matches baseline within 0.02\nat end: no errors\n",
     );
-    let v = mock_json(&["replay", &p("a"), "--speed", "0", "--check", checks.to_str().unwrap()]);
+    let v = mock_json(&["replay", &p("a"), "--yes", "--speed", "0", "--check", checks.to_str().unwrap()]);
     assert_eq!(v["result"]["checks_passed"], true, "{v}");
     let verdicts: Vec<&str> =
         v["result"]["checks"].as_array().unwrap().iter().map(|c| c["verdict"].as_str().unwrap()).collect();
     assert_eq!(verdicts, ["pass"; 5], "{v}");
     assert!(common::events(&v).contains("TypeText(\"hello\")"));
     let failing = write(&dir, "failing.txt", "at end: exists AXSheet\n");
-    let o = mock(&["--json", "replay", &p("a"), "--speed", "0", "--check", failing.to_str().unwrap()]);
+    let o =
+        mock(&["--json", "replay", &p("a"), "--yes", "--speed", "0", "--check", failing.to_str().unwrap()]);
     assert_eq!(code(&o), 1);
     assert!(json_of(&o)["error"]["message"].as_str().unwrap().contains("[fail]"), "{}", stdout(&o));
     let broken = write(&dir, "broken.txt", "after lunch: exists AXButton\n");
