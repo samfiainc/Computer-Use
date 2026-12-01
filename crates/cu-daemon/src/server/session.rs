@@ -370,12 +370,14 @@ impl Session {
             self.shared.request_shutdown("requested by a client");
         }
         if !self.activate.is_empty() {
-            // The `subscribed` answer must be on the wire before the subscription's first
-            // event can be queued.
-            alive = alive && self.flush().is_ok();
+            // Active before the `subscribed` answer leaves: a client holding the answer may
+            // at once cause a one-shot event (a kill-switch transition), which an inactive
+            // subscription would drop for good. No event can overtake the answer: only this
+            // thread writes events, and `flush` writes the pending answer ahead of the queue.
             for sub in self.activate.drain(..) {
                 sub.active.store(alive, Ordering::Release);
             }
+            alive = alive && self.flush().is_ok();
             self.shared.subscriptions_changed();
         }
         alive
@@ -469,8 +471,8 @@ impl Session {
             capture: request.capture,
             transport: request.transport,
             seq: AtomicU64::new(0),
-            // Activated by `handle` once the `subscribed` answer has been written, so that no
-            // event can overtake the answer that tells the client its subscription id.
+            // Activated by `handle` once the `subscribed` answer is queued for writing, so that
+            // no event can overtake the answer that tells the client its subscription id.
             active: AtomicBool::new(false),
             state: Mutex::new(SubState {
                 next_due: Instant::now(),
