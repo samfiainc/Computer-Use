@@ -19,6 +19,9 @@ import os
 import subprocess
 import sys
 import time
+import base64
+import io
+import importlib
 
 NS = {
     "st": "https://accessibility.ubuntu.example.org/ns/state",
@@ -41,6 +44,7 @@ class OpError(Exception):
 # --- X11: windows, cursor, screen -----------------------------------------------------------
 
 _display = None
+LOCAL_SERVE = False
 
 
 def xdisplay():
@@ -136,6 +140,17 @@ def op_cursor(op):
 def op_screen(op):
     s = xdisplay().screen()
     return [s.width_in_pixels, s.height_in_pixels]
+
+
+def op_screenshot(op):
+    try:
+        from PIL import ImageGrab
+        image = ImageGrab.grab()
+    except Exception as e:
+        raise OpError("platform", "local screenshot needs Pillow and an accessible X11 DISPLAY: %s" % e)
+    output = io.BytesIO()
+    image.save(output, format="PNG", compress_level=1)
+    return base64.b64encode(output.getvalue()).decode("ascii")
 
 
 def _wmctrl(*args):
@@ -876,19 +891,52 @@ def op_focus(op):
 
 
 def op_ping(op):
-    return {"version": 1, "display": os.environ.get("DISPLAY", "")}
+    if not LOCAL_SERVE:
+        return {"version": 1, "display": os.environ.get("DISPLAY", "")}
+    if not os.environ.get("DISPLAY"):
+        raise OpError("platform", "local Linux helper requires an accessible X11 DISPLAY (DISPLAY is unset)")
+    required = {
+        "python-xlib": "Xlib",
+        "Pillow": "PIL",
+        "pyautogui": "pyautogui",
+        "pyatspi": "pyatspi",
+        "lxml": "lxml",
+    }
+    missing = []
+    for package, module in required.items():
+        try:
+            importlib.import_module(module)
+        except Exception:
+            missing.append(package)
+    if missing:
+        raise OpError("platform", "local Linux helper is missing Python dependencies: %s" % ", ".join(missing))
+    try:
+        screen = xdisplay().screen()
+    except Exception as e:
+        raise OpError("platform", "local Linux helper cannot connect to X11 DISPLAY=%r: %s" % (os.environ.get("DISPLAY", ""), e))
+    return {
+        "version": 1,
+        "display": os.environ.get("DISPLAY", ""),
+        "width": screen.width_in_pixels,
+        "height": screen.height_in_pixels,
+        "pid": os.getpid(),
+    }
 
 
 OPS = {
     "ping": op_ping, "windows": op_windows, "cursor": op_cursor, "screen": op_screen,
+    "screenshot": op_screenshot,
     "focus_window": op_focus_window, "activate": op_activate, "quit": op_quit,
     "launch": op_launch, "open": op_open, "input": op_input, "tree": op_tree,
     "action": op_action, "set_value": op_set_value, "focus": op_focus,
 }
 
 
-def main():
-    request = json.loads(sys.argv[1]) if len(sys.argv) > 1 else json.load(sys.stdin)
+MAX_REQUEST_BYTES = 64 * 1024 * 1024
+MAX_REPLY_BYTES = 256 * 1024 * 1024
+
+
+def run_request(request):
     out = []
     for op in request.get("ops", []):
         try:
@@ -902,7 +950,40 @@ def main():
         except Exception as e:  # noqa: BLE001 - reported to the caller, never swallowed
             out.append({"ok": False, "kind": "platform", "error": "%s: %s" % (type(e).__name__, e)})
             break
-    sys.stdout.write(json.dumps(out))
+    return out
+
+
+def serve():
+    global LOCAL_SERVE
+    LOCAL_SERVE = True
+    source = sys.stdin.buffer
+    sink = sys.stdout.buffer
+    while True:
+        line = source.readline(MAX_REQUEST_BYTES + 1)
+        if not line:
+            return
+        if len(line) > MAX_REQUEST_BYTES:
+            while line and not line.endswith(b"\n"):
+                line = source.readline(MAX_REQUEST_BYTES + 1)
+            response = [{"ok": False, "kind": "invalid_argument", "error": "request frame exceeds 64 MiB"}]
+        else:
+            try:
+                response = run_request(json.loads(line))
+            except Exception as e:
+                response = [{"ok": False, "kind": "invalid_argument", "error": "invalid JSON request: %s" % e}]
+        encoded = json.dumps(response, separators=(",", ":")).encode("utf-8")
+        if len(encoded) > MAX_REPLY_BYTES:
+            encoded = b'[{"ok":false,"kind":"platform","error":"reply frame exceeds 256 MiB"}]'
+        sink.write(encoded + b"\n")
+        sink.flush()
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--serve":
+        serve()
+        return
+    request = json.loads(sys.argv[1]) if len(sys.argv) > 1 else json.load(sys.stdin)
+    sys.stdout.write(json.dumps(run_request(request)))
 
 
 if __name__ == "__main__":
