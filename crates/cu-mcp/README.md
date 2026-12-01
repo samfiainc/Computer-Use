@@ -515,8 +515,10 @@ The stdio transport trusts its parent process, which is the client that launched
   because opening a file or an app-specific URL can run code.
 - `launch_app` takes a name, a bundle id, or an absolute path to a `.app` bundle with no `..`
   in it. Other paths are refused.
-- Strings are capped (text 20,000 characters, values 100,000, URLs 8,192 bytes, names 1,024,
-  search text 1,000, selectors 2,000). Waits are capped by `max_wait_ms`, batches at 50 steps.
+- Strings are capped (text 20,000 characters — including the `computer` tool's `text` —
+  values 100,000, URLs 8,192 bytes, names 1,024, search text 1,000, selectors 2,000). One call
+  presses at most 100 keys (`press_key` repeats, `computer` `key` lists). Waits are capped by
+  `max_wait_ms`, batches at 50 steps.
 - `CU_MCP_READ_ONLY`, `CU_MCP_ALLOW` and `CU_MCP_DENY` remove tools outright; a removed tool
   cannot be reached through `batch`, a resource or a prompt.
 

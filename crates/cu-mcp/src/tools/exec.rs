@@ -35,6 +35,8 @@ pub const MAX_URL_CHARS: usize = 8192;
 pub const MAX_NAME_CHARS: usize = 1024;
 /// Longest search text, in bytes.
 pub const MAX_QUERY_CHARS: usize = 1000;
+/// Most key presses one call makes (`press_key` repeats, keys of a `computer` `key` action).
+pub const MAX_KEY_PRESSES: usize = 100;
 
 type R = Result<ToolOutput, ToolError>;
 
@@ -62,7 +64,7 @@ pub(crate) fn call(engine: &Engine, name: &str, args: Option<&Value>, ctx: &Ctx<
     }
 }
 
-fn too_long(what: &str, len: usize, max: usize) -> Result<(), ToolError> {
+pub(super) fn too_long(what: &str, len: usize, max: usize) -> Result<(), ToolError> {
     if len > max {
         return Err(ToolError::Invalid(format!("{what} is too long ({len} > {max})")));
     }
@@ -788,7 +790,7 @@ fn press_key(engine: &Engine, a: KeyArgs, ctx: &Ctx<'_>) -> R {
     too_long("key", a.key.len(), 64)?;
     let parsed = crate::keys::parse_press(&a.key).map_err(|e| ToolError::Invalid(e.to_string()))?;
     let chord: KeyChord = parsed.chord;
-    let repeat = a.repeat.unwrap_or(1).clamp(1, 100);
+    let repeat = a.repeat.unwrap_or(1).clamp(1, MAX_KEY_PRESSES as u32);
     for _ in 0..repeat {
         ctx.check_cancelled()?;
         press(engine, ctx, parsed)?;

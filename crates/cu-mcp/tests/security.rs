@@ -288,6 +288,17 @@ fn deeply_nested_and_oversized_json() {
         assert!(message.contains("too long"), "{tool}: {message}");
     }
     assert!(c.mock.events().is_empty());
+    // The single `computer` tool has the same caps as the granular tools it stands for.
+    let mut computer = Client::with_config(Config { profile: cu_mcp::ToolProfile::Computer, ..quiet() });
+    for action in ["type", "key", "hold_key", "left_click"] {
+        let message = computer.tool_error("computer", json!({ "action": action, "text": long }));
+        assert!(message.contains("too long"), "{action}: {message}");
+    }
+    let message = computer.tool_error("computer", json!({ "action": "key", "text": "a ".repeat(101) }));
+    assert!(message.contains("at most 100"), "{message}");
+    assert!(computer.mock.events().is_empty());
+    computer.ok("computer", json!({ "action": "key", "text": "a ".repeat(100) }));
+    assert_eq!(computer.mock.take_events().len(), 200, "100 presses, each a key down and up");
     assert_eq!(
         c.modern("resources/read", json!({ "uri": format!("computer://{long}") }))["error"]["code"],
         -32602
