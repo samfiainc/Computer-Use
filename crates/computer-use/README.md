@@ -87,9 +87,11 @@ attempted and what the policy answered, and waits run through the finished stack
 
 | | |
 |---|---|
-| `Computer::new()` | the real Mac, in process |
+| `Computer::new()` | the local desktop, in process (macOS, Windows, or Linux/X11) |
 | `Computer::mock()` | an in-memory `MockComputer`: no permissions, no side effects |
 | `Computer::connect()` | a running daemon, which holds the permissions and the warm capture stream |
+| `Computer::connect_osworld(url)` | an OSWorld guest over its HTTP control server (`remote` feature) |
+| `Computer::connect_vnc(url, addr)` | OSWorld control plus direct VNC screen and input (`remote` feature) |
 | `Computer::from_backend(b)` | any `cu_core::Backend` |
 | `.policy(p)` / `.guarded()` | allow / deny lists, off-limits regions, denied chords, rate limits, a kill switch |
 | `.watch_for_user(cfg)` | trip the kill switch when the user presses Escape or takes the mouse (`kill-switch` feature) |
@@ -129,6 +131,17 @@ Everything is on by default except the last two; turn off `default-features` and
 | `agent` | provider tool-schema adapters and an agent loop; `Computer::anthropic_agent` is the fast loop (scripted turns, streamed execution, event-driven settles: see `crates/cu-agent/docs/latency.md`) |
 | `agent-http` (off) | blocking HTTPS transport for the bundled model clients |
 | `kill-switch` (off) | `ComputerBuilder::watch_for_user`: the watcher that trips the kill switch |
+| `remote` (off) | `Computer::connect_osworld` and `Computer::connect_vnc` for OSWorld guests |
+
+On Linux, `Computer::new()` uses the current X11 desktop and reports `Unsupported` for
+Wayland or when `DISPLAY` is unavailable. The local helper needs Python 3 plus `python-xlib`,
+Pillow, `pyautogui`, `pyatspi`, and `lxml`; use `computer_use::linux::diagnostics()` to check
+the active display and helper connection.
+
+For an OSWorld guest, enable `remote` and run `cargo run -p computer-use --example osworld
+--features remote -- http://HOST:15000 [HOST:15900]`. The optional VNC address selects the
+lower-latency screen and input path; the example prints the observed UI and saves a screenshot
+to `target/osworld.png`.
 
 `watch_for_user` in its default polling mode needs no permission. Its event-tap mode needs
 **Input Monitoring**; nothing here asks for it on its own — `build()` fails with
