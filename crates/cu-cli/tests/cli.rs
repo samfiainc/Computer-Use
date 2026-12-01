@@ -600,3 +600,48 @@ fn supervised_policy_asks_on_the_terminal() {
         assert_eq!(rest.contains("\"code\":\"blocked\""), !allowed, "{rest}");
     }
 }
+
+/// Screenshots, recordings and reports hold screen contents: owner-only files and directories.
+#[cfg(unix)]
+#[test]
+fn screen_data_is_written_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |p: &std::path::Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777;
+    let dir = temp_dir("modes");
+    let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+
+    mock_json(&["screenshot", "-o", &p("shot.png")]);
+    assert_eq!(mode(&dir.join("shot.png")), 0o600);
+    mock_json(&["click", "1", "2", "--observe", "screenshot", "--observe-output", &p("after.png")]);
+    assert_eq!(mode(&dir.join("after.png")), 0o600);
+
+    mock_json(&["record", &p("rec/run"), "screenshot", "-o", &p("inner.png")]);
+    for sub in ["rec", "rec/run", "rec/run/frames", "rec/run/trees"] {
+        assert_eq!(mode(&dir.join(sub)), 0o700, "{sub}");
+    }
+    assert_eq!(mode(&dir.join("rec/run/events.jsonl")), 0o600);
+    for f in std::fs::read_dir(dir.join("rec/run/frames")).unwrap() {
+        assert_eq!(mode(&f.unwrap().path()), 0o600);
+    }
+    mock_json(&["report", &p("rec/run"), "--html", "--thumbnails", "-o", &p("report.html")]);
+    assert_eq!(mode(&dir.join("report.html")), 0o600);
+    mock_json(&["trajectory", "view", &p("rec/run"), "-o", &p("view.html")]);
+    assert_eq!(mode(&dir.join("view.html")), 0o600);
+
+    // scrub never writes through a dangling symlink at its output path.
+    std::os::unix::fs::symlink(dir.join("elsewhere"), dir.join("dangling")).unwrap();
+    let o = mock(&["trajectory", "scrub", &p("rec/run"), &p("dangling"), "--packed"]);
+    assert_eq!(code(&o), 2, "{}", stderr(&o));
+    assert!(!dir.join("elsewhere").exists());
+
+    // Nonsense replay speeds are refused; a tiny one does not panic.
+    for speed in ["-1", "nan"] {
+        assert_eq!(code(&mock(&["replay", &p("rec/run"), "--speed", speed])), 2, "{speed}");
+    }
+    std::fs::write(dir.join("two.cu"), "click 1 2\nclick 3 4\n").unwrap();
+    mock_json(&["record", &p("acts"), "run", &p("two.cu")]);
+    std::fs::write(dir.join("checks.txt"), "at end: no errors\n").unwrap();
+    let v = mock_json(&["replay", &p("acts"), "--speed", "1e-300", "--check", &p("checks.txt")]);
+    assert_eq!(v["result"]["checks_passed"], true, "{v}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -205,6 +205,9 @@ fn read_assertions(path: &str) -> Result<Assertions> {
 pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let traj = Arc::new(open(p.arg(0))?);
     let speed = p.num::<f64>("speed")?.unwrap_or(1.0);
+    if speed.is_nan() || speed < 0.0 {
+        return Err(Error::InvalidArgument(format!("--speed must be 0 or more, got {speed}")));
+    }
     let assertions = p.get("check").map(read_assertions).transpose()?;
     let options =
         ReplayerOptions { speed, stop_on_error: !p.has("keep-going"), ..ReplayerOptions::default() };
@@ -252,9 +255,7 @@ pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let mut completed = true;
     for gap_us in gaps {
         if speed > 0.0 {
-            // The recorded pace, scaled, and never more than two seconds of idling per step.
-            let pause = std::time::Duration::from_micros(gap_us).div_f64(speed);
-            std::thread::sleep(pause.min(std::time::Duration::from_secs(2)));
+            std::thread::sleep(check_pause(gap_us, speed));
         }
         let Some(outcome) = replayer.step(&recording) else { break };
         let failed = matches!(outcome.status, StepStatus::Failed(_) | StepStatus::VerifyFailed);
@@ -316,6 +317,13 @@ pub fn replay(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     ))
 }
 
+/// How long `replay --check` idles before a step: the recorded gap scaled by `speed`, never
+/// more than two seconds (also when a tiny speed overflows the division).
+fn check_pause(gap_us: u64, speed: f64) -> std::time::Duration {
+    let max = std::time::Duration::from_secs(2);
+    std::time::Duration::try_from_secs_f64(gap_us as f64 / 1e6 / speed).map_or(max, |d| d.min(max))
+}
+
 pub fn report(_ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let traj = open(p.arg(0))?;
     let summary = traj.summary();
@@ -330,7 +338,7 @@ pub fn report(_ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let mut value = json!({ "format": kind, "summary": summary_value(&summary) });
     match p.get("output") {
         Some(path) => {
-            std::fs::write(path, body.as_bytes())?;
+            crate::output::write_private(path, body.as_bytes())?;
             value["path"] = json!(path);
             Ok(Out::new(value, format!("wrote {path}")))
         }
@@ -388,7 +396,9 @@ pub fn trajectory(_ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         "scrub" => {
             arity(3, "scrub IN OUT")?;
             let (input, output) = (p.arg(1), p.arg(2));
-            if std::path::Path::new(output).exists() {
+            // `symlink_metadata`, not `exists`: a dangling symlink "does not exist" but would
+            // still be written through.
+            if std::fs::symlink_metadata(output).is_ok() {
                 return Err(Error::InvalidArgument(format!(
                     "{output} already exists; scrub writes a new copy and never overwrites"
                 )));
@@ -438,5 +448,19 @@ pub fn trajectory(_ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         other => {
             Err(Error::InvalidArgument(format!("unknown trajectory action {other:?} (diff, scrub, view)")))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn check_pause_is_capped_and_never_panics() {
+        assert_eq!(check_pause(1_000_000, 2.0), Duration::from_millis(500));
+        assert_eq!(check_pause(60_000_000, 1.0), Duration::from_secs(2));
+        assert_eq!(check_pause(1, 1e-300), Duration::from_secs(2));
+        assert_eq!(check_pause(1_000_000, f64::INFINITY), Duration::ZERO);
     }
 }

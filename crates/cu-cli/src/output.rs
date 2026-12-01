@@ -27,6 +27,17 @@ impl Out {
     }
 }
 
+/// Write `bytes` to a file the user named (`-o PATH`). Screenshots and reports show what was
+/// on screen, so a new file is created owner-only (`0600` on Unix). Like a shell redirect it
+/// follows symlinks (`-o /dev/stdout` works) and leaves an existing file's permissions alone.
+pub fn write_private(path: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)?.write_all(bytes)
+}
+
 /// Process exit code for an error, derived from [`Error::code`] so it stays stable.
 pub fn exit_code(e: &Error) -> i32 {
     match e.code() {
