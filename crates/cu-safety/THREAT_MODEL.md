@@ -191,6 +191,14 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | In-place edits of the log through an editor that writes in place | residual R5 |  |
 | Flooding to rotate evidence away | bounded by the rate limit; residual R5 |  |
 
+### Policy files
+
+| Attack / mistake | Status | Test |
+|---|---|---|
+| Misspelt section or key (`[app]`, `deny_chord`) silently ignored | fixed (unknown fields refused) | `unknown_keys_are_rejected` |
+| NaN / infinite / negative limits and rectangles, empty patterns | fixed (refused at load) | `invalid_policies_are_rejected` |
+| A stray space in an app or menu-title entry (`" Terminal"`) that then matches nothing | fixed (trimmed) | `stray_spaces_in_name_lists_still_match` |
+
 ### Time of check / time of use (P9)
 
 | Gap | Status | Test |

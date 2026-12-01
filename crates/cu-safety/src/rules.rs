@@ -530,13 +530,16 @@ impl CompiledPolicy {
                 }
             }
         }
+        // App names and bundle ids never start or end with spaces, and menu labels are compared
+        // trimmed, so a stray space in the policy must not make an entry match nothing.
+        let names = |list: &[String]| PatternSet::new(&trimmed(list), Pattern::new);
         let literal: Vec<String> =
-            policy.apps.allow.iter().filter(|p| !p.contains(['*', '?'])).cloned().collect();
+            trimmed(&policy.apps.allow).into_iter().filter(|p| !p.contains(['*', '?'])).collect();
         Ok(Self {
             denied_chords,
             explicit_allow: PatternSet::new(&literal, Pattern::new),
-            terminal_apps: PatternSet::new(&policy.terminals.apps, Pattern::new),
-            element_titles: PatternSet::new(&policy.elements.deny_titles, Pattern::new),
+            terminal_apps: names(&policy.terminals.apps),
+            element_titles: names(&policy.elements.deny_titles),
             file_types: policy
                 .urls
                 .deny_file_types
@@ -544,11 +547,11 @@ impl CompiledPolicy {
                 .map(|t| t.trim().trim_start_matches('.').to_ascii_lowercase())
                 .filter(|t| !t.is_empty())
                 .collect(),
-            app_allow: PatternSet::new(&policy.apps.allow, Pattern::new),
-            app_deny: PatternSet::new(&policy.apps.deny, Pattern::new),
+            app_allow: names(&policy.apps.allow),
+            app_deny: names(&policy.apps.deny),
             title_deny: PatternSet::new(&policy.windows.deny_titles, Pattern::substring),
-            sensitive_apps: PatternSet::new(&policy.sensitive.apps, Pattern::new),
-            settings_apps: PatternSet::new(&policy.sensitive.settings_apps, Pattern::new),
+            sensitive_apps: names(&policy.sensitive.apps),
+            settings_apps: names(&policy.sensitive.settings_apps),
             settings_panes: PatternSet::new(&policy.sensitive.settings_panes, Pattern::substring),
             sensitive_titles: PatternSet::new(&policy.sensitive.titles, Pattern::substring),
             allow_domains: policy.urls.allow_domains.iter().map(|d| DomainPattern::new(d)).collect(),
@@ -1045,6 +1048,10 @@ pub(crate) fn same_app_name(a: &str, b: &str) -> bool {
     }
 }
 
+fn trimmed(list: &[String]) -> Vec<String> {
+    list.iter().map(|s| s.trim().to_string()).collect()
+}
+
 fn finite(p: Point) -> bool {
     p.x.is_finite() && p.y.is_finite()
 }
@@ -1525,6 +1532,23 @@ mod tests {
             let d = policy.check_launch(&op, app);
             assert_eq!(outcome(&d), *want, "{app:?}: {d:?}");
         }
+    }
+
+    #[test]
+    fn stray_spaces_in_name_lists_still_match() {
+        let policy = compiled(|p| {
+            p.apps.deny = vec![" Terminal ".into()];
+            p.terminals.apps = vec!["\tcom.example.Shell".into()];
+            p.elements.deny_titles = vec!["Quit ".into()];
+        });
+        let terminal = TargetView { app_name: Some("Terminal"), ..TargetView::default() };
+        assert!(policy.app_denied(&terminal).is_some());
+        let shell = TargetView { bundle_id: Some("com.example.Shell"), ..TargetView::default() };
+        assert_eq!(outcome(&policy.check_terminal(&shell)), Want::Confirm);
+        assert!(policy.element_denied(Some("Quit")).is_some());
+        let allow = compiled(|p| p.apps.allow = vec!["Safari ".into()]);
+        let safari = TargetView { app_name: Some("Safari"), ..TargetView::default() };
+        assert!(allow.app_denied(&safari).is_none());
     }
 
     #[test]
