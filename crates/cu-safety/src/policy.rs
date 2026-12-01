@@ -113,7 +113,9 @@ pub struct KeyRules {
     pub deny_chords: Vec<KeyChord>,
     /// Raw virtual keycodes (`raw:NN`) can reach keys with no name (power, eject), so they are
     /// refused unless this is set. Even when allowed, raw codes of US-ANSI keys are matched
-    /// against the denied chords as the keys they are (`cmd+raw:12` is `cmd+q`).
+    /// against the denied chords as the keys they are (`cmd+raw:12` is `cmd+q`), as are native
+    /// Windows virtual keys (`raw:0x8051` is Q) on Windows; the Windows key itself is always
+    /// refused there.
     pub allow_raw_keycodes: bool,
     /// Also refuse the built-in list of system shortcuts no agent needs and that bypass other
     /// rules: lock screen, log out, the force-quit dialog, emptying the trash, and the

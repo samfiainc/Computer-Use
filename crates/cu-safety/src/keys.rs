@@ -20,9 +20,20 @@ pub(crate) fn canonical_key(key: Key) -> Key {
             c if c.is_ascii_uppercase() => Key::Char(c),
             c => Key::Char(fold(c)),
         },
-        Key::Raw(code) => raw_key(code).unwrap_or(key),
+        Key::Raw(code) => raw_key(code, cfg!(windows)).unwrap_or(key),
         other => other,
     }
+}
+
+/// True for the Windows key. The input driver presses it for `raw:54` (the right Command
+/// keycode) and for native virtual keys `VK_LWIN` / `VK_RWIN`; the rules have no modifier for
+/// it (`cmd` is Ctrl on Windows), so chords held with it cannot be matched.
+pub(crate) fn is_windows_key(key: Key) -> bool {
+    windows_key_on(key, cfg!(windows))
+}
+
+fn windows_key_on(key: Key, windows: bool) -> bool {
+    windows && matches!(key, Key::Raw(54 | 0x805B | 0x805C))
 }
 
 fn fold(c: char) -> char {
@@ -120,8 +131,74 @@ pub(crate) fn modifier_of(key: Key) -> Option<Modifiers> {
 }
 
 /// US-ANSI virtual keycodes (`kVK_*` from `HIToolbox/Events.h`) as keys. Keypad keys map to
-/// the characters they type, which over- rather than under-matches.
-fn raw_key(code: u16) -> Option<Key> {
+/// the characters they type, which over- rather than under-matches. On Windows the driver also
+/// takes native virtual keys (`0x8000 | VK_*`), and `raw:54` is the Windows key, not Command.
+fn raw_key(code: u16, windows: bool) -> Option<Key> {
+    if windows {
+        if code & 0x8000 != 0 {
+            return native_vk_key(code & 0xFF);
+        }
+        if code == 54 {
+            return None;
+        }
+    }
+    mac_raw_key(code)
+}
+
+/// Windows virtual-key codes (`VK_*` from `WinUser.h`) as keys, on a US layout.
+fn native_vk_key(vk: u16) -> Option<Key> {
+    let byte = u8::try_from(vk).ok()?;
+    Some(match byte {
+        b'A'..=b'Z' => Key::Char(char::from(byte).to_ascii_lowercase()),
+        b'0'..=b'9' => Key::Char(char::from(byte)),
+        0x60..=0x69 => Key::Char(char::from(b'0' + (byte - 0x60))),
+        0x70..=0x87 => Key::F(byte - 0x6F),
+        0x08 => Key::Delete,
+        0x09 => Key::Tab,
+        0x0D => Key::Return,
+        0x10 | 0xA0 | 0xA1 => Key::Shift,
+        0x11 | 0xA2 | 0xA3 => Key::Control,
+        0x12 | 0xA4 | 0xA5 => Key::Alt,
+        0x14 => Key::CapsLock,
+        0x1B => Key::Escape,
+        0x20 => Key::Space,
+        0x21 => Key::PageUp,
+        0x22 => Key::PageDown,
+        0x23 => Key::End,
+        0x24 => Key::Home,
+        0x25 => Key::Left,
+        0x26 => Key::Up,
+        0x27 => Key::Right,
+        0x28 => Key::Down,
+        0x2D => Key::Help,
+        0x2E => Key::ForwardDelete,
+        0x6A => Key::Char('*'),
+        0x6B => Key::Char('+'),
+        0x6D => Key::Char('-'),
+        0x6E => Key::Char('.'),
+        0x6F => Key::Char('/'),
+        0xAD => Key::Mute,
+        0xAE => Key::VolumeDown,
+        0xAF => Key::VolumeUp,
+        0xB0 => Key::NextTrack,
+        0xB1 => Key::PreviousTrack,
+        0xB3 => Key::PlayPause,
+        0xBA => Key::Char(';'),
+        0xBB => Key::Char('='),
+        0xBC => Key::Char(','),
+        0xBD => Key::Char('-'),
+        0xBE => Key::Char('.'),
+        0xBF => Key::Char('/'),
+        0xC0 => Key::Char('`'),
+        0xDB => Key::Char('['),
+        0xDC => Key::Char('\\'),
+        0xDD => Key::Char(']'),
+        0xDE => Key::Char('\''),
+        _ => return None,
+    })
+}
+
+fn mac_raw_key(code: u16) -> Option<Key> {
     const LETTERS: &[(u16, char)] = &[
         (0, 'a'),
         (1, 's'),
@@ -341,5 +418,33 @@ mod tests {
         assert_eq!(canonical_key(Key::Raw(200)), Key::Raw(200));
         assert_eq!(canonical_key(Key::Raw(36)), Key::Return);
         assert_eq!(canonical_key(Key::Raw(99)), Key::F(3));
+    }
+
+    #[test]
+    fn windows_raw_keycodes() {
+        // Native virtual keys are the keys they name; raw:54 is the Windows key, not cmd.
+        for (code, key) in [
+            (0x8051, Key::Char('q')),
+            (0x8073, Key::F(4)),
+            (0x8012, Key::Alt),
+            (0x80A2, Key::Control),
+            (0x801B, Key::Escape),
+            (0x802E, Key::ForwardDelete),
+            (0x8034, Key::Char('4')),
+            (0x8063, Key::Char('3')),
+            (0x80DC, Key::Char('\\')),
+            (12, Key::Char('q')),
+            (55, Key::Command),
+        ] {
+            assert_eq!(raw_key(code, true), Some(key), "{code:#x}");
+        }
+        assert_eq!(raw_key(54, true), None);
+        assert_eq!(raw_key(0x80FF, true), None);
+        assert_eq!(raw_key(54, false), Some(Key::Command));
+        assert_eq!(raw_key(0x8051, false), None);
+        for key in [Key::Raw(54), Key::Raw(0x805B), Key::Raw(0x805C)] {
+            assert!(windows_key_on(key, true) && !windows_key_on(key, false), "{key:?}");
+        }
+        assert!(!windows_key_on(Key::Raw(55), true) && !windows_key_on(Key::Command, true));
     }
 }

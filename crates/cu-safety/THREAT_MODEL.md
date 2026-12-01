@@ -82,6 +82,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Shifted symbols: `cmd+#` = `cmd+shift+3`, `ctrl+cmd+$` = clipboard screenshot | fixed | same |
 | Raw keycodes `cmd+raw:12` (= `cmd+q`), even with `allow_raw_keycodes` | fixed (US-ANSI map) | same |
 | Holding cmd by raw keycode `raw:55`, then `q` | fixed | same |
+| Windows, with `allow_raw_keycodes`: native virtual keys (`raw:0x8051` = Q, `raw:0x8073` = F4) and the Windows key (`raw:54`, which the guard read as cmd = Ctrl), e.g. Win+R | fixed (native keys mapped; the Windows key refused) | `keys::tests::windows_raw_keycodes` |
 | Control characters as keys: `cmd+alt+\u{1b}` = force quit, `\u{7f}` = delete | fixed | same, `keys::tests` |
 | Separate key-down / key-up, modifiers held across actions | fixed (first pass) | `denied_chords_cannot_be_assembled_from_parts` |
 | `type_text` while cmd / ctrl / alt is held (every character becomes a shortcut) | fixed | `typing_while_a_modifier_is_held` |

@@ -654,6 +654,13 @@ impl CompiledPolicy {
         if matches!(chord.key, Key::Raw(_)) && !keys.allow_raw_keycodes {
             return Decision::Deny(format!("raw keycode {} is not allowed", chord.key));
         }
+        if crate::keys::is_windows_key(chord.key) {
+            return Decision::Deny(format!(
+                "key {} is the Windows key: it opens the Start menu and Win+R runs any command, \
+                 and chords held with it cannot be matched",
+                chord.key
+            ));
+        }
         let key = canonical_key(chord.key);
         if key.is_modifier() {
             return Decision::Allow;
