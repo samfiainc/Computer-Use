@@ -105,12 +105,12 @@ fn replay_steps_in_scripts_and_sessions_are_gated_too() {
     let dir = temp_dir("gate-script");
     let t = risky_trajectory(&dir);
 
-    let script = write(&dir, "replay.cu", &format!("replay {t} --speed 0\n"));
+    let script = write(&dir, "replay.cu", &format!("replay '{t}' --speed 0\n"));
     let o = mock(&["run", script.to_str().unwrap()]);
     assert_eq!(code(&o), 2, "{}", stderr(&o));
     assert!(stderr(&o).contains("replay needs confirmation"), "{}", stderr(&o));
 
-    let script = write(&dir, "replay-yes.cu", &format!("replay {t} --speed 0 --yes\n"));
+    let script = write(&dir, "replay-yes.cu", &format!("replay '{t}' --speed 0 --yes\n"));
     let v = mock_json(&["run", script.to_str().unwrap()]);
     assert_eq!(v["result"]["failed"], 0, "{v}");
 
@@ -123,8 +123,8 @@ fn replay_steps_in_scripts_and_sessions_are_gated_too() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    writeln!(stdin, "replay {t} --speed 0").unwrap();
-    writeln!(stdin, "replay {t} --speed 0 -y").unwrap();
+    writeln!(stdin, "replay '{t}' --speed 0").unwrap();
+    writeln!(stdin, "replay '{t}' --speed 0 -y").unwrap();
     drop(stdin);
     let o = child.wait_with_output().unwrap();
     let answers: Vec<serde_json::Value> =
