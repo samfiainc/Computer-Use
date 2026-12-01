@@ -215,6 +215,7 @@ dependencies = [
  "cu-mcp",
  "cu-observe",
  "cu-ocr",
+ "cu-osworld",
  "cu-query",
  "cu-record",
  "cu-safety",
@@ -473,6 +474,7 @@ dependencies = [
  "cu-image",
  "cu-mcp",
  "cu-observe",
+ "cu-osworld",
  "cu-query",
  "cu-record",
  "cu-safety",
@@ -559,6 +561,15 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "windows",
+]
+
+[[package]]
+name = "cu-linux"
+version = "0.1.0"
+dependencies = [
+ "cu-core",
+ "cu-osworld",
+ "serde_json",
 ]
 
 [[package]]

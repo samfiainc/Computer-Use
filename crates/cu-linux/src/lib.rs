@@ -1,0 +1,139 @@
+//! Local Linux desktop support through X11 and the shared OSWorld guest helper.
+//!
+//! Requires an X11 session, Python 3 and the helper's Python dependencies (`python-xlib`,
+//! Pillow, `pyautogui`, `pyatspi`, and `lxml`). Wayland sessions are explicitly unsupported.
+//! There is no OCR backend.
+//!
+//! ```no_run
+//! let backend = cu_linux::connect()?;
+//! let frame = backend.screenshot()?;
+//! # Ok::<(), cu_core::Error>(())
+//! ```
+
+use std::env;
+use std::sync::Arc;
+
+use cu_core::{Backend, Error, Result};
+use cu_osworld::{Guest, GuestAccessibility, GuestApps, GuestInput, GuestScreen};
+use serde_json::Value;
+
+/// Local Linux X11 session details after the helper has connected successfully.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostics {
+    /// The X11 display selected by the current process.
+    pub display: String,
+    /// Main screen dimensions in pixels (also logical points on X11).
+    pub width: u32,
+    pub height: u32,
+    /// Process id of the persistent Python helper.
+    pub helper_pid: u32,
+}
+
+/// Build and connect the local X11 backend.
+pub fn backend() -> Result<Backend> {
+    connect()
+}
+
+/// Connect the local X11 backend and verify that its persistent helper can reach the desktop.
+pub fn connect() -> Result<Backend> {
+    ensure_x11()?;
+    let guest = Arc::new(Guest::local()?);
+    Ok(backend_for(guest))
+}
+
+/// Check X11 connectivity and return the active display dimensions and helper process id.
+pub fn diagnostics() -> Result<Diagnostics> {
+    ensure_x11()?;
+    let guest = Guest::local()?;
+    let ping = guest.call_one(serde_json::json!({ "op": "ping" }))?;
+    Ok(parse_diagnostics(&ping, env::var("DISPLAY").ok().unwrap_or_default()))
+}
+
+fn backend_for(guest: Arc<Guest>) -> Backend {
+    Backend {
+        screen: Arc::new(GuestScreen::new(guest.clone())),
+        input: Arc::new(GuestInput::new(guest.clone()).with_type_interval(0.0)),
+        accessibility: Arc::new(GuestAccessibility::new(guest.clone())),
+        apps: Arc::new(GuestApps::new(guest)),
+        ocr: None,
+    }
+}
+
+fn ensure_x11() -> Result<()> {
+    ensure_x11_env(
+        env::var("XDG_SESSION_TYPE").ok().as_deref(),
+        env::var_os("WAYLAND_DISPLAY").is_some(),
+        env::var("DISPLAY").ok().as_deref(),
+    )
+}
+
+fn ensure_x11_env(session_type: Option<&str>, wayland_display: bool, display: Option<&str>) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (session_type, wayland_display, display);
+        return Err(Error::Unsupported("the local Linux backend requires Linux".into()));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if session_type.is_some_and(|session| session.eq_ignore_ascii_case("wayland")) || wayland_display {
+            return Err(Error::Unsupported(
+                "Wayland sessions are unsupported; use an X11 session to connect cu-linux".into(),
+            ));
+        }
+        if display.is_none_or(str::is_empty) {
+            return Err(Error::Unsupported(
+                "the local Linux backend requires an accessible X11 DISPLAY".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn parse_diagnostics(ping: &Value, fallback_display: String) -> Diagnostics {
+    Diagnostics {
+        display: ping
+            .get("display")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&fallback_display)
+            .to_string(),
+        width: ping.get("width").and_then(Value::as_u64).unwrap_or_default() as u32,
+        height: ping.get("height").and_then(Value::as_u64).unwrap_or_default() as u32,
+        helper_pid: ping.get("pid").and_then(Value::as_u64).unwrap_or_default() as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_wayland_even_if_xwayland_display_exists() {
+        let err = ensure_x11_env(Some("wayland"), true, Some(":0")).unwrap_err();
+        assert_eq!(err.code(), "unsupported");
+        assert!(err.to_string().contains("Wayland"));
+    }
+
+    #[test]
+    fn rejects_missing_x11_display() {
+        let err = ensure_x11_env(Some("x11"), false, None).unwrap_err();
+        assert_eq!(err.code(), "unsupported");
+        assert!(err.to_string().contains("DISPLAY"));
+    }
+
+    #[test]
+    fn parses_helper_diagnostics() {
+        let got = parse_diagnostics(
+            &serde_json::json!({"display": ":7", "width": 1920, "height": 1080, "pid": 42}),
+            ":0".into(),
+        );
+        assert_eq!(got, Diagnostics { display: ":7".into(), width: 1920, height: 1080, helper_pid: 42 });
+    }
+
+    #[test]
+    fn uses_environment_display_when_helper_omits_it() {
+        let got = parse_diagnostics(&Value::Null, ":0".into());
+        assert_eq!(got.display, ":0");
+        assert_eq!((got.width, got.height, got.helper_pid), (0, 0, 0));
+    }
+}
