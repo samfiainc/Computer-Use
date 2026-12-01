@@ -769,7 +769,8 @@ mod tests {
         use std::io::{Read as _, Write as _};
         let dir = std::env::temp_dir().join(format!("cu-daemon-eos-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let listener = bind_private_socket(&dir.join("e.sock")).unwrap();
+        let path = dir.join("e.sock");
+        let listener = bind_private_socket(&path).unwrap();
         let endings =
             [Ending::Shutdown, Ending::CloseOnly, Ending::ShutdownWrite, Ending::ShutdownNoReadTimeout];
         let mut ended = [0u32; 4];
@@ -777,7 +778,7 @@ mod tests {
         for round in 0..2400 {
             let which = round % endings.len();
             let ending = endings[which];
-            let client = UnixStream::connect(dir.join("e.sock")).unwrap();
+            let client = UnixStream::connect(&path).unwrap();
             let server = Stream::Unix(listener.accept().unwrap().0);
             let worker = std::thread::spawn(move || {
                 server.tune().unwrap();
