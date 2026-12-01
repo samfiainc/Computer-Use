@@ -239,6 +239,10 @@ struct Resolved {
     element: Option<Element>,
     /// Set by `verify_after` when the frontmost app changed during delivery.
     note: Option<String>,
+    /// A drag that may open a menu on the way (it starts on the menu bar, a menu, the Dock, or
+    /// uses another button than the left): its release point is checked once the button is
+    /// down and the menu is open.
+    check_release: bool,
 }
 
 impl Resolved {
@@ -491,7 +495,7 @@ impl Shared {
         );
         let regions = pointer && !policy.policy().regions.deny.is_empty();
         let titles = policy.checks_element_titles()
-            && matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. });
+            && matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. } | Op::Drag { .. });
         let audited = self.audit.is_some() && (!op.is_read() || self.reads().audited);
         if !enforce && !regions && !titles && !audited {
             return Ok(decision);
@@ -564,7 +568,10 @@ impl Shared {
             | Op::Scroll { at: p, .. } => {
                 consider(snapshot.at_point(*p), None, &mut worst);
             }
-            Op::Drag { path, .. } => {
+            Op::Drag { path, button } => {
+                if let Some(start) = path.first().filter(|_| path.len() > 1) {
+                    resolved.check_release = self.may_open_menu(&snapshot, *start, *button);
+                }
                 // A drag acts where it starts and where it ends; on the way it may not pass over
                 // a denied window, and what it drops into a terminal is typed there.
                 let ends = [path.first(), path.last().filter(|_| path.len() > 1)];
@@ -696,6 +703,17 @@ impl Shared {
         }
         let element = self.inner.accessibility.element_at(p).ok()?;
         self.check_element(&element, Some(view))
+    }
+
+    /// Whether pressing `button` at `p` may open a menu whose items the release then picks:
+    /// the menu bar or an open menu (no window, or one off the normal layer), the Dock (press
+    /// and hold), or any button but the left (context menus).
+    fn may_open_menu(&self, snapshot: &Snapshot, p: Point, button: MouseButton) -> bool {
+        let candidate = snapshot.at_point(p);
+        let dock = self.policy.has_target_rules() && is_dock(&view_of(snapshot, candidate, None));
+        let window = candidate.window.map(|i| &snapshot.windows[i]);
+        let menu = window.is_none_or(|w| w.layer != 0) || button != MouseButton::Left;
+        dock || (self.policy.checks_element_titles() && menu)
     }
 
     /// Element-title rules, and for Dock items the app rules applied to the item's name.
@@ -1115,10 +1133,18 @@ impl Shared {
     }
 
     /// A drag with its pauses taken here, so the kill switch is honoured between steps. While
-    /// it runs the button is registered as held, so an abort releases it at once.
-    fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
+    /// it runs the button is registered as held, so an abort releases it at once. With
+    /// `check_release`, the element under the release point is checked once the button is
+    /// down (a menu may have opened); if it is refused the button is let go where it went down.
+    fn drag(
+        &self,
+        path: &[Point],
+        button: MouseButton,
+        duration: Duration,
+        check_release: bool,
+    ) -> Result<()> {
         let input = &self.inner.input;
-        if duration.is_zero() {
+        if duration.is_zero() && !check_release {
             // Nothing to interrupt: let the backend do it its own way.
             return input.drag(path, button, duration);
         }
@@ -1143,6 +1169,25 @@ impl Shared {
             }
             Ok(())
         });
+        let refused = match &moved {
+            Ok(()) if check_release => {
+                let (snapshot, _) = self.snapshot(self.clock.now(), true);
+                self.check_point_element(at, &snapshot, snapshot.at_point(at))
+            }
+            _ => None,
+        };
+        let moved = match refused {
+            Some(reason) => {
+                let reason =
+                    format!("{reason}; the button was released at ({}, {}) instead", first.x, first.y);
+                if at != first {
+                    let _ = input.mouse_drag_to(first, button);
+                }
+                at = first;
+                Err(Error::Blocked(reason))
+            }
+            None => moved,
+        };
         // The abort hook may already have let go; release only if the button is still ours.
         let still_held = {
             let mut held = lock(&self.held);
@@ -1247,7 +1292,7 @@ impl Shared {
             }
             (Action::Drag { path, button, duration_ms }, _) => self.gate(
                 &op,
-                |_| self.drag(path, *button, Duration::from_millis(u64::from(*duration_ms))),
+                |r| self.drag(path, *button, Duration::from_millis(u64::from(*duration_ms)), r.check_release),
                 done,
             ),
             (Action::TypeText { text }, _) => self.gate(&op, |r| self.type_text(text, r.candidate.pid), done),
@@ -1387,7 +1432,7 @@ impl InputDriver for GuardedInput {
 
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Drag { path, button }, |_| s.drag(path, button, duration), || Ok(()))
+        s.gate(&Op::Drag { path, button }, |r| s.drag(path, button, duration, r.check_release), || Ok(()))
     }
 
     fn perform(&self, action: &Action) -> Result<()> {

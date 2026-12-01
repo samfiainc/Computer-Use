@@ -963,6 +963,49 @@ fn menu_items_behind_denied_chords() {
     backend.perform(&Action::click(Point::new(300.0, 30.0))).unwrap();
 }
 
+/// E2b: the same press-drag-release as one drag action, from the menu bar or an open menu
+/// (and with any button, which opens context menus). The menu only opens once the button is
+/// down, so the release point is checked then, and the button let go where it went down.
+#[test]
+fn drag_through_a_menu_to_a_denied_item() {
+    let mock = menu_world();
+    let (_g, backend) = guarded(&mock, |_| {});
+    let log_out = Point::new(300.0, 84.0);
+    for (start, button, duration_ms) in [
+        (Point::new(300.0, 10.0), MouseButton::Left, 0), // the menu bar: no window
+        (Point::new(300.0, 30.0), MouseButton::Left, 0), // an open menu
+        (Point::new(300.0, 30.0), MouseButton::Left, 40),
+        (SAFE, MouseButton::Right, 0), // a context menu
+    ] {
+        mock.take_events();
+        let drag = Action::Drag { path: vec![start, log_out], button, duration_ms };
+        let reason = blocked(backend.perform(&drag));
+        assert!(reason.contains("Log Out Sam"), "{reason}");
+        let events = mock.events();
+        let released_at = events.iter().rev().find_map(|e| match e {
+            InputEvent::MouseUp { at, .. } => Some(*at),
+            _ => None,
+        });
+        assert_eq!(released_at, Some(start), "{events:?}");
+    }
+    // Harmless items and ordinary drags still work.
+    let about = Point::new(300.0, 30.0);
+    backend
+        .perform(&Action::Drag {
+            path: vec![Point::new(300.0, 10.0), about],
+            button: MouseButton::Left,
+            duration_ms: 0,
+        })
+        .unwrap();
+    backend
+        .perform(&Action::Drag {
+            path: vec![SAFE, Point::new(600.0, 400.0)],
+            button: MouseButton::Left,
+            duration_ms: 0,
+        })
+        .unwrap();
+}
+
 // ---------------------------------------------------------------------------------------------
 // T: terminal-style apps
 // ---------------------------------------------------------------------------------------------

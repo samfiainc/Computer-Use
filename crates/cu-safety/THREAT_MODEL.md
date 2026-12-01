@@ -96,6 +96,7 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Holding or streaming Escape to mask the user's stop key from a poll-mode watcher | fixed when watched | `the_stop_key_cannot_be_masked` |
 | Dictation (double-press fn) | by design: needs the user's voice; `fn` alone is a modifier |  |
 | Quit / Log Out / Shut Down **menu items** (same effect as the denied chord) | fixed (`elements.deny_titles`, AX press and menu clicks) | `menu_items_behind_denied_chords` |
+| The same items picked by one `drag` action: press on the menu bar (or the Dock, or right-press for a context menu), drag to *Log Out…*, release | fixed (release point checked once the button is down; let go where it went down) | `drag_through_a_menu_to_a_denied_item` |
 
 ### Reaching denied apps indirectly (P2, P3)
 
