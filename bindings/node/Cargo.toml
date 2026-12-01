@@ -3,7 +3,7 @@ name = "computer-use-node"
 description = "Node.js bindings (napi-rs) for the computer-use toolkit"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.88"
 repository = "https://github.com/samfiainc/Computer-Use"
 publish = false
 
