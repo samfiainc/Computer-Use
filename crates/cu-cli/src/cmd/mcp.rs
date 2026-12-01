@@ -316,6 +316,12 @@ fn client_config(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     if ctx.g.mock {
         args.push("--mock".into());
     }
+    if let Some(url) = &ctx.g.osworld_url {
+        args.extend(["--osworld".into(), url.clone()]);
+    }
+    if let Some(addr) = &ctx.g.osworld_vnc {
+        args.extend(["--vnc".into(), addr.clone()]);
+    }
     if let Some(policy) = &ctx.g.policy {
         let policy = if crate::cmd::policy::is_preset(policy) {
             policy.clone()
@@ -342,10 +348,15 @@ fn client_config(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         lines.push(format!("\n# or, from a shell:\n{cli}"));
     }
     if launch.http.is_some() {
+        let mut server_args = launch.args.clone();
+        server_args.push("--http".into());
+        if let Some(addr) = p.get("addr") {
+            server_args.extend(["--addr".into(), addr.to_string()]);
+        }
         lines.push(format!(
-            "\n# start the server first: {} mcp --http{}",
+            "\n# start the server first: {} {}",
             shell_quote(&launch.command),
-            p.get("addr").map(|a| format!(" --addr {a}")).unwrap_or_default()
+            server_args.iter().map(|arg| shell_quote(arg)).collect::<Vec<_>>().join(" ")
         ));
     }
     lines.push(format!("\n# {verified}"));
