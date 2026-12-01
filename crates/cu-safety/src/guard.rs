@@ -17,7 +17,7 @@ use crate::keys::{canonical_key, modifier_of};
 use crate::policy::Policy;
 use crate::rate::{Clock, RateLimiter, SessionLimits, SystemClock};
 use crate::redact::{redact_frame, redaction_rects};
-use crate::rules::{CompiledPolicy, Decision, Op, ReadTarget, TargetView};
+use crate::rules::{launch_stem, same_app_name, CompiledPolicy, Decision, Op, ReadTarget, TargetView};
 
 /// What a [`Confirmer`] is asked to approve.
 #[derive(Debug, Clone, Copy)]
@@ -279,10 +279,15 @@ struct Shared {
     redacts_frames: bool,
 }
 
-/// `Foo` for `/Applications/Foo.app`; the input itself when it is not a path.
-fn launch_stem(app: &str) -> &str {
-    let name = app.trim_end_matches('/').rsplit('/').next().unwrap_or(app);
-    name.strip_suffix(".app").unwrap_or(name)
+/// Whether a launch of `spec` (already trimmed) may resolve to the running `app`. Launchers
+/// match names loosely (case, spacing, punctuation, a `.app` suffix in any case) and bundle
+/// ids without regard to case, so the guard does too.
+fn launch_names(app: &AppInfo, spec: &str) -> bool {
+    let stem = launch_stem(spec);
+    same_app_name(&app.name, spec)
+        || same_app_name(&app.name, stem)
+        || app.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(spec))
+        || app.path.as_deref().is_some_and(|p| p.trim_end_matches('/') == spec.trim_end_matches('/'))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -607,21 +612,21 @@ impl Shared {
             Op::Launch { app } => {
                 // If the app is already running its full identity (name and bundle id) is
                 // known; otherwise only the string the caller gave can be matched.
-                let stem = launch_stem(app);
-                let running = snapshot.apps.iter().position(|a| {
-                    a.name == *app
-                        || a.name == stem
-                        || a.bundle_id.as_deref() == Some(*app)
-                        || a.path.as_deref() == Some(*app)
-                });
-                match running {
-                    Some(index) => {
-                        let candidate =
-                            Candidate { window: None, app: Some(index), pid: Some(snapshot.apps[index].pid) };
-                        consider(candidate, None, &mut worst);
+                // Every running app the spec may name is judged; the strictest verdict wins.
+                let spec = app.trim();
+                let mut running = false;
+                for (index, found) in snapshot.apps.iter().enumerate() {
+                    if launch_names(found, spec) {
+                        running = true;
+                        consider(
+                            Candidate { window: None, app: Some(index), pid: Some(found.pid) },
+                            None,
+                            &mut worst,
+                        );
                     }
-                    None if enforce => worst = worst.and(policy.check_launch(op, app)),
-                    None => {}
+                }
+                if !running && enforce {
+                    worst = worst.and(policy.check_launch(op, spec));
                 }
             }
             Op::Activate { pid } | Op::Quit { pid } => {
@@ -811,6 +816,25 @@ impl Shared {
                 decision.reason().unwrap_or("it now needs confirmation")
             )),
             Err(e) => Err(format!("the target changed before delivery and could not be re-checked: {e}")),
+        }
+    }
+
+    /// After a launch: the app rules applied to the app that actually started or came to the
+    /// front, which a launcher that resolves names loosely may have picked for a spec the
+    /// rules did not recognise.
+    fn check_launched(&self, spec: &str, pid: Pid) -> Result<()> {
+        if !self.policy.has_target_rules() {
+            return Ok(());
+        }
+        self.invalidate();
+        let apps = self.inner.apps.running_apps().unwrap_or_default();
+        let Some(app) = apps.iter().find(|a| a.pid == pid) else { return Ok(()) };
+        match self.policy.app_denied(&TargetView::of_app(app)) {
+            Some(reason) => Err(Error::Blocked(format!(
+                "launching {spec:?} started or activated pid {pid}, which is off-limits ({reason}); \
+                 nothing can be sent to it"
+            ))),
+            None => Ok(()),
         }
     }
 
@@ -1452,17 +1476,24 @@ impl AppControl for GuardedApps {
         Ok(windows)
     }
 
+    /// Launches the spec exactly as checked: surrounding whitespace is removed first. The
+    /// launcher may still resolve a partial or misspelled name to some other app, so the app
+    /// that actually came up is checked against the app rules too; if it is off-limits the
+    /// call fails with `Error::Blocked` (it is running, but nothing can be sent to it).
     fn launch(&self, app: &str) -> Result<Pid> {
         let s = &self.0;
+        let app = app.trim();
         let dry = || {
             // Nothing is launched in a dry run: report the pid if it is already running, else 0.
             let running = s.inner.apps.running_apps().unwrap_or_default();
-            let found = running.iter().find(|a| {
-                a.name == app || a.bundle_id.as_deref() == Some(app) || a.path.as_deref() == Some(app)
-            });
-            Ok(found.map_or(0, |a| a.pid))
+            Ok(running.iter().find(|a| launch_names(a, app)).map_or(0, |a| a.pid))
         };
-        s.gate(&Op::Launch { app }, |_| s.inner.apps.launch(app), dry)
+        let exec = |_: &Resolved| {
+            let pid = s.inner.apps.launch(app)?;
+            s.check_launched(app, pid)?;
+            Ok(pid)
+        };
+        s.gate(&Op::Launch { app }, exec, dry)
     }
 
     fn activate(&self, pid: Pid) -> Result<()> {

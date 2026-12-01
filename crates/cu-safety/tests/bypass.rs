@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
-    Accessibility, Action, AppInfo, Backend, CaptureOptions, CaptureTarget, Element, ElementId, Error,
-    InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result, Tree, TreeOptions,
+    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, Element, ElementId,
+    Error, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result, Tree, TreeOptions,
     WindowId, WindowInfo,
 };
 use cu_safety::{
@@ -560,6 +560,87 @@ fn files_that_run_when_opened() {
     assert!(reason.contains("deny list"), "{reason}");
     backend.apps.open("/Applications/Calculator.app").unwrap();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The mock's app control with a launcher that resolves names the way real ones do: case,
+/// spacing, punctuation and a `.app` suffix ignored, and a unique prefix good enough.
+struct LooseLauncher(MockComputer);
+
+impl AppControl for LooseLauncher {
+    fn running_apps(&self) -> Result<Vec<AppInfo>> {
+        self.0.running_apps()
+    }
+    fn frontmost_app(&self) -> Result<AppInfo> {
+        self.0.frontmost_app()
+    }
+    fn windows(&self) -> Result<Vec<WindowInfo>> {
+        self.0.windows()
+    }
+    fn launch(&self, spec: &str) -> Result<Pid> {
+        let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let spec = spec.trim();
+        let spec = spec.rsplit('/').next().unwrap_or(spec);
+        let wanted = norm(spec.strip_suffix(".APP").or(spec.strip_suffix(".app")).unwrap_or(spec));
+        let found = self
+            .0
+            .running_apps()?
+            .into_iter()
+            .find(|a| !wanted.is_empty() && norm(&a.name).starts_with(&wanted));
+        let app = found.ok_or_else(|| Error::NotFound(spec.to_string()))?;
+        self.0.activate(app.pid)?;
+        Ok(app.pid)
+    }
+    fn activate(&self, pid: Pid) -> Result<()> {
+        self.0.activate(pid)
+    }
+    fn quit(&self, pid: Pid) -> Result<()> {
+        self.0.quit(pid)
+    }
+    fn focus_window(&self, id: WindowId) -> Result<()> {
+        self.0.focus_window(id)
+    }
+    fn open(&self, target: &str) -> Result<()> {
+        self.0.open(target)
+    }
+}
+
+/// A6: launchers read app names loosely, so a deny entry must not be dodged by spelling the
+/// name differently; whatever the launcher picks for an unrecognised spelling is checked
+/// once it is up.
+#[test]
+fn loosely_spelled_launches_of_denied_apps() {
+    let mock = world();
+    let deny = |p: &mut Policy| p.apps.deny = vec!["Terminal".into(), "com.apple.Terminal".into()];
+    let (_g, backend) = guarded(&mock, deny);
+    for spec in [
+        "Terminal ",
+        "  terminal",
+        "Terminal.APP",
+        "TERMINAL.app",
+        "ter-minal",
+        "COM.APPLE.TERMINAL",
+        "/System/Applications/Utilities/Terminal.APP/",
+    ] {
+        let reason = blocked(backend.apps.launch(spec));
+        assert!(reason.contains("Terminal"), "{spec:?}: {reason}");
+    }
+    assert!(!mock.events().iter().any(|e| matches!(e, InputEvent::Launch(_))), "{:?}", mock.events());
+    // Not running: only the spelling can be judged, read the way the launcher reads it.
+    let gone = world();
+    gone.set_apps(apps(MockComputer::PID).into_iter().filter(|a| a.pid != TERMINAL).collect());
+    let (_g, backend) = guarded(&gone, deny);
+    for spec in [" Terminal", "Terminal.App", "/Applications/Utilities/TERMINAL.APP"] {
+        blocked(backend.apps.launch(spec));
+    }
+    // A prefix the rules cannot recognise: the launcher picks Terminal, and the guard says so.
+    let base = mock.backend();
+    let loose = Backend { apps: Arc::new(LooseLauncher(mock.clone())), ..base };
+    let (_g, backend) = guard_on(loose, deny);
+    let reason = blocked(backend.apps.launch("Termin"));
+    assert!(reason.contains("off-limits") && reason.contains("Terminal"), "{reason}");
+    blocked(backend.perform(&Action::type_text("echo hi\n")));
+    // Allowed apps launch as before, in any spelling.
+    assert_eq!(backend.apps.launch(" safari ").unwrap(), SAFARI);
 }
 
 fn dock_world() -> MockComputer {

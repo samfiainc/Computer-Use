@@ -111,7 +111,9 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
 | Dropping text into a terminal | fixed (terminal rule on the drop target) | same |
 | Click while windows rearrange (app switch in progress) | fixed (re-validation of the window under the point) | `click_during_an_app_switch` |
 | Element handle that names an element of a denied app while its frame sits over an allowed window | fixed (`element_pid` used when the backend has it) | `element_owner_from_the_backend` |
-| Launching a not-running app by path whose bundle id (not name) is denied | residual R6 |  |
+| Launch spelled loosely: `"Terminal "`, `Terminal.APP`, `ter-minal`, any-case bundle id (launchers trim, ignore case and punctuation) | fixed (spec read as the launcher reads it; running apps matched loosely) | `loosely_spelled_launches_of_denied_apps` |
+| Launch by a partial name the launcher completes (`Termin` → Terminal) | detected after the launch (app rules applied to the app that came up; the call fails), residual R6 | same |
+| Launching a not-running app by path whose bundle id (not name) is denied | detected after the launch, residual R6 | same |
 
 ### URL rules (P3)
 
@@ -222,10 +224,15 @@ Status: **fixed** (now refused, with a test), **by design** (allowed on purpose,
   that writes in place could alter records undetected, and a long run can rotate old records
   out (bounded by the rate limit: ~500 bytes per action). Keep the log outside directories the
   agent can reach, or ship it off the machine.
-- **R6 — launching by path.** `launch("/Applications/X.app")` for an app that is not running is
-  matched by the path's name (`X`), not its bundle id (that would mean parsing `Info.plist`).
-  Deny lists should name apps by name *and* bundle id; the terminal rule still applies once it
-  runs.
+- **R6 — launching by a spelling the rules do not recognise.** Before a launch the guard can
+  only judge the spec it was given (read as launchers read it: trimmed, any-case `.app`, and
+  matched loosely against running apps). A launcher that completes partial names
+  (`Termin` → Terminal), or a path whose bundle id rather than name is denied, is caught only
+  once the app is up: the launched pid is checked against the app rules and the call fails,
+  but the app has started or come to the front (as in R2; nothing can be sent to it).
+  Deny lists should name apps by name *and* bundle id. Under an allow list the spec itself
+  must be allowed, so only an allowed name that resolves elsewhere (an app that is not
+  installed, completed to one that is) gets this far.
 - **R7 — poll-mode watcher.** The agent's own mouse movement masks the user's for
   `synthetic_grace`; the event-tap mode (Input Monitoring permission) has no such gap. The
   guard limits the agent's Escape presses to one a second while watched.
