@@ -24,14 +24,27 @@ use crate::openai::{OpenAiClient, OpenAiConfig};
 use crate::scale::ScalePolicy;
 use crate::transport::{AgentError, ChunkSink, Headers, HttpRequest, HttpResponse, Transport, WireRequest};
 
-/// A blocking transport over `ureq` (rustls, HTTP/1.1). Connections are kept alive and reused
-/// across turns; [`Transport::prewarm`] opens one ahead of the first request. Streaming
-/// requests ([`Transport::send_wire`] with a sink) are delivered as the bytes arrive; the
-/// `Value`-bodied methods read the whole response.
+/// A blocking transport over `ureq` (rustls with the bundled Mozilla root certificates;
+/// certificates are always verified; HTTP/1.1). Connections are kept alive and reused across turns;
+/// [`Transport::prewarm`] opens one ahead of the first request. Streaming requests
+/// ([`Transport::send_wire`] with a sink) are delivered as the bytes arrive; the
+/// `Value`-bodied methods read the whole response (at most 10 MB, ureq's limit).
+///
+/// Redirects are never followed: the model APIs do not redirect, and following one would
+/// resend the request's credential headers (`x-api-key`, `x-goog-api-key`) to whatever host
+/// the `Location` names, over plain HTTP if it says so. A 3xx comes back as an
+/// [`AgentError::Api`] instead. Streamed bodies are capped at
+/// [`DEFAULT_MAX_STREAM_BYTES`] ([`with_max_stream_bytes`](Self::with_max_stream_bytes)).
 #[derive(Debug, Clone)]
 pub struct UreqTransport {
     agent: ureq::Agent,
+    max_stream_bytes: u64,
 }
+
+/// The most bytes a streamed response may carry before [`UreqTransport`] abandons it: far
+/// above any real reply (a 128k-token turn is a few MB of events), low enough that a broken
+/// endpoint cannot exhaust memory within the request timeout.
+pub const DEFAULT_MAX_STREAM_BYTES: u64 = 256 * 1024 * 1024;
 
 impl UreqTransport {
     /// A transport whose requests may take up to `timeout` end to end. Model turns can run
@@ -41,8 +54,17 @@ impl UreqTransport {
             agent: ureq::AgentBuilder::new()
                 .timeout_connect(Duration::from_secs(20))
                 .timeout(timeout)
+                .redirects(0)
                 .build(),
+            max_stream_bytes: DEFAULT_MAX_STREAM_BYTES,
         }
+    }
+
+    /// Abandon a streamed response (with [`AgentError::Transport`]) once it has delivered more
+    /// than `bytes`.
+    pub fn with_max_stream_bytes(mut self, bytes: u64) -> Self {
+        self.max_stream_bytes = bytes;
+        self
     }
 }
 
@@ -97,11 +119,19 @@ impl Transport for UreqTransport {
         let mut reader = response.into_reader();
         let mut buffer = vec![0u8; 16 * 1024];
         let mut pending: Vec<u8> = Vec::new();
+        let mut received: u64 = 0;
         loop {
             let n = std::io::Read::read(&mut reader, &mut buffer)
                 .map_err(|e| AgentError::Transport(e.to_string()))?;
             if n == 0 {
                 break;
+            }
+            received += n as u64;
+            if received > self.max_stream_bytes {
+                return Err(AgentError::Transport(format!(
+                    "streamed response exceeded {} bytes",
+                    self.max_stream_bytes
+                )));
             }
             pending.extend_from_slice(&buffer[..n]);
             let valid = match std::str::from_utf8(&pending) {
@@ -189,4 +219,100 @@ pub fn gemini_agent(
 ) -> Agent<GeminiClient<UreqTransport>> {
     let client = GeminiClient::new(GeminiConfig::new(api_key, model), UreqTransport::default());
     Agent::new(client, Executor::new(backend, ExecutorConfig::with_policy(ScalePolicy::gemini())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// A one-thread HTTP server on loopback: records each request's head and answers it with
+    /// `respond(index)`. Returns the base URL and the recorded heads.
+    fn serve(respond: fn(usize, &str) -> String) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let own = base.clone();
+        std::thread::spawn(move || {
+            for (index, stream) in listener.incoming().enumerate() {
+                let Ok(mut stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = String::new();
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                    head.push_str(&line);
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                record.lock().unwrap().push(head);
+                let _ = stream.write_all(respond(index, &own).as_bytes());
+            }
+        });
+        (base, seen)
+    }
+
+    fn post(transport: &UreqTransport, url: &str, sink: Option<ChunkSink<'_>>) -> Result<u16, AgentError> {
+        let headers = vec![("x-api-key".to_string(), "sk-secret".to_string())];
+        let wire = WireRequest { method: "POST", url, headers: &headers, body: "{}" };
+        transport.send_wire(&wire, sink).map(|(response, _)| response.status)
+    }
+
+    #[test]
+    fn redirects_are_not_followed_so_keys_stay_put() {
+        let (base, seen) = serve(|index, own| {
+            if index == 0 {
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {own}/elsewhere\r\nContent-Length: 0\r\n\
+                     Connection: close\r\n\r\n"
+                )
+            } else {
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string()
+            }
+        });
+        let transport = UreqTransport::with_timeout(Duration::from_secs(10));
+        assert_eq!(post(&transport, &format!("{base}/v1/messages"), None).unwrap(), 302);
+        let seen = seen.lock().unwrap();
+        // One request only: the credential header was never replayed to the `Location`.
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert!(seen[0].starts_with("POST /v1/messages"));
+        // The status reaches the clients, which turn it into an API error.
+        let error = crate::transport::check_status(&HttpResponse { status: 302, body: String::new() });
+        assert!(matches!(error, Err(AgentError::Api { status: 302, .. })));
+    }
+
+    #[test]
+    fn streamed_bodies_are_capped() {
+        let (base, _) = serve(|_, _| {
+            let body = "data: x\n\n".repeat(8 * 1024);
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+        });
+        let url = format!("{base}/v1/messages");
+        let mut received = 0usize;
+        let mut sink = |chunk: &str| {
+            received += chunk.len();
+            Ok(())
+        };
+        let capped = UreqTransport::with_timeout(Duration::from_secs(10)).with_max_stream_bytes(4096);
+        let error = post(&capped, &url, Some(&mut sink)).unwrap_err();
+        assert!(error.to_string().contains("exceeded 4096 bytes"), "{error}");
+        assert!(received <= 4096, "{received}");
+        // The default cap lets a normal stream through.
+        let mut whole = 0usize;
+        let mut sink = |chunk: &str| {
+            whole += chunk.len();
+            Ok(())
+        };
+        assert_eq!(post(&UreqTransport::default(), &url, Some(&mut sink)).unwrap(), 200);
+        assert_eq!(whole, 9 * 8 * 1024);
+    }
 }

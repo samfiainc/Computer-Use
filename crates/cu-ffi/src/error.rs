@@ -119,19 +119,41 @@ fn panic_message(payload: &(dyn Any + Send)) -> String {
 
 /// Run one entry point: converts `Err` into a status plus last-error, and stops panics from
 /// unwinding into the caller's (non-Rust) frames.
+///
+/// The error is formatted and dropped inside the guard too: an error's `Display` or `Drop`
+/// is foreign code (an `io::Error` can wrap any error type), and a panic there must become
+/// `CU_ERR_PANIC` like any other, not an abort at the `extern "C"` boundary.
 #[inline]
 pub(crate) fn guard(f: impl FnOnce() -> cu_core::Result<()>) -> cu_status_t {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(Ok(())) => CU_OK,
-        Ok(Err(e)) => fail(&e),
-        Err(payload) => record(CU_ERR_PANIC, c"panic", panic_message(&*payload)),
+    let run = || match f() {
+        Ok(()) => CU_OK,
+        Err(e) => fail(&e),
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(status) => status,
+        Err(payload) => {
+            let status = record(CU_ERR_PANIC, c"panic", panic_message(&*payload));
+            drop_payload(payload);
+            status
+        }
     }
 }
 
 /// [`guard`] for the few entry points that return a plain value instead of a status.
 #[inline]
 pub(crate) fn guard_value<T>(fallback: T, f: impl FnOnce() -> T) -> T {
-    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|payload| {
+        drop_payload(payload);
+        fallback
+    })
+}
+
+/// Drop a caught panic payload without letting a panicking `Drop` impl escape: if dropping
+/// it panics, that second payload is leaked rather than unwound into the caller.
+fn drop_payload(payload: Box<dyn Any + Send>) {
+    if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(again);
+    }
 }
 
 /// Shorthand for the `InvalidArgument` errors argument checks produce.
@@ -246,6 +268,39 @@ mod tests {
         assert_eq!(status, CU_ERR_PANIC);
         assert_eq!(value, -1);
         assert_eq!(last(), (CU_ERR_PANIC, "panic".into(), "internal panic: boom 7".into()));
+    }
+
+    /// An error whose `Display` panics, standing in for any foreign error type an
+    /// `io::Error` can carry.
+    #[derive(Debug)]
+    struct PanicsOnDisplay;
+    impl std::fmt::Display for PanicsOnDisplay {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            panic!("display exploded")
+        }
+    }
+    impl std::error::Error for PanicsOnDisplay {}
+
+    /// A panic payload whose own `Drop` panics.
+    struct PanicsOnDrop;
+    impl Drop for PanicsOnDrop {
+        fn drop(&mut self) {
+            panic!("payload drop exploded")
+        }
+    }
+
+    #[test]
+    fn panics_while_reporting_an_error_stay_inside_the_guard() {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let status = guard(|| Err(Error::Io(std::io::Error::other(PanicsOnDisplay))));
+        let payload = guard(|| std::panic::panic_any(PanicsOnDrop));
+        let value = guard_value(-1, || -> i32 { std::panic::panic_any(PanicsOnDrop) });
+        std::panic::set_hook(hook);
+        assert_eq!(status, CU_ERR_PANIC);
+        assert_eq!(payload, CU_ERR_PANIC);
+        assert_eq!(value, -1);
+        assert_eq!(last(), (CU_ERR_PANIC, "panic".into(), "internal panic: unknown panic".into()));
     }
 
     #[test]

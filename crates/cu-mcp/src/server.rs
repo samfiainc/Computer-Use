@@ -96,6 +96,11 @@ pub(crate) enum Inbound {
     Ignore,
 }
 
+/// Most messages one JSON-RPC batch may carry. A batch runs its items one after another (on
+/// stdio, on the thread that reads input), so an unbounded one could keep the server busy for
+/// as long as its waits add up to.
+const MAX_RPC_BATCH: usize = 64;
+
 pub(crate) fn decode(bytes: &[u8]) -> Inbound {
     match serde_json::from_slice::<Value>(bytes) {
         Err(e) => Inbound::Reply(jsonrpc::error_response(
@@ -105,6 +110,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Inbound {
         Ok(Value::Array(items)) if items.is_empty() => Inbound::Reply(jsonrpc::error_response(
             &Value::Null,
             &RpcError::new(INVALID_REQUEST, "empty batch"),
+        )),
+        Ok(Value::Array(items)) if items.len() > MAX_RPC_BATCH => Inbound::Reply(jsonrpc::error_response(
+            &Value::Null,
+            &RpcError::new(INVALID_REQUEST, format!("batch has more than {MAX_RPC_BATCH} messages")),
         )),
         Ok(Value::Array(items)) => Inbound::Batch(items),
         Ok(v) => classify(v),

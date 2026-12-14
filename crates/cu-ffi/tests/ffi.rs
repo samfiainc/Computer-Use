@@ -134,7 +134,7 @@ fn null_handles_are_invalid_arguments() {
             cu_computer_has_ocr(null(), &mut false),
             cu_mock_event_count(null(), &mut n),
             cu_mock_take_events_json(null(), &mut s),
-            cu_mock_set_trusted(null(), true),
+            cu_mock_set_trusted(null(), 1),
             cu_mock_clear_events(null()),
             cu_mock_set_tree_json(null(), text.as_ptr()),
             cu_mock_set_text_json(null(), text.as_ptr()),
@@ -163,7 +163,7 @@ fn null_handles_are_invalid_arguments() {
             cu_key_up(null(), text.as_ptr(), CU_MOD_NONE),
             cu_release_all(null()),
             cu_perform(null(), text.as_ptr()),
-            cu_perform_batch(null(), text.as_ptr(), true, &mut s, &mut n),
+            cu_perform_batch(null(), text.as_ptr(), 1, &mut s, &mut n),
             cu_ax_is_trusted(null(), &mut false),
             cu_tree_capture(null(), null(), &mut tree),
             cu_tree_info(null(), &mut cu_tree_info_t::default()),
@@ -184,7 +184,7 @@ fn null_handles_are_invalid_arguments() {
             cu_element_focus(null(), text.as_ptr()),
             cu_observe(null(), null(), &mut observation),
             cu_tree_observe(null(), null(), &mut observation),
-            cu_observation_text(null(), CU_OBSERVE_OUTLINE, 0, false, &mut s),
+            cu_observation_text(null(), CU_OBSERVE_OUTLINE, 0, 0, &mut s),
             cu_observation_render_json(null(), null(), &mut s),
             cu_observation_json(null(), &mut s),
             cu_observation_mark_count(null(), &mut n),
@@ -241,7 +241,7 @@ fn null_out_parameters_and_strings_are_rejected_before_any_side_effect() {
             cu_key(pc.0, null()),
             cu_key_down(pc.0, null(), CU_MOD_NONE),
             cu_perform(pc.0, null()),
-            cu_perform_batch(pc.0, null(), true, null_mut(), null_mut()),
+            cu_perform_batch(pc.0, null(), 1, null_mut(), null_mut()),
             cu_drag(pc.0, null(), 2, CU_BUTTON_LEFT, 0),
             cu_tree_capture(pc.0, null(), null_mut()),
             cu_tree_from_json(null(), null_mut()),
@@ -410,6 +410,31 @@ fn capture_targets_and_errors() {
     }
 }
 
+#[test]
+fn option_flag_bytes_other_than_0_and_1_are_read_as_true() {
+    // A C caller may leave a `bool` field holding any byte (an int written into it, a struct
+    // only partly filled). The library must read it, not assume it is 0 or 1.
+    let pc = Computer::mock();
+    let mut capture = std::mem::MaybeUninit::<cu_capture_options_t>::uninit();
+    let mut tree_options = std::mem::MaybeUninit::<cu_tree_options_t>::uninit();
+    let (mut frame, mut tree) = (null_mut(), null_mut());
+    // SAFETY: both structs are initialised by their `*_init` function, then one flag byte is
+    // overwritten through a byte pointer; they are only ever passed by pointer afterwards.
+    unsafe {
+        cu_capture_options_init(capture.as_mut_ptr());
+        let flag = std::mem::offset_of!(cu_capture_options_t, show_cursor);
+        capture.as_mut_ptr().cast::<u8>().add(flag).write(2);
+        assert_eq!(cu_capture(pc.0, capture.as_ptr(), &mut frame), CU_OK);
+        cu_frame_destroy(frame);
+
+        cu_tree_options_init(tree_options.as_mut_ptr());
+        let flag = std::mem::offset_of!(cu_tree_options_t, visible_only);
+        tree_options.as_mut_ptr().cast::<u8>().add(flag).write(0x80);
+        assert_eq!(cu_tree_capture(pc.0, tree_options.as_ptr(), &mut tree), CU_OK);
+        cu_tree_destroy(tree);
+    }
+}
+
 fn small_frame() -> *mut cu_frame_t {
     // 3x2 RGBA with 4 bytes of row padding.
     let (width, height, stride) = (3u32, 2u32, 16usize);
@@ -472,6 +497,11 @@ fn frames_from_caller_pixels_are_validated_and_copied() {
         assert!(out.is_null());
         // The last row may omit its padding: 16 + 4*4 = 32 bytes is enough for 4x2 at stride 16.
         assert_eq!(cu_frame_create(p, 32, 4, 2, 16, CU_PIXEL_FORMAT_BGRA8, bounds, &mut out), CU_OK);
+        cu_frame_destroy(out);
+        // Only the bytes the image needs are ever touched: an over-stated length (here one no
+        // allocation can have) is not turned into a slice.
+        assert_eq!(cu_frame_create(p, usize::MAX, 4, 2, 16, CU_PIXEL_FORMAT_BGRA8, bounds, &mut out), CU_OK);
+        assert_eq!(frame_info(out).len, 32);
         cu_frame_destroy(out);
         cu_frame_destroy(frame);
     }
@@ -643,7 +673,7 @@ fn batches_report_every_step() {
     unsafe {
         // Stop at the first failure: the third action never runs.
         assert_eq!(
-            cu_perform_batch(pc.0, actions.as_ptr(), true, &mut report, &mut completed),
+            cu_perform_batch(pc.0, actions.as_ptr(), 1, &mut report, &mut completed),
             CU_ERR_STALE_ELEMENT
         );
         assert_eq!(last_code(), "stale_element");
@@ -659,7 +689,7 @@ fn batches_report_every_step() {
 
         // Keep going: the third action runs, the status still reports the failure.
         assert_eq!(
-            cu_perform_batch(pc.0, actions.as_ptr(), false, &mut report, &mut completed),
+            cu_perform_batch(pc.0, actions.as_ptr(), 0, &mut report, &mut completed),
             CU_ERR_STALE_ELEMENT
         );
         assert_eq!(completed, 2);
@@ -668,20 +698,72 @@ fn batches_report_every_step() {
 
         // All good, and both out-parameters are optional.
         let ok = c(r#"[{"type":"wait","ms":0},{"type":"scroll","dy":10}]"#);
-        assert_eq!(cu_perform_batch(pc.0, ok.as_ptr(), true, null_mut(), null_mut()), CU_OK);
-        assert_eq!(cu_perform_batch(pc.0, c"[]".as_ptr(), true, &mut report, &mut completed), CU_OK);
+        assert_eq!(cu_perform_batch(pc.0, ok.as_ptr(), 1, null_mut(), null_mut()), CU_OK);
+        assert_eq!(cu_perform_batch(pc.0, c"[]".as_ptr(), 1, &mut report, &mut completed), CU_OK);
         assert_eq!(take_json(report), json!({"completed": 0, "steps": []}));
 
         // A batch that does not parse runs nothing.
         pc.events();
         let bad = c(r#"[{"type":"mouse_move","to":{"x":1,"y":2}},{"type":"nope"}]"#);
         assert_eq!(
-            cu_perform_batch(pc.0, bad.as_ptr(), true, &mut report, &mut completed),
+            cu_perform_batch(pc.0, bad.as_ptr(), 1, &mut report, &mut completed),
             CU_ERR_INVALID_ARGUMENT
         );
         assert!(report.is_null());
         assert_eq!(completed, 0);
         assert!(pc.events().is_empty());
+    }
+}
+
+#[test]
+fn flag_arguments_read_any_non_zero_byte_as_true() {
+    // Flag arguments are `uint8_t`: a binding may pass any byte (or the low byte of a wider
+    // int), and only 0 means false.
+    let pc = Computer::mock();
+    let actions = c(r#"[{"type":"press","element":"gone"},{"type":"type_text","text":"after"}]"#);
+    let (mut out, mut observation, mut trusted) = (null_mut(), null_mut(), false);
+    // SAFETY: live handles; NUL-terminated strings; valid out-parameters.
+    unsafe {
+        assert_eq!(cu_observe(pc.0, null(), &mut observation), CU_OK);
+        let events_json = |take: u8| {
+            let mut out = null_mut();
+            assert_eq!(cu_mock_events_json(pc.0, take, &mut out), CU_OK);
+            take_json(out).as_array().unwrap().len()
+        };
+        for flag in [2u8, 0x80, 0xff] {
+            // stop_on_error: the step after the failure is skipped only when the flag is set.
+            assert_eq!(
+                cu_perform_batch(pc.0, actions.as_ptr(), flag, &mut out, null_mut()),
+                CU_ERR_STALE_ELEMENT
+            );
+            assert_eq!(take_json(out)["steps"][1]["status"], "skipped", "stop_on_error={flag}");
+            assert_eq!(
+                cu_perform_batch(pc.0, actions.as_ptr(), 0, &mut out, null_mut()),
+                CU_ERR_STALE_ELEMENT
+            );
+            assert_eq!(take_json(out)["steps"][1]["status"], "ok");
+
+            // take: 0 leaves the recorded event in place, any other byte removes it.
+            assert_eq!(events_json(0), 1);
+            assert_eq!(events_json(0), 1);
+            assert_eq!(events_json(flag), 1, "take={flag}");
+            assert_eq!(events_json(0), 0);
+
+            // trusted: 0 revokes, any other byte grants.
+            assert_eq!(cu_mock_set_trusted(pc.0, 0), CU_OK);
+            assert_eq!(cu_ax_is_trusted(pc.0, &mut trusted), CU_OK);
+            assert!(!trusted);
+            assert_eq!(cu_mock_set_trusted(pc.0, flag), CU_OK);
+            assert_eq!(cu_ax_is_trusted(pc.0, &mut trusted), CU_OK);
+            assert!(trusted, "trusted={flag}");
+
+            // with_coordinates: the click point appears only when the flag is set.
+            assert_eq!(cu_observation_text(observation, CU_OBSERVE_COMPACT, 0, flag, &mut out), CU_OK);
+            assert!(take(out).contains("340,415"), "with_coordinates={flag}");
+            assert_eq!(cu_observation_text(observation, CU_OBSERVE_COMPACT, 0, 0, &mut out), CU_OK);
+            assert!(!take(out).contains("340,415"));
+        }
+        cu_observation_destroy(observation);
     }
 }
 
@@ -834,7 +916,7 @@ fn missing_permission_is_reported_cleanly() {
     let mut trusted = true;
     // SAFETY: live handle; valid out-parameters.
     unsafe {
-        assert_eq!(cu_mock_set_trusted(pc.0, false), CU_OK);
+        assert_eq!(cu_mock_set_trusted(pc.0, 0), CU_OK);
         assert_eq!(cu_ax_is_trusted(pc.0, &mut trusted), CU_OK);
         assert!(!trusted);
         assert_eq!(cu_tree_capture(pc.0, null(), &mut tree), CU_ERR_PERMISSION_DENIED);
@@ -852,7 +934,7 @@ fn missing_permission_is_reported_cleanly() {
         assert!(notes.contains("Accessibility"), "{notes}");
         cu_observation_destroy(observation);
 
-        assert_eq!(cu_mock_set_trusted(pc.0, true), CU_OK);
+        assert_eq!(cu_mock_set_trusted(pc.0, 1), CU_OK);
         assert_eq!(cu_tree_capture(pc.0, null(), &mut tree), CU_OK);
         cu_tree_destroy(tree);
     }
@@ -869,18 +951,18 @@ fn observation_text_marks_and_click() {
     unsafe {
         assert_eq!(cu_observe(pc.0, null(), &mut observation), CU_OK);
 
-        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, 0, false, &mut text), CU_OK);
+        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, 0, 0, &mut text), CU_OK);
         let outline = take(text);
         assert!(outline.starts_with("app: MockApp\n"), "{outline}");
         assert!(outline.contains(r#"[2] button "OK""#), "{outline}");
         assert!(outline.contains(r#"[1] textfield "Name""#), "{outline}");
 
-        assert_eq!(cu_observation_text(observation, CU_OBSERVE_COMPACT, 0, true, &mut text), CU_OK);
+        assert_eq!(cu_observation_text(observation, CU_OBSERVE_COMPACT, 0, 1, &mut text), CU_OK);
         let compact = take(text);
         assert!(compact.contains("340,415") && !outline.contains("340,415"), "{compact}");
-        assert_eq!(cu_observation_text(observation, 99, 0, false, &mut text), CU_ERR_INVALID_ARGUMENT);
+        assert_eq!(cu_observation_text(observation, 99, 0, 0, &mut text), CU_ERR_INVALID_ARGUMENT);
         for format in [CU_OBSERVE_MARKDOWN, CU_OBSERVE_JSON, CU_OBSERVE_HTML] {
-            assert_eq!(cu_observation_text(observation, format, 500, false, &mut text), CU_OK);
+            assert_eq!(cu_observation_text(observation, format, 500, 0, &mut text), CU_OK);
             assert!(take(text).contains("OK"));
         }
 
@@ -951,7 +1033,7 @@ fn observation_from_a_tree_alone() {
         assert_eq!(cu_tree_from_json(tree_json.as_ptr(), &mut tree), CU_OK);
         assert_eq!(cu_tree_observe(tree, null(), &mut observation), CU_OK);
         cu_tree_destroy(tree);
-        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, 0, false, &mut text), CU_OK);
+        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, 0, 0, &mut text), CU_OK);
         let outline = take(text);
         assert!(outline.contains(r#"[1] button "New Note""#), "{outline}");
         cu_observation_destroy(observation);
@@ -1086,7 +1168,7 @@ fn mock_helpers_refuse_other_backends() {
                 assert_eq!(kind, CU_BACKEND_SYSTEM);
                 let mut n = 0usize;
                 assert_eq!(cu_mock_event_count(system, &mut n), CU_ERR_INVALID_ARGUMENT);
-                assert_eq!(cu_mock_set_trusted(system, false), CU_ERR_INVALID_ARGUMENT);
+                assert_eq!(cu_mock_set_trusted(system, 0), CU_ERR_INVALID_ARGUMENT);
                 assert!(last_message().contains("not a mock"), "{}", last_message());
                 cu_computer_destroy(system);
             }
@@ -1235,7 +1317,7 @@ mod daemon {
             let actions = c(r#"[{"type":"type_text","text":"hi"},{"type":"press","element":"gone"},
                                 {"type":"key","chord":"return"}]"#);
             assert_eq!(
-                cu_perform_batch(pc, actions.as_ptr(), true, &mut report, &mut completed),
+                cu_perform_batch(pc, actions.as_ptr(), 1, &mut report, &mut completed),
                 CU_ERR_STALE_ELEMENT
             );
             assert_eq!(completed, 1);

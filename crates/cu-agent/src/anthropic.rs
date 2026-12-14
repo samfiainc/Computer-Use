@@ -991,7 +991,9 @@ pub fn compact_images(
 }
 
 /// Everything that shapes a Messages API request apart from the conversation itself.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Debug` prints `api_key` as `[redacted]`.
+#[derive(Clone, PartialEq)]
 pub struct AnthropicConfig {
     pub api_key: String,
     pub base_url: String,
@@ -1048,6 +1050,60 @@ pub struct AnthropicConfig {
     /// append-only history ([`HistoryPolicy::AppendOnly`]; a pruning policy restarts the
     /// thread at each prune). Not eligible for zero data retention. Off by default.
     pub threads: bool,
+}
+
+impl std::fmt::Debug for AnthropicConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field cannot be added without deciding how it is shown.
+        let Self {
+            api_key: _,
+            base_url,
+            api_version,
+            model,
+            max_tokens,
+            system,
+            tool_version,
+            display,
+            zoom,
+            extra_tools,
+            betas,
+            effort,
+            thinking_display,
+            stream,
+            cache,
+            disable_parallel_tool_use,
+            extra_body,
+            include_computer_tool,
+            max_context_tokens,
+            max_images,
+            speed,
+            threads,
+        } = self;
+        f.debug_struct("AnthropicConfig")
+            .field("api_key", &crate::transport::REDACTED)
+            .field("base_url", base_url)
+            .field("api_version", api_version)
+            .field("model", model)
+            .field("max_tokens", max_tokens)
+            .field("system", system)
+            .field("tool_version", tool_version)
+            .field("display", display)
+            .field("zoom", zoom)
+            .field("extra_tools", extra_tools)
+            .field("betas", betas)
+            .field("effort", effort)
+            .field("thinking_display", thinking_display)
+            .field("stream", stream)
+            .field("cache", cache)
+            .field("disable_parallel_tool_use", disable_parallel_tool_use)
+            .field("extra_body", extra_body)
+            .field("include_computer_tool", include_computer_tool)
+            .field("max_context_tokens", max_context_tokens)
+            .field("max_images", max_images)
+            .field("speed", speed)
+            .field("threads", threads)
+            .finish()
+    }
 }
 
 impl AnthropicConfig {
@@ -1439,6 +1495,7 @@ impl StreamAccumulator {
             }
             "content_block_start" => {
                 let Some(i) = index else { return Ok(None) };
+                crate::transport::check_stream_index(i)?;
                 if self.blocks.len() <= i {
                     self.blocks.resize(i + 1, Value::Null);
                 }

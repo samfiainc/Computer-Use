@@ -236,7 +236,8 @@ With `--json`, each command prints exactly one line:
 | `daemon status` | `running`, `socket`, `pid`, `version`, `protocol`, `ping_us`, `stats`, `connections` (`current`, `total`), `events` (`subscriptions`, `sent`, `dropped`) |
 | `mcp config` | `client`, `name`, `command`, `args`, `url`, `file`, `snippet`, `cli`, `verified` |
 | `policy lint` | `policy`, `lints[]` (`level`, `field`, `message`), `dangers`, `warnings`, `infos` |
-| `replay --check` | `steps[]`, `total`, `completed`, `checks[]` (`assertion`, `verdict`, `detail`), `checks_passed` |
+| `replay` | `steps[]`, `total`, `completed`, `cancelled`, `plan` (what the file does; see [Trajectories](#trajectories)) |
+| `replay --check` | `steps[]`, `total`, `completed`, `checks[]` (`assertion`, `verdict`, `detail`), `checks_passed`, `plan` |
 | `trajectory diff` | `equivalent`, `actions_a`, `actions_b`, `matched`, `structural`, `results`, `observations`, `timing`, `regressions`, `improvements`, `report` |
 
 With `--mock`, the envelope also carries `mock_events`: what would have been sent to the OS.
@@ -439,13 +440,45 @@ cu record --keep-text traj/ run -    # store typed text verbatim so a replay can
 cu record --packed run.cutraj click 10 20
 cu record --redact strict --redact-region 0,0,400,60 traj/ run task.cu
 cu record --keep-text --action-frames base/ run task.cu   # a baseline for replay --check
-cu replay traj/ --speed 2            # re-execute against the current backend (--dry-run works)
+cu --dry-run replay traj/            # show what a replay would do; perform nothing
+cu replay traj/ --speed 2            # summarise, ask "Replay these actions? [y/N]", re-execute
+cu replay traj/ --yes                # no question (needed when stdin is not a terminal)
 cu replay base/ --check checks.txt   # re-execute and evaluate assertions
 cu report traj/                      # summary; --markdown, --html -o report.html, --thumbnails
 cu trajectory diff run1/ run2/       # structure, results, timing, observations
 cu trajectory scrub traj/ clean/ --literal "sam@example.com" --drop-frames
 cu trajectory view traj/ -o view.html
 ```
+
+**Replay asks first.** A trajectory file is untrusted input: one from somewhere else can open
+URLs and files, launch and quit apps, click and type into whatever has focus. Before the backend
+is touched, `replay` scans the file and summarises what it will execute: counts of pointer,
+keyboard, accessibility and app/window-focus actions, and every distinct URL or file it opens,
+app it launches and app it quits, listed one per line (quoted and escaped, so a hostile string
+cannot rewrite the terminal; strings over 300 characters are cut):
+
+```text
+replay of "traj" will execute 4 action(s):
+  input: 1 pointer, 0 keyboard; 0 accessibility; 0 app/window focus; 0 other
+  opens 1 URL(s) or file(s):
+    "https://example.com/x"
+  launches 1 app(s):
+    "MockApp"
+  quits 1 app(s), by recorded pid (the pid may belong to another process now):
+    pid 4242 (was "MockApp")
+Replay these actions? [y/N]
+```
+
+On a terminal the summary and the question go to stderr and the answer is read from the
+terminal (`/dev/tty`, so session steps on stdin are not consumed); anything but `y` or `yes`
+declines (exit code 9) and nothing runs. When stdin is not a terminal (a pipe, a script, an
+agent harness) nobody can be asked, so `replay` refuses with the summary in the error (exit
+code 2) unless `--yes` (`-y`) is given. This holds for every replay, input-only or not, and for
+`replay` steps inside `cu run` scripts and sessions. `--dry-run` never asks: it prints the
+summary and validates the steps without performing them. `--json` results carry the summary as
+`plan` (`actions`, `pointer`, `keyboard`, `accessibility`, `app_focus`, `other`, `opens[]`,
+`launches[]`, `quits[]` with `pid` and `recorded_name`, `skipped`, `risky`). `--policy` still
+applies on top. Quits are replayed by the recorded pid, which the OS may have reused.
 
 By default cu-record stores typed text and set values as salted hashes, so a replay skips
 retyping them. Pass `--keep-text` when the recording must be re-executable.
@@ -550,8 +583,10 @@ the first WindowServer contact. That leads to three recommendations:
 stdin sessions, MCP stdio exchanges (including the `minimal` profile and `observe` on an acting
 tool), a mock daemon on a private socket (start, status, commands and `--settle` through it,
 its permissions, stop), record → replay → report, `replay --check`, the trajectory tools, the
-policy presets and linter, every `mcp config` client, and the terminal confirmer under a
-pseudo-terminal (`script(1)`, macOS only). No test touches the real machine.
+policy presets and linter, every `mcp config` client, the replay gate (refused without `--yes`
+when stdin is not a terminal, in one-shot commands, scripts and sessions; `--dry-run` never asks),
+and the terminal confirmer and the replay question under a pseudo-terminal (`script(1)`, macOS
+only). No test touches the real machine.
 
 What the mock cannot show: its screen never changes, so the integration tests only ever see the
 `no_change` outcome of `--settle` (the mapping to `settled` and `unsettled` is unit-tested, and

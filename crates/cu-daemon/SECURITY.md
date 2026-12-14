@@ -40,13 +40,18 @@ defended" below.
 * **Peer check, client side.** The Rust client (`client.rs`) and the Python client check the
   *daemon's* uid the same way before sending anything. Without it, anyone able to create the
   socket path first (the `/tmp/cu-<uid>` fallback, a planted directory) could pose as the
-  daemon, receive typed text and feed the agent fake screens. Node and Go cannot read peer
-  credentials from their standard libraries; their clients check the socket file's owner and
+  daemon, receive typed text and feed the agent fake screens. If the Rust client cannot read
+  the peer's credentials at all (a daemon that refuses a connection may already have closed
+  it), it believes only a refusal (`fatal`) and rejects a `hello_ok`; its hello carries no
+  secret. Node and Go cannot read peer credentials from their standard libraries; their clients check the socket file's owner and
   directory permissions instead, which is weaker (a check-then-connect race).
 * **Single instance** (`net::InstanceLock`). An exclusive `flock` on `<socket>.lock`, opened
   with `O_NOFOLLOW` and required to be a regular file owned by the user, so a planted symlink
   cannot make the daemon truncate another file. The kernel drops the lock if the daemon dies.
-* **Bookkeeping files** (`<socket>.shm`) are written `0600` with `O_NOFOLLOW`.
+* **Bookkeeping files** (`<socket>.shm`) are written `0600` and read back with `O_NOFOLLOW |
+  O_NONBLOCK`, and must be regular files owned by the user; the lock file is opened the same
+  way. In a shared sticky directory another user can plant these names, but a symlink is not
+  followed and a FIFO is refused instead of blocking the daemon.
 
 ### Windows
 
@@ -111,12 +116,13 @@ over, with these differences:
 | Huge frames | Header limits before the handshake (64 KiB, no blob) and after (16 MiB payload, 256 MiB blob, both advertised in `hello_ok`); violations end the connection with `fatal`. |
 | Memory pinned by a stalled upload | Blob memory on the server grows as bytes arrive (`FrameReader::for_untrusted_peer`), so announcing 256 MiB and sending nothing costs nothing. Read buffers that one large message grew are released afterwards. |
 | Decode amplification | The binary decoder charges every collection and string against a budget of 16 bytes per payload byte + 1 MiB (`codec::client_budget`); a payload of 2-byte `wait` actions cannot become gigabytes of `Vec<Action>`. The lenient JSON retry (for omitted `params`) only runs on payloads up to 64 KiB. JSON nesting is bounded by serde_json (128), binary element trees by an explicit 512-level limit and an iterative decoder. |
-| Connection floods | `max_connections` (64), `max_tcp_connections` (8), `handshake_timeout` (5 s). |
+| Connection floods | `max_connections` (64), `max_tcp_connections` (8), `handshake_timeout` (5 s) — a deadline for the whole hello, not a per-read timeout, so a peer dribbling a byte at a time is cut off on time too. |
 | Slow readers | Events are queued per connection and written by that connection's thread only; a client that stops reading delays nobody else and is disconnected after `write_timeout` (5 s). The queue is bounded (`max_queued_events`, `max_queued_blob_bytes`); frame events are dropped first, visible as `seq` gaps. |
 | Subscription floods | `max_subscriptions` per connection (16), `min_event_interval` (2 ms); subscribers with identical capture options share one capture per tick. |
 | Cancel floods | Pending cancel ids live in a hash set (previously a vector scanned per message). |
 | Abandoned long requests | A client that disconnects during a `batch` or wait has it stopped at the next step instead of holding the input lock on behalf of nobody (detected with a zero-byte send, so half-closed clients that still read are unaffected). A lone `wait` does not take the input lock at all. |
 | Held keys | Engaging the kill switch and shutting down call `InputDriver::release_all`; `release_all` is allowed while the kill switch is engaged. |
+| A drag in progress | A timed drag (`drag`, or a `drag` action in `perform`, `batch` or `act_and_observe`) is still one `InputDriver::drag` call, so wrapping backends see what they always did (cu-safety checks the whole path, cu-record records one drag), but it runs inside a `cu_core::Interrupt` on a helper thread while the connection thread watches for `cancel` and hang-ups. The kill switch and shutdown trip it directly, before `release_all`. The drag stops before its next move (pauses are taken in 2 ms slices), releases its button where the pointer got to, and returns, freeing the input lock: about 1-2 ms for the kill switch and 2-5 ms for a `cancel` round trip in the mock-backed tests (`kill_switch_stops_a_drag_mid_path_and_frees_the_input_lock`, `cancel_stops_a_drag_mid_path_and_frees_the_input_lock`, `daemon_kill_switch_stops_a_guarded_recorded_drag_mid_path`). A `cancel` releases only the drag's own button; the kill switch still releases everything. |
 
 ## Verification
 
@@ -170,6 +176,30 @@ Problems found in the review of the first version, all fixed unless marked:
 20. A refused client reported `EPIPE` instead of the daemon's reason (flaky
     `connection_limit_is_enforced`).
 
+Found in a later review of the IPC surface, all fixed:
+
+21. The handshake timeout was a per-read socket timeout, so a peer sending its hello a byte
+    at a time (up to the 64 KiB handshake limit) kept its slot indefinitely — for TCP, without
+    ever presenting a token, locking out real TCP clients. The hello now has one deadline
+    (`a_hello_dribbled_byte_by_byte_is_cut_off_at_the_deadline`).
+22. The Rust client carried on with the handshake when reading the daemon's peer credentials
+    failed, so the identity check failed open. It now accepts only a refusal from a daemon
+    whose uid it could not read (`a_daemon_of_unknown_identity_is_believed_only_when_it_refuses`).
+23. With the socket directly in a shared sticky directory (`CU_DAEMON_SOCKET=/tmp/x.sock`, which
+    the directory check allows), another user could plant `<socket>.shm` as a FIFO: the daemon
+    read the note at startup with a plain blocking open (hanging `Server::bind`), and writing it
+    on first capture would have hung that connection and every later frame request behind the
+    ring's initialisation. Both now open with `O_NOFOLLOW | O_NONBLOCK` and require a regular
+    file of the user's (`planted_fifos_and_links_are_refused_without_blocking`).
+
+Previously listed as not defended, now fixed:
+
+24. The kill switch and `cancel` could not stop a drag already in progress: `InputDriver::drag`
+    is one backend call that sleeps between points for up to `duration_ms`, so the pointer kept
+    moving to the end of the path with the input lock held (the kill switch only released the
+    button). Timed drags now run inside a `cu_core::Interrupt` that the kill switch, shutdown,
+    `cancel` and a hang-up trip; see "A drag in progress" above.
+
 ## Not defended
 
 * **Same-user processes** are trusted completely (see the threat model). They can also open the
@@ -183,5 +213,11 @@ Problems found in the review of the first version, all fixed unless marked:
 * **Denial of service by another local user** who pre-creates `/tmp/cu-<uid>` when the daemon
   falls back to it (no usable `HOME`): the daemon refuses the directory and does not start, and
   clients refuse to talk to an impostor.
+* **Drags in backends that ignore `cu_core::Interrupt`.** Stopping a drag part way needs the
+  backend's own `drag` to pace with `Interrupt::sleep` or check `Interrupt::interrupted`.
+  cu-input's driver, cu-core's default `drag` and cu-safety's guard do; a backend that sends a
+  whole drag in one go elsewhere (cu-osworld's guest and VNC drivers, or another daemon behind
+  a `cu_daemon::Client`) still runs it to the end, with only `release_all` (kill switch) to
+  cut it short.
 * **Input-lock fairness.** A same-user client may hold the input lock for as long as its batch
-  says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it.
+  says (a long `wait` inside a `batch`); the kill switch and `cancel` stop it between steps.

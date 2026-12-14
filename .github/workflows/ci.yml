@@ -8,10 +8,13 @@ on:
 
 # A newer push to the same branch or pull request supersedes the run in progress. The event
 # name is part of the group so that a manually dispatched run is not cancelled by the next
-# push: when main moves every few minutes, that is the only way to see a run finish.
+# push: when main moves every few minutes, that is the only way to see a run finish. A
+# dispatched run is not cancelled by the next dispatch either: that one waits for it (and a
+# third replaces the second while it waits), so every dispatch either finishes or is
+# superseded before it starts, never twenty minutes in.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
@@ -220,9 +223,10 @@ jobs:
       # HOSTED_SKIP names timing-sensitive tests; the runner VM is as slow and noisy here.
       # nextest gives every test its own process and a deadline (.config/nextest.toml, profile
       # ci-windows), so one hanging test is named and killed instead of eating the job timeout.
+      # Pinned version, checksum verified; see the script to bump it.
       - name: Install cargo-nextest
         if: always()
-        run: curl -LsSf https://get.nexte.st/latest/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+        run: scripts/ci-install-nextest.sh
       - name: Test
         if: always()
         run: |
@@ -267,7 +271,7 @@ jobs:
             echo "::error::live tests run only on the throwaway Windows runner"
             exit 1
           fi
-          curl -LsSf https://get.nexte.st/latest/windows-tar | tar zxf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          scripts/ci-install-nextest.sh
           cargo nextest run --workspace --no-fail-fast --profile ci-windows-live --run-ignored ignored-only
 
   windows-e2e:

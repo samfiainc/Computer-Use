@@ -8,6 +8,7 @@
 //! * observations ([`Frame`], [`Element`], [`Tree`], [`TextRegion`]);
 //! * the backend traits ([`ScreenCapture`], [`InputDriver`], [`Accessibility`], [`AppControl`],
 //!   [`TextRecognizer`]) and the [`Backend`] bundle frontends are written against;
+//! * [`Interrupt`], which stops a long input operation (a timed drag) part way;
 //! * in-memory mocks ([`mock`], behind the default `mock` feature).
 
 mod action;
@@ -16,6 +17,7 @@ mod error;
 mod frame;
 mod geometry;
 mod input;
+mod interrupt;
 #[cfg(feature = "mock")]
 pub mod mock;
 mod traits;
@@ -29,4 +31,5 @@ pub use error::{Error, Permission, Result};
 pub use frame::{CaptureOptions, CaptureTarget, Frame, PixelFormat};
 pub use geometry::{Point, Rect, Size};
 pub use input::{Key, KeyChord, Modifiers, MouseButton};
+pub use interrupt::Interrupt;
 pub use traits::{Accessibility, AppControl, Backend, InputDriver, ScreenCapture, TextRecognizer};

@@ -331,8 +331,9 @@ fn run_daemon(
 /// Execute several actions in order. `actions_json` is a JSON array of the objects
 /// `cu_perform` accepts.
 ///
-/// With `stop_on_error` true, execution stops at the first failing action and the rest are
-/// skipped; otherwise every action is attempted. The return value is `CU_OK` only if every
+/// With `stop_on_error` non-zero, execution stops at the first failing action and the rest are
+/// skipped; with 0 every action is attempted. `stop_on_error` is a flag byte: any non-zero
+/// value is true (a C `bool` converts as usual). The return value is `CU_OK` only if every
 /// action succeeded; otherwise it is the status of the first failure, which is also the
 /// thread's last error. Against a daemon backend the batch is sent in a single round trip.
 ///
@@ -349,10 +350,11 @@ fn run_daemon(
 pub unsafe extern "C" fn cu_perform_batch(
     computer: *const cu_computer_t,
     actions_json: *const c_char,
-    stop_on_error: bool,
+    stop_on_error: u8,
     report_json: *mut *mut c_char,
     completed: *mut usize,
 ) -> cu_status_t {
+    let stop_on_error = stop_on_error != 0;
     let mut first_error = None;
     let status = guard(|| {
         // SAFETY: the caller passes NULL or writable storage for the optional out-parameters.

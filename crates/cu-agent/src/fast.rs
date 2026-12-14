@@ -698,8 +698,11 @@ impl FastTools {
             return Ok(ops::scroll(at, dx, dy, cu_core::Modifiers::NONE));
         }
         if let Some(ms) = get("wait_ms") {
+            // `try_from` rather than `from_secs_f64`: a model can send any finite number, and
+            // one too large for a `Duration` must not panic.
             let ms = ms.as_f64().unwrap_or(0.0).max(0.0);
-            return Ok(vec![Op::Sleep(Duration::from_secs_f64(ms / 1000.0).min(self.options.max_wait))]);
+            let wait = Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX);
+            return Ok(vec![Op::Sleep(wait.min(self.options.max_wait))]);
         }
         if let Some(target) = get("open") {
             let target =
@@ -1420,6 +1423,17 @@ mod tests {
         assert_eq!(events[2], InputEvent::Scroll { at: Some(p), dx: 0.0, dy: 200.0 });
         assert!(events.contains(&InputEvent::Open("https://example.com".into())));
         assert!(events.contains(&InputEvent::Launch("MockApp".into())));
+    }
+
+    #[test]
+    fn absurd_waits_are_capped_not_a_panic() {
+        let (_mock, mut tools) = tools();
+        let max = tools.options.max_wait;
+        for ms in [json!(1e300), json!(f64::MAX), json!(u64::MAX), json!(-5)] {
+            let ops = tools.lower(&json!({ "wait_ms": ms })).unwrap();
+            let [Op::Sleep(d)] = ops.as_slice() else { panic!("expected a sleep for {ms}") };
+            assert!(*d <= max, "{ms}: {d:?}");
+        }
     }
 
     #[test]

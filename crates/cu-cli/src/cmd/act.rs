@@ -328,7 +328,7 @@ fn observation(
             });
             let text = match &after.output {
                 Some(path) => {
-                    std::fs::write(path, encoded.bytes)?;
+                    crate::output::write_private(path, encoded.bytes)?;
                     value["path"] = json!(path);
                     format!("{path}: {}x{} {}", info.width, info.height, info.format.mime())
                 }

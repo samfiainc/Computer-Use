@@ -114,7 +114,7 @@ fn cancel_from_another_thread_ends_blocking_calls() {
         }
         // The interrupted batch typed "a" and never reached "b".
         let mut log = null_mut();
-        assert_eq!(cu_mock_events_json(pc, true, &mut log), CU_OK);
+        assert_eq!(cu_mock_events_json(pc, 1, &mut log), CU_OK);
         let log = take(log);
         assert_eq!(log, serde_json::json!([{"event": "type_text", "data": "a"}]));
         cu_cancel_destroy(null_mut());
@@ -233,7 +233,7 @@ fn non_finite_numbers_never_reach_the_input_driver() {
         // An absurd token budget used to overflow inside the renderer.
         let (mut observation, mut text) = (null_mut(), null_mut());
         assert_eq!(cu_observe(pc, c"{\"ocr\":\"off\"}".as_ptr(), &mut observation), CU_OK);
-        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, usize::MAX, false, &mut text), CU_OK);
+        assert_eq!(cu_observation_text(observation, CU_OBSERVE_OUTLINE, usize::MAX, 0, &mut text), CU_OK);
         cu_string_free(text);
         assert_eq!(
             cu_observation_render_json(

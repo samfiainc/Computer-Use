@@ -85,6 +85,10 @@ let server = cu_mcp::Server::new(backend, config)
     sessions), or a confirmation needed after the call already acted — `ActionGate::confirm`
     decides; its default refuses.
 
+  An answer covers the call it was asked for; inside a `batch`, only the step it was asked
+  for. A later step that needs confirmation is asked about again (or left to
+  `ActionGate::confirm`), so approving one described action never approves another.
+
 > **Permissions.** macOS gives Screen Recording and Accessibility permissions to the app that
 > *launches* the server: your terminal, Claude Desktop, Cursor, and so on. Grant both to that app
 > in System Settings → Privacy & Security. Without them, tools return a clear "permission
@@ -494,13 +498,15 @@ into misusing it by what it reads on screen.
 - **CORS.** An allowed origin is echoed back with `Vary: Origin`. `*` is never sent.
 - **Bearer token.** Compared in time independent of where the values differ and of the expected
   length. Duplicate `Authorization`, `Host`, `Origin`, `Content-Length` or `Transfer-Encoding`
-  headers, `Content-Length` together with `Transfer-Encoding`, and folded header lines are
-  rejected with `400`.
+  headers, `Content-Length` together with `Transfer-Encoding`, folded header lines, and header
+  values holding control characters are rejected with `400`.
 - **Resource limits.** 64 KiB of headers in at most 100 fields, an 8 MiB body
   (`max_body_bytes`), 10 s to deliver the header and 30 s to deliver the body measured on the
   wall clock (a client trickling bytes cannot extend them), at most 64 connections
   (`max_connections`, then `503`), and a 30 s write timeout. JSON nesting is limited to 128
-  levels by the parser. The stdio transport drops lines over 32 MiB.
+  levels by the parser, and a JSON-RPC batch to 64 messages (on any transport). Closing the
+  connection cancels a running request or batch, which frees its slot. The stdio transport
+  drops lines over 32 MiB.
 
 The stdio transport trusts its parent process, which is the client that launched it.
 
@@ -511,8 +517,10 @@ The stdio transport trusts its parent process, which is the client that launched
   because opening a file or an app-specific URL can run code.
 - `launch_app` takes a name, a bundle id, or an absolute path to a `.app` bundle with no `..`
   in it. Other paths are refused.
-- Strings are capped (text 20,000 characters, values 100,000, URLs 8,192 bytes, names 1,024,
-  search text 1,000, selectors 2,000). Waits are capped by `max_wait_ms`, batches at 50 steps.
+- Strings are capped (text 20,000 characters — including the `computer` tool's `text` —
+  values 100,000, URLs 8,192 bytes, names 1,024, search text 1,000, selectors 2,000). One call
+  presses at most 100 keys (`press_key` repeats, `computer` `key` lists). Waits are capped by
+  `max_wait_ms`, batches at 50 steps.
 - `CU_MCP_READ_ONLY`, `CU_MCP_ALLOW` and `CU_MCP_DENY` remove tools outright; a removed tool
   cannot be reached through `batch`, a resource or a prompt.
 

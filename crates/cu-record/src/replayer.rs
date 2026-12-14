@@ -461,13 +461,8 @@ impl Replayer {
     }
 
     fn pacing(&self, t_us: u64) -> Duration {
-        let speed = self.opts.speed;
         let Some(prev) = self.last_t else { return Duration::ZERO };
-        if !(speed > 0.0 && speed.is_finite()) {
-            return Duration::ZERO;
-        }
-        let gap = Duration::from_micros(t_us.saturating_sub(prev)).div_f64(speed);
-        gap.min(self.opts.max_gap)
+        scaled_gap(t_us.saturating_sub(prev), self.opts.speed, self.opts.max_gap)
     }
 
     fn execute(&self, step: &ReplayStep, backend: &Backend, waited: Duration) -> StepOutcome {
@@ -738,10 +733,33 @@ fn build_steps(traj: &Trajectory) -> Vec<ReplayStep> {
     steps
 }
 
+/// A recorded gap of `gap_us` played at `speed`, capped at `max`. Non-positive, NaN or infinite
+/// speeds mean no wait; a speed so small that the wait overflows a `Duration` waits `max`.
+fn scaled_gap(gap_us: u64, speed: f64, max: Duration) -> Duration {
+    if !(speed > 0.0 && speed.is_finite()) {
+        return Duration::ZERO;
+    }
+    // `Duration::div_f64` panics when the quotient overflows (e.g. speed 1e-300).
+    Duration::try_from_secs_f64(gap_us as f64 / 1e6 / speed).map_or(max, |gap| gap.min(max))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cu_core::{mock::MockComputer, PixelFormat};
+
+    #[test]
+    fn pacing_never_panics_on_extreme_speeds() {
+        let max = Duration::from_secs(5);
+        assert_eq!(scaled_gap(1_000_000, 2.0, max), Duration::from_millis(500));
+        assert_eq!(scaled_gap(10_000_000, 1.0, max), max);
+        assert_eq!(scaled_gap(1, 1e-300, max), max);
+        assert_eq!(scaled_gap(u64::MAX, f64::MIN_POSITIVE, max), max);
+        for speed in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(scaled_gap(1_000_000, speed, max), Duration::ZERO, "{speed}");
+        }
+        assert_eq!(scaled_gap(0, 1e-300, max), Duration::ZERO);
+    }
 
     #[test]
     fn frame_difference_scales() {

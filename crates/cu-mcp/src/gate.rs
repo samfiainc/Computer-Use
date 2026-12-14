@@ -23,6 +23,11 @@
 //!   are sent an `elicitation/create` request mid-call, and the call waits for the answer.
 //! * Everywhere else (older revisions, legacy HTTP, a confirmation needed after the call has
 //!   already acted) [`ActionGate::confirm`] decides; its default refuses.
+//!
+//! A person's answer covers the actions of the tool call it was asked for. Inside a `batch` it
+//! covers only the step it was asked for: a later step that needs confirmation is asked about
+//! again (or, when the protocol cannot ask mid-call, decided by [`ActionGate::confirm`]), so
+//! approving one described action never approves a different one further down the script.
 
 use cu_core::{Action, Error, Pid, WindowId};
 

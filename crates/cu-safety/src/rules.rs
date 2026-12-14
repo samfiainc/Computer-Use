@@ -530,13 +530,16 @@ impl CompiledPolicy {
                 }
             }
         }
+        // App names and bundle ids never start or end with spaces, and menu labels are compared
+        // trimmed, so a stray space in the policy must not make an entry match nothing.
+        let names = |list: &[String]| PatternSet::new(&trimmed(list), Pattern::new);
         let literal: Vec<String> =
-            policy.apps.allow.iter().filter(|p| !p.contains(['*', '?'])).cloned().collect();
+            trimmed(&policy.apps.allow).into_iter().filter(|p| !p.contains(['*', '?'])).collect();
         Ok(Self {
             denied_chords,
             explicit_allow: PatternSet::new(&literal, Pattern::new),
-            terminal_apps: PatternSet::new(&policy.terminals.apps, Pattern::new),
-            element_titles: PatternSet::new(&policy.elements.deny_titles, Pattern::new),
+            terminal_apps: names(&policy.terminals.apps),
+            element_titles: names(&policy.elements.deny_titles),
             file_types: policy
                 .urls
                 .deny_file_types
@@ -544,11 +547,11 @@ impl CompiledPolicy {
                 .map(|t| t.trim().trim_start_matches('.').to_ascii_lowercase())
                 .filter(|t| !t.is_empty())
                 .collect(),
-            app_allow: PatternSet::new(&policy.apps.allow, Pattern::new),
-            app_deny: PatternSet::new(&policy.apps.deny, Pattern::new),
+            app_allow: names(&policy.apps.allow),
+            app_deny: names(&policy.apps.deny),
             title_deny: PatternSet::new(&policy.windows.deny_titles, Pattern::substring),
-            sensitive_apps: PatternSet::new(&policy.sensitive.apps, Pattern::new),
-            settings_apps: PatternSet::new(&policy.sensitive.settings_apps, Pattern::new),
+            sensitive_apps: names(&policy.sensitive.apps),
+            settings_apps: names(&policy.sensitive.settings_apps),
             settings_panes: PatternSet::new(&policy.sensitive.settings_panes, Pattern::substring),
             sensitive_titles: PatternSet::new(&policy.sensitive.titles, Pattern::substring),
             allow_domains: policy.urls.allow_domains.iter().map(|d| DomainPattern::new(d)).collect(),
@@ -654,6 +657,13 @@ impl CompiledPolicy {
         if matches!(chord.key, Key::Raw(_)) && !keys.allow_raw_keycodes {
             return Decision::Deny(format!("raw keycode {} is not allowed", chord.key));
         }
+        if crate::keys::is_windows_key(chord.key) {
+            return Decision::Deny(format!(
+                "key {} is the Windows key: it opens the Start menu and Win+R runs any command, \
+                 and chords held with it cannot be matched",
+                chord.key
+            ));
+        }
         let key = canonical_key(chord.key);
         if key.is_modifier() {
             return Decision::Allow;
@@ -661,6 +671,13 @@ impl CompiledPolicy {
         let m = chord.modifiers;
         if keys.deny_non_ascii_shortcuts && (m.cmd || m.ctrl) {
             if let Key::Char(c) = key {
+                if c.is_control() {
+                    // Not on any layout: the driver sends it on another key's keycode.
+                    return Decision::Deny(format!(
+                        "key chord {chord} uses control character U+{:04X} as its key; send the named key",
+                        u32::from(c)
+                    ));
+                }
                 if !c.is_ascii() {
                     return Decision::Deny(format!(
                         "key chord {chord} uses a non-ASCII key with cmd/ctrl, which macOS may match to a different shortcut"
@@ -984,21 +1001,55 @@ impl CompiledPolicy {
     /// Rules for launching an app named by bundle id, name or path. A path such as
     /// `/Applications/Foo.app` is also checked as `Foo`: a deny entry matching either spelling
     /// refuses it, and an allow entry matching either spelling permits it.
+    ///
+    /// The spelling is read the way app launchers read it: surrounding whitespace is ignored
+    /// and the `.app` suffix is matched in any case (`" Terminal.APP "` is `Terminal`).
     pub fn check_launch(&self, op: &Op<'_>, app: &str) -> Decision {
-        let stem = std::path::Path::new(app)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map(|n| n.strip_suffix(".app").unwrap_or(n))
-            .filter(|stem| *stem != app);
+        let app = app.trim();
         self.check_target(
             op,
-            &TargetView {
-                app_name: Some(stem.unwrap_or(app)),
-                bundle_id: Some(app),
-                ..TargetView::default()
-            },
+            &TargetView { app_name: Some(launch_stem(app)), bundle_id: Some(app), ..TargetView::default() },
         )
     }
+}
+
+/// The app a launch spec names, as launchers read it: `Foo` for `/Applications/Foo.app/`,
+/// ` Foo.APP ` or `Foo`; the spec itself (trimmed) when it is a bundle id or plain name.
+pub(crate) fn launch_stem(app: &str) -> &str {
+    let app = app.trim();
+    let name = app.trim_end_matches('/').rsplit('/').next().unwrap_or(app);
+    let name = match name.len().checked_sub(4) {
+        Some(cut) if name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".app") => &name[..cut],
+        _ => name,
+    };
+    match name.trim() {
+        "" => app,
+        stem => stem,
+    }
+}
+
+/// Whether two app names are the same to a launcher that matches names loosely: equal
+/// ignoring case, or equal once only letters and digits are kept (`Ter-minal`, `TERMINAL`,
+/// `terminal ` all name `Terminal`).
+pub(crate) fn same_app_name(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let mut x = a.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase);
+    let mut y = b.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase);
+    let mut any = false;
+    loop {
+        match (x.next(), y.next()) {
+            (None, None) => return any,
+            (Some(p), Some(q)) if p == q => any = true,
+            _ => return false,
+        }
+    }
+}
+
+fn trimmed(list: &[String]) -> Vec<String> {
+    list.iter().map(|s| s.trim().to_string()).collect()
 }
 
 fn finite(p: Point) -> bool {
@@ -1470,11 +1521,61 @@ mod tests {
             (&default, "Keychain Access", Want::Confirm),
             (&default, "/System/Applications/Utilities/Keychain Access.app", Want::Confirm),
             (&default, "TextEdit", Want::Allow),
+            // Spellings a launcher reads as the same app.
+            (&deny, " Terminal ", Want::Deny),
+            (&deny, "Terminal.APP", Want::Deny),
+            (&deny, "/System/Applications/Utilities/Terminal.App/", Want::Deny),
+            (&allow, " Safari.APP", Want::Allow),
         ];
         for (policy, app, want) in cases {
             let op = Op::Launch { app };
             let d = policy.check_launch(&op, app);
             assert_eq!(outcome(&d), *want, "{app:?}: {d:?}");
+        }
+    }
+
+    #[test]
+    fn stray_spaces_in_name_lists_still_match() {
+        let policy = compiled(|p| {
+            p.apps.deny = vec![" Terminal ".into()];
+            p.terminals.apps = vec!["\tcom.example.Shell".into()];
+            p.elements.deny_titles = vec!["Quit ".into()];
+        });
+        let terminal = TargetView { app_name: Some("Terminal"), ..TargetView::default() };
+        assert!(policy.app_denied(&terminal).is_some());
+        let shell = TargetView { bundle_id: Some("com.example.Shell"), ..TargetView::default() };
+        assert_eq!(outcome(&policy.check_terminal(&shell)), Want::Confirm);
+        assert!(policy.element_denied(Some("Quit")).is_some());
+        let allow = compiled(|p| p.apps.allow = vec!["Safari ".into()]);
+        let safari = TargetView { app_name: Some("Safari"), ..TargetView::default() };
+        assert!(allow.app_denied(&safari).is_none());
+    }
+
+    #[test]
+    fn launch_spellings() {
+        for (spec, stem) in [
+            ("Terminal", "Terminal"),
+            ("  Terminal.app ", "Terminal"),
+            ("Terminal.APP", "Terminal"),
+            ("/Applications/Utilities/Terminal.App/", "Terminal"),
+            ("com.apple.Terminal", "com.apple.Terminal"),
+            (".app", ".app"),
+            ("/", "/"),
+            ("é.APP", "é"),
+        ] {
+            assert_eq!(launch_stem(spec), stem, "{spec:?}");
+        }
+        for (a, b, same) in [
+            ("Terminal", "terminal", true),
+            ("Terminal", " TERMINAL ", true),
+            ("Terminal", "Ter-minal", true),
+            ("Visual Studio Code", "visualstudiocode", true),
+            ("Terminal", "Termin", false),
+            ("Terminal", "", false),
+            ("-", "", false),
+            ("Ärger", "ärger", true),
+        ] {
+            assert_eq!(same_app_name(a, b), same, "{a:?} vs {b:?}");
         }
     }
 

@@ -119,6 +119,7 @@ mod depth;
 pub mod diff;
 mod error;
 mod event;
+mod fsio;
 mod hash;
 pub mod matching;
 pub mod osworld;

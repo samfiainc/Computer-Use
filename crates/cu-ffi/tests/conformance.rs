@@ -164,8 +164,13 @@ impl Case {
                     let mut completed = 0usize;
                     let actions = c(&arg(step, "actions").to_string());
                     let stop = arg(step, "stop_on_error").as_bool().unwrap_or(true);
-                    let status =
-                        cu_perform_batch(computer, actions.as_ptr(), stop, &mut report, &mut completed);
+                    let status = cu_perform_batch(
+                        computer,
+                        actions.as_ptr(),
+                        u8::from(stop),
+                        &mut report,
+                        &mut completed,
+                    );
                     if report.is_null() {
                         check(status)?;
                     }
@@ -229,7 +234,7 @@ impl Case {
                 }
                 "take_events" => {
                     let mut out = null_mut();
-                    check(cu_mock_events_json(computer, true, &mut out))?;
+                    check(cu_mock_events_json(computer, 1, &mut out))?;
                     take(out)
                 }
                 "clear_events" => {
@@ -247,7 +252,7 @@ impl Case {
                     json!(count)
                 }
                 "set_trusted" => {
-                    check(cu_mock_set_trusted(computer, arg(step, "trusted").as_bool().unwrap()))?;
+                    check(cu_mock_set_trusted(computer, u8::from(arg(step, "trusted").as_bool().unwrap())))?;
                     Value::Null
                 }
                 "set_tree" => {

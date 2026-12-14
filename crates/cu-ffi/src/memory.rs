@@ -47,6 +47,13 @@ macro_rules! impl_handle {
             const MAGIC: u32 = $magic;
             const NAME: &'static str = stringify!($ty);
         }
+        // The C API lets any thread use a handle, several at once, and destroy it from any
+        // thread: the value behind it must be `Send + Sync`. Raw pointers hide that from the
+        // compiler, so it is checked here.
+        const _: fn() = || {
+            fn assert_send_sync<T: Send + Sync + ?Sized>() {}
+            assert_send_sync::<$inner>();
+        };
     };
 }
 pub(crate) use impl_handle;
@@ -265,6 +272,27 @@ mod tests {
             cu_string_free(std::ptr::null_mut());
             assert!(buffer_out(std::ptr::null_mut(), vec![1]).is_err());
         }
+    }
+
+    #[test]
+    fn handle_magics_are_distinct() {
+        // `destroy` frees through the type its magic names, so two handle types sharing a
+        // magic would turn a wrong-type handle into a free with the wrong layout.
+        use crate::*;
+        let magics = [
+            cu_computer_t::MAGIC,
+            cu_frame_t::MAGIC,
+            cu_tree_t::MAGIC,
+            cu_matches_t::MAGIC,
+            cu_observation_t::MAGIC,
+            cu_text_regions_t::MAGIC,
+            cu_cancel_t::MAGIC,
+            cu_observer_t::MAGIC,
+            cu_events_t::MAGIC,
+        ];
+        let unique: std::collections::HashSet<u32> = magics.iter().copied().collect();
+        assert_eq!(unique.len(), magics.len(), "handle magics collide: {magics:x?}");
+        assert!(!unique.contains(&0), "0 marks a destroyed handle");
     }
 
     #[test]

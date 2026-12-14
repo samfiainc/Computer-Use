@@ -8,6 +8,7 @@ pub mod input;
 pub mod mcp;
 pub mod policy;
 pub mod record;
+pub mod replay_gate;
 pub mod screen;
 pub mod script;
 pub mod setup;

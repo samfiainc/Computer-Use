@@ -359,6 +359,44 @@ fn malformed_input_gets_a_fatal_error_or_an_error_reply_never_a_crash() {
     assert!(daemon.mock.take_events().is_empty());
 }
 
+/// A fatal is always followed by end of stream, at once, however the client's reads and the
+/// daemon's close interleave: straight after the handshake or after a request, with the client
+/// already waiting for the answer or reading it only after the daemon has closed.
+#[test]
+fn every_fatal_is_followed_by_end_of_stream() {
+    let daemon = Daemon::start();
+    for i in 0..2000 {
+        let second_hello = i % 2 == 0;
+        let after_request = i % 3 == 1;
+        let read_late = i % 4 >= 2;
+        let mut raw = daemon.raw();
+        raw.stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        raw.hello(&[]);
+        if after_request {
+            assert_eq!(raw.request(1, "ping", Value::Null)["kind"], "pong");
+        }
+        raw.send(if second_hello { json!({"type": "hello"}) } else { json!({"type": "nonsense"}) });
+        if read_late {
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert_eq!(raw.recv()["type"], "fatal");
+        let started = Instant::now();
+        let mut byte = [0u8; 1];
+        let outcome = raw.stream.read(&mut byte);
+        let took = started.elapsed();
+        if !matches!(outcome, Ok(0)) {
+            // Was the connection still open on the daemon's side, or closed without the
+            // client seeing it?
+            let open = daemon.handle().stats().connections;
+            panic!(
+                "round {i} (second hello: {second_hello}, after a request: {after_request}, read late: \
+                 {read_late}): {outcome:?} after {took:?} instead of end of stream; the daemon has \
+                 {open} connection(s) open"
+            );
+        }
+    }
+}
+
 #[test]
 fn slow_handshakes_are_cut_off() {
     let daemon = Daemon::with(|c| c.handshake_timeout = Duration::from_millis(50));
@@ -369,6 +407,41 @@ fn slow_handshakes_are_cut_off() {
     assert!(drain(&mut silent).is_empty());
     assert!(drain(&mut partial).is_empty());
     assert!(started.elapsed() < Duration::from_secs(5));
+    daemon.client().ping().unwrap();
+}
+
+/// The handshake timeout bounds the whole hello, not each read: a peer that keeps the
+/// connection busy with one byte at a time is still cut off on time.
+#[test]
+fn a_hello_dribbled_byte_by_byte_is_cut_off_at_the_deadline() {
+    let daemon = Daemon::with(|c| c.handshake_timeout = Duration::from_millis(200));
+    let stream = Arc::new(UnixStream::connect(&daemon.path).unwrap());
+    // A valid header announcing a 4 KiB payload, then the payload, a byte every 20 ms: each
+    // read the daemon makes succeeds well within the timeout, for well over a minute.
+    let mut hello = vec![MAGIC, 1, 0, 0];
+    hello.extend_from_slice(&4096u32.to_le_bytes());
+    hello.extend_from_slice(&0u32.to_le_bytes());
+    hello.resize(HEADER_LEN + 4096, b' ');
+    let dribbler = {
+        let stream = stream.clone();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            for byte in hello {
+                if (&*stream).write_all(&[byte]).is_err() || started.elapsed() > Duration::from_secs(5) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        })
+    };
+    let started = Instant::now();
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let mut sink = [0u8; 64];
+    // The daemon closes without a word (a timed-out hello gets no answer).
+    while matches!((&*stream).read(&mut sink), Ok(n) if n > 0) {}
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "connection held for {took:?}");
+    dribbler.join().unwrap();
     daemon.client().ping().unwrap();
 }
 

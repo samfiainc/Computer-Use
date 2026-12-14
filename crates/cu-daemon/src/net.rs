@@ -172,17 +172,49 @@ pub(crate) fn bind_private_socket(path: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
-/// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink.
+/// Write a small bookkeeping file next to the socket: mode 0600, never through a symlink, and
+/// only into a regular file of this user's (opening a planted FIFO fails instead of blocking).
 #[cfg(unix)]
 pub(crate) fn write_private_file(path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != euid() {
+        return Err(denied(format!("{} is not a regular file owned by this user", path.display())));
+    }
     file.write_all(contents)
+}
+
+/// Read back a bookkeeping file written by [`write_private_file`], at most `max` bytes. Like
+/// the writer it never follows a symlink, and it refuses anything but a regular file of this
+/// user's: in a shared sticky directory another user could otherwise plant a FIFO (opening
+/// it would block the daemon's startup forever) or point it at a file of their choosing.
+#[cfg(unix)]
+pub(crate) fn read_private_file(path: &Path, max: u64) -> io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != euid() {
+        return Err(denied(format!("{} is not a regular file owned by this user", path.display())));
+    }
+    let mut contents = String::new();
+    file.take(max).read_to_string(&mut contents)?;
+    Ok(contents)
+}
+
+/// Read back a bookkeeping file written by `write_private_file`, at most `max` bytes. The
+/// socket directory is private to the user on Windows (see `sys::windows`).
+#[cfg(windows)]
+pub(crate) fn read_private_file(path: &Path, max: u64) -> io::Result<String> {
+    let mut contents = String::new();
+    std::fs::File::open(path)?.take(max).read_to_string(&mut contents)?;
+    Ok(contents)
 }
 
 /// An exclusive advisory lock that makes the daemon single-instance per socket path. Held for
@@ -207,7 +239,8 @@ impl InstanceLock {
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+            // Non-blocking so that a planted FIFO is refused below rather than waited on.
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&path)?;
         let meta = file.metadata()?;
         if !meta.is_file() || meta.uid() != euid() {
@@ -636,6 +669,46 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Bookkeeping files next to a socket in a shared sticky directory can be planted by
+    /// another user; a FIFO must be refused promptly, never block the daemon.
+    #[cfg(unix)]
+    #[test]
+    fn planted_fifos_and_links_are_refused_without_blocking() {
+        let root = std::env::temp_dir().join(format!("cu-daemon-fifo-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let socket = root.join("d.sock");
+        for ext in ["shm", "lock"] {
+            let c =
+                std::ffi::CString::new(sibling(&socket, ext).into_os_string().into_encoded_bytes()).unwrap();
+            // SAFETY: a valid NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe = socket.clone();
+        std::thread::spawn(move || {
+            let note = sibling(&probe, "shm");
+            let _ = tx.send((
+                read_private_file(&note, 64).is_err(),
+                write_private_file(&note, b"/cu-1").is_err(),
+                InstanceLock::acquire(&probe).is_err(),
+            ));
+        });
+        let refused = rx.recv_timeout(Duration::from_secs(5)).expect("a planted FIFO blocked the daemon");
+        assert_eq!(refused, (true, true, true));
+        // A symlinked note is not read through either.
+        let victim = root.join("victim");
+        fs::write(&victim, b"/cu-1").unwrap();
+        let note = root.join("e.sock.shm");
+        std::os::unix::fs::symlink(&victim, &note).unwrap();
+        assert!(read_private_file(&note, 64).is_err());
+        // A real note reads back, bounded.
+        let real = root.join("f.sock.shm");
+        write_private_file(&real, b"/cu-1-2").unwrap();
+        assert_eq!(read_private_file(&real, 64).unwrap(), "/cu-1-2");
+        assert_eq!(read_private_file(&real, 3).unwrap(), "/cu");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_closed_peer_is_told_apart_from_a_half_closed_one() {
         let dir = std::env::temp_dir().join(format!("cu-daemon-gone-{}", std::process::id()));
@@ -669,6 +742,94 @@ mod tests {
             assert!(ours.closed_by_peer(), "closed: {close}; {seen}");
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Ways a server may end a connection after its last answer.
+    #[derive(Clone, Copy, Debug)]
+    enum Ending {
+        /// `Stream::shutdown(Both)`, as the daemon does (on Windows it also cancels the
+        /// socket's I/O), then close.
+        Shutdown,
+        /// Just close the socket.
+        CloseOnly,
+        /// Shut down the write side, then close.
+        ShutdownWrite,
+        /// `Shutdown`, without a read timeout set and cleared around the first read (the
+        /// daemon's handshake deadline).
+        ShutdownNoReadTimeout,
+    }
+
+    /// After a short exchange (a hello and its answer, then one more message and a last answer,
+    /// a fatal say) the peer, waiting for more, sees end of stream at once, whichever way the
+    /// server ends the connection. Windows' `AF_UNIX` occasionally leaves a blocked read asleep
+    /// although the end of stream has arrived (see `sys::windows::UnixStream`), which shows up
+    /// here within a few thousand rounds.
+    #[test]
+    fn the_peer_sees_end_of_stream_after_the_last_answer() {
+        use std::io::{Read as _, Write as _};
+        let dir = std::env::temp_dir().join(format!("cu-daemon-eos-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("e.sock");
+        let listener = bind_private_socket(&path).unwrap();
+        let endings =
+            [Ending::Shutdown, Ending::CloseOnly, Ending::ShutdownWrite, Ending::ShutdownNoReadTimeout];
+        let mut ended = [0u32; 4];
+        let mut lost: Vec<Vec<String>> = vec![Vec::new(); endings.len()];
+        for round in 0..2400 {
+            let which = round % endings.len();
+            let ending = endings[which];
+            let client = UnixStream::connect(&path).unwrap();
+            let server = Stream::Unix(listener.accept().unwrap().0);
+            let worker = std::thread::spawn(move || {
+                server.tune().unwrap();
+                server.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                let timed = !matches!(ending, Ending::ShutdownNoReadTimeout);
+                let mut buf = [0u8; 16];
+                if timed {
+                    server.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                }
+                (&mut &server).read_exact(&mut buf).unwrap();
+                if timed {
+                    server.set_read_timeout(None).unwrap();
+                }
+                (&server).write_all(&[1; 48]).unwrap();
+                (&mut &server).read_exact(&mut buf).unwrap();
+                (&server).write_all(&[2; 96]).unwrap();
+                match ending {
+                    Ending::CloseOnly => {}
+                    Ending::ShutdownWrite => server.shutdown(Shutdown::Write),
+                    Ending::Shutdown | Ending::ShutdownNoReadTimeout => server.shutdown(Shutdown::Both),
+                }
+            });
+            client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut answer = [0u8; 96];
+            (&client).write_all(&[0; 16]).unwrap();
+            (&mut &client).read_exact(&mut answer[..48]).unwrap();
+            (&client).write_all(&[0; 16]).unwrap();
+            (&mut &client).read_exact(&mut answer).unwrap();
+            let started = std::time::Instant::now();
+            let mut byte = [0u8; 1];
+            let outcome = (&mut &client).read(&mut byte);
+            let took = started.elapsed();
+            worker.join().unwrap();
+            if matches!(outcome, Ok(0)) && took < Duration::from_secs(1) {
+                ended[which] += 1;
+                continue;
+            }
+            // Is the end of stream there for a read that does not wait?
+            let _ = client.set_nonblocking(true);
+            let after = (&mut &client).read(&mut byte);
+            lost[which].push(format!("round {round}: {outcome:?} after {took:?}, then {after:?}"));
+        }
+        let _ = fs::remove_dir_all(&dir);
+        let report: Vec<String> = endings
+            .iter()
+            .zip(ended.iter().zip(&lost))
+            .map(|(e, (n, lost))| {
+                format!("{e:?}: {n} ended, {} did not {:?}", lost.len(), &lost[..lost.len().min(3)])
+            })
+            .collect();
+        assert!(lost.iter().all(Vec::is_empty), "\n{}", report.join("\n"));
     }
 
     #[test]

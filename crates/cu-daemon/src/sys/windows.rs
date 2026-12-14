@@ -15,8 +15,9 @@ use std::net::{Shutdown, TcpStream, UdpSocket};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawSocket, FromRawSocket, OwnedSocket, RawSocket};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Once, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
@@ -482,7 +483,7 @@ impl UnixListener {
             .map_err(|_| last_wsa_error())?;
         // SAFETY: `s` is a fresh, valid socket nobody else owns.
         let owned = unsafe { OwnedSocket::from_raw_socket(s.0 as RawSocket) };
-        Ok((UnixStream(TcpStream::from(owned)), ()))
+        Ok((UnixStream::new(TcpStream::from(owned)), ()))
     }
 
     pub(crate) fn raw(&self) -> Raw {
@@ -490,16 +491,47 @@ impl UnixListener {
     }
 }
 
+/// How long a blocking read waits on the socket before it looks again (see `UnixStream`).
+const READ_RECHECK: Duration = Duration::from_millis(100);
+
+/// `WSAETIMEDOUT`, what a blocking `recv` fails with when `SO_RCVTIMEO` passes.
+const WSAETIMEDOUT: i32 = 10060;
+
 /// A connected `AF_UNIX` stream socket.
 ///
 /// The socket lives in a `std::net::TcpStream`, which on Windows is a thin wrapper over a
 /// Winsock `SOCKET`: `recv`, `send`, `WSASend`, `shutdown`, `SO_RCVTIMEO` / `SO_SNDTIMEO` and
 /// `FIONBIO` behave identically for `AF_UNIX`. Nothing TCP-specific (addresses, Nagle) is
 /// ever called on it.
+///
+/// Reads do not trust a blocked `recv` to wake up when the peer closes. Now and then (one
+/// connection in a few hundred to a few thousand on CI runners) Windows records the peer's end
+/// of stream on the socket, so that the next `recv` returns it at once, yet never wakes the
+/// `recv` already waiting: that sleeps until `SO_RCVTIMEO` passes, or forever. A blocking
+/// read therefore waits in `WSAPoll`, which looks at the socket's current state, for at most
+/// `READ_RECHECK` at a time, and calls `recv` only once the socket is readable or hung up.
+/// The read timeout and the blocking mode are mirrored here for that wait.
 #[derive(Debug)]
-pub(crate) struct UnixStream(TcpStream);
+pub(crate) struct UnixStream {
+    socket: TcpStream,
+    /// The read timeout in nanoseconds, `u64::MAX` for none.
+    read_timeout: AtomicU64,
+    nonblocking: AtomicBool,
+    /// This side's read direction was shut down: a read returns at once (end of stream).
+    /// `WSAPoll` does not report a local shutdown.
+    read_shut: AtomicBool,
+}
 
 impl UnixStream {
+    fn new(socket: TcpStream) -> UnixStream {
+        UnixStream {
+            socket,
+            read_timeout: AtomicU64::new(u64::MAX),
+            nonblocking: AtomicBool::new(false),
+            read_shut: AtomicBool::new(false),
+        }
+    }
+
     pub(crate) fn connect(path: &Path) -> io::Result<UnixStream> {
         let addr = sockaddr(path)?;
         let socket = new_socket()?;
@@ -514,43 +546,91 @@ impl UnixStream {
         {
             return Err(last_wsa_error());
         }
-        Ok(UnixStream(TcpStream::from(socket)))
+        Ok(UnixStream::new(TcpStream::from(socket)))
     }
 
     pub(crate) fn raw(&self) -> Raw {
-        self.0.as_raw_socket()
+        self.socket.as_raw_socket()
     }
 
     pub(crate) fn shutdown(&self, how: Shutdown) -> io::Result<()> {
-        self.0.shutdown(how)
+        if how != Shutdown::Write {
+            self.read_shut.store(true, Ordering::Release);
+        }
+        self.socket.shutdown(how)
     }
 
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.0.set_read_timeout(timeout)
+        // Also set on the socket: std validates the value, and the `recv` that follows a
+        // successful wait is bounded too.
+        self.socket.set_read_timeout(timeout)?;
+        let nanos = timeout.map_or(u64::MAX, |t| u64::try_from(t.as_nanos()).unwrap_or(u64::MAX - 1));
+        self.read_timeout.store(nanos, Ordering::Relaxed);
+        Ok(())
     }
 
     pub(crate) fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.0.set_write_timeout(timeout)
+        self.socket.set_write_timeout(timeout)
     }
 
     pub(crate) fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
-        self.0.set_nonblocking(nonblocking)
+        self.socket.set_nonblocking(nonblocking)?;
+        self.nonblocking.store(nonblocking, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Wait until `recv` will not block — data, end of stream, a hang-up or an error is there,
+    /// or this side's reads were shut down — or fail with `WSAETIMEDOUT` once the read timeout
+    /// passes.
+    fn wait_readable(&self) -> io::Result<()> {
+        let timeout = match self.read_timeout.load(Ordering::Relaxed) {
+            u64::MAX => None,
+            nanos => Some(Duration::from_nanos(nanos)),
+        };
+        let deadline = timeout.map(|t| Instant::now() + t);
+        loop {
+            if self.read_shut.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let wait = match deadline {
+                None => READ_RECHECK,
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(io::Error::from_raw_os_error(WSAETIMEDOUT));
+                    }
+                    left.min(READ_RECHECK)
+                }
+            };
+            // Rounded up, so that a deadline is not polled for in zero-length spins.
+            let ms = wait.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
+            let mut fd = [PollFd::new(Some(self.raw()), POLLIN)];
+            match poll(&mut fd, ms) {
+                Ok(0) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                // Ready, or the poll itself failed: let `recv` report what is there.
+                _ => return Ok(()),
+            }
+        }
     }
 }
 
 impl Read for &UnixStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        (&self.0).read(buf)
+        if !self.nonblocking.load(Ordering::Relaxed) {
+            self.wait_readable()?;
+        }
+        (&self.socket).read(buf)
     }
 }
 
 impl Write for &UnixStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        (&self.0).write(buf)
+        (&self.socket).write(buf)
     }
 
     fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
-        (&self.0).write_vectored(bufs)
+        (&self.socket).write_vectored(bufs)
     }
 
     fn flush(&mut self) -> io::Result<()> {

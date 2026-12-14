@@ -9,13 +9,53 @@ use serde_json::Value;
 
 /// A fully built HTTP request. Builders in the provider modules return this without doing any
 /// I/O, so request shapes can be golden-tested and sent with any HTTP stack.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Its `Debug` output shows credential headers (`authorization`, `x-api-key`,
+/// `x-goog-api-key`, ...) as `[redacted]`, so requests can be logged without leaking keys.
+#[derive(Clone, PartialEq)]
 pub struct HttpRequest {
     pub method: &'static str,
     pub url: String,
     /// Header name/value pairs, lower-case names.
     pub headers: Vec<(String, String)>,
     pub body: Value,
+}
+
+/// Shown in place of an API key or credential header by the crate's `Debug` impls.
+pub(crate) const REDACTED: &str = "[redacted]";
+
+/// Whether a header carries a credential and must never be printed.
+pub fn is_sensitive_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(name.as_str(), "authorization" | "proxy-authorization" | "cookie")
+        || name.contains("api-key")
+        || name.contains("api_key")
+        || name.contains("token")
+        || name.contains("secret")
+}
+
+/// `Debug` for a header list with credential values replaced by [`REDACTED`].
+struct RedactedHeaders<'a>(&'a [(String, String)]);
+
+impl std::fmt::Debug for RedactedHeaders<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(name, value)| {
+                (name.as_str(), if is_sensitive_header(name) { REDACTED } else { value.as_str() })
+            }))
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &RedactedHeaders(&self.headers))
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 impl HttpRequest {
@@ -34,8 +74,8 @@ pub struct HttpResponse {
 
 /// A request whose JSON body is already serialized. Clients that keep their conversation as
 /// text hand transports this, so a turn costs one copy of the new tail instead of a walk over
-/// the whole history.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// the whole history. Like [`HttpRequest`], its `Debug` output redacts credential headers.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct WireRequest<'a> {
     pub method: &'static str,
     pub url: &'a str,
@@ -43,6 +83,17 @@ pub struct WireRequest<'a> {
     pub headers: &'a [(String, String)],
     /// The JSON body, exactly as it goes on the wire.
     pub body: &'a str,
+}
+
+impl std::fmt::Debug for WireRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WireRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("headers", &RedactedHeaders(self.headers))
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 /// Receives a streamed response body piece by piece. Returning an error abandons the request.
@@ -152,7 +203,7 @@ pub fn retry_after(headers: &[(String, String)], body: &str) -> Option<Duration>
         |name: &str| headers.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim());
     let seconds = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
     if let Some(ms) = header("retry-after-ms").and_then(seconds) {
-        return Some(Duration::from_secs_f64(ms / 1000.0));
+        return Some(Duration::from_secs_f64((ms / 1000.0).min(86_400.0)));
     }
     if let Some(secs) = header("retry-after").and_then(seconds) {
         return Some(Duration::from_secs_f64(secs.min(86_400.0)));
@@ -179,6 +230,21 @@ pub(crate) fn exchange<T: Transport + ?Sized>(
     }
     check_status(&response)?;
     Ok(response)
+}
+
+/// The highest content-block / step index a streamed reply may name. Accumulators grow a
+/// vector to the index an event carries, so an absurd one (a broken or hostile stream) would
+/// otherwise abort the process on allocation or overflow; real replies stay far below it.
+pub(crate) const MAX_STREAM_INDEX: usize = 1 << 16;
+
+/// Refuse a streamed block index beyond [`MAX_STREAM_INDEX`] as a protocol error.
+pub(crate) fn check_stream_index(index: usize) -> Result<(), AgentError> {
+    if index > MAX_STREAM_INDEX {
+        return Err(AgentError::Protocol(format!(
+            "stream event names block {index}, beyond the limit of {MAX_STREAM_INDEX}"
+        )));
+    }
+    Ok(())
 }
 
 /// Errors from talking to a model or running the agent loop.
@@ -391,6 +457,10 @@ mod tests {
             "details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12s"}]}}"#;
         assert_eq!(retry_after(&[], google), Some(Duration::from_secs(12)));
         assert_eq!(retry_after(&[], "not json"), None);
+        // Absurd values are capped instead of panicking in `Duration::from_secs_f64`.
+        let day = Some(Duration::from_secs(86_400));
+        assert_eq!(retry_after(&h(&[("retry-after-ms", "1e300")]), ""), day);
+        assert_eq!(retry_after(&h(&[("retry-after", "1e300")]), ""), day);
     }
 
     #[test]

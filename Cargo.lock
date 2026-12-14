@@ -629,6 +629,7 @@ dependencies = [
  "cu-record",
  "cu-safety",
  "cu-wait",
+ "libc",
  "serde",
  "serde_json",
 ]
@@ -795,6 +796,7 @@ dependencies = [
  "cu-query",
  "cu-safety",
  "cu-wait",
+ "libc",
  "qoi",
  "serde",
  "serde_json",
@@ -809,6 +811,7 @@ dependencies = [
  "criterion 0.5.1",
  "cu-core",
  "cu-wait",
+ "proptest",
  "serde",
  "serde_json",
  "toml 0.8.23",

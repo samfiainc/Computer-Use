@@ -113,7 +113,9 @@ pub struct KeyRules {
     pub deny_chords: Vec<KeyChord>,
     /// Raw virtual keycodes (`raw:NN`) can reach keys with no name (power, eject), so they are
     /// refused unless this is set. Even when allowed, raw codes of US-ANSI keys are matched
-    /// against the denied chords as the keys they are (`cmd+raw:12` is `cmd+q`).
+    /// against the denied chords as the keys they are (`cmd+raw:12` is `cmd+q`), as are native
+    /// Windows virtual keys (`raw:0x8051` is Q) on Windows; the Windows key itself is always
+    /// refused there.
     pub allow_raw_keycodes: bool,
     /// Also refuse the built-in list of system shortcuts no agent needs and that bypass other
     /// rules: lock screen, log out, the force-quit dialog, emptying the trash, and the
@@ -129,7 +131,9 @@ pub struct KeyRules {
     pub deny_launchers: Option<bool>,
     /// Refuse `cmd` / `ctrl` chords whose key is a non-ASCII character. macOS matches
     /// shortcuts by key position on non-Latin layouts, so `cmd+й` is `cmd+q` on a Russian
-    /// layout; no real shortcut needs this.
+    /// layout; no real shortcut needs this. Control characters that are not a named key
+    /// (`\u{1}`, `\u{11}`, ...) are refused the same way: no layout has them, and the driver
+    /// sends them on another key's keycode.
     pub deny_non_ascii_shortcuts: bool,
     /// Let typed text contain control characters other than newline, carriage return and
     /// tab: escape, backspace, delete, the other C0 controls, and Unicode bidirectional

@@ -707,7 +707,9 @@ impl Executor {
 }
 
 /// Everything that shapes an Interactions API request apart from the turn's input.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `Debug` prints `api_key` as `[redacted]`.
+#[derive(Clone, PartialEq)]
 pub struct GeminiConfig {
     pub api_key: String,
     pub base_url: String,
@@ -724,6 +726,34 @@ pub struct GeminiConfig {
     /// Declare the `computer_use` tool. Turn off to run on [`crate::fast`] tools (or your own
     /// functions) alone.
     pub include_computer_tool: bool,
+}
+
+impl std::fmt::Debug for GeminiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Destructured so a new field cannot be added without deciding how it is shown.
+        let Self {
+            api_key: _,
+            base_url,
+            model,
+            system_instruction,
+            computer_tool,
+            extra_tools,
+            stream,
+            extra_body,
+            include_computer_tool,
+        } = self;
+        f.debug_struct("GeminiConfig")
+            .field("api_key", &crate::transport::REDACTED)
+            .field("base_url", base_url)
+            .field("model", model)
+            .field("system_instruction", system_instruction)
+            .field("computer_tool", computer_tool)
+            .field("extra_tools", extra_tools)
+            .field("stream", stream)
+            .field("extra_body", extra_body)
+            .field("include_computer_tool", include_computer_tool)
+            .finish()
+    }
 }
 
 impl GeminiConfig {
@@ -905,6 +935,7 @@ impl StreamAccumulator {
             }
             "step.start" => {
                 let Some(i) = index else { return Ok(()) };
+                crate::transport::check_stream_index(i)?;
                 if self.steps.len() <= i {
                     self.steps.resize(i + 1, Value::Null);
                 }

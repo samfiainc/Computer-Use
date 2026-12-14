@@ -190,6 +190,11 @@ fn ambiguous_framing_is_rejected() {
         "Content-Length : 5\r\n".to_string(),
         "X-A: 1\r\n folded: continuation\r\n".to_string(),
         "Host: evil.example\r\n".to_string(),
+        // Control characters in a value: a bare CR in an otherwise loopback origin would be
+        // echoed into Access-Control-Allow-Origin.
+        "Origin: http://[::1]\rSet-Cookie: a=b\r\n".to_string(),
+        "Origin: http://localhost:1\0\r\n".to_string(),
+        "X-A: a\u{7f}b\r\n".to_string(),
     ] {
         let mut c = h.connect();
         c.get_mut()
@@ -259,6 +264,38 @@ fn connection_cap() {
 }
 
 #[test]
+fn json_rpc_batches_are_bounded_and_cancelled_by_a_disconnect() {
+    let h = Http::start(HttpConfig::default());
+    // (No MCP-Protocol-Version header: served as 2025-03-26, the revision with batches.)
+    let pings = |n: i64| Value::Array((0..n).map(|i| rpc(i, "ping", json!({}))).collect());
+    assert_eq!(h.post(&[], &pings(64)).json().as_array().unwrap().len(), 64);
+    let r = h.post(&[], &pings(65));
+    assert_eq!(r.status, 400);
+    assert!(r.json()["error"]["message"].as_str().unwrap().contains("more than 64"), "{}", r.json());
+    let mut c = Client::new();
+    c.initialize("2025-03-26");
+    c.send(&pings(65));
+    assert_eq!(c.recv()["error"]["code"], -32600);
+
+    // A batch of long waits whose client hangs up must not keep the (only) connection slot.
+    let h = Http::start(HttpConfig { max_connections: 1, ..HttpConfig::default() });
+    let wait = |id: i64| rpc(id, "tools/call", json!({ "name": "wait", "arguments": { "ms": 60_000 } }));
+    let body = Value::Array((1..=3).map(wait).collect()).to_string();
+    let mut conn = h.connect();
+    Http::send(&mut conn, "POST", "/mcp", &[JSON, ("Accept", "application/json")], &body);
+    std::thread::sleep(Duration::from_millis(200));
+    drop(conn);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if h.raw("POST", "/mcp", &[JSON], &ping()).status == 200 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the abandoned batch still holds the connection");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
 fn deeply_nested_and_oversized_json() {
     let mut c = Client::new();
     // 100k nested arrays must not overflow the stack: it is a parse error, and life goes on.
@@ -288,6 +325,17 @@ fn deeply_nested_and_oversized_json() {
         assert!(message.contains("too long"), "{tool}: {message}");
     }
     assert!(c.mock.events().is_empty());
+    // The single `computer` tool has the same caps as the granular tools it stands for.
+    let mut computer = Client::with_config(Config { profile: cu_mcp::ToolProfile::Computer, ..quiet() });
+    for action in ["type", "key", "hold_key", "left_click"] {
+        let message = computer.tool_error("computer", json!({ "action": action, "text": long }));
+        assert!(message.contains("too long"), "{action}: {message}");
+    }
+    let message = computer.tool_error("computer", json!({ "action": "key", "text": "a ".repeat(101) }));
+    assert!(message.contains("at most 100"), "{message}");
+    assert!(computer.mock.events().is_empty());
+    computer.ok("computer", json!({ "action": "key", "text": "a ".repeat(100) }));
+    assert_eq!(computer.mock.take_events().len(), 200, "100 presses, each a key down and up");
     assert_eq!(
         c.modern("resources/read", json!({ "uri": format!("computer://{long}") }))["error"]["code"],
         -32602

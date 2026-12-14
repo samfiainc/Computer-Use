@@ -16,6 +16,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use cu_core::Pid;
@@ -177,6 +178,19 @@ struct Inner {
     next_listener: AtomicU64,
     interest: [AtomicUsize; 4],
     hook: OnceLock<InterestHook>,
+    hook_state: Mutex<HookState>,
+    hook_idle: Condvar,
+}
+
+/// Serialises interest-hook calls (see [`ChangeSource::notify_interest`]).
+#[derive(Default)]
+struct HookState {
+    /// The thread currently running the hook.
+    running: Option<ThreadId>,
+    /// Interest changed on `running` from inside the hook; run it once more afterwards.
+    again: bool,
+    /// The set the last completed hook call was given.
+    applied: ChangeMask,
 }
 
 /// A cloneable handle to a change hub. All clones share the same events and subscribers.
@@ -212,6 +226,8 @@ impl ChangeSource {
                 next_listener: AtomicU64::new(1),
                 interest: Default::default(),
                 hook: OnceLock::new(),
+                hook_state: Mutex::new(HookState::default()),
+                hook_idle: Condvar::new(),
             }),
         }
     }
@@ -330,6 +346,10 @@ impl ChangeSource {
 
     /// Declare interest in `mask` without a callback, so the backend keeps watching those
     /// categories (and keeps its caches live) until the guard is dropped.
+    ///
+    /// Returns once the backend's interest hook has been told about a set containing `mask`,
+    /// so its baselines are taken before the caller acts (not when called from inside the hook
+    /// itself, e.g. by a listener: then the hook is re-run right after the current call).
     pub fn keep_alive(&self, mask: ChangeMask) -> InterestGuard {
         let mut changed = false;
         for (i, bit) in ChangeMask::BITS.iter().enumerate() {
@@ -339,6 +359,8 @@ impl ChangeSource {
         }
         if changed {
             self.notify_interest();
+        } else if !mask.is_empty() {
+            self.await_applied(mask);
         }
         InterestGuard { source: self.clone(), mask }
     }
@@ -362,9 +384,59 @@ impl ChangeSource {
         ok
     }
 
+    fn hook_state(&self) -> std::sync::MutexGuard<'_, HookState> {
+        self.inner.hook_state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Tell the hook the current interest set. Calls are serialised and each reads the counters
+    /// inside the serialised section, so the last call always carries the newest set: a thread
+    /// that read the counters and was then preempted can never overwrite a newer report with a
+    /// stale one. Blocks while another thread runs the hook. A call made from inside the hook
+    /// (same thread) does not recurse; it makes the running call go round once more.
     fn notify_interest(&self) {
-        if let Some(h) = self.inner.hook.get() {
-            h(self.interest());
+        let Some(hook) = self.inner.hook.get() else { return };
+        let me = std::thread::current().id();
+        let mut st = self.hook_state();
+        if st.running == Some(me) {
+            st.again = true;
+            return;
+        }
+        while st.running.is_some() {
+            st = self.inner.hook_idle.wait(st).unwrap_or_else(|p| p.into_inner());
+        }
+        st.running = Some(me);
+        drop(st);
+        let _idle = HookRun(self);
+        loop {
+            let mask = self.interest();
+            hook(mask);
+            let mut st = self.hook_state();
+            st.applied = mask;
+            if !std::mem::take(&mut st.again) {
+                return;
+            }
+        }
+    }
+
+    /// Wait until the hook has been told about a set containing `mask`. For a watcher joining a
+    /// category someone else just started watching: its baseline may still be being taken.
+    fn await_applied(&self, mask: ChangeMask) {
+        if self.inner.hook.get().is_none() {
+            return;
+        }
+        let me = std::thread::current().id();
+        let mut st = self.hook_state();
+        loop {
+            match st.running {
+                Some(t) if t == me => return,
+                Some(_) => st = self.inner.hook_idle.wait(st).unwrap_or_else(|p| p.into_inner()),
+                None if st.applied.contains(mask) => return,
+                // Nobody is about to report it (e.g. the reporting call panicked): do it now.
+                None => {
+                    drop(st);
+                    return self.notify_interest();
+                }
+            }
         }
     }
 
@@ -378,6 +450,19 @@ impl ChangeSource {
         if changed {
             self.notify_interest();
         }
+    }
+}
+
+/// Marks the hook idle when a [`ChangeSource::notify_interest`] call ends, even by panic.
+struct HookRun<'a>(&'a ChangeSource);
+
+impl Drop for HookRun<'_> {
+    fn drop(&mut self) {
+        let mut st = self.0.hook_state();
+        st.running = None;
+        st.again = false;
+        drop(st);
+        self.0.inner.hook_idle.notify_all();
     }
 }
 
@@ -579,6 +664,172 @@ mod tests {
         assert!(ChangeMask::ALL.contains(ChangeMask::PROCESSES));
         let json = serde_json::to_value(Change::FrontmostChanged { pid: 9 }).unwrap();
         assert_eq!(json, serde_json::json!({"type": "frontmost_changed", "pid": 9}));
+    }
+
+    /// A stand-in for the macOS monitor's process watching: the hook records the interest it is
+    /// told about, a newly watched `PROCESSES` takes a silent baseline of a fake process table,
+    /// and `poll` reports launches only while the hook's last word included `PROCESSES`.
+    struct FakeMonitor {
+        source: ChangeSource,
+        interest: AtomicU32,
+        table: Mutex<Vec<Pid>>,
+        baseline: Mutex<Vec<Pid>>,
+    }
+
+    impl FakeMonitor {
+        fn new(source: &ChangeSource) -> Arc<Self> {
+            Arc::new(Self {
+                source: source.clone(),
+                interest: AtomicU32::new(0),
+                table: Mutex::new(vec![1, 2, 3]),
+                baseline: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn set_interest(&self, mask: ChangeMask) {
+            let old = ChangeMask(self.interest.swap(mask.0, Ordering::AcqRel));
+            if mask.contains(ChangeMask::PROCESSES) && !old.contains(ChangeMask::PROCESSES) {
+                *self.baseline.lock().unwrap() = self.table.lock().unwrap().clone();
+            }
+        }
+
+        fn spawn(&self, pid: Pid) {
+            self.table.lock().unwrap().push(pid);
+        }
+
+        fn poll(&self) {
+            let now = self.table.lock().unwrap().clone();
+            let mut seen = self.baseline.lock().unwrap();
+            if ChangeMask(self.interest.load(Ordering::Acquire)).contains(ChangeMask::PROCESSES) {
+                for &pid in now.iter().filter(|p| !seen.contains(p)) {
+                    self.source.emit(Change::ProcessLaunched { pid });
+                }
+            }
+            *seen = now;
+        }
+
+        fn saw_launch(&self, since: u64, pid: Pid) -> bool {
+            let launched = |e: &ChangeEvent| e.change == Change::ProcessLaunched { pid };
+            self.source.wait_for(since, Duration::ZERO, launched, ChangeMask::NONE).is_some()
+        }
+    }
+
+    /// A hook driving `fake` whose first call with a mask matching `gate` signals `entered`,
+    /// then holds until `release` fires before applying the mask: a thread preempted inside
+    /// the hook, or a slow baseline scan.
+    fn gated_hook(
+        fake: &Arc<FakeMonitor>,
+        gate: fn(ChangeMask) -> bool,
+    ) -> (impl Fn(ChangeMask) + Send + Sync + 'static, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let pending = Mutex::new(Some((entered_tx, release_rx)));
+        let fake = fake.clone();
+        let hook = move |mask: ChangeMask| {
+            let held = if gate(mask) { pending.lock().unwrap().take() } else { None };
+            if let Some((entered, release)) = held {
+                entered.send(()).unwrap();
+                let _ = release.recv_timeout(Duration::from_secs(5));
+            }
+            fake.set_interest(mask);
+        };
+        (hook, entered_rx, release_tx)
+    }
+
+    /// CI flake (`monitor_observes_a_child_process_appear_and_exit`): another test's thread
+    /// installed the hook and read "no interest", then lost the CPU before reporting it. The
+    /// waiter declared `PROCESSES` meanwhile, and the stale report landed last, switching
+    /// process watching off: the launch was never reported.
+    #[test]
+    fn a_stale_interest_report_cannot_land_after_a_newer_one() {
+        let s = ChangeSource::new(64);
+        let fake = FakeMonitor::new(&s);
+        let (hook, entered, release) = gated_hook(&fake, |m| m.is_empty());
+        let installer = {
+            let s = s.clone();
+            std::thread::spawn(move || assert!(s.set_interest_hook(hook)))
+        };
+        entered.recv().unwrap(); // the installer has read `NONE` and is stuck in the hook
+        let (done_tx, done_rx) = mpsc::channel();
+        let waiter = {
+            let s = s.clone();
+            std::thread::spawn(move || {
+                let guard = s.keep_alive(ChangeMask::PROCESSES);
+                done_tx.send(()).unwrap();
+                guard
+            })
+        };
+        let returned_early = done_rx.recv_timeout(Duration::from_millis(200)).is_ok();
+        release.send(()).unwrap();
+        installer.join().unwrap();
+        let _guard = waiter.join().unwrap();
+        let since = s.latest();
+        fake.spawn(4242);
+        fake.poll();
+        let told = ChangeMask(fake.interest.load(Ordering::Acquire));
+        assert!(fake.saw_launch(since, 4242), "launch lost: the backend was last told {told:?}");
+        assert!(!returned_early, "keep_alive returned before the backend caught up");
+    }
+
+    /// A second watcher of an already-watched category must not return while the first
+    /// watcher's baseline is still being taken: whatever it does next would be absorbed into
+    /// that baseline instead of being reported.
+    #[test]
+    fn joining_watchers_wait_for_the_baseline_in_progress() {
+        let s = ChangeSource::new(64);
+        let fake = FakeMonitor::new(&s);
+        let (hook, entered, release) = gated_hook(&fake, |m| m.contains(ChangeMask::PROCESSES));
+        assert!(s.set_interest_hook(hook));
+        let first = {
+            let s = s.clone();
+            std::thread::spawn(move || s.keep_alive(ChangeMask::PROCESSES))
+        };
+        entered.recv().unwrap(); // the first watcher's baseline is under way
+        let (done_tx, done_rx) = mpsc::channel();
+        let second = {
+            let (s, fake) = (s.clone(), fake.clone());
+            std::thread::spawn(move || {
+                let guard = s.keep_alive(ChangeMask::PROCESSES);
+                let since = s.latest();
+                fake.spawn(4243);
+                done_tx.send(()).unwrap();
+                (guard, since)
+            })
+        };
+        let returned_early = done_rx.recv_timeout(Duration::from_millis(200)).is_ok();
+        release.send(()).unwrap();
+        let _first = first.join().unwrap();
+        let (_second, since) = second.join().unwrap();
+        fake.poll();
+        assert!(fake.saw_launch(since, 4243), "launch absorbed into another watcher's baseline");
+        assert!(!returned_early, "keep_alive returned before the baseline was taken");
+    }
+
+    /// A hook (or a listener running inside one) that changes interest itself must neither
+    /// deadlock nor leave the backend with an outdated set.
+    #[test]
+    fn interest_changed_from_inside_the_hook_is_applied_afterwards() {
+        let s = ChangeSource::new(4);
+        let last = Arc::new(Mutex::new(ChangeMask::NONE));
+        let inner: Arc<Mutex<Option<InterestGuard>>> = Arc::default();
+        {
+            let (s2, last, inner) = (s.clone(), last.clone(), inner.clone());
+            assert!(s.set_interest_hook(move |mask| {
+                if mask.contains(ChangeMask::WINDOWS) && !mask.contains(ChangeMask::PROCESSES) {
+                    let g = s2.keep_alive(ChangeMask::PROCESSES);
+                    *inner.lock().unwrap_or_else(|p| p.into_inner()) = Some(g);
+                }
+                *last.lock().unwrap_or_else(|p| p.into_inner()) = mask;
+            }));
+        }
+        let told = || *last.lock().unwrap_or_else(|p| p.into_inner());
+        let outer = s.keep_alive(ChangeMask::WINDOWS);
+        assert_eq!(s.interest(), ChangeMask::WINDOWS | ChangeMask::PROCESSES);
+        assert_eq!(told(), s.interest());
+        drop(outer);
+        let nested = inner.lock().unwrap().take();
+        drop(nested);
+        assert_eq!(told(), ChangeMask::NONE);
     }
 
     #[test]

@@ -91,9 +91,17 @@ pub fn drag(points: &[Point], button: MouseButton, modifiers: Modifiers, tuning:
     )
 }
 
-/// A scroll by a delta in points, with `modifiers` held.
+/// The largest scroll, in points per axis, one model call may ask for (about a thousand wheel
+/// clicks at the default tuning). Every provider's scroll goes through [`scroll`], which clamps
+/// to it: a model-chosen amount is otherwise unbounded, and a backend that splits large
+/// scrolls into paced chunks would spend practically forever posting one absurd request.
+pub const MAX_SCROLL_POINTS: f64 = 100_000.0;
+
+/// A scroll by a delta in points, with `modifiers` held. Each axis is clamped to
+/// ±[`MAX_SCROLL_POINTS`]; a non-finite delta counts as zero.
 pub fn scroll(at: Option<Point>, dx: f64, dy: f64, modifiers: Modifiers) -> Vec<Op> {
-    with_modifiers(modifiers, vec![Op::Act(Action::Scroll { at, dx, dy })])
+    let bound = |v: f64| if v.is_finite() { v.clamp(-MAX_SCROLL_POINTS, MAX_SCROLL_POINTS) } else { 0.0 };
+    with_modifiers(modifiers, vec![Op::Act(Action::Scroll { at, dx: bound(dx), dy: bound(dy) })])
 }
 
 /// Press and release each combination in turn, the whole sequence `repeat` times.
@@ -162,6 +170,20 @@ mod tests {
         );
         assert!(ops[0].mutates());
         assert!(!Op::Held { keys: vec![Key::Shift], body: vec![Op::Sleep(Duration::ZERO)] }.mutates());
+    }
+
+    #[test]
+    fn scroll_deltas_are_bounded() {
+        let only = |ops: Vec<Op>| match ops.as_slice() {
+            [Op::Act(Action::Scroll { dx, dy, .. })] => (*dx, *dy),
+            other => panic!("expected one scroll, got {other:?}"),
+        };
+        assert_eq!(only(scroll(None, 3.0, -250.0, Modifiers::NONE)), (3.0, -250.0));
+        assert_eq!(
+            only(scroll(None, -1e300, 1e300, Modifiers::NONE)),
+            (-MAX_SCROLL_POINTS, MAX_SCROLL_POINTS)
+        );
+        assert_eq!(only(scroll(None, f64::NAN, f64::INFINITY, Modifiers::NONE)), (0.0, 0.0));
     }
 
     #[test]

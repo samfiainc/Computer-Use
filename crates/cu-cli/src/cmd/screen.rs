@@ -88,7 +88,7 @@ pub fn screenshot(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     let map = value.as_object_mut().expect("object");
     match output {
         Some(path) if !to_stdout => {
-            std::fs::write(path, bytes)?;
+            crate::output::write_private(path, bytes)?;
             map.insert("path".into(), json!(path));
             Ok(Out::new(value, format!("{path}: {summary}")))
         }

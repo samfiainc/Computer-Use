@@ -32,6 +32,10 @@ cu-record = { path = "../cu-record", version = "0.1.0" }
 cu-safety = { path = "../cu-safety", version = "0.1.0" }
 cu-wait = { path = "../cu-wait", version = "0.1.0", features = ["query"] }
 
+[target.'cfg(unix)'.dependencies]
+# `O_NOFOLLOW` for the daemon log, whose name is predictable.
+libc.workspace = true
+
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }
 

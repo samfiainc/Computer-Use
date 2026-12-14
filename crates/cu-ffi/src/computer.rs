@@ -353,16 +353,19 @@ pub unsafe extern "C" fn cu_mock_clear_events(computer: *const cu_computer_t) ->
 /// `cu_core::mock::InputEvent`, which the Python and Node bindings also expose and the
 /// conformance vectors compare: `[{"event":"mouse_move","data":{"x":10.0,"y":20.0}},
 /// {"event":"mouse_down","data":{"at":{"x":10.0,"y":20.0},"button":"left","click_count":1,
-/// "modifiers":{}}},{"event":"type_text","data":"hi"}]`. With `take` true the events are
+/// "modifiers":{}}},{"event":"type_text","data":"hi"}]`. With `take` non-zero the events are
 /// removed as well. (`cu_mock_take_events_json` keeps its older flat shape.)
+///
+/// `take` is a flag byte: 0 is false, any other value is true (a C `bool` converts as usual).
 ///
 /// Ownership: `*out` receives a string to release with `cu_string_free`. Thread-safe.
 #[no_mangle]
 pub unsafe extern "C" fn cu_mock_events_json(
     computer: *const cu_computer_t,
-    take: bool,
+    take: u8,
     out: *mut *mut c_char,
 ) -> cu_status_t {
+    let take = take != 0;
     guard(|| {
         // SAFETY: the caller passes NULL or storage for one pointer, and a live handle.
         unsafe { init_out(out, "out") }?;
@@ -389,10 +392,12 @@ pub unsafe extern "C" fn cu_mock_release_all_count(
     })
 }
 
-/// Mock only: simulate the Accessibility permission being granted (`true`) or revoked, to
-/// exercise `CU_ERR_PERMISSION_DENIED` handling. Thread-safe.
+/// Mock only: simulate the Accessibility permission being granted (`trusted` non-zero) or
+/// revoked (0), to exercise `CU_ERR_PERMISSION_DENIED` handling. `trusted` is a flag byte: any
+/// non-zero value is true (a C `bool` converts as usual). Thread-safe.
 #[no_mangle]
-pub unsafe extern "C" fn cu_mock_set_trusted(computer: *const cu_computer_t, trusted: bool) -> cu_status_t {
+pub unsafe extern "C" fn cu_mock_set_trusted(computer: *const cu_computer_t, trusted: u8) -> cu_status_t {
+    let trusted = trusted != 0;
     guard(|| {
         // SAFETY: the caller passes a live handle.
         unsafe { self::computer(computer) }?.mock()?.set_trusted(trusted);

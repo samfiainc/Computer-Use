@@ -7,8 +7,9 @@ see [status.md](status.md).
 
 Last full run this page describes: see [Current state](#current-state). Main moves every few
 minutes while several agents push, so a push-triggered run is usually cancelled by the next
-push; the runs referred to here were started by hand (`gh workflow run CI`), which the workflow
-does not cancel.
+push; the runs referred to here were started by hand (`gh workflow run CI`). Pushes do not
+cancel a dispatched run, and neither does a later dispatch: it waits until the running one
+finishes (and is itself replaced if a third is dispatched meanwhile).
 
 ## Toolchains
 
@@ -71,6 +72,11 @@ last step: the tests still run, and the job still fails on a stale lock.
 | python binding (3.11, 3.13) | macos-26 | yes | maturin wheel, installed, `pytest` on the mock; lock file |
 | node binding | macos-26, Node 22 | yes | addon build, generated typings drift, tests, typecheck; lock file |
 | fixture app (macos-26, macos-15) | each | yes | `testapp/build.sh --force`; the bundle is complete and signed. Never launched. |
+| windows-latest | windows-latest | yes | clippy, then the tests under cargo-nextest (profile `ci-windows` in `.config/nextest.toml`) minus `HOSTED_SKIP`, and doc tests |
+| windows (cross clippy from linux) | ubuntu-24.04 | yes | clippy for `x86_64-pc-windows-gnu` |
+| windows-latest live tests (advisory) | windows-latest | no | the `#[ignore]`d live tests, with `CU_LIVE_TESTS=1`, on the throwaway runner's desktop |
+| windows-latest end to end through MCP (advisory) | windows-latest | no | `cu mcp` driven over stdio against Notepad, then a latency benchmark |
+| python binding (3.13, windows-latest), node binding (windows-latest) | windows-latest | no | the same binding suites on Windows |
 
 `audit.yml`, weekly and whenever a manifest, a lock file or `deny.toml` changes: `cargo deny
 check` for `advisories` and for `bans sources`, on the workspace and on each binding, with
@@ -78,7 +84,12 @@ check` for `advisories` and for `bans sources`, on the workspace and on each bin
 manual only.
 
 All jobs use a read-only token (`contents: read`), actions pinned to commit SHAs (Dependabot
-keeps them current), `persist-credentials: false`, and per-ref concurrency with cancellation.
+keeps them current), `persist-credentials: false`, and per-ref concurrency with cancellation
+(except that a manually dispatched CI run is never cancelled once started). Workflow inputs
+reach scripts through `env:`, never by `${{ }}` interpolation into `run:`. The one tool
+downloaded outside an action, cargo-nextest for the Windows jobs, is installed by
+`scripts/ci-install-nextest.sh` at a pinned version with its SHA-256 checked; Dependabot does
+not see it, so bump it by hand there.
 `CU_LIVE_TESTS` is never set, and every job that runs tests fails if it finds it set.
 
 ## What hosted runners are, and what that broke

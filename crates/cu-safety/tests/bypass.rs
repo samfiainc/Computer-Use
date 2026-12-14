@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use cu_core::mock::{InputEvent, MockComputer};
 use cu_core::{
-    Accessibility, Action, AppInfo, Backend, CaptureOptions, CaptureTarget, Element, ElementId, Error,
-    InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result, Tree, TreeOptions,
-    WindowId, WindowInfo,
+    Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
+    ElementId, Error, Frame, InputDriver, Interrupt, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect,
+    Result, ScreenCapture, Tree, TreeOptions, WindowId, WindowInfo,
 };
 use cu_safety::{
     AbortHandle, AuditLog, AuditOptions, AuditReader, ConfirmRequest, GuardedBackend, ManualClock, Outcome,
@@ -282,6 +282,40 @@ fn typing_while_a_modifier_is_held() {
     assert!(!mock.events().iter().any(|e| matches!(e, InputEvent::TypeText(t) if t == "q")));
 }
 
+/// K4b: modifiers handed to the low-level `key_down` stay held with the key (the driver
+/// releases them when the key goes up), so they count for every chord and text that follows.
+#[test]
+fn modifiers_held_by_a_key_down() {
+    let mock = world();
+    let (_g, backend) = guarded(&mock, |p| p.keys.deny_chords.push(chord("cmd+q")));
+    backend.input.key_down(Key::Char('a'), Modifiers::CMD).unwrap();
+    let reason = blocked(backend.perform(&key("q")));
+    assert!(reason.contains("cmd+q") || reason.contains("ctrl+q"), "{reason}");
+    blocked(backend.input.key_chord(chord("q")));
+    blocked(backend.input.key_down(Key::Char('q'), Modifiers::NONE));
+    let reason = blocked(backend.perform(&Action::type_text("q")));
+    assert!(reason.contains("release the modifier"), "{reason}");
+    // A modifier key pressed together with other modifiers holds all of them.
+    backend.input.key_down(Key::Shift, Modifiers::CMD).unwrap();
+    backend.input.key_up(Key::Char('a'), Modifiers::CMD).unwrap();
+    blocked(backend.perform(&key("q")));
+    blocked(backend.perform(&Action::type_text("q")));
+    backend.input.key_up(Key::Shift, Modifiers::CMD).unwrap();
+    // A key pressed twice is down until it is released twice (the driver counts presses).
+    backend.perform(&Action::KeyDown { key: Key::Command }).unwrap();
+    backend.input.key_down(Key::Command, Modifiers::NONE).unwrap();
+    backend.perform(&Action::KeyUp { key: Key::Command }).unwrap();
+    blocked(backend.perform(&key("q")));
+    backend.perform(&Action::KeyUp { key: Key::Command }).unwrap();
+    // Once everything is up, plain keys are plain again.
+    backend.perform(&key("q")).unwrap();
+    backend.perform(&Action::type_text("q")).unwrap();
+    let typed_q_with_cmd = mock.events().iter().any(|e| {
+        matches!(e, InputEvent::KeyDown { key: Key::Char('q'), modifiers } if modifiers.cmd || modifiers.ctrl)
+    });
+    assert!(!typed_q_with_cmd);
+}
+
 /// K5: control characters in typed text are key presses in disguise.
 #[test]
 fn control_characters_in_typed_text() {
@@ -311,6 +345,14 @@ fn non_ascii_shortcuts() {
     backend.perform(&with(Key::Char('й'), Modifiers::NONE)).unwrap();
     backend.perform(&Action::type_text("привет")).unwrap();
     backend.perform(&with(Key::Char('é'), Modifiers::ALT)).unwrap();
+    // Control characters with no key of their own are not on any layout either: the driver
+    // sends them on the `a` key's keycode, which the system matches as `cmd+a`.
+    for c in ['\u{1}', '\u{3}', '\u{11}', '\u{1f}'] {
+        let reason = blocked(backend.perform(&with(Key::Char(c), Modifiers::CMD)));
+        assert!(reason.contains("control character"), "{c:?}: {reason}");
+    }
+    // Those that name a key are that key.
+    backend.perform(&with(Key::Char('\t'), Modifiers::SHIFT)).unwrap();
 }
 
 /// K7: system shortcuts stay denied when a policy replaces `deny_chords`.
@@ -534,6 +576,87 @@ fn files_that_run_when_opened() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The mock's app control with a launcher that resolves names the way real ones do: case,
+/// spacing, punctuation and a `.app` suffix ignored, and a unique prefix good enough.
+struct LooseLauncher(MockComputer);
+
+impl AppControl for LooseLauncher {
+    fn running_apps(&self) -> Result<Vec<AppInfo>> {
+        self.0.running_apps()
+    }
+    fn frontmost_app(&self) -> Result<AppInfo> {
+        self.0.frontmost_app()
+    }
+    fn windows(&self) -> Result<Vec<WindowInfo>> {
+        self.0.windows()
+    }
+    fn launch(&self, spec: &str) -> Result<Pid> {
+        let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let spec = spec.trim();
+        let spec = spec.rsplit('/').next().unwrap_or(spec);
+        let wanted = norm(spec.strip_suffix(".APP").or(spec.strip_suffix(".app")).unwrap_or(spec));
+        let found = self
+            .0
+            .running_apps()?
+            .into_iter()
+            .find(|a| !wanted.is_empty() && norm(&a.name).starts_with(&wanted));
+        let app = found.ok_or_else(|| Error::NotFound(spec.to_string()))?;
+        self.0.activate(app.pid)?;
+        Ok(app.pid)
+    }
+    fn activate(&self, pid: Pid) -> Result<()> {
+        self.0.activate(pid)
+    }
+    fn quit(&self, pid: Pid) -> Result<()> {
+        self.0.quit(pid)
+    }
+    fn focus_window(&self, id: WindowId) -> Result<()> {
+        self.0.focus_window(id)
+    }
+    fn open(&self, target: &str) -> Result<()> {
+        self.0.open(target)
+    }
+}
+
+/// A6: launchers read app names loosely, so a deny entry must not be dodged by spelling the
+/// name differently; whatever the launcher picks for an unrecognised spelling is checked
+/// once it is up.
+#[test]
+fn loosely_spelled_launches_of_denied_apps() {
+    let mock = world();
+    let deny = |p: &mut Policy| p.apps.deny = vec!["Terminal".into(), "com.apple.Terminal".into()];
+    let (_g, backend) = guarded(&mock, deny);
+    for spec in [
+        "Terminal ",
+        "  terminal",
+        "Terminal.APP",
+        "TERMINAL.app",
+        "ter-minal",
+        "COM.APPLE.TERMINAL",
+        "/System/Applications/Utilities/Terminal.APP/",
+    ] {
+        let reason = blocked(backend.apps.launch(spec));
+        assert!(reason.contains("Terminal"), "{spec:?}: {reason}");
+    }
+    assert!(!mock.events().iter().any(|e| matches!(e, InputEvent::Launch(_))), "{:?}", mock.events());
+    // Not running: only the spelling can be judged, read the way the launcher reads it.
+    let gone = world();
+    gone.set_apps(apps(MockComputer::PID).into_iter().filter(|a| a.pid != TERMINAL).collect());
+    let (_g, backend) = guarded(&gone, deny);
+    for spec in [" Terminal", "Terminal.App", "/Applications/Utilities/TERMINAL.APP"] {
+        blocked(backend.apps.launch(spec));
+    }
+    // A prefix the rules cannot recognise: the launcher picks Terminal, and the guard says so.
+    let base = mock.backend();
+    let loose = Backend { apps: Arc::new(LooseLauncher(mock.clone())), ..base };
+    let (_g, backend) = guard_on(loose, deny);
+    let reason = blocked(backend.apps.launch("Termin"));
+    assert!(reason.contains("off-limits") && reason.contains("Terminal"), "{reason}");
+    blocked(backend.perform(&Action::type_text("echo hi\n")));
+    // Allowed apps launch as before, in any spelling.
+    assert_eq!(backend.apps.launch(" safari ").unwrap(), SAFARI);
+}
+
 fn dock_world() -> MockComputer {
     let mock = world();
     let mut ws = windows();
@@ -742,6 +865,44 @@ fn region_evasion() {
     assert!(mock.events().is_empty(), "{:?}", mock.events());
 }
 
+/// A screen whose display list cannot be read.
+struct NoDisplays(MockComputer);
+
+impl ScreenCapture for NoDisplays {
+    fn displays(&self) -> Result<Vec<DisplayInfo>> {
+        Err(Error::Unsupported("display list".into()))
+    }
+    fn capture(&self, options: &CaptureOptions) -> Result<Frame> {
+        self.0.capture(options)
+    }
+}
+
+/// R1b: without display bounds an off-screen point (which the system moves to the screen
+/// edge) cannot be recognised, so pointer actions fail closed while regions or app rules
+/// depend on where they land.
+#[test]
+fn unknown_displays_fail_closed() {
+    let mock = world();
+    let blind = || Backend { screen: Arc::new(NoDisplays(mock.clone())), ..mock.backend() };
+    let menu_bar = Rect::new(0.0, 0.0, 1280.0, 24.0);
+    let (_g, backend) = guard_on(blind(), |p| p.regions.deny = vec![menu_bar]);
+    for attempt in [
+        Action::click(Point::new(640.0, -5.0)),
+        Action::click(SAFE),
+        Action::MouseMove { to: SAFE },
+        Action::Scroll { at: Some(SAFE), dx: 0.0, dy: 1.0 },
+    ] {
+        let reason = blocked(backend.perform(&attempt));
+        assert!(reason.contains("display list"), "{reason}");
+    }
+    let (_g, backend) = guard_on(blind(), |p| p.apps.deny = vec!["Terminal".into()]);
+    blocked(backend.perform(&Action::click(Point::new(1000.0, -40.0))));
+    assert!(mock.events().is_empty(), "{:?}", mock.events());
+    // With nothing that depends on where the pointer lands, there is nothing to protect.
+    let (_g, backend) = guard_on(blind(), |_| {});
+    backend.perform(&Action::click(SAFE)).unwrap();
+}
+
 // ---------------------------------------------------------------------------------------------
 // E: element actions on elements owned by denied apps; menus
 // ---------------------------------------------------------------------------------------------
@@ -806,6 +967,80 @@ fn menu_items_behind_denied_chords() {
         blocked(backend.input.mouse_up(Point::new(300.0, 84.0), MouseButton::Left, 1, Modifiers::NONE));
     assert!(reason.contains("released at (300, 30) instead"), "{reason}");
     backend.perform(&Action::click(Point::new(300.0, 30.0))).unwrap();
+}
+
+/// E2c: an open menu answers to the keyboard too: arrow keys or type-select highlight an
+/// item, Return or Space picks it.
+#[test]
+fn keyboard_picks_in_an_open_menu() {
+    let mock = menu_world();
+    let highlight = |title: &str| {
+        let mut tree = cu_core::Accessibility::tree(&mock, &TreeOptions::default()).unwrap();
+        for item in tree.root.children.iter_mut().filter(|e| e.role == "AXMenuItem") {
+            item.selected = item.title.as_deref() == Some(title);
+        }
+        mock.set_tree(tree);
+    };
+    let (_g, backend) = guarded(&mock, |_| {});
+    highlight("Log Out Sam…");
+    for attempt in
+        [key("return"), key("space"), key("enter"), Action::type_text("\n"), Action::type_text("x y")]
+    {
+        let reason = blocked(backend.perform(&attempt));
+        assert!(reason.contains("Log Out Sam") && reason.contains("open menu"), "{reason}");
+    }
+    blocked(backend.input.key_down(Key::Return, Modifiers::NONE));
+    // Moving the highlight is fine, and so is picking a harmless item.
+    backend.perform(&key("down")).unwrap();
+    highlight("About MockApp");
+    backend.perform(&key("return")).unwrap();
+    // With the menu closed nothing is looked up.
+    highlight("Quit MockApp");
+    mock.set_windows(windows());
+    backend.perform(&key("return")).unwrap();
+}
+
+/// E2b: the same press-drag-release as one drag action, from the menu bar or an open menu
+/// (and with any button, which opens context menus). The menu only opens once the button is
+/// down, so the release point is checked then, and the button let go where it went down.
+#[test]
+fn drag_through_a_menu_to_a_denied_item() {
+    let mock = menu_world();
+    let (_g, backend) = guarded(&mock, |_| {});
+    let log_out = Point::new(300.0, 84.0);
+    for (start, button, duration_ms) in [
+        (Point::new(300.0, 10.0), MouseButton::Left, 0), // the menu bar: no window
+        (Point::new(300.0, 30.0), MouseButton::Left, 0), // an open menu
+        (Point::new(300.0, 30.0), MouseButton::Left, 40),
+        (SAFE, MouseButton::Right, 0), // a context menu
+    ] {
+        mock.take_events();
+        let drag = Action::Drag { path: vec![start, log_out], button, duration_ms };
+        let reason = blocked(backend.perform(&drag));
+        assert!(reason.contains("Log Out Sam"), "{reason}");
+        let events = mock.events();
+        let released_at = events.iter().rev().find_map(|e| match e {
+            InputEvent::MouseUp { at, .. } => Some(*at),
+            _ => None,
+        });
+        assert_eq!(released_at, Some(start), "{events:?}");
+    }
+    // Harmless items and ordinary drags still work.
+    let about = Point::new(300.0, 30.0);
+    backend
+        .perform(&Action::Drag {
+            path: vec![Point::new(300.0, 10.0), about],
+            button: MouseButton::Left,
+            duration_ms: 0,
+        })
+        .unwrap();
+    backend
+        .perform(&Action::Drag {
+            path: vec![SAFE, Point::new(600.0, 400.0)],
+            button: MouseButton::Left,
+            duration_ms: 0,
+        })
+        .unwrap();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1130,6 +1365,38 @@ fn abort_stops_a_long_drag_and_releases_everything() {
         let drag = Action::Drag { path: path.to_vec(), button: MouseButton::Left, duration_ms: 30_000 };
         cancelled(backend.perform(&drag));
     });
+}
+
+#[test]
+fn a_frontend_interrupt_stops_a_long_guarded_drag() {
+    // The daemon's kill switch and `cancel` reach the guard as a cu_core::Interrupt around the
+    // one `drag` call: the whole path was checked up front, and the pacing stops part way.
+    let mock = world();
+    let rig = Rig::new(&mock);
+    let (_guard, backend) = guard_on(rig.backend(), |_| {});
+    let interrupt = Interrupt::new();
+    let started = std::time::Instant::now();
+    let path = [SAFE, Point::new(520.0, 320.0), Point::new(540.0, 340.0), Point::new(560.0, 360.0)];
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(60));
+            interrupt.trip();
+        });
+        let result = interrupt.run(|| backend.input.drag(&path, MouseButton::Left, Duration::from_secs(30)));
+        assert_eq!(cancelled(result), "interrupted");
+    });
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let events = mock.take_events();
+    let ups = events.iter().filter(|e| matches!(e, InputEvent::MouseUp { .. })).count();
+    assert_eq!(ups, 1, "{events:?}");
+    assert!(matches!(events.last(), Some(InputEvent::MouseUp { .. })));
+    assert!(!events.iter().any(|e| matches!(e, InputEvent::MouseDrag { to, .. } if *to == path[3])));
+    assert_eq!(rig.released.load(Ordering::SeqCst), 0, "only the drag's own button is let go");
+    // The guard no longer counts the button as held: the next drag starts cleanly.
+    backend.input.drag(&path, MouseButton::Left, Duration::ZERO).unwrap();
+    let events = mock.take_events();
+    assert_eq!(events.iter().filter(|e| matches!(e, InputEvent::MouseDown { .. })).count(), 1);
+    assert!(matches!(events.last(), Some(InputEvent::MouseUp { .. })));
 }
 
 #[test]

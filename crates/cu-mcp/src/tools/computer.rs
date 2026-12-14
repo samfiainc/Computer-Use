@@ -8,7 +8,7 @@ use cu_core::{Action, CaptureTarget, Key, KeyChord, Modifiers, MouseButton, Poin
 use serde::Deserialize;
 use serde_json::json;
 
-use super::exec::{num, screenshot_output, Direction};
+use super::exec::{num, screenshot_output, too_long, Direction, MAX_KEY_PRESSES, MAX_TYPE_CHARS};
 use super::{Annotations, ToolDef, ToolError, ToolOutput};
 use crate::config::Config;
 use crate::engine::{Ctx, Engine};
@@ -63,7 +63,7 @@ pub fn definition(config: &Config) -> ToolDef {
                 "action": { "type": "string", "enum": ACTIONS },
                 "coordinate": coord,
                 "start_coordinate": coord,
-                "text": { "type": "string" },
+                "text": { "type": "string", "maxLength": MAX_TYPE_CHARS },
                 "scroll_direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
                 "scroll_amount": { "type": "integer", "minimum": 1, "maximum": 100 },
                 "duration": { "type": "number", "minimum": 0, "maximum": f64::from(config.max_wait_ms) / 1000.0 },
@@ -118,6 +118,8 @@ fn duration(engine: &Engine, seconds: Option<f64>, default: f64) -> Result<Durat
 }
 
 pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<ToolOutput, ToolError> {
+    // The same caps as the granular tools: `type` is `type_text`, `key` a run of `press_key`.
+    too_long("text", a.text.as_deref().map_or(0, |t| t.chars().count()), MAX_TYPE_CHARS)?;
     let point = |c: Option<[f64; 2]>| -> Result<Option<Point>, ToolError> {
         match c {
             Some([x, y]) => {
@@ -247,6 +249,12 @@ pub(super) fn run(engine: &Engine, a: ComputerArgs, ctx: &Ctx<'_>) -> Result<Too
                 .collect::<Result<Vec<_>, _>>()?;
             if presses.is_empty() {
                 return Err(ToolError::Invalid("key requires a non-empty text".into()));
+            }
+            if presses.len() > MAX_KEY_PRESSES {
+                return Err(ToolError::Invalid(format!(
+                    "key takes at most {MAX_KEY_PRESSES} space-separated keys ({} given)",
+                    presses.len()
+                )));
             }
             for p in presses {
                 ctx.check_cancelled()?;

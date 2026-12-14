@@ -130,7 +130,7 @@ pub unsafe extern "C" fn cu_tree_capture(
         // a readable options struct.
         unsafe { init_out(out, "out") }?;
         let c = unsafe { self::computer(computer) }?;
-        let options = match unsafe { options.as_ref() } {
+        let options = match unsafe { crate::types::read_tree_options(options) } {
             Some(o) => o.to_core()?,
             None => TreeOptions::default(),
         };

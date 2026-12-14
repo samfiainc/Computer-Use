@@ -334,7 +334,13 @@ fn read_request(r: &mut Reader, config: &HttpConfig) -> Result<Request, ReadErro
         if name.is_empty() || name.bytes().any(|b| b <= b' ' || b >= 0x7f) {
             return Err(ReadError::Bad(400, "bad header"));
         }
-        headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
+        // A field value never holds control characters (RFC 9110 5.5); a bare CR or a NUL
+        // would otherwise travel on into the CORS header this server echoes back.
+        let value = value.trim_matches([' ', '\t']);
+        if value.bytes().any(|b| (b < b' ' && b != b'\t') || b == 0x7f) {
+            return Err(ReadError::Bad(400, "bad header"));
+        }
+        headers.push((name.to_ascii_lowercase(), value.to_string()));
     }
     let count = |n: &str| headers.iter().filter(|(k, _)| k == n).count();
     let get = |n: &str| headers.iter().find(|(k, _)| k == n).map(|(_, v)| v.as_str());
@@ -479,14 +485,24 @@ fn rpc_error(code: i64, msg: impl Into<String>) -> Value {
 
 /// Is `host` (a URL host, possibly bracketed IPv6) a loopback name?
 fn is_local_host(host: &str) -> bool {
-    let h = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    let h = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host).to_ascii_lowercase();
     h == "localhost" || h == "::1" || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Split a `Host` header or URL authority into its host part.
 fn authority_host(authority: &str) -> &str {
-    if authority.starts_with('[') {
-        return authority.split(']').next().map(|h| &h[1..]).unwrap_or(authority);
+    if let Some(rest) = authority.strip_prefix('[') {
+        // `[v6]` or `[v6]:port`, nothing else: anything after the bracket leaves the authority
+        // whole, which no loopback check accepts.
+        return match rest.split_once(']') {
+            Some((h, "")) => h,
+            Some((h, port))
+                if port.strip_prefix(':').is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                h
+            }
+            _ => authority,
+        };
     }
     authority.rsplit_once(':').map_or(authority, |(h, port)| {
         if port.chars().all(|c| c.is_ascii_digit()) {
@@ -691,21 +707,40 @@ fn handle(
             if let Some(refusal) = Server::batch_error(&session) {
                 return json_response(w, 400, &cors, &refusal, ka).map(|_| ka);
             }
-            let replies: Vec<Value> = items
-                .into_iter()
-                .filter_map(|item| match classify(item) {
-                    Inbound::Request { id, method, params } => shared.server.handle_request(
-                        &id,
-                        &method,
-                        params.as_ref(),
-                        &session,
-                        &CancelToken::new(),
-                        &|_| {},
-                    ),
-                    Inbound::Reply(v) => Some(v),
-                    _ => None,
-                })
-                .collect();
+            // The items may be tool calls that wait: run them where a disconnect cancels them,
+            // as for a single request, so an abandoned batch cannot hold this connection's slot.
+            let token = CancelToken::new();
+            let server = shared.server.clone();
+            let cancel = token.clone();
+            let run = move || -> Vec<Value> {
+                items
+                    .into_iter()
+                    .map_while(|item| {
+                        if cancel.is_cancelled() {
+                            return None;
+                        }
+                        Some(match classify(item) {
+                            Inbound::Request { id, method, params } => server.handle_request(
+                                &id,
+                                &method,
+                                params.as_ref(),
+                                &session,
+                                &cancel,
+                                &|_| {},
+                            ),
+                            Inbound::Reply(v) => Some(v),
+                            _ => None,
+                        })
+                    })
+                    .flatten()
+                    .collect()
+            };
+            let replies =
+                if nothing_buffered { run_watched(shared, probe, &token, run)? } else { Some(run()) };
+            let Some(replies) = replies.filter(|_| !token.is_cancelled()) else {
+                // The client went away: there is no one to answer.
+                return Ok(false);
+            };
             if replies.is_empty() {
                 write_response(w, 202, &cors, b"", ka).map(|_| ka)
             } else {
@@ -891,31 +926,12 @@ fn serve_rpc(
     };
 
     let resp = if long_running && nothing_buffered {
-        // Run on a worker while this thread watches the socket: a client disconnect cancels.
-        let (tx, rx) = channel();
         let (server, token2, session2) = (shared.server.clone(), token.clone(), session.clone());
         let notify2 = notify.clone();
-        shared.pool.lock().unwrap_or_else(|e| e.into_inner()).execute(move || {
-            let r = server.handle_request(&id, &method, params.as_ref(), &session2, &token2, &notify2);
-            let _ = tx.send(r);
-        });
-        probe.set_read_timeout(Some(Duration::from_millis(1)))?;
-        let mut byte = [0u8; 1];
-        let resp = loop {
-            match rx.recv_timeout(Duration::from_millis(20)) {
-                Ok(r) => break r,
-                Err(RecvTimeoutError::Disconnected) => break None,
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-            match probe.peek(&mut byte) {
-                Ok(0) => token.cancel(),
-                Ok(_) => {}
-                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
-                Err(_) => token.cancel(),
-            }
-        };
-        probe.set_read_timeout(Some(shared.config.idle_timeout))?;
-        resp
+        run_watched(shared, probe, &token, move || {
+            server.handle_request(&id, &method, params.as_ref(), &session2, &token2, &notify2)
+        })?
+        .flatten()
     } else {
         shared.server.handle_request(&id, &method, params.as_ref(), &session, &token, &notify)
     };
@@ -939,6 +955,37 @@ fn serve_rpc(
     }
     json_response(w, status_for(&resp, modern || meta_version.is_some()), cors, &resp, ka)?;
     Ok(ka)
+}
+
+/// Run `job` on a worker while this thread watches the socket: the client closing the
+/// connection cancels `token`. `None` when the worker went away without an answer.
+fn run_watched<T: Send + 'static>(
+    shared: &Shared,
+    probe: &TcpStream,
+    token: &CancelToken,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<Option<T>> {
+    let (tx, rx) = channel();
+    shared.pool.lock().unwrap_or_else(|e| e.into_inner()).execute(move || {
+        let _ = tx.send(job());
+    });
+    probe.set_read_timeout(Some(Duration::from_millis(1)))?;
+    let mut byte = [0u8; 1];
+    let result = loop {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(r) => break Some(r),
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        match probe.peek(&mut byte) {
+            Ok(0) => token.cancel(),
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(_) => token.cancel(),
+        }
+    };
+    probe.set_read_timeout(Some(shared.config.idle_timeout))?;
+    Ok(result)
 }
 
 /// Hold a `subscriptions/listen` stream open: acknowledge, then keep the connection alive with
@@ -990,6 +1037,10 @@ const LISTEN_KEEPALIVE: Duration = Duration::from_secs(15);
 fn write_sse_head(w: &Writer, headers: &[(&str, String)]) -> io::Result<()> {
     let mut head = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\n");
     for (k, v) in headers {
+        // As in `write_response`: never let a value break the framing.
+        if v.contains(['\r', '\n']) {
+            continue;
+        }
         head.push_str(&format!("{k}: {v}\r\n"));
     }
     head.push_str("\r\n");
@@ -1016,6 +1067,11 @@ mod tests {
         assert_eq!(authority_host("localhost:8765"), "localhost");
         assert_eq!(authority_host("[::1]:80"), "::1");
         assert_eq!(authority_host("127.0.0.1"), "127.0.0.1");
+        // Text after a bracketed address is not a port: the authority is not loopback.
+        for bad in ["[::1]evil.example", "[::1]:80x", "[::1", "[::1]\rX: y"] {
+            assert!(!is_local_host(authority_host(bad)), "{bad:?}");
+            assert!(!origin_allowed(&HttpConfig::default(), true, &format!("http://{bad}")), "{bad:?}");
+        }
         assert!(is_local_host("127.0.0.1") && is_local_host("[::1]") && is_local_host("LOCALHOST"));
         assert!(!is_local_host("evil.example") && !is_local_host("localhost.evil.example"));
         assert_eq!(decode_header_value("=?base64?SGVsbG8sIOS4lueVjA==?=").unwrap(), "Hello, 世界");

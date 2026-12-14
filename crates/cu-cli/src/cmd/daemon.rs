@@ -169,6 +169,29 @@ fn watch_changes(backend: cu_core::Backend, handle: cu_daemon::ServerHandle) {
     let _ = std::thread::Builder::new().name("cu-daemon-watch".into()).spawn(watch);
 }
 
+/// Open the daemon's log for appending, next to its socket. The directory is created
+/// owner-only like the daemon's own socket directory; the log is owner-only too (it can name
+/// apps, windows and errors), and on Unix a symlink planted at its predictable name is refused
+/// rather than followed.
+#[cfg(any(unix, windows))]
+fn open_log(log: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).append(true);
+    if let Some(dir) = log.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let mut b = std::fs::DirBuilder::new();
+        b.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(dir)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    o.open(log)
+}
+
 #[cfg(any(unix, windows))]
 fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
     #[cfg(unix)]
@@ -205,10 +228,7 @@ fn start(ctx: &mut Ctx, p: &Parsed) -> Result<Out> {
         cmd.arg("--no-events");
     }
     let log = socket.with_extension("log");
-    if let Some(dir) = log.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let stderr = std::fs::OpenOptions::new().create(true).append(true).open(&log)?;
+    let stderr = open_log(&log)?;
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(stderr);
     // Detach from this terminal's job control (Unix) / console and Ctrl+C group (Windows).
     #[cfg(unix)]
@@ -486,4 +506,31 @@ fn uninstall(p: &Parsed) -> Result<Out> {
             format!("no login item {:?}", item.name)
         },
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(p: &std::path::Path) -> u32 {
+        std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn log_is_owner_only_and_never_a_symlink() {
+        let root = std::env::temp_dir().join(format!("cucli-daemonlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let log = root.join("run/daemon.log");
+        drop(super::open_log(&log).unwrap());
+        assert_eq!((mode(&root.join("run")), mode(&log)), (0o700, 0o600));
+
+        let victim = root.join("victim");
+        std::fs::write(&victim, b"keep").unwrap();
+        let planted = root.join("run/planted.log");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+        assert!(super::open_log(&planted).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

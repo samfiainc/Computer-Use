@@ -98,6 +98,13 @@ library carries only the mock backend and the daemon client — small, and it bu
   It changes only when something existing changes incompatibly; additions keep the number.
 - **Enumerations** are integer typedefs with `#define`d values, so every field has a fixed
   size and an out-of-range value is an ordinary error.
+- **Flags.** Flag arguments (`take`, `trusted`, `stop_on_error`, `with_coordinates`) are
+  `uint8_t`: 0 is false and any other value is true, so a binding passing some other byte is
+  safe. They were declared `bool` before; C and C++ callers passing `true`/`false` need no
+  change (a `bool` argument and a `uint8_t` one are passed identically on every supported
+  target, so `CU_ABI_VERSION` stays 1). Go and Swift see the type as `C.uint8_t` / `UInt8`
+  and pass `0`/`1`. `bool` fields of option structs you fill are read as bytes the same way;
+  `bool` values the library writes back are always 0 or 1.
 
 ## Waiting, stepping and looking
 

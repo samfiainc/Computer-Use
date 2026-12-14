@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use cu_core::{
     Accessibility, Action, AppControl, AppInfo, Backend, CaptureOptions, CaptureTarget, DisplayInfo, Element,
-    ElementId, Error, Frame, InputDriver, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect, Result,
-    ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
+    ElementId, Error, Frame, InputDriver, Interrupt, Key, KeyChord, Modifiers, MouseButton, Pid, Point, Rect,
+    Result, ScreenCapture, TextRecognizer, TextRegion, Tree, TreeOptions, TreeTarget, WindowId, WindowInfo,
 };
 
 use crate::abort::AbortHandle;
@@ -17,7 +17,7 @@ use crate::keys::{canonical_key, modifier_of};
 use crate::policy::Policy;
 use crate::rate::{Clock, RateLimiter, SessionLimits, SystemClock};
 use crate::redact::{redact_frame, redaction_rects};
-use crate::rules::{CompiledPolicy, Decision, Op, ReadTarget, TargetView};
+use crate::rules::{launch_stem, same_app_name, CompiledPolicy, Decision, Op, ReadTarget, TargetView};
 
 /// What a [`Confirmer`] is asked to approve.
 #[derive(Debug, Clone, Copy)]
@@ -125,12 +125,33 @@ const ESCAPE_SPACING: Duration = Duration::from_secs(1);
 /// revalidating) the frontmost app checked between them.
 const TEXT_CHUNK: usize = 256;
 
+/// `kCGPopUpMenuWindowLevel`: the layer of open menus (menu-bar, context, pop-up and Dock).
+const POPUP_MENU_LEVEL: i32 = 101;
+
+/// How deep and how long the guard looks for the highlighted item of an open menu. Menu
+/// items sit a few levels below the application (menu bar, menu bar item, menu, item, and
+/// two more per submenu).
+const MENU_DEPTH: u32 = 12;
+const MENU_TIMEOUT_MS: u32 = 250;
+
+/// Whether a keyboard operation would pick the highlighted item of an open menu.
+fn selects_menu_item(op: &Op<'_>) -> bool {
+    match op {
+        Op::Key { chord } | Op::KeyDown { chord } => {
+            matches!(canonical_key(chord.key), Key::Return | Key::Space | Key::Char('\u{3}'))
+        }
+        Op::TypeText { text } => text.contains(['\n', '\r', ' ', '\u{3}']),
+        _ => false,
+    }
+}
+
 /// One fetch of the window, app and display lists.
 struct Snapshot {
     at: Duration,
     windows: Vec<WindowInfo>,
     apps: Vec<AppInfo>,
-    /// Display bounds; empty when the backend could not list them.
+    /// Display bounds; empty when the backend could not list them, in which case pointer
+    /// actions under region or app rules are refused.
     displays: Vec<Rect>,
     error: Option<String>,
 }
@@ -238,6 +259,10 @@ struct Resolved {
     element: Option<Element>,
     /// Set by `verify_after` when the frontmost app changed during delivery.
     note: Option<String>,
+    /// A drag that may open a menu on the way (it starts on the menu bar, a menu, the Dock, or
+    /// uses another button than the left): its release point is checked once the button is
+    /// down and the menu is open.
+    check_release: bool,
 }
 
 impl Resolved {
@@ -253,7 +278,9 @@ impl Resolved {
 struct Held {
     /// Buttons pressed through the guard and where the pointer was last allowed to be.
     buttons: Vec<(MouseButton, Point)>,
-    keys: Vec<Key>,
+    /// Keys pressed through the guard, each with the modifiers pressed along with it: the
+    /// driver holds those until the key is released, so they are held too.
+    keys: Vec<(Key, Modifiers)>,
 }
 
 struct Shared {
@@ -277,10 +304,15 @@ struct Shared {
     redacts_frames: bool,
 }
 
-/// `Foo` for `/Applications/Foo.app`; the input itself when it is not a path.
-fn launch_stem(app: &str) -> &str {
-    let name = app.trim_end_matches('/').rsplit('/').next().unwrap_or(app);
-    name.strip_suffix(".app").unwrap_or(name)
+/// Whether a launch of `spec` (already trimmed) may resolve to the running `app`. Launchers
+/// match names loosely (case, spacing, punctuation, a `.app` suffix in any case) and bundle
+/// ids without regard to case, so the guard does too.
+fn launch_names(app: &AppInfo, spec: &str) -> bool {
+    let stem = launch_stem(spec);
+    same_app_name(&app.name, spec)
+        || same_app_name(&app.name, stem)
+        || app.bundle_id.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(spec))
+        || app.path.as_deref().is_some_and(|p| p.trim_end_matches('/') == spec.trim_end_matches('/'))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -348,7 +380,18 @@ impl Shared {
             return Modifiers::NONE;
         }
         let held = lock(&self.held);
-        held.keys.iter().filter_map(|k| modifier_of(*k)).fold(Modifiers::NONE, Modifiers::union)
+        held.keys
+            .iter()
+            .map(|(key, with)| modifier_of(*key).unwrap_or(Modifiers::NONE).union(*with))
+            .fold(Modifiers::NONE, Modifiers::union)
+    }
+
+    /// Record one press of a key, with the modifiers the driver pressed along with it. Every
+    /// press is kept: a driver that counts presses keeps a key pressed twice down until it has
+    /// been released twice.
+    fn hold_key(&self, key: Key, with: Modifiers) {
+        lock(&self.held).keys.push((key, with));
+        self.keys_held.store(true, Ordering::Release);
     }
 
     /// Release every button and key pressed through the guard. Called when the kill switch
@@ -363,8 +406,8 @@ impl Shared {
             let _ = self.inner.input.mouse_up(at, button, 1, Modifiers::NONE);
         }
         // Ordinary keys first, so no key is ever "typed" with fewer modifiers than intended.
-        keys.sort_by_key(|k| modifier_of(*k).is_some());
-        for key in keys {
+        keys.sort_by_key(|(k, _)| modifier_of(*k).is_some());
+        for (key, _) in keys {
             let _ = self.inner.input.key_up(key, Modifiers::NONE);
         }
     }
@@ -469,8 +512,10 @@ impl Shared {
                 | Op::Drag { .. }
         );
         let regions = pointer && !policy.policy().regions.deny.is_empty();
+        let picks = selects_menu_item(op);
         let titles = policy.checks_element_titles()
-            && matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. });
+            && (picks
+                || matches!(op, Op::Click { .. } | Op::MouseUp { .. } | Op::Press { .. } | Op::Drag { .. }));
         let audited = self.audit.is_some() && (!op.is_read() || self.reads().audited);
         if !enforce && !regions && !titles && !audited {
             return Ok(decision);
@@ -484,6 +529,15 @@ impl Shared {
         let (snapshot, fresh) = self.snapshot(now, false);
         if let (true, Some(error)) = (enforce, &snapshot.error) {
             return Ok(Decision::Deny(format!("cannot identify the target of {}: {error}", op.kind())));
+        }
+        if pointer && snapshot.displays.is_empty() && (regions || policy.has_target_rules()) {
+            // Without display bounds an off-screen point cannot be told apart, and the system
+            // moves such points to the nearest screen edge, into whatever region or window is
+            // there.
+            return Ok(Decision::Deny(format!(
+                "cannot check where {} lands: the display list is unavailable",
+                op.kind()
+            )));
         }
         if pointer {
             let off = match op {
@@ -534,7 +588,10 @@ impl Shared {
             | Op::Scroll { at: p, .. } => {
                 consider(snapshot.at_point(*p), None, &mut worst);
             }
-            Op::Drag { path, .. } => {
+            Op::Drag { path, button } => {
+                if let Some(start) = path.first().filter(|_| path.len() > 1) {
+                    resolved.check_release = self.may_open_menu(&snapshot, *start, *button);
+                }
                 // A drag acts where it starts and where it ends; on the way it may not pass over
                 // a denied window, and what it drops into a terminal is typed there.
                 let ends = [path.first(), path.last().filter(|_| path.len() > 1)];
@@ -566,6 +623,11 @@ impl Shared {
                     element = self.inner.accessibility.focused_element().ok();
                 }
                 consider(snapshot.frontmost(), element.as_ref(), &mut worst);
+                if titles && picks && !matches!(worst, Decision::Deny(_)) {
+                    if let Some(reason) = self.check_open_menu(&snapshot) {
+                        worst = Decision::Deny(reason);
+                    }
+                }
             }
             Op::Press { element: id, .. } | Op::SetValue { element: id, .. } | Op::Focus { element: id } => {
                 let press = matches!(op, Op::Press { .. });
@@ -592,21 +654,21 @@ impl Shared {
             Op::Launch { app } => {
                 // If the app is already running its full identity (name and bundle id) is
                 // known; otherwise only the string the caller gave can be matched.
-                let stem = launch_stem(app);
-                let running = snapshot.apps.iter().position(|a| {
-                    a.name == *app
-                        || a.name == stem
-                        || a.bundle_id.as_deref() == Some(*app)
-                        || a.path.as_deref() == Some(*app)
-                });
-                match running {
-                    Some(index) => {
-                        let candidate =
-                            Candidate { window: None, app: Some(index), pid: Some(snapshot.apps[index].pid) };
-                        consider(candidate, None, &mut worst);
+                // Every running app the spec may name is judged; the strictest verdict wins.
+                let spec = app.trim();
+                let mut running = false;
+                for (index, found) in snapshot.apps.iter().enumerate() {
+                    if launch_names(found, spec) {
+                        running = true;
+                        consider(
+                            Candidate { window: None, app: Some(index), pid: Some(found.pid) },
+                            None,
+                            &mut worst,
+                        );
                     }
-                    None if enforce => worst = worst.and(policy.check_launch(op, app)),
-                    None => {}
+                }
+                if !running && enforce {
+                    worst = worst.and(policy.check_launch(op, spec));
                 }
             }
             Op::Activate { pid } | Op::Quit { pid } => {
@@ -666,6 +728,53 @@ impl Shared {
         }
         let element = self.inner.accessibility.element_at(p).ok()?;
         self.check_element(&element, Some(view))
+    }
+
+    /// Whether pressing `button` at `p` may open a menu whose items the release then picks:
+    /// the menu bar or an open menu (no window, or one off the normal layer), the Dock (press
+    /// and hold), or any button but the left (context menus).
+    fn may_open_menu(&self, snapshot: &Snapshot, p: Point, button: MouseButton) -> bool {
+        let candidate = snapshot.at_point(p);
+        let dock = self.policy.has_target_rules() && is_dock(&view_of(snapshot, candidate, None));
+        let window = candidate.window.map(|i| &snapshot.windows[i]);
+        let menu = window.is_none_or(|w| w.layer != 0) || button != MouseButton::Left;
+        dock || (self.policy.checks_element_titles() && menu)
+    }
+
+    /// For a key that picks the highlighted item of an open menu (Return, Space): the
+    /// element-title rules applied to that item. Menus are reachable from the keyboard (a
+    /// click on the menu bar, `ctrl+F2`, the Help menu's search), and arrow keys or type-select
+    /// highlight *Log Out…* as surely as the pointer does. Relies on the backend reporting the
+    /// highlighted item as selected; an app that cannot be read is not checked.
+    fn check_open_menu(&self, snapshot: &Snapshot) -> Option<String> {
+        let mut owners: Vec<Pid> = snapshot
+            .windows
+            .iter()
+            .filter(|w| w.on_screen && w.layer == POPUP_MENU_LEVEL)
+            .map(|w| w.pid)
+            .collect();
+        owners.sort_unstable();
+        owners.dedup();
+        for pid in owners {
+            let options = TreeOptions {
+                target: TreeTarget::App(pid),
+                max_depth: Some(MENU_DEPTH),
+                timeout_ms: MENU_TIMEOUT_MS,
+                ..TreeOptions::default()
+            };
+            let Ok(tree) = self.inner.accessibility.tree(&options) else { continue };
+            let reason = tree
+                .root
+                .iter()
+                .map(|(e, _)| e)
+                .filter(|e| e.selected && e.role == "AXMenuItem")
+                .find_map(|e| self.policy.element_denied(element_label(e)));
+            dismantle(tree.root);
+            if let Some(reason) = reason {
+                return Some(format!("{reason} (it is highlighted in an open menu)"));
+            }
+        }
+        None
     }
 
     /// Element-title rules, and for Dock items the app rules applied to the item's name.
@@ -796,6 +905,25 @@ impl Shared {
                 decision.reason().unwrap_or("it now needs confirmation")
             )),
             Err(e) => Err(format!("the target changed before delivery and could not be re-checked: {e}")),
+        }
+    }
+
+    /// After a launch: the app rules applied to the app that actually started or came to the
+    /// front, which a launcher that resolves names loosely may have picked for a spec the
+    /// rules did not recognise.
+    fn check_launched(&self, spec: &str, pid: Pid) -> Result<()> {
+        if !self.policy.has_target_rules() {
+            return Ok(());
+        }
+        self.invalidate();
+        let apps = self.inner.apps.running_apps().unwrap_or_default();
+        let Some(app) = apps.iter().find(|a| a.pid == pid) else { return Ok(()) };
+        match self.policy.app_denied(&TargetView::of_app(app)) {
+            Some(reason) => Err(Error::Blocked(format!(
+                "launching {spec:?} started or activated pid {pid}, which is off-limits ({reason}); \
+                 nothing can be sent to it"
+            ))),
+            None => Ok(()),
         }
     }
 
@@ -947,16 +1075,13 @@ impl Shared {
                     entry.1 = *to;
                 }
             }
-            Op::KeyDown { chord } if ok => {
-                let mut held = lock(&self.held);
-                if !held.keys.contains(&chord.key) {
-                    held.keys.push(chord.key);
-                    self.keys_held.store(true, Ordering::Release);
-                }
-            }
+            // Presses are recorded by the code that delivers them, which knows the modifiers.
             Op::KeyUp { key } => {
                 let mut held = lock(&self.held);
-                held.keys.retain(|k| k != key);
+                // One release lets go of the latest press of that key.
+                if let Some(i) = held.keys.iter().rposition(|(k, _)| k == key) {
+                    held.keys.remove(i);
+                }
                 self.keys_held.store(!held.keys.is_empty(), Ordering::Release);
             }
             _ => {}
@@ -1055,14 +1180,16 @@ impl Shared {
         let _ = log.append(&mut record);
     }
 
-    /// Sleep that gives up as soon as the kill switch trips.
+    /// Sleep that gives up as soon as the kill switch, or a [`cu_core::Interrupt`] the call
+    /// runs inside (a frontend's own stop, such as the daemon's kill switch or `cancel`), trips.
     fn wait(&self, duration: Duration) -> Result<()> {
-        const SLICE: Duration = Duration::from_millis(10);
+        const SLICE: Duration = Interrupt::SLICE;
         let deadline = Instant::now() + duration;
         loop {
             if self.abort.is_aborted() {
                 return Err(self.cancelled());
             }
+            Interrupt::check()?;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(());
@@ -1072,10 +1199,18 @@ impl Shared {
     }
 
     /// A drag with its pauses taken here, so the kill switch is honoured between steps. While
-    /// it runs the button is registered as held, so an abort releases it at once.
-    fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
+    /// it runs the button is registered as held, so an abort releases it at once. With
+    /// `check_release`, the element under the release point is checked once the button is
+    /// down (a menu may have opened); if it is refused the button is let go where it went down.
+    fn drag(
+        &self,
+        path: &[Point],
+        button: MouseButton,
+        duration: Duration,
+        check_release: bool,
+    ) -> Result<()> {
         let input = &self.inner.input;
-        if duration.is_zero() {
+        if duration.is_zero() && !check_release {
             // Nothing to interrupt: let the backend do it its own way.
             return input.drag(path, button, duration);
         }
@@ -1100,6 +1235,25 @@ impl Shared {
             }
             Ok(())
         });
+        let refused = match &moved {
+            Ok(()) if check_release => {
+                let (snapshot, _) = self.snapshot(self.clock.now(), true);
+                self.check_point_element(at, &snapshot, snapshot.at_point(at))
+            }
+            _ => None,
+        };
+        let moved = match refused {
+            Some(reason) => {
+                let reason =
+                    format!("{reason}; the button was released at ({}, {}) instead", first.x, first.y);
+                if at != first {
+                    let _ = input.mouse_drag_to(first, button);
+                }
+                at = first;
+                Err(Error::Blocked(reason))
+            }
+            None => moved,
+        };
         // The abort hook may already have let go; release only if the button is still ours.
         let still_held = {
             let mut held = lock(&self.held);
@@ -1127,6 +1281,11 @@ impl Shared {
                     return Err(Error::Cancelled(format!(
                         "{}; {typed} of {total} characters were typed",
                         self.abort_reason()
+                    )));
+                }
+                if Interrupt::interrupted() {
+                    return Err(Error::Cancelled(format!(
+                        "interrupted; {typed} of {total} characters were typed"
                     )));
                 }
                 if watch_focus && self.inner.apps.frontmost_app().ok().map(|a| a.pid) != target {
@@ -1204,10 +1363,19 @@ impl Shared {
             }
             (Action::Drag { path, button, duration_ms }, _) => self.gate(
                 &op,
-                |_| self.drag(path, *button, Duration::from_millis(u64::from(*duration_ms))),
+                |r| self.drag(path, *button, Duration::from_millis(u64::from(*duration_ms)), r.check_release),
                 done,
             ),
             (Action::TypeText { text }, _) => self.gate(&op, |r| self.type_text(text, r.candidate.pid), done),
+            (Action::KeyDown { key }, _) => self.gate(
+                &op,
+                |_| {
+                    input.perform(action)?;
+                    self.hold_key(*key, Modifiers::NONE);
+                    Ok(())
+                },
+                done,
+            ),
             _ => self.gate(&op, |_| input.perform(action), done),
         }
     }
@@ -1301,7 +1469,14 @@ impl InputDriver for GuardedInput {
     fn key_down(&self, key: Key, modifiers: Modifiers) -> Result<()> {
         let s = &self.0;
         let chord = KeyChord::new(key, modifiers.union(s.held_modifiers()));
-        s.gate(&Op::KeyDown { chord }, |_| s.inner.input.key_down(key, modifiers), || Ok(()))
+        let exec = |_: &Resolved| {
+            s.inner.input.key_down(key, modifiers)?;
+            // The driver keeps these modifiers down until the key comes up: whatever is sent
+            // meanwhile is sent with them, so the guard must judge it with them.
+            s.hold_key(key, modifiers);
+            Ok(())
+        };
+        s.gate(&Op::KeyDown { chord }, exec, || Ok(()))
     }
 
     fn key_up(&self, key: Key, modifiers: Modifiers) -> Result<()> {
@@ -1335,7 +1510,7 @@ impl InputDriver for GuardedInput {
 
     fn drag(&self, path: &[Point], button: MouseButton, duration: Duration) -> Result<()> {
         let s = &self.0;
-        s.gate(&Op::Drag { path, button }, |_| s.drag(path, button, duration), || Ok(()))
+        s.gate(&Op::Drag { path, button }, |r| s.drag(path, button, duration, r.check_release), || Ok(()))
     }
 
     fn perform(&self, action: &Action) -> Result<()> {
@@ -1434,17 +1609,24 @@ impl AppControl for GuardedApps {
         Ok(windows)
     }
 
+    /// Launches the spec exactly as checked: surrounding whitespace is removed first. The
+    /// launcher may still resolve a partial or misspelled name to some other app, so the app
+    /// that actually came up is checked against the app rules too; if it is off-limits the
+    /// call fails with `Error::Blocked` (it is running, but nothing can be sent to it).
     fn launch(&self, app: &str) -> Result<Pid> {
         let s = &self.0;
+        let app = app.trim();
         let dry = || {
             // Nothing is launched in a dry run: report the pid if it is already running, else 0.
             let running = s.inner.apps.running_apps().unwrap_or_default();
-            let found = running.iter().find(|a| {
-                a.name == app || a.bundle_id.as_deref() == Some(app) || a.path.as_deref() == Some(app)
-            });
-            Ok(found.map_or(0, |a| a.pid))
+            Ok(running.iter().find(|a| launch_names(a, app)).map_or(0, |a| a.pid))
         };
-        s.gate(&Op::Launch { app }, |_| s.inner.apps.launch(app), dry)
+        let exec = |_: &Resolved| {
+            let pid = s.inner.apps.launch(app)?;
+            s.check_launched(app, pid)?;
+            Ok(pid)
+        };
+        s.gate(&Op::Launch { app }, exec, dry)
     }
 
     fn activate(&self, pid: Pid) -> Result<()> {
