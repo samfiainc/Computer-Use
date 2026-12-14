@@ -41,6 +41,8 @@ const HISTORY_TTL: Duration = Duration::from_secs(120);
 const MAX_TOKENS: u32 = 400;
 /// Idle keep-alive interval for the pooled HTTPS connection.
 const KEEPALIVE: Duration = Duration::from_secs(20);
+/// Send a duplicate text-only request when nothing has streamed back after this long.
+const HEDGE_AFTER: Duration = Duration::from_millis(1_200);
 const AFTER_ACTIONS: &str = "Screen after your actions. Continue, or reply briefly if done.";
 /// How long to wait for a frame captured after the last action before the next model round.
 const FRESH_FRAME_TIMEOUT: Duration = Duration::from_millis(400);
@@ -90,6 +92,9 @@ labeled field (or click the field, then type_text).
 event, set dark mode, empty trash). Use media for music and volume, set_clipboard / \
 read_clipboard for the clipboard, pen to let the user draw.
 - If an action fails, try a different approach once, then tell the user briefly.
+- Sometimes no screenshot is attached. Then, if you must see the screen (clicking or reading \
+something on it, describing it, drawing on it), call look before anything else; otherwise just \
+answer or act. Never mention whether a screenshot was attached.
 - Prefer press(name) for buttons, links, menu items and fields that show text; use click with \
 coordinates only for unlabeled targets.";
 
@@ -210,6 +215,7 @@ impl RealtimeProvider for KimiProvider {
             last_turn: None,
             dictating: false,
             dictate_once: false,
+            formatter: Default::default(),
             merge_prefix: None,
             local_calls: 0,
         };
@@ -392,6 +398,8 @@ struct Worker {
     dictating: bool,
     /// Dictation ends after the next typed utterance.
     dictate_once: bool,
+    /// Joins dictated chunks without stray periods.
+    formatter: crate::dictation::DictationFormatter,
     /// A request interrupted before it did anything; the next request continues it.
     merge_prefix: Option<String>,
 }
@@ -484,12 +492,17 @@ impl Worker {
         if self.dictating {
             return match intent {
                 Some(intent @ (Intent::Dictate { .. } | Intent::Stop | Intent::Key { .. })) => {
+                    // Close the dictated text (held-back period) before leaving or pressing a key.
+                    let tail = self.formatter.finish();
+                    if let Some(outcome) = self.type_quietly(&tail, generation) {
+                        return outcome;
+                    }
                     self.local_turn(text, intent, generation)
                 }
                 _ => {
-                    let mut typed = text.trim().to_owned();
-                    typed.push(' ');
+                    let mut typed = self.formatter.push(text, Instant::now());
                     if self.dictate_once {
+                        typed.push_str(&self.formatter.finish());
                         self.dictating = false;
                         self.dictate_once = false;
                     }
@@ -501,6 +514,24 @@ impl Worker {
             return self.local_turn(text, intent, generation);
         }
         self.model_turn(text, generation)
+    }
+
+    /// Type `text` with no acknowledgement. Returns an outcome only when interrupted.
+    fn type_quietly(&mut self, text: &str, generation: u64) -> Option<Outcome> {
+        if text.is_empty() {
+            return None;
+        }
+        self.local_calls += 1;
+        let call_id = format!("local-{}", self.local_calls);
+        self.emit(ProviderEvent::Action {
+            call_id: call_id.clone(),
+            action: ProposedAction::Computer { action: Action::TypeText { text: text.to_owned() } },
+        });
+        match self.wait_for_tool_result(&call_id, generation) {
+            ToolWait::Result(_) => None,
+            ToolWait::NewText(next) => Some(Outcome::Superseded(next)),
+            ToolWait::Stopped => Some(Outcome::Stopped),
+        }
     }
 
     /// Execute a locally resolved command with no network round trip.
@@ -547,6 +578,9 @@ impl Worker {
                 return Outcome::Done(Vec::new());
             }
             Intent::Dictate { on, once } => {
+                if on && !self.dictating {
+                    self.formatter = Default::default();
+                }
                 self.dictating = on;
                 self.dictate_once = on && once;
                 self.emit(ProviderEvent::ResponseDone);
@@ -597,6 +631,8 @@ impl Worker {
         messages.extend(self.history.iter().flatten().cloned());
         let start = messages.len();
         let mut image = self.shared.latest_image();
+        // The first round races a text-only request against one with the screenshot.
+        let mut race = image.is_some() && std::env::var_os("SKYDIVE_NO_RACE").is_none();
         messages.push(user_message(text, image.as_ref()));
         // Identical calls repeated within one turn mean the model is stuck (e.g. re-opening an
         // app it cannot move). Refuse the third repetition and end the turn.
@@ -610,7 +646,31 @@ impl Worker {
             let mut finished = false;
             // Rounds that only draw never need to look at the screen again.
             let mut only_drawings = true;
-            let round_image = image.clone();
+            let mut round_image = image.clone();
+            let (handle, replay, replay_shown, mute) = if std::mem::take(&mut race) {
+                let mut fast_messages = messages.clone();
+                if let Some(last) = fast_messages.last_mut() {
+                    *last = user_message(text, None);
+                }
+                let fast = self.body(&fast_messages, fast_tool_definitions());
+                let vision = self.body(&messages, tool_definitions());
+                match self.race(fast, vision, generation) {
+                    RaceResult::Fast(handle, peeked) => {
+                        messages = fast_messages;
+                        round_image = None;
+                        (handle, peeked, true, false)
+                    }
+                    // Words already shown by the fast request are not repeated.
+                    RaceResult::Vision(handle, peeked, spoke) => (handle, peeked, false, spoke),
+                }
+            } else {
+                (
+                    self.spawn_stream(self.body(&messages, tool_definitions()), generation),
+                    Vec::new(),
+                    false,
+                    false,
+                )
+            };
             let reply = {
                 let mut dispatch = |call: &StreamedCall| {
                     let signature = format!("{}:{}", call.name, call.arguments.replace(['"', ' '], ""));
@@ -644,7 +704,7 @@ impl Worker {
                         }
                     }
                 };
-                match self.stream(&messages, generation, &mut dispatch) {
+                match self.consume(&handle, replay, replay_shown, mute, generation, &mut dispatch) {
                     Ok(Some(reply)) => reply,
                     Ok(None) => {
                         if dispatched.is_empty() && messages.len() == start + 1 && !self.dictating {
@@ -730,53 +790,118 @@ impl Worker {
         Outcome::Stopped
     }
 
-    /// Stream one completion. Text deltas are forwarded immediately. Returns `Ok(None)` when the
-    /// turn was invalidated mid-stream.
-    fn stream(
-        &self,
-        messages: &[Value],
-        generation: u64,
-        dispatch: &mut dyn FnMut(&StreamedCall),
-    ) -> std::result::Result<Option<Reply>, String> {
-        let body = json!({
+    fn body(&self, messages: &[Value], tools: Value) -> Value {
+        json!({
             "model": self.model,
             "messages": messages,
-            "tools": tool_definitions(),
+            "tools": tools,
             "tool_choice": "auto",
             "parallel_tool_calls": true,
             "chat_template_kwargs": {"thinking": false},
             "max_tokens": MAX_TOKENS,
             "temperature": 0,
             "stream": true,
+        })
+    }
+
+    /// Start a streaming completion on a background thread. Its SSE payloads arrive on the
+    /// returned channel, so several requests can be in flight and inspected independently.
+    fn spawn_stream(&self, body: Value, generation: u64) -> StreamHandle {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let thread_cancel = Arc::clone(&cancel);
+        let client = self.client.clone();
+        let url = self.url.clone();
+        let shared = Arc::clone(&self.shared);
+        let alive = move || {
+            !thread_cancel.load(Ordering::Acquire)
+                && generation == shared.generation()
+                && !shared.closed.load(Ordering::Acquire)
+        };
+        let spawned = std::thread::Builder::new().name("cu-skydive-kimi-stream".into()).spawn(move || {
+            let response = match client.post(&url).json(&body).send() {
+                Ok(response) => response,
+                Err(error) => {
+                    let _ = tx.send(Chunk::Failed(format!("Kimi request failed: {error}")));
+                    return;
+                }
+            };
+            let status = response.status();
+            if !status.is_success() {
+                let text = response.text().unwrap_or_default();
+                let message = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|value| {
+                        value.pointer("/error/message").and_then(Value::as_str).map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| text.chars().take(200).collect());
+                let _ = tx.send(Chunk::Failed(format!("Kimi HTTP {status}: {message}")));
+                return;
+            }
+            for line in BufReader::new(response).lines() {
+                if !alive() {
+                    // Dropping the response closes this connection and frees the server.
+                    return;
+                }
+                match line {
+                    Ok(line) => {
+                        if let Some(data) = line.strip_prefix("data:") {
+                            if tx.send(Chunk::Data(data.trim().to_owned())).is_err() {
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = tx.send(Chunk::Failed(format!("Kimi stream failed: {error}")));
+                        return;
+                    }
+                }
+            }
+            let _ = tx.send(Chunk::End);
         });
-        let response = self
-            .client
-            .post(&self.url)
-            .json(&body)
-            .send()
-            .map_err(|error| format!("Kimi request failed: {error}"))?;
-        if !self.current(generation) {
-            return Ok(None);
+        if spawned.is_err() {
+            cancel.store(true, Ordering::Release);
         }
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().unwrap_or_default();
-            let message = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|value| value.pointer("/error/message").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_else(|| text.chars().take(200).collect());
-            return Err(format!("Kimi HTTP {status}: {message}"));
-        }
+        StreamHandle { rx, cancel }
+    }
+
+    /// Consume a stream: forward text deltas immediately and dispatch each tool call as soon as
+    /// it completes. `replay` holds payloads already read while racing. Returns `Ok(None)` when
+    /// the turn was invalidated mid-stream.
+    fn consume(
+        &self,
+        handle: &StreamHandle,
+        replay: Vec<String>,
+        replay_shown: bool,
+        mute: bool,
+        generation: u64,
+        dispatch: &mut dyn FnMut(&StreamedCall),
+    ) -> std::result::Result<Option<Reply>, String> {
         let mut accumulator = StreamAccumulator::default();
-        for line in BufReader::new(response).lines() {
+        // Replayed payloads from the winning fast request were already shown while racing.
+        let replayed = if replay_shown { replay.len() } else { 0 };
+        let mut replay = replay.into_iter();
+        let mut index = 0usize;
+        loop {
             if !self.current(generation) {
+                handle.cancel();
                 return Ok(None);
             }
-            let line = line.map_err(|error| format!("Kimi stream failed: {error}"))?;
-            let Some(data) = line.strip_prefix("data:") else { continue };
-            let end = match accumulator.feed(data.trim()) {
+            let data = match replay.next() {
+                Some(data) => data,
+                None => match handle.rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(Chunk::Data(data)) => data,
+                    Ok(Chunk::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Ok(Chunk::Failed(message)) => return Err(message),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                },
+            };
+            index += 1;
+            let end = match accumulator.feed(&data) {
                 Ok(Some(delta)) => {
-                    self.emit(ProviderEvent::TextDelta(delta));
+                    if !mute && index > replayed {
+                        self.emit(ProviderEvent::TextDelta(delta));
+                    }
                     false
                 }
                 Ok(None) => false,
@@ -797,6 +922,110 @@ impl Worker {
             dispatch(call);
         }
         Ok(Some(reply))
+    }
+
+    /// Race a text-only request against one with the screenshot, and hedge server stalls.
+    ///
+    /// - The text-only request (no image: about a second faster) wins unless its first tool
+    ///   call is `look`. Its words are shown live while racing.
+    /// - The screenshot request can answer anything, so it wins outright if it produces output
+    ///   before the text-only request has said a word.
+    /// - If nothing has arrived after [`HEDGE_AFTER`], a duplicate text-only request is sent and
+    ///   whichever copy answers first is kept. The server occasionally stalls single requests
+    ///   for seconds; the hedge hides that.
+    fn race(&self, text_body: Value, image_body: Value, generation: u64) -> RaceResult {
+        let mut fast = vec![self.spawn_stream(text_body.clone(), generation)];
+        let vision = self.spawn_stream(image_body, generation);
+        let mut fast_index: Option<usize> = None;
+        let mut fast_peeked = Vec::new();
+        let mut vision_peeked = Vec::new();
+        let mut spoke = false;
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(30);
+        let take_fast =
+            |fast: Vec<StreamHandle>, index: usize| fast.into_iter().nth(index).expect("index valid");
+        loop {
+            if !self.current(generation) || Instant::now() > deadline {
+                return RaceResult::Vision(vision, vision_peeked, false);
+            }
+            if fast.len() == 1
+                && fast_index.is_none()
+                && vision_peeked.is_empty()
+                && started.elapsed() >= HEDGE_AFTER
+            {
+                fast.push(self.spawn_stream(text_body.clone(), generation));
+            }
+            let mut progressed = false;
+            // Fast request(s): before one has produced data, poll every copy.
+            for index in 0..fast.len() {
+                if fast_index.is_some_and(|chosen| chosen != index) {
+                    continue;
+                }
+                match fast[index].rx.try_recv() {
+                    Ok(Chunk::Data(data)) => {
+                        progressed = true;
+                        if fast_index.is_none() {
+                            fast_index = Some(index);
+                            for (other, handle) in fast.iter().enumerate() {
+                                if other != index {
+                                    handle.cancel();
+                                }
+                            }
+                        }
+                        let decision = first_move(&data);
+                        if let Some(text) = content_delta(&data) {
+                            self.emit(ProviderEvent::TextDelta(text));
+                            spoke = true;
+                        }
+                        fast_peeked.push(data);
+                        match decision {
+                            Some(FirstMove::Look) => {
+                                fast[index].cancel();
+                                return RaceResult::Vision(vision, vision_peeked, spoke);
+                            }
+                            Some(FirstMove::Act) => {
+                                vision.cancel();
+                                return RaceResult::Fast(take_fast(fast, index), fast_peeked);
+                            }
+                            None => {}
+                        }
+                    }
+                    Ok(Chunk::End) | Err(std::sync::mpsc::TryRecvError::Disconnected)
+                        if fast_index == Some(index) && spoke =>
+                    {
+                        // A plain answer with no tools: the fast request already said everything.
+                        vision.cancel();
+                        return RaceResult::Fast(take_fast(fast, index), fast_peeked);
+                    }
+                    Ok(Chunk::End | Chunk::Failed(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected)
+                        if fast_index == Some(index) || fast.len() == 1 =>
+                    {
+                        return RaceResult::Vision(vision, vision_peeked, spoke);
+                    }
+                    Ok(Chunk::End | Chunk::Failed(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            match vision.rx.try_recv() {
+                Ok(Chunk::Data(data)) => {
+                    progressed = true;
+                    let meaningful = content_delta(&data).is_some_and(|t| !t.trim().is_empty())
+                        || first_move(&data).is_some();
+                    vision_peeked.push(data);
+                    if meaningful && !spoke {
+                        for handle in &fast {
+                            handle.cancel();
+                        }
+                        return RaceResult::Vision(vision, vision_peeked, false);
+                    }
+                }
+                Ok(Chunk::End | Chunk::Failed(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+            if !progressed {
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        }
     }
 
     fn wait_for_tool_result(&self, call_id: &str, generation: u64) -> ToolWait {
@@ -1323,6 +1552,8 @@ fn map_tool(
             enabled: args.get("enabled").and_then(Value::as_bool).unwrap_or(true),
             color: string("color").map(|c| color_hex(c).map(str::to_owned).unwrap_or_else(|| c.to_owned())),
         }),
+        // A late `look` from the text-only request: the next round attaches a fresh screenshot.
+        "look" => return (Ok(None), false),
         "done" | "finish" => Ok(None),
         other => Err(format!("unknown tool {other:?}")),
     };
@@ -1345,6 +1576,93 @@ fn normalize_chord(keys: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("+")
+}
+
+/// Tools that need screenshot coordinates; the text-only request offers `look` instead.
+const VISION_TOOLS: &[&str] =
+    &["click", "drag", "move_mouse", "draw_box", "draw_circle", "draw_arrow", "draw_line"];
+
+/// The tool set for the text-only racing request.
+fn fast_tool_definitions() -> Value {
+    let mut tools: Vec<Value> = tool_definitions()
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|tool| {
+            let name = tool.pointer("/function/name").and_then(Value::as_str).unwrap_or_default();
+            !VISION_TOOLS.contains(&name)
+        })
+        .collect();
+    tools.push(json!({"type": "function", "function": {
+        "name": "look",
+        "description": "See the user's screen. Call this first whenever the request depends on what is on screen.",
+        "parameters": {"type": "object", "properties": {}},
+    }}));
+    Value::Array(tools)
+}
+
+/// One SSE payload from a background stream.
+enum Chunk {
+    Data(String),
+    Failed(String),
+    End,
+}
+
+/// A completion streaming on a background thread.
+struct StreamHandle {
+    rx: std::sync::mpsc::Receiver<Chunk>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl StreamHandle {
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Release);
+    }
+}
+
+impl Drop for StreamHandle {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+enum RaceResult {
+    /// The text-only request acted first; replay these payloads, then keep consuming it.
+    Fast(StreamHandle, Vec<String>),
+    /// Use the screenshot request: replay its peeked payloads (not yet shown). `true` when the
+    /// fast request already showed words, so the screenshot request's words are muted.
+    Vision(StreamHandle, Vec<String>, bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstMove {
+    Look,
+    Act,
+}
+
+/// Visible text in one SSE payload.
+fn content_delta(data: &str) -> Option<String> {
+    let chunk: Value = serde_json::from_str(data).ok()?;
+    let text = chunk.pointer("/choices/0/delta/content")?.as_str()?;
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Classify the first tool call of a racing text-only stream: `look` hands over to the
+/// screenshot request, anything else keeps the fast one. Text alone decides nothing.
+fn first_move(data: &str) -> Option<FirstMove> {
+    let chunk: Value = serde_json::from_str(data).ok()?;
+    let delta = chunk.pointer("/choices/0/delta")?;
+    if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+        for call in calls {
+            match call.pointer("/function/name").and_then(Value::as_str) {
+                Some("look") => return Some(FirstMove::Look),
+                Some(name) if !name.is_empty() => return Some(FirstMove::Act),
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// One assistant message assembled from a stream.
@@ -1666,6 +1984,33 @@ mod tests {
         let serialized = serde_json::to_string(&messages).unwrap();
         assert_eq!(serialized.matches(r#""type":"image_url""#).count(), 1);
         assert!(serialized.contains("earlier screenshot omitted"));
+    }
+
+    #[test]
+    fn race_decides_on_the_first_meaningful_delta() {
+        assert_eq!(first_move(r#"{"choices":[{"delta":{"role":"assistant"}}]}"#), None);
+        assert_eq!(first_move(r#"{"choices":[{"delta":{"content":" "}}]}"#), None);
+        assert_eq!(first_move(r#"{"choices":[{"delta":{"content":"Opening"}}]}"#), None);
+        assert_eq!(
+            content_delta(r#"{"choices":[{"delta":{"content":"Opening"}}]}"#).as_deref(),
+            Some("Opening")
+        );
+        assert_eq!(
+            first_move(r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"look"}}]}}]}"#),
+            Some(FirstMove::Look)
+        );
+        assert_eq!(
+            first_move(
+                r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"press","arguments":""}}]}}]}"#
+            ),
+            Some(FirstMove::Act)
+        );
+        assert_eq!(first_move("garbage"), None);
+        let fast = fast_tool_definitions();
+        let names: Vec<&str> =
+            fast.as_array().unwrap().iter().filter_map(|t| t.pointer("/function/name")?.as_str()).collect();
+        assert!(names.contains(&"look") && names.contains(&"press") && !names.contains(&"click"));
+        assert_eq!(map_tool("look", "{}", None).0.unwrap(), None);
     }
 
     #[test]

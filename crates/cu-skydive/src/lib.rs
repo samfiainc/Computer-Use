@@ -8,6 +8,7 @@
 mod audio;
 pub mod automation;
 mod cancel;
+pub mod dictation;
 mod error;
 mod event;
 mod executor;

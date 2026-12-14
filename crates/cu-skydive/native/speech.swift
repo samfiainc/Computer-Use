@@ -202,6 +202,8 @@ private final class Transcriber: NSObject {
                 speechStarted = true
                 startedAt = now
                 emit("START")
+            } else {
+                learnPause(now - lastVoice)
             }
             lastVoice = now
         } else if speechStarted && now - lastVoice >= requiredSilence()
@@ -215,13 +217,37 @@ private final class Transcriber: NSObject {
         }
     }
 
-    /// Longer pauses are allowed when the sentence is obviously unfinished.
+    // Adaptive endpointing: typical mid-sentence pause per mode (exponential moving average of
+    // pauses that did not end an utterance). The endpoint waits about twice that long, so
+    // someone who pauses to think gets more time and quick speakers are not kept waiting.
+    private var commandPause = 0.25
+    private var dictationPause = 0.45
+
+    /// Record a pause inside an utterance (the speaker resumed after `gap` seconds of quiet).
+    private func learnPause(_ gap: Double) {
+        guard gap >= 0.12 && gap <= 3.0 else { return }
+        if dictation {
+            dictationPause = dictationPause * 0.85 + gap * 0.15
+        } else {
+            commandPause = commandPause * 0.85 + gap * 0.15
+        }
+    }
+
+    /// How much silence ends the current utterance.
     private func requiredSilence() -> Double {
         let last = lastTranscript.lowercased().split(separator: " ").last.map(String.init) ?? ""
-        if lastTranscript.isEmpty || danglingWords.contains(last) {
-            return danglingSilenceSeconds
+        let learned = (dictation ? dictationPause : commandPause) * 2.2
+        var base = dictation
+            ? min(max(dictationSilenceSeconds, learned), 2.8)
+            : min(max(silenceSeconds, learned), 1.4)
+        // A sentence that already ended with punctuation can end a little sooner.
+        if dictation, let end = lastTranscript.last, ".?!".contains(end) {
+            base *= 0.8
         }
-        return dictation ? dictationSilenceSeconds : silenceSeconds
+        if lastTranscript.isEmpty || danglingWords.contains(last) {
+            return max(danglingSilenceSeconds, base)
+        }
+        return base
     }
 
     private func finishUtterance() {
