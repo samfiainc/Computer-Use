@@ -97,6 +97,11 @@ fn simplify(text: &str) -> String {
 /// Press, focus, or click the element in the frontmost app whose label matches `name`.
 /// Returns a short description of what was done.
 pub fn press(backend: &Backend, name: &str) -> Result<String> {
+    press_located(backend, name).map(|(detail, _)| detail)
+}
+
+/// Like [`press`], also returning the element's center so a UI can show where it acted.
+pub fn press_located(backend: &Backend, name: &str) -> Result<(String, Option<Point>)> {
     let options = TreeOptions {
         max_nodes: Some(TREE_MAX_NODES),
         timeout_ms: TREE_TIMEOUT_MS,
@@ -120,16 +125,16 @@ pub fn press(backend: &Backend, name: &str) -> Result<String> {
         } else if let Some(id) = &element.id {
             backend.accessibility.focus(id)?;
         }
-        return Ok(format!("focused {label}"));
+        return Ok((format!("focused {label}"), center));
     }
     if let (Some(id), true) = (&element.id, element.actions.iter().any(|a| a == "AXPress")) {
         if backend.accessibility.perform_action(id, "AXPress").is_ok() {
-            return Ok(format!("pressed {label}"));
+            return Ok((format!("pressed {label}"), center));
         }
     }
     let at = center.ok_or_else(|| Error::NotFound(format!("{label:?} has no on-screen frame")))?;
     backend.perform(&Action::click(at))?;
-    Ok(format!("clicked {label}"))
+    Ok((format!("clicked {label}"), Some(at)))
 }
 
 /// Quit the running app whose name best matches `name`.

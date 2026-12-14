@@ -48,7 +48,7 @@ pub use provider::{
 };
 pub use session::{Session, SessionHandle};
 #[cfg(feature = "kimi")]
-pub use speech::{SpeechEvent, SpeechTranscriber};
+pub use speech::{SpeechEvent, SpeechTranscriber, UtteranceJoiner};
 #[cfg(feature = "system")]
 pub use system::GuardedSystem;
 

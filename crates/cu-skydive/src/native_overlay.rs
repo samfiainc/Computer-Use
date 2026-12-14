@@ -102,6 +102,56 @@ enum DrawCommand {
     Path { points: Vec<Point>, style: StyleColors },
 }
 
+/// How long Skydive's cursor takes to glide to a new point.
+const CURSOR_GLIDE: Duration = Duration::from_millis(110);
+/// Click ripple duration after the cursor arrives.
+const CURSOR_RIPPLE: Duration = Duration::from_millis(380);
+/// How long the cursor stays visible after its last move.
+const CURSOR_LINGER: Duration = Duration::from_millis(2_500);
+/// Redraw interval while the cursor animates (~60 fps).
+const CURSOR_FRAME: Duration = Duration::from_millis(16);
+
+/// Skydive's own cursor animation, in global points.
+#[derive(Debug, Clone, Copy)]
+struct CursorAnim {
+    from: Point,
+    to: Point,
+    start: Instant,
+    click: bool,
+}
+
+impl CursorAnim {
+    fn progress(&self, now: Instant) -> f64 {
+        let t = now.saturating_duration_since(self.start).as_secs_f64() / CURSOR_GLIDE.as_secs_f64();
+        let t = t.clamp(0.0, 1.0);
+        // Ease-out cubic: fast start, gentle landing.
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    fn position(&self, now: Instant) -> Point {
+        let p = self.progress(now);
+        Point::new(self.from.x + (self.to.x - self.from.x) * p, self.from.y + (self.to.y - self.from.y) * p)
+    }
+
+    /// Ripple phase in 0..1 after arrival, when this move was a click.
+    fn ripple(&self, now: Instant) -> Option<f64> {
+        let arrived = self.start + CURSOR_GLIDE;
+        if !self.click || now < arrived {
+            return None;
+        }
+        let since = now - arrived;
+        (since < CURSOR_RIPPLE).then(|| since.as_secs_f64() / CURSOR_RIPPLE.as_secs_f64())
+    }
+
+    fn animating(&self, now: Instant) -> bool {
+        now < self.start + CURSOR_GLIDE + if self.click { CURSOR_RIPPLE } else { Duration::ZERO }
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        now >= self.start + CURSOR_GLIDE + CURSOR_LINGER
+    }
+}
+
 /// At most this many drawings are visible at once; the oldest is dropped first.
 const MAX_DRAWINGS: usize = 48;
 
@@ -140,9 +190,10 @@ impl Transient {
                 }
                 (DrawCommand::Path { points, style: StyleColors::new(&style) }, ttl_ms)
             }
-            OverlayCommand::Status { .. } | OverlayCommand::Clear | OverlayCommand::Pen { .. } => {
-                return None
-            }
+            OverlayCommand::Status { .. }
+            | OverlayCommand::Clear
+            | OverlayCommand::Pen { .. }
+            | OverlayCommand::Cursor { .. } => return None,
         };
         let ttl = Duration::from_millis(u64::from(ttl_ms));
         Some(Self { command, deadline: Instant::now() + ttl })
@@ -246,6 +297,7 @@ fn arrow_head(from: Point, to: Point, length: f64) -> Option<(Point, Point)> {
 struct Mail {
     status: String,
     items: Vec<Transient>,
+    cursor: Option<CursorAnim>,
     /// Pen color while the user is drawing with the mouse.
     pen: Option<Rgba>,
     /// Incremented by every `Clear`, so the view can drop user strokes.
@@ -261,6 +313,7 @@ struct Mail {
 struct Mailbox {
     status: String,
     items: Vec<Transient>,
+    cursor: Option<CursorAnim>,
     pen: Option<Rgba>,
     clears: u64,
     generation: u64,
@@ -279,6 +332,15 @@ impl Mailbox {
             OverlayCommand::Clear => {
                 self.clears = self.clears.wrapping_add(1);
                 self.clear_transient();
+            }
+            OverlayCommand::Cursor { at, click } => {
+                if !valid_point(at) {
+                    return false;
+                }
+                let now = Instant::now();
+                let from = self.cursor.map_or(at, |cursor| cursor.position(now));
+                self.cursor = Some(CursorAnim { from, to: at, start: now, click });
+                self.generation = self.generation.wrapping_add(1);
             }
             OverlayCommand::Pen { enabled, color } => {
                 self.pen = enabled.then(|| {
@@ -315,7 +377,16 @@ impl Mailbox {
         }
         let before = self.items.len();
         self.items.retain(|item| item.deadline > now);
-        if self.items.len() == before {
+        let mut changed = self.items.len() != before;
+        if let Some(cursor) = self.cursor {
+            if cursor.expired(now) {
+                self.cursor = None;
+                changed = true;
+            } else if cursor.animating(now) {
+                changed = true;
+            }
+        }
+        if !changed {
             return false;
         }
         self.generation = self.generation.wrapping_add(1);
@@ -323,8 +394,15 @@ impl Mailbox {
     }
 
     /// Time until the earliest drawing expires.
-    fn next_deadline(items: &[Transient], now: Instant) -> Option<Duration> {
-        items.iter().map(|item| item.deadline.saturating_duration_since(now)).min()
+    fn next_deadline(items: &[Transient], cursor: Option<CursorAnim>, now: Instant) -> Option<Duration> {
+        let cursor = cursor.map(|cursor| {
+            if cursor.animating(now) {
+                CURSOR_FRAME
+            } else {
+                (cursor.start + CURSOR_GLIDE + CURSOR_LINGER).saturating_duration_since(now)
+            }
+        });
+        items.iter().map(|item| item.deadline.saturating_duration_since(now)).chain(cursor).min()
     }
 
     fn close(&mut self) -> bool {
@@ -349,6 +427,7 @@ impl Mailbox {
         Mail {
             status: self.status.clone(),
             items: self.items.clone(),
+            cursor: self.cursor,
             pen: self.pen,
             clears: self.clears,
             generation: self.generation,
@@ -573,6 +652,7 @@ mod platform {
         Arrow { from: Point, to: Point, style: StyleColors },
         Ellipse { rect: Rect, style: StyleColors },
         Path { points: Vec<Point>, style: StyleColors },
+        Cursor { at: Point, ripple: Option<f64> },
     }
 
     define_class!(
@@ -690,6 +770,7 @@ mod platform {
                         color(style.accent).setStroke();
                         path.stroke();
                     }
+                    Some(Drawing::Cursor { at, ripple }) => draw_cursor(at, ripple),
                     None => {}
                 }
                 }
@@ -1047,6 +1128,15 @@ mod platform {
                     }
                     drawings.push(drawing);
                 }
+                if let Some(cursor) = mail.cursor {
+                    let now = Instant::now();
+                    let at = cursor.position(now);
+                    if surface.contains(at) {
+                        if let Some(local) = surface.space.point(at) {
+                            drawings.push(Drawing::Cursor { at: local, ripple: cursor.ripple(now) });
+                        }
+                    }
+                }
                 let visible = !drawings.is_empty() || mail.pen.is_some() || surface.view.has_strokes();
                 surface.view.set_drawings(drawings);
                 if visible {
@@ -1055,7 +1145,7 @@ mod platform {
                     surface.panel.orderOut(None);
                 }
             }
-            Mailbox::next_deadline(&mail.items, Instant::now())
+            Mailbox::next_deadline(&mail.items, mail.cursor, Instant::now())
         }
 
         fn close(&mut self) {
@@ -1074,6 +1164,44 @@ mod platform {
         fn drop(&mut self) {
             self.close();
         }
+    }
+
+    /// Skydive's pointer: a violet arrow with a white outline, tip at `at` (AppKit coordinates,
+    /// y up), plus an expanding ring for clicks.
+    fn draw_cursor(at: Point, ripple: Option<f64>) {
+        let accent = Rgba::ACCENT;
+        if let Some(phase) = ripple {
+            let radius = 6.0 + 22.0 * phase;
+            let ring = NSBezierPath::bezierPathWithOvalInRect(NSRect::new(
+                NSPoint::new(at.x - radius, at.y - radius),
+                NSSize::new(radius * 2.0, radius * 2.0),
+            ));
+            ring.setLineWidth(3.0);
+            color(accent.with_alpha_multiplier(1.0 - phase)).setStroke();
+            ring.stroke();
+        }
+        // Classic arrow outline, about 24 pt tall, hanging down-right from the tip.
+        const SHAPE: [(f64, f64); 7] = [
+            (0.0, 0.0),
+            (0.0, -20.0),
+            (5.0, -15.5),
+            (9.0, -23.5),
+            (12.5, -22.0),
+            (8.5, -14.0),
+            (15.0, -14.0),
+        ];
+        let path = NSBezierPath::bezierPath();
+        path.moveToPoint(NSPoint::new(at.x, at.y));
+        for (dx, dy) in &SHAPE[1..] {
+            path.lineToPoint(NSPoint::new(at.x + dx, at.y + dy));
+        }
+        path.closePath();
+        path.setLineJoinStyle(NSLineJoinStyle::Round);
+        path.setLineWidth(2.0);
+        color(accent).setFill();
+        path.fill();
+        color(Rgba::FOREGROUND).setStroke();
+        path.stroke();
     }
 
     fn make_panel(
@@ -1290,7 +1418,7 @@ mod tests {
         assert!(mailbox.prune(later), "the 1 s arrow expires");
         let mail = mailbox.drain();
         assert_eq!(mail.items.len(), 2);
-        assert!(Mailbox::next_deadline(&mail.items, later).unwrap() > Duration::from_secs(50));
+        assert!(Mailbox::next_deadline(&mail.items, None, later).unwrap() > Duration::from_secs(50));
         assert!(!mailbox.prune(later), "nothing else is due");
 
         mailbox.apply(OverlayCommand::Clear);
@@ -1299,6 +1427,26 @@ mod tests {
             mailbox.apply(arrow(f64::from(y)));
         }
         assert_eq!(mailbox.drain().items.len(), MAX_DRAWINGS);
+    }
+
+    #[test]
+    fn cursor_glides_ripples_and_fades() {
+        let mut mailbox = Mailbox::default();
+        mailbox.apply(OverlayCommand::Cursor { at: Point::new(100.0, 100.0), click: false });
+        mailbox.apply(OverlayCommand::Cursor { at: Point::new(300.0, 100.0), click: true });
+        let cursor = mailbox.drain().cursor.unwrap();
+        assert!(cursor.from.x <= 100.5, "second glide starts where the cursor is");
+        let start = cursor.start;
+        assert_eq!(cursor.position(start + CURSOR_GLIDE), Point::new(300.0, 100.0));
+        let mid = cursor.position(start + CURSOR_GLIDE / 2);
+        assert!(mid.x > 200.0 && mid.x < 300.0, "ease-out covers most of the way early");
+        assert!(cursor.ripple(start).is_none());
+        assert!(cursor.ripple(start + CURSOR_GLIDE + Duration::from_millis(100)).is_some());
+        assert_eq!(Mailbox::next_deadline(&[], Some(cursor), start), Some(CURSOR_FRAME));
+        assert!(mailbox.prune(start + Duration::from_millis(50)), "animation frames redraw");
+        mailbox.drain();
+        assert!(mailbox.prune(start + CURSOR_GLIDE + CURSOR_LINGER), "cursor fades out");
+        assert!(mailbox.drain().cursor.is_none());
     }
 
     #[test]

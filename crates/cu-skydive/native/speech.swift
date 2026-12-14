@@ -23,9 +23,11 @@ import Foundation
 import Speech
 
 private let silenceSeconds = Double(ProcessInfo.processInfo.environment["SKYDIVE_SILENCE_MS"] ?? "")
-    .map { $0 / 1000.0 } ?? 0.6
+    .map { $0 / 1000.0 } ?? 0.75
 /// Pause allowed after a word that clearly continues ("open", "to", "the", ...).
-private let danglingSilenceSeconds = 1.5
+private let danglingSilenceSeconds = 1.6
+/// Dictation allows thinking pauses inside long sentences.
+private let dictationSilenceSeconds = 1.4
 /// Never end while the recognizer is still revising the transcript this recently.
 private let partialQuietSeconds = 0.35
 /// The recognizer's final pass includes trailing words that partials miss; wait for it.
@@ -36,7 +38,8 @@ private let danglingWords: Set<String> = [
     "type", "click", "switch", "find", "show", "close", "quit", "is", "um", "uh", "like", "then",
     "hey", "so", "what", "what's", "how", "about", "at", "from", "new", "pull", "bring",
 ]
-private let maxUtteranceSeconds = 15.0
+private let maxUtteranceSeconds = 20.0
+private let maxDictationSeconds = 60.0
 
 private func emit(_ kind: String, _ text: String = "") {
     if text.isEmpty {
@@ -65,6 +68,42 @@ private final class Transcriber: NSObject {
     private var lastPartialAt = 0.0
     private var utterance = 0
     private var noiseFloor: Float = 0.004
+
+    /// Set from stdin: "MODE dictation" or "MODE command". Applies from the next utterance.
+    private var dictation = false
+
+    /// Read mode switches from the host without blocking the run loop.
+    func listenForCommands() {
+        FileHandle.standardInput.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                // Host closed stdin: it exited, so stop listening to the microphone too.
+                exit(0)
+            }
+            guard let text = String(data: data, encoding: .utf8) else { return }
+            for line in text.split(separator: "\n") {
+                let command = line.trimmingCharacters(in: .whitespaces)
+                DispatchQueue.main.async {
+                    if command == "MODE dictation" {
+                        self?.setDictation(true)
+                    } else if command == "MODE command" {
+                        self?.setDictation(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func setDictation(_ on: Bool) {
+        guard dictation != on else { return }
+        dictation = on
+        emit("MODE", on ? "dictation" : "command")
+        // Restart the idle request so punctuation and task hint take effect immediately.
+        if !speechStarted && lastTranscript.isEmpty {
+            tasks.removeValue(forKey: utterance)?.cancel()
+            beginUtterance()
+        }
+    }
 
     func authorize() {
         if let raw = ProcessInfo.processInfo.environment["SKYDIVE_SPEECH_HINTS"] {
@@ -132,12 +171,12 @@ private final class Transcriber: NSObject {
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        request.taskHint = .confirmation
+        request.taskHint = dictation ? .dictation : .confirmation
         if recognizer.supportsOnDeviceRecognition {
             request.requiresOnDeviceRecognition = true
         }
         if #available(macOS 13, *) {
-            request.addsPunctuation = false
+            request.addsPunctuation = dictation
         }
         if !hints.isEmpty {
             request.contextualStrings = hints
@@ -171,7 +210,7 @@ private final class Transcriber: NSObject {
             finishUtterance()
             return
         }
-        if speechStarted && now - startedAt >= maxUtteranceSeconds {
+        if speechStarted && now - startedAt >= (dictation ? maxDictationSeconds : maxUtteranceSeconds) {
             finishUtterance()
         }
     }
@@ -182,7 +221,7 @@ private final class Transcriber: NSObject {
         if lastTranscript.isEmpty || danglingWords.contains(last) {
             return danglingSilenceSeconds
         }
-        return silenceSeconds
+        return dictation ? dictationSilenceSeconds : silenceSeconds
     }
 
     private func finishUtterance() {
@@ -241,5 +280,6 @@ private final class Transcriber: NSObject {
 }
 
 private let transcriber = Transcriber()
+transcriber.listenForCommands()
 transcriber.authorize()
 RunLoop.main.run()

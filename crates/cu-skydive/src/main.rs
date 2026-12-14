@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use cu_core::{Action, Backend, CaptureOptions, Point};
 use cu_skydive::frames::FrameEncoder;
-use cu_skydive::intent::{AppIndex, EarlyTrigger};
+use cu_skydive::intent::{AppIndex, EarlyTrigger, Intent};
 use cu_skydive::microphone::{SystemMicrophone, SystemPlayback};
 use cu_skydive::openai::OpenAiProvider;
+use cu_skydive::UtteranceJoiner;
 use cu_skydive::{
     GuardedSystem, KimiProvider, MockProvider, NativeOverlay, NativeOverlayHandle, OverlayCommand,
     OverlayStyle, ProposedAction, ProviderEvent, RealtimeConfig, Session, SessionEvent, SessionHandle,
@@ -356,7 +357,9 @@ fn run(args: Args) -> Result<(), String> {
         let mut hints: Vec<&str> = vec!["Chrome", "Safari", "Skydive"];
         hints.extend(app_index.names().filter(|name| name.len() <= 32));
         let apps = app_index.clone();
-        let early = std::sync::Mutex::new(EarlyTrigger::default());
+        let listen = Arc::new(std::sync::Mutex::new(Listening::default()));
+        let mode: Arc<std::sync::Mutex<Option<cu_skydive::speech::SpeechModeHandle>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let submit = {
             let handle = session.handle();
             move |text: String| {
@@ -365,31 +368,72 @@ fn run(args: Args) -> Result<(), String> {
                 }
             }
         };
-        Some(
-            SpeechTranscriber::start_with_hints(&helper, &hints, move |event| match event {
+        let callback_mode = Arc::clone(&mode);
+        let transcriber = SpeechTranscriber::start_with_hints(&helper, &hints, move |event| {
+            let set_mode = |on: bool| {
+                if let Some(mode) = callback_mode.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+                    mode.set_dictation(on);
+                }
+            };
+            match event {
                 SpeechEvent::Ready => eprintln!("speech recognizer ready"),
                 // Voice activity alone never cancels work: noise would abort every request.
-                // A new final transcript replaces the previous turn instead.
-                SpeechEvent::Started => {}
+                SpeechEvent::Started | SpeechEvent::Mode(_) => {}
                 SpeechEvent::Partial(text) => {
-                    provider.publish_transcript(text.clone(), false);
-                    // "open chrome" runs the instant it is recognized, before the pause ends.
-                    let ready = early.lock().unwrap_or_else(|p| p.into_inner()).on_partial(&apps, &text);
-                    if let Some(text) = ready {
-                        submit(text);
+                    let mut listen = listen.lock().unwrap_or_else(|p| p.into_inner());
+                    // Show held fragments in front of the live partial so nothing seems lost.
+                    let shown = match listen.joiner.held() {
+                        Some(held) => format!("{held} {text}"),
+                        None => text.clone(),
+                    };
+                    provider.publish_transcript(shown, false);
+                    if listen.dictation == Dictation::Off {
+                        // "open chrome" runs the instant it is recognized, before the pause ends.
+                        if let Some(text) = listen.early.on_partial(&apps, &text) {
+                            drop(listen);
+                            submit(text);
+                        }
                     }
                 }
                 SpeechEvent::Final(text) => {
-                    provider.publish_transcript(text.clone(), true);
-                    let next = early.lock().unwrap_or_else(|p| p.into_inner()).on_final(&apps, &text);
-                    if let Some(text) = next {
+                    let mut listen = listen.lock().unwrap_or_else(|p| p.into_inner());
+                    let intent = apps.parse(&text);
+                    if listen.dictation != Dictation::Off {
+                        // Every utterance is typed; only stop phrases leave dictation.
+                        let ends = matches!(intent, Some(Intent::Dictate { on: false, .. } | Intent::Stop))
+                            || listen.dictation == Dictation::Once;
+                        if ends {
+                            listen.dictation = Dictation::Off;
+                            set_mode(false);
+                        }
+                        drop(listen);
+                        provider.publish_transcript(text.clone(), true);
                         submit(text);
+                        return;
                     }
+                    let Some(early) = listen.early.on_final(&apps, &text) else {
+                        provider.publish_transcript(text, true);
+                        return;
+                    };
+                    let Some(request) = listen.joiner.on_final(&early, std::time::Instant::now()) else {
+                        let held = listen.joiner.held().unwrap_or_default().to_owned();
+                        provider.publish_transcript(format!("{held} …"), false);
+                        return;
+                    };
+                    if let Some(Intent::Dictate { on: true, once }) = apps.parse(&request) {
+                        listen.dictation = if once { Dictation::Once } else { Dictation::On };
+                        set_mode(true);
+                    }
+                    drop(listen);
+                    provider.publish_transcript(request.clone(), true);
+                    submit(request);
                 }
                 SpeechEvent::Error(message) => eprintln!("speech: {message}"),
-            })
-            .map_err(|error| error.to_string())?,
-        )
+            }
+        })
+        .map_err(|error| error.to_string())?;
+        *mode.lock().unwrap_or_else(|p| p.into_inner()) = Some(transcriber.mode_handle());
+        Some(transcriber)
     } else {
         None
     };
@@ -416,6 +460,23 @@ fn run(args: Args) -> Result<(), String> {
     drop(frames);
     drop(system_guard);
     result
+}
+
+/// Speech-side state: early command triggers, fragment joining, and dictation mode.
+#[derive(Default)]
+struct Listening {
+    early: EarlyTrigger,
+    joiner: UtteranceJoiner,
+    dictation: Dictation,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Dictation {
+    #[default]
+    Off,
+    /// Type only the next utterance.
+    Once,
+    On,
 }
 
 /// `SKYDIVE_SPEECH_HELPER`, or the helper built next to the target directory

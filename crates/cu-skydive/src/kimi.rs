@@ -39,6 +39,8 @@ const MAX_ACTION_ROUNDS: usize = 8;
 const MAX_HISTORY_TURNS: usize = 4;
 const HISTORY_TTL: Duration = Duration::from_secs(120);
 const MAX_TOKENS: u32 = 400;
+/// Idle keep-alive interval for the pooled HTTPS connection.
+const KEEPALIVE: Duration = Duration::from_secs(20);
 const AFTER_ACTIONS: &str = "Screen after your actions. Continue, or reply briefly if done.";
 /// How long to wait for a frame captured after the last action before the next model round.
 const FRESH_FRAME_TIMEOUT: Duration = Duration::from_millis(400);
@@ -177,15 +179,24 @@ impl RealtimeProvider for KimiProvider {
             .map_err(|error| Error::Provider(format!("Kimi HTTP client failed: {error}")))?;
         *lock(&self.callback) = Some(Arc::clone(&callback));
 
-        // Warm TLS and the connection pool so the first spoken turn does not pay for a handshake.
-        let warm_client = client.clone();
-        let warm_url = format!("{}/models", self.base_url);
-        let _ = std::thread::Builder::new().name("cu-skydive-kimi-warm".into()).spawn(move || {
-            let _ = warm_client.get(warm_url).send();
-        });
-
         let apps = lock(&self.apps).get_or_insert_with(|| Arc::new(AppIndex::scan())).clone();
         let shared = Arc::new(Shared::default());
+        // Warm TLS now, then keep the pooled connection alive while idle so a request after a
+        // quiet minute does not pay for a new handshake through the proxy.
+        let warm_client = client.clone();
+        let warm_url = format!("{}/models", self.base_url);
+        let warm_shared = Arc::clone(&shared);
+        let _ = std::thread::Builder::new().name("cu-skydive-kimi-warm".into()).spawn(move || {
+            let mut since = KEEPALIVE;
+            while !warm_shared.closed.load(Ordering::Acquire) {
+                if since >= KEEPALIVE {
+                    let _ = warm_client.get(&warm_url).send().and_then(|r| r.bytes());
+                    since = Duration::ZERO;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+                since += Duration::from_millis(500);
+            }
+        });
         let worker_shared = Arc::clone(&shared);
         let worker = Worker {
             client,
@@ -198,6 +209,8 @@ impl RealtimeProvider for KimiProvider {
             history: VecDeque::new(),
             last_turn: None,
             dictating: false,
+            dictate_once: false,
+            merge_prefix: None,
             local_calls: 0,
         };
         std::thread::Builder::new().name("cu-skydive-kimi".into()).spawn(move || worker.run())?;
@@ -377,6 +390,10 @@ struct Worker {
     local_calls: u64,
     /// While true, every utterance is typed verbatim instead of interpreted.
     dictating: bool,
+    /// Dictation ends after the next typed utterance.
+    dictate_once: bool,
+    /// A request interrupted before it did anything; the next request continues it.
+    merge_prefix: Option<String>,
 }
 
 enum Outcome {
@@ -409,9 +426,19 @@ impl Worker {
                 ProviderCommand::Text(text) => {
                     let generation = self.shared.generation();
                     match self.turn(&text, generation) {
-                        Outcome::Done(turn) => self.remember(turn),
-                        Outcome::Superseded(next) => pending = Some(next),
-                        Outcome::Stopped => {}
+                        Outcome::Done(turn) => {
+                            self.merge_prefix = None;
+                            self.remember(turn);
+                        }
+                        Outcome::Superseded(next) => {
+                            // "make a blue" … "circle": if the interrupted request had not acted
+                            // yet, the new words continue it rather than replace it.
+                            pending = Some(match self.merge_prefix.take() {
+                                Some(prefix) => format!("{prefix} {next}"),
+                                None => next,
+                            });
+                        }
+                        Outcome::Stopped => self.merge_prefix = None,
                     }
                 }
                 ProviderCommand::Audio(_) | ProviderCommand::CommitAudio => {
@@ -462,6 +489,10 @@ impl Worker {
                 _ => {
                     let mut typed = text.trim().to_owned();
                     typed.push(' ');
+                    if self.dictate_once {
+                        self.dictating = false;
+                        self.dictate_once = false;
+                    }
                     self.local_turn(text, Intent::Type { text: typed }, generation)
                 }
             };
@@ -515,8 +546,9 @@ impl Worker {
                 self.emit(ProviderEvent::ResponseDone);
                 return Outcome::Done(Vec::new());
             }
-            Intent::Dictate { on } => {
+            Intent::Dictate { on, once } => {
                 self.dictating = on;
+                self.dictate_once = on && once;
                 self.emit(ProviderEvent::ResponseDone);
                 return Outcome::Done(Vec::new());
             }
@@ -614,7 +646,12 @@ impl Worker {
                 };
                 match self.stream(&messages, generation, &mut dispatch) {
                     Ok(Some(reply)) => reply,
-                    Ok(None) => return self.stopped_or_superseded(),
+                    Ok(None) => {
+                        if dispatched.is_empty() && messages.len() == start + 1 && !self.dictating {
+                            self.merge_prefix = Some(text.to_owned());
+                        }
+                        return self.stopped_or_superseded();
+                    }
                     Err(message) => {
                         if self.current(generation) {
                             self.emit(ProviderEvent::Error(message));

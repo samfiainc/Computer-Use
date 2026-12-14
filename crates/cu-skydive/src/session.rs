@@ -526,6 +526,7 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
     match action {
         ProposedAction::Computer { action } => {
             shared.set_state(SessionState::Acting);
+            show_cursor(shared, action);
             perform(&shared.backend, action, &shared.cancellation, generation).map(|()| None)
         }
         ProposedAction::Overlay { command } => {
@@ -543,7 +544,11 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
         }
         ProposedAction::Press { name } => {
             shared.set_state(SessionState::Acting);
-            crate::ui_find::press(&shared.backend, name).map(Some).map_err(Error::from)
+            let (detail, at) = crate::ui_find::press_located(&shared.backend, name)?;
+            if let Some(at) = at {
+                cursor(shared, at, true);
+            }
+            Ok(Some(detail))
         }
         ProposedAction::QuitApp { name } => {
             shared.set_state(SessionState::Acting);
@@ -551,7 +556,10 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
         }
         ProposedAction::TypeInto { field, text, submit } => {
             shared.set_state(SessionState::Acting);
-            let focused = crate::ui_find::press(&shared.backend, field).map_err(Error::from)?;
+            let (focused, at) = crate::ui_find::press_located(&shared.backend, field)?;
+            if let Some(at) = at {
+                cursor(shared, at, true);
+            }
             shared.cancellation.checkpoint(generation)?;
             let mut text = text.clone();
             if *submit {
@@ -584,6 +592,27 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
             crate::automation::run_applescript(script).map(Some).map_err(Error::from)
         }
     }
+}
+
+/// Show Skydive's own cursor where a pointer action lands, so the user can follow along.
+fn show_cursor(shared: &Shared, action: &Action) {
+    match action {
+        Action::Click { at: Some(at), .. } | Action::MouseDown { at: Some(at), .. } => {
+            cursor(shared, *at, true)
+        }
+        Action::MouseMove { to } => cursor(shared, *to, false),
+        Action::Scroll { at: Some(at), .. } => cursor(shared, *at, false),
+        Action::Drag { path, .. } => {
+            if let Some(end) = path.last() {
+                cursor(shared, *end, true);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cursor(shared: &Shared, at: cu_core::Point, click: bool) {
+    shared.events.emit(SessionEvent::Overlay { command: OverlayCommand::Cursor { at, click } });
 }
 
 fn action_description(action: &ProposedAction) -> String {

@@ -29,7 +29,8 @@ pub enum Intent {
     /// Type text into whatever has keyboard focus.
     Type { text: String },
     /// Start (or stop) dictation mode: every following utterance is typed verbatim.
-    Dictate { on: bool },
+    /// `once` dictates only the next utterance ("type this").
+    Dictate { on: bool, once: bool },
     /// Let the user draw with the mouse (or stop).
     Pen { on: bool },
     /// Music/volume control (`command` parses with `automation::Media::parse`).
@@ -54,10 +55,11 @@ impl Intent {
             Self::Stop => "Okay, stopped.".into(),
             Self::ClearDrawings => "Cleared".into(),
             Self::Type { text } => format!("Typing: {text}"),
-            Self::Dictate { on: true } => {
+            Self::Dictate { on: true, once: true } => "Go ahead — I'll type your next sentence.".into(),
+            Self::Dictate { on: true, once: false } => {
                 "Dictation on — I'll type what you say. Say \"stop dictation\" to end.".into()
             }
-            Self::Dictate { on: false } => "Dictation off".into(),
+            Self::Dictate { on: false, .. } => "Dictation off".into(),
             Self::Pen { on: true } => "Pen on — drag to draw. Say \"stop drawing\" when done.".into(),
             Self::Pen { on: false } => "Pen off".into(),
             Self::Media { label, .. } => label.clone(),
@@ -451,11 +453,17 @@ impl AppIndex {
             |command: &str, label: &str| Some(Intent::Media { command: command.into(), label: label.into() });
         match phrase {
             "start dictation" | "dictation mode" | "dictation" | "start typing" | "take dictation"
-            | "type what i say" | "type this" | "type" | "dictate" | "start dictating" => {
-                return Some(Intent::Dictate { on: true })
+            | "type what i say" | "start dictating" | "dictation on" | "turn on dictation" => {
+                return Some(Intent::Dictate { on: true, once: false })
+            }
+            "type this" | "type" | "dictate" | "type something" | "write this" | "write this down"
+            | "type this out" | "type this in" | "type it" | "prompt it" | "type the prompt" => {
+                return Some(Intent::Dictate { on: true, once: true })
             }
             "stop dictation" | "stop typing" | "stop dictating" | "end dictation" | "done dictating"
-            | "dictation off" => return Some(Intent::Dictate { on: false }),
+            | "dictation off" | "i m done" | "that s it" | "done typing" => {
+                return Some(Intent::Dictate { on: false, once: false })
+            }
             "let me draw" | "drawing mode" | "draw mode" | "pen mode" | "pen" | "start drawing"
             | "i want to draw" | "give me a pen" | "pen on" | "turn on the pen" => {
                 return Some(Intent::Pen { on: true })
@@ -515,10 +523,15 @@ impl AppIndex {
             }
             _ => {}
         }
-        for prefix in ["type out ", "type in ", "type "] {
+        // "type hello world" types literally; "type in the prompt …" / "type into X" describe
+        // where to type, which needs the model.
+        for prefix in ["type out ", "type "] {
             if let Some(text) = phrase.strip_prefix(prefix) {
                 let text = text.strip_prefix("this ").unwrap_or(text);
-                if !text.is_empty() && !text.starts_with("into ") {
+                let targeted = ["in ", "into ", "on ", "the prompt", "a prompt", "something", "it "]
+                    .iter()
+                    .any(|start| text.starts_with(start));
+                if !text.is_empty() && !targeted {
                     return Some(Intent::Type { text: text.to_owned() });
                 }
             }
@@ -850,9 +863,11 @@ mod tests {
     #[test]
     fn dictation_pen_media_and_windows() {
         let index = index();
-        assert_eq!(index.parse("start dictation"), Some(Intent::Dictate { on: true }));
-        assert_eq!(index.parse("Type this."), Some(Intent::Dictate { on: true }));
-        assert_eq!(index.parse("stop typing"), Some(Intent::Dictate { on: false }));
+        assert_eq!(index.parse("start dictation"), Some(Intent::Dictate { on: true, once: false }));
+        assert_eq!(index.parse("Type this."), Some(Intent::Dictate { on: true, once: true }));
+        assert_eq!(index.parse("stop typing"), Some(Intent::Dictate { on: false, once: false }));
+        assert_eq!(index.parse("Type in the prompt can you prompt let's prompt it"), None);
+        assert_eq!(index.parse("type into the search box cats"), None);
         assert_eq!(index.parse("type hello world"), Some(Intent::Type { text: "hello world".into() }));
         assert_eq!(index.parse("let me draw"), Some(Intent::Pen { on: true }));
         assert_eq!(index.parse("I'm done drawing"), Some(Intent::Pen { on: false }));
