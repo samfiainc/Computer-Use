@@ -909,6 +909,8 @@ impl Bar {
             _ => return None,
         }
         let reply = self.reply.trim();
+        // "…" is the model declining speech that was not addressed to it.
+        let reply = if matches!(reply, "…" | "...") { "" } else { reply };
         let second = if !reply.is_empty() {
             reply.to_owned()
         } else {

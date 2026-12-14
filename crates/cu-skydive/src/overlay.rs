@@ -66,6 +66,22 @@ pub enum OverlayCommand {
         #[serde(default = "default_ttl")]
         ttl_ms: u32,
     },
+    /// Outline an ellipse (a "circle around" something) inscribed in `rect`, global points.
+    Ellipse {
+        rect: Rect,
+        #[serde(default)]
+        style: OverlayStyle,
+        #[serde(default = "default_ttl")]
+        ttl_ms: u32,
+    },
+    /// A freehand stroke through global points (underline, scribble, check mark, ...).
+    Path {
+        points: Vec<Point>,
+        #[serde(default)]
+        style: OverlayStyle,
+        #[serde(default = "default_ttl")]
+        ttl_ms: u32,
+    },
     /// Replace the persistent session status shown by the control bar.
     Status { text: String },
     /// Remove all transient drawings.
@@ -76,6 +92,7 @@ impl OverlayCommand {
     /// Bound model-provided text and expiry before forwarding a command to a UI.
     pub fn sanitized(mut self) -> Self {
         const MAX_TEXT: usize = 4_096;
+        const MAX_PATH_POINTS: usize = 512;
         match &mut self {
             OverlayCommand::Text { text, ttl_ms, .. } => {
                 truncate_utf8(text, MAX_TEXT);
@@ -87,7 +104,13 @@ impl OverlayCommand {
                 }
                 *ttl_ms = (*ttl_ms).clamp(100, 60_000);
             }
-            OverlayCommand::Arrow { ttl_ms, .. } => *ttl_ms = (*ttl_ms).clamp(100, 60_000),
+            OverlayCommand::Arrow { ttl_ms, .. } | OverlayCommand::Ellipse { ttl_ms, .. } => {
+                *ttl_ms = (*ttl_ms).clamp(100, 60_000)
+            }
+            OverlayCommand::Path { points, ttl_ms, .. } => {
+                points.truncate(MAX_PATH_POINTS);
+                *ttl_ms = (*ttl_ms).clamp(100, 60_000);
+            }
             OverlayCommand::Status { text } => truncate_utf8(text, 256),
             OverlayCommand::Clear => {}
         }

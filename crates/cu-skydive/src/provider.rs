@@ -43,6 +43,10 @@ pub enum ProposedAction {
     OpenApp { name: String },
     /// Open a URL or file path with its default handler.
     OpenUrl { url: String },
+    /// Press, focus, or click the frontmost app's element labeled `name` (accessibility).
+    Press { name: String },
+    /// Quit the running app whose name matches `name`.
+    QuitApp { name: String },
 }
 
 /// Commands sent to a streaming model. Audio and image payloads are never persisted by this crate.

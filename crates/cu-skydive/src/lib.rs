@@ -15,6 +15,7 @@ pub mod mock;
 mod overlay;
 mod provider;
 mod session;
+pub mod ui_find;
 
 #[cfg(feature = "frames")]
 pub mod frames;

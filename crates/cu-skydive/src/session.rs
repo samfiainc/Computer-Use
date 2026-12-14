@@ -497,7 +497,8 @@ fn finish_request(shared: &Shared, request: ActionRequest) {
         shared.release_all();
     }
     let message = match &result {
-        Ok(()) => match &action {
+        Ok(Some(detail)) => detail.clone(),
+        Ok(None) => match &action {
             ProposedAction::Finish { summary } => summary.clone(),
             _ => "ok".into(),
         },
@@ -521,25 +522,33 @@ fn finish_request(shared: &Shared, request: ActionRequest) {
     shared.events.emit(SessionEvent::ActionFinished { call_id, ok, message: bounded(message, 2 * 1024) });
 }
 
-fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<()> {
+fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<Option<String>> {
     shared.cancellation.checkpoint(generation)?;
     match action {
         ProposedAction::Computer { action } => {
             shared.set_state(SessionState::Acting);
-            perform(&shared.backend, action, &shared.cancellation, generation)
+            perform(&shared.backend, action, &shared.cancellation, generation).map(|()| None)
         }
         ProposedAction::Overlay { command } => {
             shared.events.emit(SessionEvent::Overlay { command: command.clone().sanitized() });
-            Ok(())
+            Ok(None)
         }
-        ProposedAction::Finish { .. } => Ok(()),
+        ProposedAction::Finish { .. } => Ok(None),
         ProposedAction::OpenApp { name } => {
             shared.set_state(SessionState::Acting);
-            shared.backend.apps.launch(name).map(|_| ()).map_err(Error::from)
+            shared.backend.apps.launch(name).map(|_| None).map_err(Error::from)
         }
         ProposedAction::OpenUrl { url } => {
             shared.set_state(SessionState::Acting);
-            shared.backend.apps.open(url).map_err(Error::from)
+            shared.backend.apps.open(url).map(|()| None).map_err(Error::from)
+        }
+        ProposedAction::Press { name } => {
+            shared.set_state(SessionState::Acting);
+            crate::ui_find::press(&shared.backend, name).map(Some).map_err(Error::from)
+        }
+        ProposedAction::QuitApp { name } => {
+            shared.set_state(SessionState::Acting);
+            crate::ui_find::quit(&shared.backend, name).map(Some).map_err(Error::from)
         }
     }
 }
@@ -557,6 +566,8 @@ fn action_description(action: &ProposedAction) -> String {
         ProposedAction::Finish { .. } => "Finish task".into(),
         ProposedAction::OpenApp { name } => format!("Open {name}"),
         ProposedAction::OpenUrl { url } => format!("Open {url}"),
+        ProposedAction::Press { name } => format!("Press {name}"),
+        ProposedAction::QuitApp { name } => format!("Quit {name}"),
     }
 }
 

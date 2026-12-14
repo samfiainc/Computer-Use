@@ -32,15 +32,18 @@ use crate::{
     Error, ProposedAction, ProviderCommand, ProviderEvent, RealtimeConfig, RealtimeConnection,
     RealtimeProvider, Result,
 };
+use crate::{OverlayCommand, OverlayStyle};
 
 const COMMAND_CAPACITY: usize = 64;
 const MAX_ACTION_ROUNDS: usize = 12;
-const MAX_HISTORY_TURNS: usize = 6;
+const MAX_HISTORY_TURNS: usize = 4;
+const HISTORY_TTL: Duration = Duration::from_secs(120);
 const MAX_TOKENS: u32 = 400;
+const AFTER_ACTIONS: &str = "Screen after your actions. Continue, or reply briefly if done.";
 /// How long to wait for a frame captured after the last action before the next model round.
-const FRESH_FRAME_TIMEOUT: Duration = Duration::from_millis(700);
+const FRESH_FRAME_TIMEOUT: Duration = Duration::from_millis(400);
 /// Let the UI settle after an action before using a frame as its result.
-const SETTLE: Duration = Duration::from_millis(120);
+const SETTLE: Duration = Duration::from_millis(80);
 
 /// Recommended system instructions for [`KimiProvider`]. Pass as [`RealtimeConfig::instructions`].
 pub const KIMI_INSTRUCTIONS: &str = "\
@@ -53,6 +56,13 @@ Rules:
 - If the user is just chatting or asking a question, answer briefly in text and call no tools.
 - To act, call tools immediately in the same message. Never ask for confirmation of an \
 explicit request.
+- SPEED IS CRITICAL. Emit ALL the steps you can already predict as several tool calls in ONE \
+message (e.g. key cmd+l, then type_text with submit=true, done=true). Each extra message costs \
+the user seconds. Do not add wait calls unless a page truly needs to load before the next \
+step. For a web search, prefer open_url with a search URL \
+(https://www.google.com/search?q=...) over typing into a browser.
+- After a task is done, do not describe or summarize what is on screen unless the user asked a \
+question about it.
 - Prefer open_app to launch or switch apps and open_url for websites; never click Dock or \
 Launchpad icons to open apps. Use key shortcuts when they are reliable (cmd+t new tab, cmd+l \
 address bar, cmd+w close tab, cmd+q quit, cmd+space Spotlight).
@@ -62,7 +72,17 @@ screen again (e.g. open_app, open_url, a keyboard shortcut). Use done=false when
 the result to continue.
 - After seeing the result of done=false actions, continue, or reply with a short final sentence \
 and no tool calls when finished.
-- Transcripts come from speech recognition and may contain mistakes; infer the most likely intent.";
+- Transcripts come from speech recognition and may contain mistakes; infer the most likely intent.
+- Respond ONLY to the latest user message. Earlier messages are context: never repeat an earlier \
+answer or redo an earlier task unless asked again.
+- The microphone is always on. If the latest message is clearly not addressed to you (the user \
+talking to someone else, background audio, a fragment with no request), reply with exactly \
+\"…\" and call no tools.
+- Drawing: you can draw on the user's screen with draw_box, draw_circle, draw_arrow, draw_line \
+(freehand: underline, check, star, any shape), write_note, and clear_drawings. Coordinates are \
+screenshot pixels. Use several calls for several shapes.
+- Prefer press(name) for buttons, links, menu items and fields that show text; use click with \
+coordinates only for unlabeled targets.";
 
 /// An OpenAI-compatible Kimi endpoint protected by `x-daytona-preview-token`.
 pub struct KimiProvider {
@@ -169,6 +189,7 @@ impl RealtimeProvider for KimiProvider {
             shared: worker_shared,
             callback,
             history: VecDeque::new(),
+            last_turn: None,
             local_calls: 0,
         };
         std::thread::Builder::new().name("cu-skydive-kimi".into()).spawn(move || worker.run())?;
@@ -340,14 +361,17 @@ struct Worker {
     apps: Arc<AppIndex>,
     shared: Arc<Shared>,
     callback: ProviderCallback,
-    /// Recent `(user, assistant)` text exchanges, oldest first. Never contains images.
-    history: VecDeque<(String, String)>,
+    /// Recent turns as complete chat messages (user, assistant tool calls, tool results),
+    /// oldest first. Screenshots are removed. Keeping real tool calls matters: text summaries of
+    /// actions teach the model to describe actions instead of calling tools.
+    history: VecDeque<Vec<Value>>,
+    last_turn: Option<Instant>,
     local_calls: u64,
 }
 
 enum Outcome {
-    /// The turn finished; record this assistant summary in history.
-    Done(String),
+    /// The turn finished; record these messages in history.
+    Done(Vec<Value>),
     /// A newer user turn arrived and must run next.
     Superseded(String),
     /// Interrupted or closed; drop the turn silently.
@@ -375,7 +399,7 @@ impl Worker {
                 ProviderCommand::Text(text) => {
                     let generation = self.shared.generation();
                     match self.turn(&text, generation) {
-                        Outcome::Done(summary) => self.remember(text, summary),
+                        Outcome::Done(turn) => self.remember(turn),
                         Outcome::Superseded(next) => pending = Some(next),
                         Outcome::Stopped => {}
                     }
@@ -403,30 +427,74 @@ impl Worker {
         generation == self.shared.generation() && !self.shared.closed.load(Ordering::Acquire)
     }
 
-    fn remember(&mut self, user: String, assistant: String) {
-        self.history.push_back((user, assistant));
+    fn remember(&mut self, turn: Vec<Value>) {
+        if turn.is_empty() {
+            return;
+        }
+        self.history.push_back(turn);
         while self.history.len() > MAX_HISTORY_TURNS {
             self.history.pop_front();
         }
     }
 
     fn turn(&mut self, text: &str, generation: u64) -> Outcome {
+        // A pause this long means a new topic; stale context makes the model repeat itself.
+        if self.last_turn.is_some_and(|at| at.elapsed() > HISTORY_TTL) {
+            self.history.clear();
+        }
+        self.last_turn = Some(Instant::now());
         if let Some(intent) = self.apps.parse(text) {
-            return self.local_turn(intent, generation);
+            return self.local_turn(text, intent, generation);
         }
         self.model_turn(text, generation)
     }
 
     /// Execute a locally resolved command with no network round trip.
-    fn local_turn(&mut self, intent: Intent, generation: u64) -> Outcome {
+    fn local_turn(&mut self, text: &str, intent: Intent, generation: u64) -> Outcome {
         let ack = intent.acknowledgement();
         self.emit(ProviderEvent::TextDelta(ack.clone()));
+        let (tool, arguments, action) = match intent {
+            Intent::OpenApp { name } => {
+                ("open_app", json!({"name": name, "done": true}), ProposedAction::OpenApp { name })
+            }
+            Intent::OpenUrl { url } | Intent::Search { url, .. } => {
+                ("open_url", json!({"url": url, "done": true}), ProposedAction::OpenUrl { url })
+            }
+            Intent::Key { chord, .. } => {
+                let Ok(parsed) = chord.parse::<KeyChord>() else {
+                    self.emit(ProviderEvent::ResponseDone);
+                    return Outcome::Done(Vec::new());
+                };
+                (
+                    "key",
+                    json!({"keys": chord, "done": true}),
+                    ProposedAction::Computer { action: Action::Key { chord: parsed } },
+                )
+            }
+            Intent::Scroll { down, .. } => (
+                "scroll",
+                json!({"direction": if down { "down" } else { "up" }, "done": true}),
+                ProposedAction::Computer {
+                    action: Action::Scroll { at: None, dx: 0.0, dy: if down { 600.0 } else { -600.0 } },
+                },
+            ),
+            Intent::Quit { name } => {
+                ("quit_app", json!({"name": name, "done": true}), ProposedAction::QuitApp { name })
+            }
+            Intent::ClearDrawings => (
+                "clear_drawings",
+                json!({"done": true}),
+                ProposedAction::Overlay { command: OverlayCommand::Clear },
+            ),
+            Intent::Stop => {
+                // Submitting this turn already interrupted the previous one.
+                self.emit(ProviderEvent::ResponseDone);
+                return Outcome::Done(Vec::new());
+            }
+        };
         self.local_calls += 1;
         let call_id = format!("local-{}", self.local_calls);
-        let action = match intent {
-            Intent::OpenApp { name } => ProposedAction::OpenApp { name },
-            Intent::OpenUrl { url } => ProposedAction::OpenUrl { url },
-        };
+        let call = StreamedCall { id: call_id.clone(), name: tool.into(), arguments: arguments.to_string() };
         self.emit(ProviderEvent::Action { call_id: call_id.clone(), action });
         match self.wait_for_tool_result(&call_id, generation) {
             ToolWait::Result(output) => {
@@ -434,7 +502,11 @@ impl Worker {
                     self.emit(ProviderEvent::TextDelta(format!(" — failed: {}", tool_error(&output))));
                 }
                 self.emit(ProviderEvent::ResponseDone);
-                Outcome::Done(format!("{ack}. (result: {output})"))
+                Outcome::Done(vec![
+                    json!({"role": "user", "content": text}),
+                    json!({"role": "assistant", "content": format!("{ack}."), "tool_calls": [call.to_json()]}),
+                    tool_message(&call_id, &output),
+                ])
             }
             ToolWait::NewText(text) => Outcome::Superseded(text),
             ToolWait::Stopped => Outcome::Stopped,
@@ -443,63 +515,82 @@ impl Worker {
 
     fn model_turn(&mut self, text: &str, generation: u64) -> Outcome {
         let mut messages = vec![json!({"role": "system", "content": self.system})];
-        for (user, assistant) in &self.history {
-            messages.push(json!({"role": "user", "content": user}));
-            messages.push(json!({"role": "assistant", "content": assistant}));
-        }
+        messages.extend(self.history.iter().flatten().cloned());
+        let start = messages.len();
         let mut image = self.shared.latest_image();
         messages.push(user_message(text, image.as_ref()));
-        let mut transcript = String::new();
 
         for _ in 0..MAX_ACTION_ROUNDS {
-            let reply = match self.stream(&messages, generation) {
-                Ok(Some(reply)) => reply,
-                Ok(None) => return self.stopped_or_superseded(),
-                Err(message) => {
-                    if self.current(generation) {
-                        self.emit(ProviderEvent::Error(message));
-                        self.emit(ProviderEvent::ResponseDone);
+            // Each tool call is executed the moment its arguments finish streaming, while the
+            // model is still writing the next one.
+            let mut dispatched: Vec<(String, bool)> = Vec::new();
+            let mut finished = false;
+            // Rounds that only draw never need to look at the screen again.
+            let mut only_drawings = true;
+            let round_image = image.clone();
+            let reply = {
+                let mut dispatch = |call: &StreamedCall| {
+                    let (action, done) = map_tool(&call.name, &call.arguments, round_image.as_ref());
+                    finished |= done;
+                    match action {
+                        Ok(Some(action)) => {
+                            only_drawings &= matches!(action, ProposedAction::Overlay { .. });
+                            (self.callback)(ProviderEvent::Action { call_id: call.id.clone(), action });
+                            dispatched.push((call.id.clone(), true));
+                        }
+                        Ok(None) => dispatched.push((call.id.clone(), false)),
+                        Err(message) => {
+                            only_drawings = false;
+                            (self.callback)(ProviderEvent::ActionRejected {
+                                call_id: call.id.clone(),
+                                message,
+                            });
+                            dispatched.push((call.id.clone(), true));
+                        }
                     }
-                    return Outcome::Done(transcript);
+                };
+                match self.stream(&messages, generation, &mut dispatch) {
+                    Ok(Some(reply)) => reply,
+                    Ok(None) => return self.stopped_or_superseded(),
+                    Err(message) => {
+                        if self.current(generation) {
+                            self.emit(ProviderEvent::Error(message));
+                            self.emit(ProviderEvent::ResponseDone);
+                        }
+                        return Outcome::Done(compact(&messages[start..]));
+                    }
                 }
             };
-            if !reply.content.trim().is_empty() {
-                append_sentence(&mut transcript, reply.content.trim());
-            }
             if reply.calls.is_empty() {
+                if is_ignored(&reply.content) {
+                    // Not addressed to the assistant: leave no trace in history.
+                    self.emit(ProviderEvent::ResponseDone);
+                    return Outcome::Done(Vec::new());
+                }
+                if !reply.content.trim().is_empty() {
+                    messages.push(json!({"role": "assistant", "content": reply.content}));
+                }
                 self.emit(ProviderEvent::ResponseDone);
-                return Outcome::Done(transcript);
+                return Outcome::Done(compact(&messages[start..]));
             }
+            finished |= only_drawings;
             messages.push(json!({
                 "role": "assistant",
                 "content": if reply.content.is_empty() { Value::Null } else { Value::String(reply.content.clone()) },
                 "tool_calls": reply.calls.iter().map(StreamedCall::to_json).collect::<Vec<_>>(),
             }));
-
-            let mut finished = false;
-            for call in &reply.calls {
-                let (action, done) = map_tool(&call.name, &call.arguments, image.as_ref());
-                finished |= done;
-                match action {
-                    Ok(Some(action)) => {
-                        append_sentence(&mut transcript, &format!("[{}]", describe(&action)));
-                        self.emit(ProviderEvent::Action { call_id: call.id.clone(), action });
-                    }
-                    Ok(None) => {
-                        // `done` with no action: acknowledge locally, nothing to execute.
-                        messages.push(tool_message(&call.id, r#"{"ok":true}"#));
-                        continue;
-                    }
-                    Err(message) => {
-                        self.emit(ProviderEvent::ActionRejected { call_id: call.id.clone(), message })
-                    }
+            for (call_id, executes) in &dispatched {
+                if !*executes {
+                    // `done` with no action: acknowledge locally, nothing to execute.
+                    messages.push(tool_message(call_id, r#"{"ok":true}"#));
+                    continue;
                 }
-                match self.wait_for_tool_result(&call.id, generation) {
+                match self.wait_for_tool_result(call_id, generation) {
                     ToolWait::Result(output) => {
                         if tool_failed(&output) {
                             finished = false;
                         }
-                        messages.push(tool_message(&call.id, &output));
+                        messages.push(tool_message(call_id, &output));
                     }
                     ToolWait::NewText(next) => return Outcome::Superseded(next),
                     ToolWait::Stopped => return Outcome::Stopped,
@@ -507,7 +598,7 @@ impl Worker {
             }
             if finished {
                 self.emit(ProviderEvent::ResponseDone);
-                return Outcome::Done(transcript);
+                return Outcome::Done(compact(&messages[start..]));
             }
 
             // Show the model what its actions did, keeping only one screenshot in the request.
@@ -518,14 +609,11 @@ impl Worker {
                 return self.stopped_or_superseded();
             }
             strip_images(&mut messages);
-            messages.push(user_message(
-                "Screen after your actions. Continue or reply briefly if done.",
-                image.as_ref(),
-            ));
+            messages.push(user_message(AFTER_ACTIONS, image.as_ref()));
         }
         self.emit(ProviderEvent::Error("Kimi action round limit reached".into()));
         self.emit(ProviderEvent::ResponseDone);
-        Outcome::Done(transcript)
+        Outcome::Done(compact(&messages[start..]))
     }
 
     /// After an invalidated generation, find whether a new text turn is queued.
@@ -541,7 +629,12 @@ impl Worker {
 
     /// Stream one completion. Text deltas are forwarded immediately. Returns `Ok(None)` when the
     /// turn was invalidated mid-stream.
-    fn stream(&self, messages: &[Value], generation: u64) -> std::result::Result<Option<Reply>, String> {
+    fn stream(
+        &self,
+        messages: &[Value],
+        generation: u64,
+        dispatch: &mut dyn FnMut(&StreamedCall),
+    ) -> std::result::Result<Option<Reply>, String> {
         let body = json!({
             "model": self.model,
             "messages": messages,
@@ -578,16 +671,29 @@ impl Worker {
             }
             let line = line.map_err(|error| format!("Kimi stream failed: {error}"))?;
             let Some(data) = line.strip_prefix("data:") else { continue };
-            match accumulator.feed(data.trim()) {
-                Ok(Some(delta)) => self.emit(ProviderEvent::TextDelta(delta)),
-                Ok(None) => {}
-                Err(StreamEnd) => break,
+            let end = match accumulator.feed(data.trim()) {
+                Ok(Some(delta)) => {
+                    self.emit(ProviderEvent::TextDelta(delta));
+                    false
+                }
+                Ok(None) => false,
+                Err(StreamEnd) => true,
+            };
+            for call in accumulator.take_completed() {
+                dispatch(&call);
+            }
+            if end {
+                break;
             }
         }
         if !self.current(generation) {
             return Ok(None);
         }
-        Ok(Some(accumulator.finish()))
+        let reply = accumulator.finish();
+        for call in reply.calls.iter().skip(reply.dispatched) {
+            dispatch(call);
+        }
+        Ok(Some(reply))
     }
 
     fn wait_for_tool_result(&self, call_id: &str, generation: u64) -> ToolWait {
@@ -606,11 +712,9 @@ impl Worker {
     }
 }
 
-fn append_sentence(target: &mut String, text: &str) {
-    if !target.is_empty() {
-        target.push(' ');
-    }
-    target.push_str(text);
+/// The model's "not for me" reply.
+pub(crate) fn is_ignored(content: &str) -> bool {
+    matches!(content.trim(), "…" | "..." | "")
 }
 
 fn tool_failed(output: &str) -> bool {
@@ -639,6 +743,31 @@ fn user_message(text: &str, image: Option<&ImageContext>) -> Value {
     ]})
 }
 
+/// History form of a turn: user messages become plain text and screenshots are dropped.
+fn compact(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter_map(|message| {
+            let parts = message.get("content").and_then(Value::as_array);
+            match (message.get("role").and_then(Value::as_str), parts) {
+                (Some("user"), Some(parts)) => {
+                    let text = parts
+                        .iter()
+                        .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+                        .and_then(|part| part.get("text").and_then(Value::as_str))
+                        .unwrap_or_default();
+                    if text.starts_with(AFTER_ACTIONS) {
+                        return None;
+                    }
+                    let text = text.split("\n\n(Screenshot").next().unwrap_or(text);
+                    Some(json!({"role": "user", "content": text}))
+                }
+                _ => Some(message.clone()),
+            }
+        })
+        .collect()
+}
+
 /// Replace earlier screenshots with a placeholder so each request carries one image.
 fn strip_images(messages: &mut [Value]) {
     for message in messages {
@@ -649,17 +778,6 @@ fn strip_images(messages: &mut [Value]) {
                 }
             }
         }
-    }
-}
-
-fn describe(action: &ProposedAction) -> String {
-    match action {
-        ProposedAction::OpenApp { name } => format!("opened {name}"),
-        ProposedAction::OpenUrl { url } => format!("opened {url}"),
-        ProposedAction::Computer { action: Action::TypeText { text } } => format!("typed {text:?}"),
-        ProposedAction::Computer { action: Action::Key { chord } } => format!("pressed {chord}"),
-        ProposedAction::Computer { action } => action.kind().to_owned(),
-        _ => "acted".into(),
     }
 }
 
@@ -729,7 +847,113 @@ pub(crate) fn tool_definitions() -> Value {
             json!({"ms": {"type": "integer", "description": "milliseconds, at most 3000"}}),
             &["ms"]
         ),
+        tool(
+            "press",
+            "Press a button, link, menu item, tab, checkbox, or focus a text field in the frontmost app by its visible label. More reliable than click when the target has text.",
+            json!({"name": {"type": "string", "description": "visible label, e.g. Sign in, Compose, Search"}}),
+            &["name"]
+        ),
+        tool("quit_app", "Quit a running app.", json!({"name": {"type": "string"}}), &["name"]),
+        tool(
+            "drag",
+            "Drag from one screenshot point to another.",
+            json!({
+                "from_x": {"type": "number"}, "from_y": {"type": "number"},
+                "to_x": {"type": "number"}, "to_y": {"type": "number"},
+            }),
+            &["from_x", "from_y", "to_x", "to_y"]
+        ),
+        tool(
+            "move_mouse",
+            "Move the pointer to a screenshot point (hover).",
+            json!({"x": {"type": "number"}, "y": {"type": "number"}}),
+            &["x", "y"]
+        ),
+        tool(
+            "draw_box",
+            "Draw a rectangle on the user's screen (screenshot pixels) to highlight something. Drawings stay until they expire or are cleared.",
+            json!({
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "width": {"type": "number"}, "height": {"type": "number"},
+                "label": {"type": "string"},
+                "color": {"type": "string", "description": "red, green, blue, yellow, orange, purple, pink, white or #RRGGBB"},
+                "seconds": {"type": "number", "description": "how long it stays, default 10"},
+            }),
+            &["x", "y", "width", "height"]
+        ),
+        tool(
+            "draw_circle",
+            "Draw a circle/ellipse on screen around something (center and radius in screenshot pixels).",
+            json!({
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "radius": {"type": "number"},
+                "color": {"type": "string"}, "seconds": {"type": "number"},
+            }),
+            &["x", "y", "radius"]
+        ),
+        tool(
+            "draw_arrow",
+            "Draw an arrow on screen pointing from one point to another (screenshot pixels).",
+            json!({
+                "from_x": {"type": "number"}, "from_y": {"type": "number"},
+                "to_x": {"type": "number"}, "to_y": {"type": "number"},
+                "color": {"type": "string"}, "seconds": {"type": "number"},
+            }),
+            &["from_x", "from_y", "to_x", "to_y"]
+        ),
+        tool(
+            "draw_line",
+            "Draw a freehand line/shape through points (screenshot pixels): underline, check mark, star, smiley, etc.",
+            json!({
+                "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "description": "[[x,y],[x,y],...]"},
+                "color": {"type": "string"}, "seconds": {"type": "number"},
+            }),
+            &["points"]
+        ),
+        tool(
+            "write_note",
+            "Show a text note on screen, optionally at a screenshot point.",
+            json!({
+                "text": {"type": "string"},
+                "x": {"type": "number"}, "y": {"type": "number"},
+                "seconds": {"type": "number"},
+            }),
+            &["text"]
+        ),
+        tool("clear_drawings", "Remove everything drawn on screen.", json!({}), &[]),
     ])
+}
+
+fn color_hex(name: &str) -> Option<&'static str> {
+    Some(match name.trim().to_lowercase().as_str() {
+        "red" => "#FF3B30",
+        "green" => "#34C759",
+        "blue" => "#0A84FF",
+        "yellow" => "#FFD60A",
+        "orange" => "#FF9F0A",
+        "purple" => "#BF5AF2",
+        "pink" => "#FF375F",
+        "white" => "#FFFFFF",
+        "black" => "#000000",
+        _ => return None,
+    })
+}
+
+fn drawing_style(args: &Value) -> OverlayStyle {
+    let mut style = OverlayStyle::default();
+    if let Some(color) = args.get("color").and_then(Value::as_str) {
+        if let Some(hex) = color_hex(color) {
+            style.accent = hex.into();
+        } else if color.starts_with('#') && color.len() <= 9 {
+            style.accent = color.into();
+        }
+    }
+    style
+}
+
+fn drawing_ttl(args: &Value) -> u32 {
+    let seconds = args.get("seconds").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(10.0);
+    (seconds.clamp(1.0, 60.0) * 1_000.0) as u32
 }
 
 /// Map one tool call to a validated action. Returns `(action, done)`; `Ok(None)` means nothing
@@ -756,6 +980,14 @@ fn map_tool(
         }
     };
     let computer = |action: Action| Ok(Some(ProposedAction::Computer { action }));
+    let overlay = |command: OverlayCommand| Ok(Some(ProposedAction::Overlay { command }));
+    let pair = |kx: &str, ky: &str| -> std::result::Result<Point, String> {
+        match (number(kx), number(ky), image) {
+            (Some(x), Some(y), Some(image)) => Ok(image.to_global(x, y)),
+            (Some(_), Some(_), None) => Err("no screenshot is available".into()),
+            _ => Err(format!("{kx} and {ky} are required")),
+        }
+    };
     let result = match name {
         "open_app" => match string("name") {
             Some(name) => Ok(Some(ProposedAction::OpenApp { name: name.to_owned() })),
@@ -813,6 +1045,106 @@ fn map_tool(
             let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(500).min(3_000) as u32;
             computer(Action::Wait { ms })
         }
+        "press" => match string("name") {
+            Some(name) => Ok(Some(ProposedAction::Press { name: name.to_owned() })),
+            None => Err("press requires name".into()),
+        },
+        "quit_app" => match string("name") {
+            Some(name) => Ok(Some(ProposedAction::QuitApp { name: name.to_owned() })),
+            None => Err("quit_app requires name".into()),
+        },
+        "move_mouse" => match point() {
+            Ok(Some(to)) => computer(Action::MouseMove { to }),
+            Ok(None) => Err("move_mouse requires x and y".into()),
+            Err(error) => Err(error),
+        },
+        "drag" | "draw_arrow" => match (pair("from_x", "from_y"), pair("to_x", "to_y")) {
+            (Ok(from), Ok(to)) if name == "drag" => {
+                computer(Action::Drag { path: vec![from, to], button: MouseButton::Left, duration_ms: 250 })
+            }
+            (Ok(from), Ok(to)) => overlay(OverlayCommand::Arrow {
+                from,
+                to,
+                style: drawing_style(&args),
+                ttl_ms: drawing_ttl(&args),
+            }),
+            (Err(error), _) | (_, Err(error)) => Err(error),
+        },
+        "draw_box" => match (pair("x", "y"), number("width"), number("height")) {
+            (Ok(top_left), Some(width), Some(height)) => {
+                let bottom_right = match (number("x"), number("y"), image) {
+                    (Some(x), Some(y), Some(image)) => image.to_global(x + width, y + height),
+                    _ => top_left,
+                };
+                overlay(OverlayCommand::Highlight {
+                    rect: Rect::new(
+                        top_left.x,
+                        top_left.y,
+                        bottom_right.x - top_left.x,
+                        bottom_right.y - top_left.y,
+                    ),
+                    label: string("label").map(str::to_owned),
+                    style: drawing_style(&args),
+                    ttl_ms: drawing_ttl(&args),
+                })
+            }
+            (Err(error), _, _) => Err(error),
+            _ => Err("draw_box requires x, y, width, height".into()),
+        },
+        "draw_circle" => match (number("x"), number("y"), number("radius"), image) {
+            (Some(x), Some(y), Some(radius), Some(image)) => {
+                let radius = radius.abs().max(4.0);
+                let a = image.to_global(x - radius, y - radius);
+                let b = image.to_global(x + radius, y + radius);
+                overlay(OverlayCommand::Ellipse {
+                    rect: Rect::new(a.x, a.y, b.x - a.x, b.y - a.y),
+                    style: drawing_style(&args),
+                    ttl_ms: drawing_ttl(&args),
+                })
+            }
+            (_, _, _, None) => Err("no screenshot is available for drawing".into()),
+            _ => Err("draw_circle requires x, y, radius".into()),
+        },
+        "draw_line" => {
+            let points: Option<Vec<Point>> = args.get("points").and_then(Value::as_array).map(|points| {
+                points
+                    .iter()
+                    .filter_map(|point| {
+                        let x = point
+                            .get(0)
+                            .and_then(Value::as_f64)
+                            .or_else(|| point.get("x").and_then(Value::as_f64))?;
+                        let y = point
+                            .get(1)
+                            .and_then(Value::as_f64)
+                            .or_else(|| point.get("y").and_then(Value::as_f64))?;
+                        Some(image?.to_global(x, y))
+                    })
+                    .take(512)
+                    .collect()
+            });
+            match points {
+                Some(points) if points.len() >= 2 => overlay(OverlayCommand::Path {
+                    points,
+                    style: drawing_style(&args),
+                    ttl_ms: drawing_ttl(&args),
+                }),
+                _ => Err("draw_line requires at least two [x, y] points and a screenshot".into()),
+            }
+        }
+        "write_note" => match args.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+            Some(text) => {
+                let at: Option<Point> = point().unwrap_or_default();
+                overlay(OverlayCommand::Text {
+                    text: text.to_owned(),
+                    at,
+                    style: OverlayStyle::default(),
+                    ttl_ms: drawing_ttl(&args),
+                })
+            }
+            None => Err("write_note requires text".into()),
+        },
+        "clear_drawings" => overlay(OverlayCommand::Clear),
         "done" | "finish" => Ok(None),
         other => Err(format!("unknown tool {other:?}")),
     };
@@ -842,6 +1174,8 @@ fn normalize_chord(keys: &str) -> String {
 struct Reply {
     content: String,
     calls: Vec<StreamedCall>,
+    /// Calls already handed out by [`StreamAccumulator::take_completed`].
+    dispatched: usize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -866,6 +1200,7 @@ struct StreamAccumulator {
     content: String,
     calls: Vec<StreamedCall>,
     anonymous_calls: u32,
+    dispatched: usize,
 }
 
 impl StreamAccumulator {
@@ -903,15 +1238,37 @@ impl StreamAccumulator {
         }
     }
 
-    fn finish(mut self) -> Reply {
-        self.calls.retain(|call| !call.name.is_empty());
-        for call in &mut self.calls {
-            if call.id.is_empty() {
-                self.anonymous_calls += 1;
-                call.id = format!("call-{}", self.anonymous_calls);
-            }
+    /// Calls whose arguments are complete because a later call has started streaming.
+    fn take_completed(&mut self) -> Vec<StreamedCall> {
+        let complete = self.calls.len().saturating_sub(1);
+        let mut out = Vec::new();
+        while self.dispatched < complete {
+            self.name_call(self.dispatched);
+            out.push(self.calls[self.dispatched].clone());
+            self.dispatched += 1;
         }
-        Reply { content: self.content, calls: self.calls }
+        out
+    }
+
+    fn name_call(&mut self, index: usize) {
+        if self.calls[index].id.is_empty() {
+            self.anonymous_calls += 1;
+            self.calls[index].id = format!("call-{}", self.anonymous_calls);
+        }
+    }
+
+    fn finish(mut self) -> Reply {
+        for index in self.dispatched..self.calls.len() {
+            self.name_call(index);
+        }
+        // Nameless fragments can only be undispatched trailing garbage.
+        let dispatched = self.dispatched;
+        let mut index = 0;
+        self.calls.retain(|call| {
+            index += 1;
+            index <= dispatched || !call.name.is_empty()
+        });
+        Reply { content: self.content, calls: self.calls, dispatched }
     }
 }
 
@@ -992,6 +1349,26 @@ mod tests {
     }
 
     #[test]
+    fn completed_calls_dispatch_before_the_stream_ends() {
+        let mut acc = StreamAccumulator::default();
+        let call = |index: u32, id: &str, name: &str, args: &str| {
+            format!(
+                r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"id":"{id}","function":{{"name":"{name}","arguments":{args:?}}}}}]}}}}]}}"#
+            )
+        };
+        acc.feed(&call(0, "a", "key", r#"{"keys":"cmd+l"}"#)).ok();
+        assert!(acc.take_completed().is_empty(), "first call may still be streaming");
+        acc.feed(&call(1, "b", "type_text", r#"{"text":"cats"}"#)).ok();
+        let ready = acc.take_completed();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].id, "a");
+        let reply = acc.finish();
+        assert_eq!(reply.dispatched, 1);
+        assert_eq!(reply.calls.len(), 2);
+        assert_eq!(reply.calls[1].id, "b");
+    }
+
+    #[test]
     fn clicks_convert_screenshot_pixels_to_global_points() {
         let (action, done) = map_tool("click", r#"{"x":500,"y":250,"clicks":2,"done":true}"#, Some(&image()));
         assert!(done);
@@ -1029,12 +1406,75 @@ mod tests {
     }
 
     #[test]
+    fn drawing_tools_map_to_global_overlay_commands() {
+        let image = image();
+        let (action, _) =
+            map_tool("draw_circle", r#"{"x":500,"y":250,"radius":50,"color":"red"}"#, Some(&image));
+        match action.unwrap().unwrap() {
+            ProposedAction::Overlay { command: OverlayCommand::Ellipse { rect, style, .. } } => {
+                assert_eq!(rect, Rect::new(700.0, 400.0, 200.0, 200.0));
+                assert_eq!(style.accent, "#FF3B30");
+            }
+            other => panic!("{other:?}"),
+        }
+        let (action, _) = map_tool(
+            "draw_box",
+            r#"{"x":0,"y":0,"width":100,"height":50,"label":"here","seconds":3}"#,
+            Some(&image),
+        );
+        match action.unwrap().unwrap() {
+            ProposedAction::Overlay { command: OverlayCommand::Highlight { rect, label, ttl_ms, .. } } => {
+                assert_eq!(rect, Rect::new(-200.0, 0.0, 200.0, 100.0));
+                assert_eq!(label.as_deref(), Some("here"));
+                assert_eq!(ttl_ms, 3_000);
+            }
+            other => panic!("{other:?}"),
+        }
+        let (action, _) = map_tool("draw_line", r#"{"points":[[0,0],[10,10],{"x":20,"y":0}]}"#, Some(&image));
+        assert!(matches!(
+            action.unwrap().unwrap(),
+            ProposedAction::Overlay { command: OverlayCommand::Path { points, .. } } if points.len() == 3
+        ));
+        let (action, _) =
+            map_tool("draw_arrow", r#"{"from_x":0,"from_y":0,"to_x":10,"to_y":10}"#, Some(&image));
+        assert!(matches!(
+            action.unwrap().unwrap(),
+            ProposedAction::Overlay { command: OverlayCommand::Arrow { .. } }
+        ));
+        let (action, _) = map_tool("clear_drawings", "{}", None);
+        assert_eq!(action.unwrap(), Some(ProposedAction::Overlay { command: OverlayCommand::Clear }));
+        assert!(map_tool("draw_line", r#"{"points":[[0,0]]}"#, Some(&image)).0.is_err());
+        let (action, _) = map_tool("press", r#"{"name":"Sign in"}"#, None);
+        assert_eq!(action.unwrap(), Some(ProposedAction::Press { name: "Sign in".into() }));
+        let (action, _) = map_tool("quit_app", r#"{"name":"Spotify"}"#, None);
+        assert_eq!(action.unwrap(), Some(ProposedAction::QuitApp { name: "Spotify".into() }));
+        assert!(is_ignored(" … "));
+    }
+
+    #[test]
     fn scroll_direction_maps_to_signed_delta() {
         let (action, _) = map_tool("scroll", r#"{"direction":"up","amount":2}"#, None);
         assert_eq!(
             action.unwrap(),
             Some(ProposedAction::Computer { action: Action::Scroll { at: None, dx: 0.0, dy: -120.0 } })
         );
+    }
+
+    #[test]
+    fn history_keeps_real_tool_calls_and_drops_screenshots() {
+        let call = StreamedCall { id: "c1".into(), name: "key".into(), arguments: "{}".into() };
+        let turn = compact(&[
+            user_message("copy it", Some(&image())),
+            json!({"role": "assistant", "content": null, "tool_calls": [call.to_json()]}),
+            tool_message("c1", r#"{"ok":true}"#),
+            user_message(AFTER_ACTIONS, Some(&image())),
+            json!({"role": "assistant", "content": "Copied."}),
+        ]);
+        assert_eq!(turn.len(), 4);
+        assert_eq!(turn[0], json!({"role": "user", "content": "copy it"}));
+        assert!(turn[1].get("tool_calls").is_some());
+        let serialized = serde_json::to_string(&turn).unwrap();
+        assert!(!serialized.contains("image_url") && !serialized.contains("[pressed"));
     }
 
     #[test]

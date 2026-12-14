@@ -5,7 +5,7 @@
 //! the mouse; only the small status/stop window accepts mouse events.
 
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cu_core::{Point, Rect};
 
@@ -98,12 +98,17 @@ enum DrawCommand {
     Text { text: String, at: Option<Point>, style: StyleColors },
     Highlight { rect: Rect, label: Option<String>, style: StyleColors },
     Arrow { from: Point, to: Point, style: StyleColors },
+    Ellipse { rect: Rect, style: StyleColors },
+    Path { points: Vec<Point>, style: StyleColors },
 }
+
+/// At most this many drawings are visible at once; the oldest is dropped first.
+const MAX_DRAWINGS: usize = 48;
 
 #[derive(Debug, Clone)]
 struct Transient {
     command: DrawCommand,
-    ttl: Duration,
+    deadline: Instant,
 }
 
 impl Transient {
@@ -125,9 +130,20 @@ impl Transient {
                 }
                 (DrawCommand::Arrow { from, to, style: StyleColors::new(&style) }, ttl_ms)
             }
+            OverlayCommand::Ellipse { rect, style, ttl_ms } => {
+                let rect = normalized_rect(rect)?;
+                (DrawCommand::Ellipse { rect, style: StyleColors::new(&style) }, ttl_ms)
+            }
+            OverlayCommand::Path { points, style, ttl_ms } => {
+                if points.len() < 2 || !points.iter().all(|point| valid_point(*point)) {
+                    return None;
+                }
+                (DrawCommand::Path { points, style: StyleColors::new(&style) }, ttl_ms)
+            }
             OverlayCommand::Status { .. } | OverlayCommand::Clear => return None,
         };
-        Some(Self { command, ttl: Duration::from_millis(u64::from(ttl_ms)) })
+        let ttl = Duration::from_millis(u64::from(ttl_ms));
+        Some(Self { command, deadline: Instant::now() + ttl })
     }
 }
 
@@ -227,17 +243,18 @@ fn arrow_head(from: Point, to: Point, length: f64) -> Option<(Point, Point)> {
 #[derive(Debug, Clone)]
 struct Mail {
     status: String,
-    transient: Option<Transient>,
+    items: Vec<Transient>,
     generation: u64,
     closed: bool,
 }
 
-/// Latest-state mailbox: transient drawings replace one another, status remains persistent, and a
-/// generation makes delayed expiry harmless. `scheduled` coalesces main-queue submissions.
+/// Latest-state mailbox: drawings accumulate (one text bubble at a time) and expire on their
+/// own deadlines, status remains persistent, and `generation` changes whenever the drawing set
+/// does. `scheduled` coalesces main-queue submissions.
 #[derive(Debug, Default)]
 struct Mailbox {
     status: String,
-    transient: Option<Transient>,
+    items: Vec<Transient>,
     generation: u64,
     scheduled: bool,
     closed: bool,
@@ -256,7 +273,13 @@ impl Mailbox {
                 let Some(transient) = Transient::from_command(command) else {
                     return false;
                 };
-                self.transient = Some(transient);
+                if matches!(transient.command, DrawCommand::Text { .. }) {
+                    self.items.retain(|item| !matches!(item.command, DrawCommand::Text { .. }));
+                }
+                if self.items.len() >= MAX_DRAWINGS {
+                    self.items.remove(0);
+                }
+                self.items.push(transient);
                 self.generation = self.generation.wrapping_add(1);
             }
         }
@@ -264,16 +287,27 @@ impl Mailbox {
     }
 
     fn clear_transient(&mut self) {
-        self.transient = None;
+        self.items.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 
-    fn expire(&mut self, generation: u64) -> bool {
-        if self.closed || self.generation != generation || self.transient.is_none() {
+    /// Remove drawings whose deadline has passed.
+    fn prune(&mut self, now: Instant) -> bool {
+        if self.closed {
             return false;
         }
-        self.clear_transient();
+        let before = self.items.len();
+        self.items.retain(|item| item.deadline > now);
+        if self.items.len() == before {
+            return false;
+        }
+        self.generation = self.generation.wrapping_add(1);
         self.mark_dirty()
+    }
+
+    /// Time until the earliest drawing expires.
+    fn next_deadline(items: &[Transient], now: Instant) -> Option<Duration> {
+        items.iter().map(|item| item.deadline.saturating_duration_since(now)).min()
     }
 
     fn close(&mut self) -> bool {
@@ -297,7 +331,7 @@ impl Mailbox {
         self.scheduled = false;
         Mail {
             status: self.status.clone(),
-            transient: self.transient.clone(),
+            items: self.items.clone(),
             generation: self.generation,
             closed: self.closed,
         }
@@ -469,8 +503,8 @@ mod platform {
             self.change(Mailbox::close);
         }
 
-        fn expire(self: &Arc<Self>, generation: u64) {
-            self.change(|mailbox| mailbox.expire(generation));
+        fn prune(self: &Arc<Self>) {
+            self.change(|mailbox| mailbox.prune(Instant::now()));
         }
 
         fn stop(self: &Arc<Self>) {
@@ -502,10 +536,11 @@ mod platform {
                     let mut slot = self.ui.get(mtm).borrow_mut();
                     slot.as_mut().and_then(|ui| ui.render(mtm, &mail))
                 };
-                if let Some((generation, ttl)) = expiry {
-                    let when = DispatchTime::try_from(ttl).unwrap_or(DispatchTime::FOREVER);
+                if let Some(wait) = expiry {
+                    let when = DispatchTime::try_from(wait + Duration::from_millis(5))
+                        .unwrap_or(DispatchTime::FOREVER);
                     let shared = self.clone();
-                    let result = DispatchQueue::main().after(when, move || shared.expire(generation));
+                    let result = DispatchQueue::main().after(when, move || shared.prune());
                     debug_assert!(result.is_ok(), "bounded overlay TTL must be representable");
                 }
             });
@@ -517,6 +552,8 @@ mod platform {
         Text { bubble: Rect, style: StyleColors },
         Highlight { rect: Rect, style: StyleColors },
         Arrow { from: Point, to: Point, style: StyleColors },
+        Ellipse { rect: Rect, style: StyleColors },
+        Path { points: Vec<Point>, style: StyleColors },
     }
 
     define_class!(
@@ -524,14 +561,15 @@ mod platform {
         // all access is main-thread-only.
         #[unsafe(super(NSView))]
         #[thread_kind = MainThreadOnly]
-        #[ivars = RefCell<Option<Drawing>>]
+        #[ivars = RefCell<Vec<Drawing>>]
         struct AnnotationView;
 
         impl AnnotationView {
             #[unsafe(method(drawRect:))]
             fn draw_rect(&self, _dirty_rect: NSRect) {
-                let drawing = self.ivars().borrow().clone();
-                match drawing {
+                let drawings = self.ivars().borrow().clone();
+                for drawing in drawings {
+                match Some(drawing) {
                     Some(Drawing::Text { bubble, style }) => {
                         let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
                             ns_rect(bubble),
@@ -576,7 +614,29 @@ mod platform {
                         color(style.accent).setStroke();
                         path.stroke();
                     }
+                    Some(Drawing::Ellipse { rect, style }) => {
+                        let path = NSBezierPath::bezierPathWithOvalInRect(ns_rect(rect));
+                        path.setLineWidth(4.0);
+                        color(style.accent).setStroke();
+                        path.stroke();
+                    }
+                    Some(Drawing::Path { points, style }) => {
+                        let path = NSBezierPath::bezierPath();
+                        path.setLineWidth(4.0);
+                        path.setLineCapStyle(NSLineCapStyle::Round);
+                        path.setLineJoinStyle(NSLineJoinStyle::Round);
+                        let mut points = points.iter();
+                        if let Some(first) = points.next() {
+                            path.moveToPoint(ns_point(*first));
+                            for point in points {
+                                path.lineToPoint(ns_point(*point));
+                            }
+                        }
+                        color(style.accent).setStroke();
+                        path.stroke();
+                    }
                     None => {}
+                }
                 }
             }
         }
@@ -584,13 +644,13 @@ mod platform {
 
     impl AnnotationView {
         fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+            let this = Self::alloc(mtm).set_ivars(RefCell::new(Vec::new()));
             // SAFETY: standard NSView designated initializer on a freshly allocated subclass.
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
 
-        fn set_drawing(&self, drawing: Option<Drawing>) {
-            *self.ivars().borrow_mut() = drawing;
+        fn set_drawings(&self, drawings: Vec<Drawing>) {
+            *self.ivars().borrow_mut() = drawings;
             self.setNeedsDisplay(true);
         }
     }
@@ -726,8 +786,8 @@ mod platform {
             })
         }
 
-        /// Returns a new expiry when a different transient generation was rendered.
-        fn render(&mut self, mtm: MainThreadMarker, mail: &Mail) -> Option<(u64, Duration)> {
+        /// Returns the delay until the next drawing expires when a new drawing set was rendered.
+        fn render(&mut self, mtm: MainThreadMarker, mail: &Mail) -> Option<Duration> {
             if self.closed {
                 return None;
             }
@@ -747,57 +807,73 @@ mod platform {
                 return None;
             }
             self.rendered_generation = mail.generation;
-            let Some(transient) = &mail.transient else {
-                self.text_label.setHidden(true);
-                self.highlight_label.setHidden(true);
-                self.annotation_view.set_drawing(None);
+            self.text_label.setHidden(true);
+            self.highlight_label.setHidden(true);
+            if mail.items.is_empty() {
+                self.annotation_view.set_drawings(Vec::new());
                 self.annotation_panel.orderOut(None);
                 return None;
-            };
-
-            let drawing = match &transient.command {
-                DrawCommand::Text { text, at, style } => {
-                    let global = text_bubble(text, *at, self.layout.annotation_global);
-                    let bubble = self.layout.space.rect(global)?;
-                    let label_frame = inset(ns_rect(bubble), 12.0, 8.0);
-                    self.text_label.setStringValue(&NSString::from_str(text));
-                    self.text_label.setTextColor(Some(&color(style.foreground)));
-                    self.text_label.setFrame(label_frame);
-                    self.text_label.setHidden(false);
-                    self.highlight_label.setHidden(true);
-                    Drawing::Text { bubble, style: *style }
-                }
-                DrawCommand::Highlight { rect, label, style } => {
-                    let rect = self.layout.space.rect(*rect)?;
-                    self.text_label.setHidden(true);
-                    if let Some(label) = label.as_deref().filter(|label| !label.is_empty()) {
-                        let width = (label.chars().count() as f64 * 7.0 + 20.0).clamp(60.0, 320.0);
-                        let local = NSRect::new(
-                            NSPoint::new(rect.x, rect.y + rect.height + 6.0),
-                            NSSize::new(width, 24.0),
-                        );
-                        self.highlight_label.setStringValue(&NSString::from_str(label));
-                        self.highlight_label.setTextColor(Some(&color(style.foreground)));
-                        self.highlight_label.setBackgroundColor(Some(&color(style.background)));
-                        self.highlight_label.setDrawsBackground(true);
-                        self.highlight_label.setFrame(local);
-                        self.highlight_label.setHidden(false);
-                    } else {
-                        self.highlight_label.setHidden(true);
+            }
+            let labeled = mail
+                .items
+                .iter()
+                .rposition(|item| matches!(&item.command, DrawCommand::Highlight { label: Some(l), .. } if !l.is_empty()));
+            let mut drawings = Vec::with_capacity(mail.items.len());
+            for (index, transient) in mail.items.iter().enumerate() {
+                let drawing = match &transient.command {
+                    DrawCommand::Text { text, at, style } => {
+                        let global = text_bubble(text, *at, self.layout.annotation_global);
+                        let Some(bubble) = self.layout.space.rect(global) else { continue };
+                        let label_frame = inset(ns_rect(bubble), 12.0, 8.0);
+                        self.text_label.setStringValue(&NSString::from_str(text));
+                        self.text_label.setTextColor(Some(&color(style.foreground)));
+                        self.text_label.setFrame(label_frame);
+                        self.text_label.setHidden(false);
+                        Drawing::Text { bubble, style: *style }
                     }
-                    Drawing::Highlight { rect, style: *style }
-                }
-                DrawCommand::Arrow { from, to, style } => {
-                    self.text_label.setHidden(true);
-                    self.highlight_label.setHidden(true);
-                    let from = self.layout.space.point(*from)?;
-                    let to = self.layout.space.point(*to)?;
-                    Drawing::Arrow { from, to, style: *style }
-                }
-            };
-            self.annotation_view.set_drawing(Some(drawing));
+                    DrawCommand::Highlight { rect, label, style } => {
+                        let Some(rect) = self.layout.space.rect(*rect) else { continue };
+                        if let (Some(label), true) = (label.as_deref(), labeled == Some(index)) {
+                            let width = (label.chars().count() as f64 * 7.0 + 20.0).clamp(60.0, 320.0);
+                            let local = NSRect::new(
+                                NSPoint::new(rect.x, rect.y + rect.height + 6.0),
+                                NSSize::new(width, 24.0),
+                            );
+                            self.highlight_label.setStringValue(&NSString::from_str(label));
+                            self.highlight_label.setTextColor(Some(&color(style.foreground)));
+                            self.highlight_label.setBackgroundColor(Some(&color(style.background)));
+                            self.highlight_label.setDrawsBackground(true);
+                            self.highlight_label.setFrame(local);
+                            self.highlight_label.setHidden(false);
+                        }
+                        Drawing::Highlight { rect, style: *style }
+                    }
+                    DrawCommand::Arrow { from, to, style } => {
+                        let (Some(from), Some(to)) =
+                            (self.layout.space.point(*from), self.layout.space.point(*to))
+                        else {
+                            continue;
+                        };
+                        Drawing::Arrow { from, to, style: *style }
+                    }
+                    DrawCommand::Ellipse { rect, style } => {
+                        let Some(rect) = self.layout.space.rect(*rect) else { continue };
+                        Drawing::Ellipse { rect, style: *style }
+                    }
+                    DrawCommand::Path { points, style } => {
+                        let points: Vec<Point> =
+                            points.iter().filter_map(|point| self.layout.space.point(*point)).collect();
+                        if points.len() < 2 {
+                            continue;
+                        }
+                        Drawing::Path { points, style: *style }
+                    }
+                };
+                drawings.push(drawing);
+            }
+            self.annotation_view.set_drawings(drawings);
             self.annotation_panel.orderFrontRegardless();
-            Some((mail.generation, transient.ttl))
+            Mailbox::next_deadline(&mail.items, Instant::now())
         }
 
         fn close(&mut self) {
@@ -1000,28 +1076,48 @@ mod tests {
         let mail = mailbox.drain();
         assert_eq!(mail.status, "Working");
         assert!(!mailbox.scheduled);
-        let Some(Transient { command: DrawCommand::Text { text, .. }, .. }) = mail.transient else {
+        assert_eq!(mail.items.len(), 1, "text bubbles replace one another");
+        let DrawCommand::Text { text, .. } = &mail.items[0].command else {
             panic!("latest text was not retained");
         };
         assert_eq!(text, "latest");
     }
 
     #[test]
-    fn stale_expiry_cannot_clear_a_newer_drawing() {
+    fn drawings_accumulate_and_expire_individually() {
         let mut mailbox = Mailbox::default();
         assert!(mailbox.apply(arrow(1.0)));
-        let first = mailbox.drain().generation;
-        assert!(mailbox.apply(OverlayCommand::Clear));
-        let cleared = mailbox.drain().generation;
-        assert!(mailbox.apply(arrow(2.0)));
-        let current = mailbox.drain().generation;
+        mailbox.drain();
+        mailbox.apply(OverlayCommand::Ellipse {
+            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+            style: OverlayStyle::default(),
+            ttl_ms: 60_000,
+        });
+        mailbox.apply(OverlayCommand::Path {
+            points: vec![Point::new(0.0, 0.0), Point::new(5.0, 5.0)],
+            style: OverlayStyle::default(),
+            ttl_ms: 60_000,
+        });
+        assert!(!mailbox.apply(OverlayCommand::Path {
+            points: vec![Point::new(0.0, 0.0)],
+            style: OverlayStyle::default(),
+            ttl_ms: 1_000,
+        }));
+        assert_eq!(mailbox.drain().items.len(), 3);
 
-        assert!(!mailbox.expire(first));
-        assert!(!mailbox.expire(cleared));
-        assert!(mailbox.transient.is_some());
-        assert!(mailbox.expire(current));
-        assert!(mailbox.transient.is_none());
-        assert!(!mailbox.expire(current));
+        let later = Instant::now() + Duration::from_secs(5);
+        assert!(mailbox.prune(later), "the 1 s arrow expires");
+        let mail = mailbox.drain();
+        assert_eq!(mail.items.len(), 2);
+        assert!(Mailbox::next_deadline(&mail.items, later).unwrap() > Duration::from_secs(50));
+        assert!(!mailbox.prune(later), "nothing else is due");
+
+        mailbox.apply(OverlayCommand::Clear);
+        assert!(mailbox.drain().items.is_empty());
+        for y in 0..100 {
+            mailbox.apply(arrow(f64::from(y)));
+        }
+        assert_eq!(mailbox.drain().items.len(), MAX_DRAWINGS);
     }
 
     #[test]
@@ -1032,10 +1128,10 @@ mod tests {
         assert!(!mailbox.close());
         let mail = mailbox.drain();
         assert!(mail.closed);
-        assert!(mail.transient.is_none());
+        assert!(mail.items.is_empty());
         assert!(!mailbox.close());
         assert!(!mailbox.apply(text("ignored")));
-        assert!(!mailbox.expire(0));
+        assert!(!mailbox.prune(Instant::now() + Duration::from_secs(60)));
 
         let mut idle = Mailbox::default();
         assert!(idle.close());

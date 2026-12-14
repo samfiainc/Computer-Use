@@ -14,6 +14,18 @@ pub enum Intent {
     OpenApp { name: String },
     /// Open a URL with the default browser.
     OpenUrl { url: String },
+    /// Open a search results page directly (`site` is e.g. `Google`, `YouTube`).
+    Search { site: String, query: String, url: String },
+    /// Press a keyboard shortcut in the frontmost app (`chord` parses as `cu_core::KeyChord`).
+    Key { chord: String, label: String },
+    /// Scroll the frontmost window.
+    Scroll { down: bool, label: String },
+    /// Quit a running app by display name.
+    Quit { name: String },
+    /// Stop whatever is running (the new turn already interrupted it).
+    Stop,
+    /// Remove all on-screen drawings.
+    ClearDrawings,
 }
 
 impl Intent {
@@ -25,6 +37,20 @@ impl Intent {
                 let host = url.trim_start_matches("https://").trim_start_matches("http://");
                 format!("Opening {}", host.trim_end_matches('/'))
             }
+            Self::Search { site, query, .. } if site == "Google" => format!("Searching for {query}"),
+            Self::Search { site, query, .. } => format!("Searching {site} for {query}"),
+            Self::Key { label, .. } | Self::Scroll { label, .. } => label.clone(),
+            Self::Quit { name } => format!("Quitting {name}"),
+            Self::Stop => "Okay, stopped.".into(),
+            Self::ClearDrawings => "Cleared".into(),
+        }
+    }
+
+    /// The URL this intent opens, if it opens one.
+    pub fn url(&self) -> Option<&str> {
+        match self {
+            Self::OpenUrl { url } | Self::Search { url, .. } => Some(url),
+            _ => None,
         }
     }
 }
@@ -195,6 +221,12 @@ impl AppIndex {
                 break;
             }
         }
+        if let Some(intent) = self.command_intent(rest) {
+            return Some(intent);
+        }
+        if let Some(intent) = search_intent(transcript, rest) {
+            return Some(intent);
+        }
         let mut target = None;
         let mut site_only = false;
         for verb in ["open up ", "open ", "launch ", "start ", "switch to ", "bring up ", "pull up "] {
@@ -242,6 +274,11 @@ impl AppIndex {
     /// with it ("open google" could still become "open google docs").
     pub fn parse_partial(&self, transcript: &str) -> Option<Intent> {
         let intent = self.parse(transcript)?;
+        if !matches!(intent, Intent::OpenApp { .. } | Intent::OpenUrl { .. }) {
+            // Shortcuts are not idempotent and search queries may still be growing: wait for the
+            // final transcript so "new tab and search cats" does not open two tabs.
+            return None;
+        }
         let words = normalize(transcript);
         let last = words.rsplit(' ').next().unwrap_or_default();
         let prefix = format!("{last} ");
@@ -297,6 +334,183 @@ impl EarlyTrigger {
             _ => Some(text.to_owned()),
         }
     }
+}
+
+/// Exact spoken phrases for keyboard shortcuts: `(phrases, chord, acknowledgement)`.
+const SHORTCUTS: &[(&[&str], &str, &str)] = &[
+    (&["new tab", "open a new tab", "open new tab", "open up a new tab"], "cmd+t", "New tab"),
+    (&["close tab", "close this tab", "close the tab", "close that tab"], "cmd+w", "Closing tab"),
+    (
+        &["reopen tab", "reopen the tab", "reopen closed tab", "reopen that tab"],
+        "cmd+shift+t",
+        "Reopening tab",
+    ),
+    (&["new window", "open a new window", "open new window"], "cmd+n", "New window"),
+    (&["go back", "back", "go back a page", "previous page"], "cmd+[", "Back"),
+    (&["go forward", "forward", "next page"], "cmd+]", "Forward"),
+    (
+        &["refresh", "reload", "refresh the page", "reload the page", "refresh this page", "refresh page"],
+        "cmd+r",
+        "Refreshing",
+    ),
+    (&["next tab", "switch tabs", "go to the next tab"], "ctrl+tab", "Next tab"),
+    (&["previous tab", "last tab", "go to the previous tab"], "ctrl+shift+tab", "Previous tab"),
+    (&["copy", "copy that", "copy this", "copy it"], "cmd+c", "Copied"),
+    (&["paste", "paste that", "paste it", "paste this"], "cmd+v", "Pasted"),
+    (&["cut", "cut that", "cut this"], "cmd+x", "Cut"),
+    (&["undo", "undo that", "undo it"], "cmd+z", "Undone"),
+    (&["redo", "redo that"], "cmd+shift+z", "Redone"),
+    (&["select all", "select everything", "highlight everything"], "cmd+a", "Selected all"),
+    (&["save", "save it", "save this", "save that"], "cmd+s", "Saved"),
+    (&["minimize", "minimize this", "minimize the window", "minimize window"], "cmd+m", "Minimized"),
+    (&["full screen", "fullscreen", "go full screen", "make it full screen"], "ctrl+cmd+f", "Full screen"),
+    (&["zoom in"], "cmd+=", "Zooming in"),
+    (&["zoom out"], "cmd+-", "Zooming out"),
+    (&["press enter", "hit enter", "enter", "press return", "hit return", "submit"], "return", "Enter"),
+    (&["escape", "press escape", "hit escape"], "escape", "Escape"),
+    (&["spotlight", "open spotlight"], "cmd+space", "Spotlight"),
+];
+
+impl AppIndex {
+    /// Exact-match commands: shortcuts, scrolling, quitting, stop, clear drawings.
+    fn command_intent(&self, rest: &str) -> Option<Intent> {
+        let mut phrase = rest.trim();
+        for suffix in [" please", " for me", " now", " right now"] {
+            phrase = phrase.strip_suffix(suffix).unwrap_or(phrase);
+        }
+        if let Some((_, chord, label)) = SHORTCUTS.iter().find(|(phrases, _, _)| phrases.contains(&phrase)) {
+            return Some(Intent::Key { chord: (*chord).into(), label: (*label).into() });
+        }
+        match phrase {
+            "scroll down" | "page down" | "scroll down a bit" | "go down" => {
+                return Some(Intent::Scroll { down: true, label: "Scrolling down".into() })
+            }
+            "scroll up" | "page up" | "scroll up a bit" | "go up" => {
+                return Some(Intent::Scroll { down: false, label: "Scrolling up".into() })
+            }
+            "stop" | "stop it" | "stop that" | "cancel" | "cancel that" | "never mind" | "nevermind" => {
+                return Some(Intent::Stop)
+            }
+            "clear" | "clear drawings" | "clear the drawings" | "clear the screen" | "erase"
+            | "erase that" | "erase everything" | "clear everything" => return Some(Intent::ClearDrawings),
+            _ => {}
+        }
+        for verb in ["quit ", "close ", "kill ", "exit "] {
+            if let Some(target) = phrase.strip_prefix(verb) {
+                let target = target.strip_prefix("the ").unwrap_or(target);
+                let target = target.strip_suffix(" app").unwrap_or(target);
+                if let Some(name) = self.resolve(target) {
+                    return Some(Intent::Quit { name: name.to_owned() });
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Search engines reachable by URL: `(spoken name, display name, URL prefix)`.
+const ENGINES: &[(&str, &str, &str)] = &[
+    ("youtube", "YouTube", "https://www.youtube.com/results?search_query="),
+    ("amazon", "Amazon", "https://www.amazon.com/s?k="),
+    ("google maps", "Maps", "https://www.google.com/maps/search/"),
+    ("maps", "Maps", "https://www.google.com/maps/search/"),
+    ("reddit", "Reddit", "https://www.reddit.com/search/?q="),
+    ("github", "GitHub", "https://github.com/search?q="),
+    ("wikipedia", "Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
+    ("google", "Google", "https://www.google.com/search?q="),
+];
+const GOOGLE: (&str, &str, &str) = ("google", "Google", "https://www.google.com/search?q=");
+
+/// "search for X", "google X", "look up X", "search youtube for X", "play X on youtube", ...
+fn search_intent(raw: &str, rest: &str) -> Option<Intent> {
+    let mut engine = None;
+    let mut query = None;
+    for entry @ (name, _, _) in ENGINES {
+        for pattern in [
+            format!("search {name} for "),
+            format!("search on {name} for "),
+            format!("search in {name} for "),
+        ] {
+            if let Some(after) = rest.strip_prefix(pattern.as_str()) {
+                engine = Some(*entry);
+                query = Some(after.to_owned());
+            }
+        }
+        if engine.is_some() {
+            break;
+        }
+    }
+    if query.is_none() {
+        for verb in [
+            "search the web for ",
+            "search google for ",
+            "do a search for ",
+            "search for ",
+            "search up ",
+            "search ",
+            "google ",
+            "look up ",
+            "find me ",
+            "play ",
+        ] {
+            if let Some(after) = rest.strip_prefix(verb) {
+                query = Some(after.to_owned());
+                break;
+            }
+        }
+    }
+    let mut query = query?;
+    for entry @ (name, _, _) in ENGINES {
+        for suffix in [format!(" on {name}"), format!(" in {name}")] {
+            if let Some(stripped) = query.strip_suffix(suffix.as_str()) {
+                query = stripped.to_owned();
+                engine = Some(*entry);
+            }
+        }
+    }
+    for suffix in [" please", " for me"] {
+        query = query.strip_suffix(suffix).unwrap_or(&query).to_owned();
+    }
+    let (_, site, prefix) = engine.unwrap_or(GOOGLE);
+    if query.is_empty() || query.split(' ').count() > 24 {
+        return None;
+    }
+    // "play" alone is too ambiguous without a YouTube target (play/pause media).
+    if rest.starts_with("play ") && site != "YouTube" {
+        return None;
+    }
+    let display = raw_phrase(raw, &query).unwrap_or_else(|| query.clone());
+    Some(Intent::Search {
+        site: site.to_owned(),
+        url: format!("{prefix}{}", url_encode(&display)),
+        query: display,
+    })
+}
+
+/// Recover the original spelling (apostrophes, digits, case) of a normalized phrase.
+fn raw_phrase(raw: &str, normalized: &str) -> Option<String> {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    for start in 0..words.len() {
+        for end in (start + 1..=words.len()).rev() {
+            let candidate = words[start..end].join(" ");
+            if normalize(&candidate) == normalized {
+                return Some(candidate.trim_end_matches(['.', '?', '!', ',']).to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
 }
 
 /// Detect an explicit domain such as "youtube.com" or "example dot org".
@@ -414,6 +628,63 @@ mod tests {
             Some("open safari and search for cats")
         );
         assert_eq!(early.on_final(&index, "hello").as_deref(), Some("hello"));
+    }
+
+    fn search(site: &str, query: &str, url: &str) -> Option<Intent> {
+        Some(Intent::Search { site: site.into(), query: query.into(), url: url.into() })
+    }
+
+    #[test]
+    fn searches_open_results_directly() {
+        let index = index();
+        assert_eq!(
+            index.parse("Search for sushi spots near me."),
+            search("Google", "sushi spots near me", "https://www.google.com/search?q=sushi+spots+near+me")
+        );
+        assert_eq!(
+            index.parse("can you google what's the weather"),
+            search("Google", "what's the weather", "https://www.google.com/search?q=what%27s+the+weather")
+        );
+        assert_eq!(
+            index.parse("search youtube for lofi beats"),
+            search("YouTube", "lofi beats", "https://www.youtube.com/results?search_query=lofi+beats")
+        );
+        assert_eq!(
+            index.parse("look up running shoes on Amazon"),
+            search("Amazon", "running shoes", "https://www.amazon.com/s?k=running+shoes")
+        );
+        assert_eq!(
+            index.parse("play Taylor Swift on YouTube"),
+            search("YouTube", "Taylor Swift", "https://www.youtube.com/results?search_query=Taylor+Swift")
+        );
+        assert_eq!(index.parse("play the next song"), None);
+        assert_eq!(index.parse_partial("search for sushi"), None);
+        assert_eq!(search("YouTube", "cats", "u").unwrap().acknowledgement(), "Searching YouTube for cats");
+    }
+
+    #[test]
+    fn shortcuts_and_commands_are_exact_matches() {
+        let index = index();
+        let key = |chord: &str| match index.parse(chord) {
+            Some(Intent::Key { chord, .. }) => chord,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(key("New tab."), "cmd+t");
+        assert_eq!(key("can you open a new tab please"), "cmd+t");
+        assert_eq!(key("go back"), "cmd+[");
+        assert_eq!(key("Copy that"), "cmd+c");
+        for (_, chord, _) in SHORTCUTS {
+            assert!(chord.parse::<cu_core::KeyChord>().is_ok(), "{chord}");
+        }
+        assert_eq!(index.parse("new tab and search for cats"), None);
+        assert!(matches!(index.parse("scroll down"), Some(Intent::Scroll { down: true, .. })));
+        assert_eq!(index.parse("quit spotify"), Some(Intent::Quit { name: "Spotify".into() }));
+        assert_eq!(index.parse("close chrome"), Some(Intent::Quit { name: "Google Chrome".into() }));
+        assert_eq!(index.parse("Stop."), Some(Intent::Stop));
+        assert_eq!(index.parse("never mind"), Some(Intent::Stop));
+        assert_eq!(index.parse("clear the drawings"), Some(Intent::ClearDrawings));
+        assert_eq!(index.parse_partial("new tab"), None);
+        assert_eq!(index.parse("stop the music and play jazz"), None);
     }
 
     #[test]
