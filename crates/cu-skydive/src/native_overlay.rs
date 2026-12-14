@@ -344,8 +344,8 @@ mod platform {
     use super::*;
     use crate::error::{Error, Result};
 
-    const CONTROL_WIDTH: f64 = 420.0;
-    const CONTROL_HEIGHT: f64 = 48.0;
+    const CONTROL_WIDTH: f64 = 620.0;
+    const CONTROL_HEIGHT: f64 = 60.0;
 
     /// Main-thread owner of the two panels. Dropping it requests closure through the same mailbox.
     pub struct NativeOverlay {
@@ -680,12 +680,15 @@ mod platform {
             highlight_label.setHidden(true);
             annotation_view.addSubview(&highlight_label);
 
-            let status_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            let status_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
             status_label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
             status_label.setTextColor(Some(&color(Rgba::FOREGROUND)));
-            status_label.setMaximumNumberOfLines(1);
+            status_label.setMaximumNumberOfLines(2);
             status_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            status_label.setFrame(NSRect::new(NSPoint::new(14.0, 13.0), NSSize::new(304.0, 22.0)));
+            status_label.setFrame(NSRect::new(
+                NSPoint::new(14.0, 8.0),
+                NSSize::new(CONTROL_WIDTH - 14.0 - 74.0 - 26.0, CONTROL_HEIGHT - 16.0),
+            ));
 
             let stop_target = StopTarget::new(mtm, shared);
             // SAFETY: StopTarget implements the provided selector and remains retained by Ui.
@@ -697,7 +700,10 @@ mod platform {
                     mtm,
                 )
             };
-            stop_button.setFrame(NSRect::new(NSPoint::new(332.0, 9.0), NSSize::new(74.0, 30.0)));
+            stop_button.setFrame(NSRect::new(
+                NSPoint::new(CONTROL_WIDTH - 74.0 - 12.0, (CONTROL_HEIGHT - 30.0) / 2.0),
+                NSSize::new(74.0, 30.0),
+            ));
 
             let content = control_panel.contentView().ok_or_else(|| {
                 Error::Core(cu_core::Error::Other("AppKit control panel has no content view".into()))

@@ -11,7 +11,7 @@ use cu_core::mock::MockComputer;
 use cu_core::{Action, Point};
 use cu_skydive::{
     pcm16_24khz, rms, MockProvider, OverlayCommand, OverlayStyle, ProposedAction, ProviderEvent,
-    RealtimeConfig, Session, SessionEvent, SessionState,
+    RealtimeConfig, Session, SessionEvent,
 };
 
 const PCM_SAMPLES: usize = 48_000;
@@ -92,18 +92,16 @@ fn action_dispatch(c: &mut Criterion) {
                     })
                     .unwrap();
 
-                // ActionFinished precedes the final Responding state. Waiting for both ensures
-                // the next iteration cannot race tool-result delivery or event cleanup.
-                let mut finished = false;
+                // Tool-result delivery precedes ActionFinished. The mock provider does not emit a
+                // subsequent Responding state, so waiting for one would deadlock the benchmark.
                 loop {
                     match session.recv().expect("mock session stopped during dispatch") {
                         SessionEvent::ActionFinished { call_id: finished_id, ok, .. }
                             if finished_id == call_id =>
                         {
                             assert!(ok, "mock action failed");
-                            finished = true;
+                            break;
                         }
-                        SessionEvent::State { state: SessionState::Responding } if finished => break,
                         _ => {}
                     }
                 }

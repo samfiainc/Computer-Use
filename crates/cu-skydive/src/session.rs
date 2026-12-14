@@ -533,6 +533,14 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
             Ok(())
         }
         ProposedAction::Finish { .. } => Ok(()),
+        ProposedAction::OpenApp { name } => {
+            shared.set_state(SessionState::Acting);
+            shared.backend.apps.launch(name).map(|_| ()).map_err(Error::from)
+        }
+        ProposedAction::OpenUrl { url } => {
+            shared.set_state(SessionState::Acting);
+            shared.backend.apps.open(url).map_err(Error::from)
+        }
     }
 }
 
@@ -547,6 +555,8 @@ fn action_description(action: &ProposedAction) -> String {
         ProposedAction::Computer { action } => format!("Computer action: {}", action.kind()),
         ProposedAction::Overlay { .. } => "Update on-screen overlay".into(),
         ProposedAction::Finish { .. } => "Finish task".into(),
+        ProposedAction::OpenApp { name } => format!("Open {name}"),
+        ProposedAction::OpenUrl { url } => format!("Open {url}"),
     }
 }
 

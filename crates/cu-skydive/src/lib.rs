@@ -10,6 +10,7 @@ mod cancel;
 mod error;
 mod event;
 mod executor;
+pub mod intent;
 pub mod mock;
 mod overlay;
 mod provider;
@@ -17,12 +18,16 @@ mod session;
 
 #[cfg(feature = "frames")]
 pub mod frames;
+#[cfg(feature = "kimi")]
+pub mod kimi;
 #[cfg(feature = "microphone")]
 pub mod microphone;
 #[cfg(feature = "native-overlay")]
 pub mod native_overlay;
 #[cfg(feature = "openai")]
 pub mod openai;
+#[cfg(feature = "kimi")]
+pub mod speech;
 #[cfg(feature = "system")]
 pub mod system;
 
@@ -30,6 +35,8 @@ pub use audio::{pcm16_24khz, rms, AudioChunk};
 pub use cancel::CancellationToken;
 pub use error::{Error, Result};
 pub use event::{SessionEvent, SessionState};
+#[cfg(feature = "kimi")]
+pub use kimi::KimiProvider;
 pub use mock::MockProvider;
 #[cfg(feature = "native-overlay")]
 pub use native_overlay::{NativeOverlay, NativeOverlayHandle};
@@ -38,6 +45,8 @@ pub use provider::{
     ProposedAction, ProviderCommand, ProviderEvent, RealtimeConfig, RealtimeConnection, RealtimeProvider,
 };
 pub use session::{Session, SessionHandle};
+#[cfg(feature = "kimi")]
+pub use speech::{SpeechEvent, SpeechTranscriber};
 #[cfg(feature = "system")]
 pub use system::GuardedSystem;
 

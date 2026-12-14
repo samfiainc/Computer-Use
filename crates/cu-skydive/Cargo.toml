@@ -9,11 +9,12 @@ repository.workspace = true
 [features]
 default = []
 openai = ["dep:base64", "dep:futures-util", "dep:tokio", "dep:tokio-tungstenite"]
+kimi = ["openai", "dep:reqwest"]
 frames = ["dep:cu-image"]
 microphone = ["dep:cpal"]
 system = ["dep:computer-use", "dep:cu-safety"]
 native-overlay = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:dispatch2"]
-cli = ["openai", "frames", "microphone", "system", "native-overlay"]
+cli = ["kimi", "frames", "microphone", "system", "native-overlay"]
 
 [dependencies]
 cu-core.workspace = true
@@ -24,6 +25,7 @@ base64 = { version = "0.22", optional = true }
 futures-util = { version = "0.3", optional = true, features = ["sink"] }
 tokio = { version = "1", optional = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.26", optional = true, features = ["rustls-tls-native-roots"] }
+reqwest = { version = "0.12", optional = true, default-features = false, features = ["blocking", "json", "rustls-tls-native-roots"] }
 cu-image = { workspace = true, optional = true }
 computer-use = { workspace = true, optional = true }
 cu-safety = { workspace = true, optional = true }

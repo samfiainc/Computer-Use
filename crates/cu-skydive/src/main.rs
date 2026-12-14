@@ -6,6 +6,7 @@
 use std::env;
 use std::fmt;
 use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -15,11 +16,13 @@ use std::time::Duration;
 
 use cu_core::{Action, Backend, CaptureOptions, Point};
 use cu_skydive::frames::FrameEncoder;
+use cu_skydive::intent::AppIndex;
 use cu_skydive::microphone::{SystemMicrophone, SystemPlayback};
 use cu_skydive::openai::OpenAiProvider;
 use cu_skydive::{
-    GuardedSystem, MockProvider, NativeOverlay, NativeOverlayHandle, OverlayCommand, OverlayStyle,
-    ProposedAction, ProviderEvent, RealtimeConfig, Session, SessionEvent, SessionHandle, SessionState,
+    GuardedSystem, KimiProvider, MockProvider, NativeOverlay, NativeOverlayHandle, OverlayCommand,
+    OverlayStyle, ProposedAction, ProviderEvent, RealtimeConfig, Session, SessionEvent, SessionHandle,
+    SessionState, SpeechEvent, SpeechTranscriber,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -31,12 +34,12 @@ USAGE:
     skydive [OPTIONS]
 
 OPTIONS:
-    --provider <mock|openai>  Model provider (default: mock)
+    --provider <mock|openai|kimi>  Model provider (default: mock)
     --backend <mock|system>   Computer backend (default: mock)
     --allow-real-input        Consent to real OS input; requires --backend system
     --read-only               Allow system capture but policy-deny all OS input
     --jsonl                   Read JSON commands and write JSON events, one per line
-    --microphone              Explicitly start microphone input (OpenAI only)
+    --microphone              Explicitly start microphone input (OpenAI or Kimi)
     --playback                Explicitly start spoken-audio output (OpenAI only)
     --frames                  Explicitly start screen-frame streaming (OpenAI only)
     --native-overlay          Show nonactivating native annotations and a Stop button
@@ -46,8 +49,10 @@ OPTIONS:
 SAFETY:
     The default uses MockProvider + MockComputer and performs no network, capture,
     microphone, daemon, or real-input operations. --backend system requires either
-    --read-only or --allow-real-input. The OpenAI API key is read only from OPENAI_API_KEY.
-    Use headphones with --microphone --playback; echo cancellation is not provided.
+    --read-only or --allow-real-input. Provider credentials are read only from OPENAI_API_KEY
+    or DAYTONA_PREVIEW_TOKEN. Kimi uses KIMI_BASE_URL and the native speech helper at
+    SKYDIVE_SPEECH_HELPER. Use headphones with OpenAI --microphone --playback; echo
+    cancellation is not provided.
 
 TYPED COMMANDS:
     /text TEXT             Send a text turn (bare text does the same)
@@ -69,6 +74,7 @@ enum ProviderKind {
     #[default]
     Mock,
     OpenAi,
+    Kimi,
 }
 
 impl ProviderKind {
@@ -76,7 +82,8 @@ impl ProviderKind {
         match value {
             "mock" => Ok(Self::Mock),
             "openai" => Ok(Self::OpenAi),
-            _ => Err(format!("unknown provider {value:?}; expected mock or openai")),
+            "kimi" => Ok(Self::Kimi),
+            _ => Err(format!("unknown provider {value:?}; expected mock, openai, or kimi")),
         }
     }
 }
@@ -86,6 +93,7 @@ impl fmt::Display for ProviderKind {
         formatter.write_str(match self {
             Self::Mock => "mock",
             Self::OpenAi => "openai",
+            Self::Kimi => "kimi",
         })
     }
 }
@@ -148,14 +156,14 @@ impl Args {
         if self.backend == BackendKind::System && !self.allow_real_input && !self.read_only {
             return Err("--backend system requires --read-only or --allow-real-input".into());
         }
-        if self.microphone && self.provider != ProviderKind::OpenAi {
-            return Err("--microphone requires --provider openai".into());
+        if self.microphone && !matches!(self.provider, ProviderKind::OpenAi | ProviderKind::Kimi) {
+            return Err("--microphone requires --provider openai or kimi".into());
         }
         if self.playback && self.provider != ProviderKind::OpenAi {
             return Err("--playback requires --provider openai".into());
         }
-        if self.frames && self.provider != ProviderKind::OpenAi {
-            return Err("--frames requires --provider openai".into());
+        if self.frames && !matches!(self.provider, ProviderKind::OpenAi | ProviderKind::Kimi) {
+            return Err("--frames requires --provider openai or kimi".into());
         }
         Ok(())
     }
@@ -254,6 +262,16 @@ fn run(args: Args) -> Result<(), String> {
     } else {
         None
     };
+    let kimi_settings = if args.provider == ProviderKind::Kimi {
+        let token = env::var("DAYTONA_PREVIEW_TOKEN")
+            .ok()
+            .filter(|token| !token.trim().is_empty())
+            .ok_or("DAYTONA_PREVIEW_TOKEN is required for --provider kimi")?;
+        let base_url = env::var("KIMI_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:8000/v1".into());
+        Some((base_url, token))
+    } else {
+        None
+    };
     let (backend, system_guard) = match args.backend {
         BackendKind::Mock => (cu_core::mock::MockComputer::new().backend(), None),
         BackendKind::System => {
@@ -266,38 +284,53 @@ fn run(args: Args) -> Result<(), String> {
     };
 
     let capture_backend = backend.clone();
+    let app_index = if args.provider == ProviderKind::Kimi { AppIndex::scan() } else { AppIndex::default() };
     let config = RealtimeConfig {
         model: match args.provider {
             ProviderKind::Mock => "mock",
             ProviderKind::OpenAi => "gpt-realtime-2.1",
+            ProviderKind::Kimi => "kimi-k3.1-pro",
         }
         .into(),
         voice: match args.provider {
             ProviderKind::Mock => "mock",
             ProviderKind::OpenAi => "marin",
+            ProviderKind::Kimi => "none",
         }
         .into(),
-        instructions: "Use computer actions carefully and only for the user's explicit request.".into(),
+        instructions: match args.provider {
+            ProviderKind::Kimi => cu_skydive::kimi::KIMI_INSTRUCTIONS,
+            _ => "Use computer actions carefully and only for the user's explicit request.",
+        }
+        .into(),
     };
 
-    let (session, mock_provider) = match args.provider {
+    let (session, mock_provider, kimi_provider) = match args.provider {
         ProviderKind::Mock => {
             let provider = MockProvider::new();
             let session = Session::connect(Arc::new(provider.clone()), backend, config)
                 .map_err(|error| error.to_string())?;
-            (session, Some(provider))
+            (session, Some(provider), None)
         }
         ProviderKind::OpenAi => {
             let api_key = openai_api_key.expect("OpenAI key was checked before backend construction");
             let provider = Arc::new(OpenAiProvider::new(api_key));
             let session = Session::connect(provider, backend, config).map_err(|error| error.to_string())?;
-            (session, None)
+            (session, None, None)
+        }
+        ProviderKind::Kimi => {
+            let (base_url, token) =
+                kimi_settings.expect("Kimi settings were checked before backend construction");
+            let provider = Arc::new(KimiProvider::new(base_url, token).with_app_index(app_index.clone()));
+            let session =
+                Session::connect(provider.clone(), backend, config).map_err(|error| error.to_string())?;
+            (session, None, Some(provider))
         }
     };
 
     // Construction of these adapters is inactive; only the explicit flags call their start
     // methods. No audio device or screen capture is touched on the default/mock path.
-    let mut microphone = if args.microphone {
+    let mut microphone = if args.microphone && args.provider == ProviderKind::OpenAi {
         let mut microphone = SystemMicrophone::new();
         let handle = session.handle();
         microphone
@@ -306,6 +339,32 @@ fn run(args: Args) -> Result<(), String> {
             })
             .map_err(|error| error.to_string())?;
         Some(microphone)
+    } else {
+        None
+    };
+    let mut speech = if args.microphone && args.provider == ProviderKind::Kimi {
+        let helper = speech_helper_path()?;
+        let provider = kimi_provider.clone().expect("Kimi provider exists in Kimi mode");
+        let handle = session.handle();
+        let mut hints: Vec<&str> = vec!["Chrome", "Safari", "Skydive"];
+        hints.extend(app_index.names().filter(|name| name.len() <= 32));
+        Some(
+            SpeechTranscriber::start_with_hints(&helper, &hints, move |event| match event {
+                SpeechEvent::Ready => eprintln!("speech recognizer ready"),
+                // Voice activity alone never cancels work: noise would abort every request.
+                // A new final transcript replaces the previous turn instead.
+                SpeechEvent::Started => {}
+                SpeechEvent::Partial(text) => provider.publish_transcript(text, false),
+                SpeechEvent::Final(text) => {
+                    provider.publish_transcript(text.clone(), true);
+                    if let Err(error) = handle.send_text(text) {
+                        eprintln!("failed to submit transcript: {error}");
+                    }
+                }
+                SpeechEvent::Error(message) => eprintln!("speech: {message}"),
+            })
+            .map_err(|error| error.to_string())?,
+        )
     } else {
         None
     };
@@ -323,12 +382,29 @@ fn run(args: Args) -> Result<(), String> {
     if let Some(microphone) = &mut microphone {
         microphone.stop();
     }
+    if let Some(speech) = &mut speech {
+        speech.stop();
+    }
     if let Some(playback) = &mut playback {
         playback.stop();
     }
     drop(frames);
     drop(system_guard);
     result
+}
+
+/// `SKYDIVE_SPEECH_HELPER`, or the helper built next to the target directory
+/// (`target/<dir>/native/skydive-speech`).
+fn speech_helper_path() -> Result<PathBuf, String> {
+    if let Some(path) = env::var_os("SKYDIVE_SPEECH_HELPER") {
+        return Ok(PathBuf::from(path));
+    }
+    let exe = env::current_exe().map_err(|error| error.to_string())?;
+    exe.parent()
+        .and_then(|profile| profile.parent())
+        .map(|target| target.join("native/skydive-speech"))
+        .filter(|path| path.is_file())
+        .ok_or_else(|| "set SKYDIVE_SPEECH_HELPER to the compiled native/speech.swift helper".into())
 }
 
 struct FrameCapture {
@@ -344,7 +420,7 @@ impl FrameCapture {
             .name("skydive-capture".into())
             .spawn(move || {
                 let mut encoder = FrameEncoder::new();
-                let options = CaptureOptions { max_dimension: Some(1_568), ..CaptureOptions::default() };
+                let options = CaptureOptions { max_dimension: Some(1_280), ..CaptureOptions::default() };
                 while !worker_stop.load(Ordering::Acquire) {
                     let result =
                         backend.screen.capture(&options).map_err(|error| error.to_string()).and_then(
@@ -502,7 +578,7 @@ fn run_ui(
             let _ = stop_tx.send(Ok("/stop".into()));
         })
         .map_err(|error| error.to_string())?;
-        handle.apply(OverlayCommand::Status { text: "Ready".into() });
+        handle.apply(OverlayCommand::Status { text: "Listening… say something".into() });
         (Some(overlay), Some(handle))
     } else {
         (None, None)
@@ -523,6 +599,7 @@ fn run_ui(
     let mut output = stdout.lock();
     let mut next_call_id = 1_u64;
     let mut quitting = false;
+    let mut bar = Bar::default();
 
     if !args.jsonl {
         writeln!(
@@ -539,7 +616,7 @@ fn run_ui(
             overlay.pump(Duration::from_millis(2));
         }
         while let Some(event) = session.try_recv() {
-            write_session_event(&mut output, event, args.jsonl, playback, overlay_handle.as_ref())
+            write_session_event(&mut output, event, args.jsonl, playback, overlay_handle.as_ref(), &mut bar)
                 .map_err(|error| error.to_string())?;
         }
 
@@ -604,7 +681,7 @@ fn run_ui(
 
     session.stop().map_err(|error| error.to_string())?;
     while let Some(event) = session.recv() {
-        write_session_event(&mut output, event, args.jsonl, playback, overlay_handle.as_ref())
+        write_session_event(&mut output, event, args.jsonl, playback, overlay_handle.as_ref(), &mut bar)
             .map_err(|error| error.to_string())?;
     }
     output.flush().map_err(|error| error.to_string())
@@ -726,14 +803,14 @@ fn write_session_event(
     jsonl: bool,
     playback: Option<&SystemPlayback>,
     overlay: Option<&NativeOverlayHandle>,
+    bar: &mut Bar,
 ) -> io::Result<()> {
     if let Some(overlay) = overlay {
-        match &event {
-            SessionEvent::Overlay { command } => overlay.apply(command.clone()),
-            SessionEvent::State { state } => {
-                overlay.apply(OverlayCommand::Status { text: format!("{state:?}") });
-            }
-            _ => {}
+        if let SessionEvent::Overlay { command } = &event {
+            overlay.apply(command.clone());
+        }
+        if let Some(text) = bar.update(&event) {
+            overlay.apply(OverlayCommand::Status { text });
         }
     }
     if let Some(playback) = playback {
@@ -778,6 +855,64 @@ fn write_session_event(
             SessionEvent::Error { message } => writeln!(output, "error: {message}"),
             other => writeln!(output, "event: {other:?}"),
         }
+    }
+}
+
+/// Text for the native control bar: what was heard, then the assistant's reply as it streams.
+#[derive(Debug, Default)]
+struct Bar {
+    heard: String,
+    reply: String,
+    state: Option<SessionState>,
+    rendered: String,
+}
+
+impl Bar {
+    /// Fold one event into the bar. Returns new text only when the rendering changed.
+    fn update(&mut self, event: &SessionEvent) -> Option<String> {
+        match event {
+            SessionEvent::Transcript { text, is_final } => {
+                self.heard = text.clone();
+                if *is_final || self.state != Some(SessionState::Thinking) {
+                    self.reply.clear();
+                }
+            }
+            SessionEvent::ResponseText { delta } => {
+                let joins = self.reply.ends_with(['.', '!', '?']) && !delta.starts_with(' ');
+                if joins {
+                    self.reply.push(' ');
+                }
+                self.reply.push_str(delta);
+            }
+            SessionEvent::State { state } => self.state = Some(*state),
+            SessionEvent::ActionFinished { ok: false, message, .. } => {
+                self.reply = format!("{} ⚠️ {message}", self.reply.trim_end());
+            }
+            SessionEvent::Error { message } => self.reply = format!("⚠️ {message}"),
+            _ => return None,
+        }
+        let reply = self.reply.trim();
+        let second = if !reply.is_empty() {
+            reply.to_owned()
+        } else {
+            match self.state {
+                Some(SessionState::Thinking | SessionState::Responding) => "Thinking…".into(),
+                Some(SessionState::Acting) => "Working…".into(),
+                Some(SessionState::Stopped) => "Stopped".into(),
+                _ if self.heard.is_empty() => "Listening… say something".into(),
+                _ => String::new(),
+            }
+        };
+        let text = match (self.heard.is_empty(), second.is_empty()) {
+            (true, _) => second,
+            (false, true) => format!("🎙 {}", self.heard),
+            (false, false) => format!("🎙 {}\n{second}", self.heard),
+        };
+        if text == self.rendered {
+            return None;
+        }
+        self.rendered = text.clone();
+        Some(text)
     }
 }
 

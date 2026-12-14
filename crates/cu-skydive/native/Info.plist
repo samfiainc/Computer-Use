@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.computeruse.skydive-speech</string>
+    <key>CFBundleName</key>
+    <string>Skydive Speech</string>
+    <key>CFBundleExecutable</key>
+    <string>skydive-speech</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Transcribe your spoken computer commands.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Convert your spoken commands into text for computer actions.</string>
+</dict>
+</plist>

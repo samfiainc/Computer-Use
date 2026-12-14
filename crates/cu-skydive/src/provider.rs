@@ -39,6 +39,10 @@ pub enum ProposedAction {
     Overlay { command: OverlayCommand },
     /// Mark the current task complete without touching the computer.
     Finish { summary: String },
+    /// Launch or bring forward an application by name, bundle id, or path.
+    OpenApp { name: String },
+    /// Open a URL or file path with its default handler.
+    OpenUrl { url: String },
 }
 
 /// Commands sent to a streaming model. Audio and image payloads are never persisted by this crate.

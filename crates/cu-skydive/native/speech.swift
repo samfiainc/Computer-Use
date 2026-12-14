@@ -1,0 +1,221 @@
+// Low-latency speech endpointing and recognition helper for skydive.
+//
+// Protocol (stdout, one event per line):
+//   READY              microphone and recognizer are live (printed once)
+//   START              voice activity began
+//   PARTIAL <text>     interim transcript
+//   FINAL <text>       utterance complete
+//   ERROR <message>    diagnostic; the helper keeps running unless permission is missing
+//
+// Latency choices:
+//   - One AVAudioEngine runs for the whole session; only the recognition request is replaced per
+//     utterance, so there is no device restart between commands.
+//   - On-device recognition when the locale supports it (no network round trip).
+//   - Adaptive endpointing: after SILENCE_SECONDS of quiet the utterance is finalized. If the
+//     recognizer's own final result does not arrive within FINAL_GRACE_SECONDS, the latest partial
+//     is used.
+//   - Optional hint words (SKYDIVE_SPEECH_HINTS, comma separated) bias recognition toward app
+//     names such as "Chrome".
+
+import AVFoundation
+import Accelerate
+import Foundation
+import Speech
+
+private let silenceSeconds = Double(ProcessInfo.processInfo.environment["SKYDIVE_SILENCE_MS"] ?? "")
+    .map { $0 / 1000.0 } ?? 0.45
+private let finalGraceSeconds = 0.25
+private let maxUtteranceSeconds = 15.0
+
+private func emit(_ kind: String, _ text: String = "") {
+    if text.isEmpty {
+        print(kind)
+    } else {
+        let singleLine = text.replacingOccurrences(of: "\n", with: " ")
+        print("\(kind) \(singleLine)")
+    }
+    fflush(stdout)
+}
+
+private final class Transcriber: NSObject {
+    private var recognizer: SFSpeechRecognizer?
+    private let engine = AVAudioEngine()
+    private let requestLock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var tasks: [Int: SFSpeechRecognitionTask] = [:]
+    private var pending: [Int: String] = [:]
+    private var hints: [String] = []
+
+    // Endpointing state, main thread only.
+    private var speechStarted = false
+    private var lastVoice = 0.0
+    private var startedAt = 0.0
+    private var lastTranscript = ""
+    private var utterance = 0
+    private var noiseFloor: Float = 0.004
+
+    func authorize() {
+        if let raw = ProcessInfo.processInfo.environment["SKYDIVE_SPEECH_HINTS"] {
+            hints = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if hints.count > 100 { hints = Array(hints.prefix(100)) }
+        }
+        SFSpeechRecognizer.requestAuthorization { [weak self] speechStatus in
+            guard speechStatus == .authorized else {
+                emit("ERROR", "Speech Recognition permission was not granted")
+                exit(1)
+            }
+            AVCaptureDevice.requestAccess(for: .audio) { microphoneGranted in
+                guard microphoneGranted else {
+                    emit("ERROR", "Microphone permission was not granted")
+                    exit(1)
+                }
+                DispatchQueue.main.async { self?.startEngine() }
+            }
+        }
+    }
+
+    private func startEngine() {
+        let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        recognizer?.defaultTaskHint = .confirmation
+        self.recognizer = recognizer
+        guard let recognizer, recognizer.isAvailable else {
+            emit("ERROR", "Speech recognizer is unavailable; retrying")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.startEngine() }
+            return
+        }
+
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        // ~21 ms buffers at 48 kHz keep endpoint detection responsive.
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self else { return }
+            self.requestLock.lock()
+            self.request?.append(buffer)
+            self.requestLock.unlock()
+            guard let channel = buffer.floatChannelData?[0] else { return }
+            var rms: Float = 0
+            vDSP_rmsqv(channel, 1, &rms, vDSP_Length(buffer.frameLength))
+            DispatchQueue.main.async { self.endpoint(level: rms) }
+        }
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            emit("ERROR", "Audio engine failed: \(error.localizedDescription)")
+            exit(1)
+        }
+        beginUtterance()
+        emit("READY")
+    }
+
+    /// Start a new recognition request without touching the audio engine. Any previous request
+    /// keeps finishing in the background, so no audio is dropped between utterances.
+    private func beginUtterance() {
+        guard let recognizer else { return }
+        utterance += 1
+        let current = utterance
+        speechStarted = false
+        lastTranscript = ""
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .confirmation
+        if recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        if #available(macOS 13, *) {
+            request.addsPunctuation = false
+        }
+        if !hints.isEmpty {
+            request.contextualStrings = hints
+        }
+        requestLock.lock()
+        self.request = request
+        requestLock.unlock()
+
+        tasks[current] = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async { self?.handle(result: result, error: error, utterance: current) }
+        }
+    }
+
+    private func endpoint(level: Float) {
+        let now = Date().timeIntervalSince1970
+        // Track ambient noise so a fan or room tone does not count as speech.
+        if !speechStarted {
+            noiseFloor = noiseFloor * 0.97 + min(level, 0.05) * 0.03
+        }
+        let threshold = max(0.010, noiseFloor * 2.5)
+        if level >= threshold {
+            if !speechStarted {
+                speechStarted = true
+                startedAt = now
+                emit("START")
+            }
+            lastVoice = now
+        } else if speechStarted && now - lastVoice >= silenceSeconds {
+            finishUtterance()
+            return
+        }
+        if speechStarted && now - startedAt >= maxUtteranceSeconds {
+            finishUtterance()
+        }
+    }
+
+    private func finishUtterance() {
+        let finished = utterance
+        let text = lastTranscript
+        requestLock.lock()
+        request?.endAudio()
+        requestLock.unlock()
+        if text.isEmpty {
+            // Noise, not words: discard quietly.
+            tasks.removeValue(forKey: finished)?.cancel()
+            beginUtterance()
+            return
+        }
+        pending[finished] = text
+        beginUtterance()
+        // Do not wait long for the recognizer's final pass; the last partial is usually exact.
+        DispatchQueue.main.asyncAfter(deadline: .now() + finalGraceSeconds) { [weak self] in
+            self?.complete(finished, nil)
+        }
+    }
+
+    /// Emit FINAL once per utterance, preferring the recognizer's final text when it is available.
+    private func complete(_ id: Int, _ finalText: String?) {
+        guard let partial = pending.removeValue(forKey: id) else { return }
+        tasks.removeValue(forKey: id)?.cancel()
+        let text = (finalText ?? partial).trimmingCharacters(in: .whitespacesAndNewlines)
+        emit("FINAL", text.isEmpty ? partial : text)
+    }
+
+    private func handle(result: SFSpeechRecognitionResult?, error: Error?, utterance id: Int) {
+        let text = result?.bestTranscription.formattedString
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if id != utterance {
+            // A request that already hit its endpoint.
+            if result?.isFinal == true || error != nil {
+                complete(id, text.isEmpty ? nil : text)
+            }
+            return
+        }
+        if !text.isEmpty && text != lastTranscript {
+            lastTranscript = text
+            emit("PARTIAL", text)
+        }
+        if result?.isFinal == true || error != nil {
+            // The recognizer ended this request on its own (timeout, "no speech", final).
+            tasks.removeValue(forKey: id)
+            if !lastTranscript.isEmpty {
+                pending[id] = lastTranscript
+                complete(id, nil)
+            }
+            beginUtterance()
+        }
+    }
+}
+
+private let transcriber = Transcriber()
+transcriber.authorize()
+RunLoop.main.run()

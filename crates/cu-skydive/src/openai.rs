@@ -388,7 +388,7 @@ fn session_update(config: &RealtimeConfig) -> Value {
     })
 }
 
-fn computer_action_tool() -> Value {
+pub(crate) fn computer_action_tool() -> Value {
     json!({
         "type": "function",
         "name": COMPUTER_ACTION_TOOL,
