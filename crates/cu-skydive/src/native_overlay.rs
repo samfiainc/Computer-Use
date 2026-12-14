@@ -1,0 +1,1056 @@
+//! Native AppKit presentation for model-produced overlay commands.
+//!
+//! The handle contains no Objective-C objects. Producers update a small, coalescing mailbox and
+//! the main queue owns every AppKit object for its entire lifetime. The annotation window ignores
+//! the mouse; only the small status/stop window accepts mouse events.
+
+use std::sync::Mutex;
+use std::time::Duration;
+
+use cu_core::{Point, Rect};
+
+use crate::overlay::{OverlayCommand, OverlayStyle};
+
+#[cfg(target_os = "macos")]
+pub use platform::{NativeOverlay, NativeOverlayHandle};
+#[cfg(not(target_os = "macos"))]
+pub use platform::{NativeOverlay, NativeOverlayHandle};
+
+/// An sRGB color. Four- and eight-digit values use `#ARGB` and `#AARRGGBB`, matching
+/// `OverlayStyle`'s translucent `#CC101014` background default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Rgba {
+    red: u8,
+    green: u8,
+    blue: u8,
+    alpha: u8,
+}
+
+impl Rgba {
+    const FOREGROUND: Self = Self::new(0xff, 0xff, 0xff, 0xff);
+    const BACKGROUND: Self = Self::new(0x10, 0x10, 0x14, 0xcc);
+    const ACCENT: Self = Self::new(0x7c, 0x5c, 0xff, 0xff);
+
+    const fn new(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
+        Self { red, green, blue, alpha }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let bytes = text.as_bytes();
+        let [b'#', digits @ ..] = bytes else {
+            return None;
+        };
+        match digits {
+            [r, g, b] => Some(Self::new(hex(*r)? * 17, hex(*g)? * 17, hex(*b)? * 17, 0xff)),
+            [a, r, g, b] => Some(Self::new(hex(*r)? * 17, hex(*g)? * 17, hex(*b)? * 17, hex(*a)? * 17)),
+            [r1, r0, g1, g0, b1, b0] => {
+                Some(Self::new(hex_pair(*r1, *r0)?, hex_pair(*g1, *g0)?, hex_pair(*b1, *b0)?, 0xff))
+            }
+            [a1, a0, r1, r0, g1, g0, b1, b0] => Some(Self::new(
+                hex_pair(*r1, *r0)?,
+                hex_pair(*g1, *g0)?,
+                hex_pair(*b1, *b0)?,
+                hex_pair(*a1, *a0)?,
+            )),
+            _ => None,
+        }
+    }
+
+    fn with_alpha_multiplier(self, multiplier: f64) -> Self {
+        let alpha = (f64::from(self.alpha) * multiplier).round().clamp(0.0, 255.0) as u8;
+        Self { alpha, ..self }
+    }
+}
+
+fn hex(digit: u8) -> Option<u8> {
+    match digit {
+        b'0'..=b'9' => Some(digit - b'0'),
+        b'a'..=b'f' => Some(digit - b'a' + 10),
+        b'A'..=b'F' => Some(digit - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn hex_pair(high: u8, low: u8) -> Option<u8> {
+    Some(hex(high)? * 16 + hex(low)?)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct StyleColors {
+    foreground: Rgba,
+    background: Rgba,
+    accent: Rgba,
+}
+
+impl StyleColors {
+    fn new(style: &OverlayStyle) -> Self {
+        Self {
+            foreground: Rgba::parse(&style.foreground).unwrap_or(Rgba::FOREGROUND),
+            background: Rgba::parse(&style.background).unwrap_or(Rgba::BACKGROUND),
+            accent: Rgba::parse(&style.accent).unwrap_or(Rgba::ACCENT),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum DrawCommand {
+    Text { text: String, at: Option<Point>, style: StyleColors },
+    Highlight { rect: Rect, label: Option<String>, style: StyleColors },
+    Arrow { from: Point, to: Point, style: StyleColors },
+}
+
+#[derive(Debug, Clone)]
+struct Transient {
+    command: DrawCommand,
+    ttl: Duration,
+}
+
+impl Transient {
+    fn from_command(command: OverlayCommand) -> Option<Self> {
+        let (command, ttl_ms) = match command {
+            OverlayCommand::Text { text, at, style, ttl_ms } => {
+                if at.is_some_and(|point| !valid_point(point)) {
+                    return None;
+                }
+                (DrawCommand::Text { text, at, style: StyleColors::new(&style) }, ttl_ms)
+            }
+            OverlayCommand::Highlight { rect, label, style, ttl_ms } => {
+                let rect = normalized_rect(rect)?;
+                (DrawCommand::Highlight { rect, label, style: StyleColors::new(&style) }, ttl_ms)
+            }
+            OverlayCommand::Arrow { from, to, style, ttl_ms } => {
+                if !valid_point(from) || !valid_point(to) {
+                    return None;
+                }
+                (DrawCommand::Arrow { from, to, style: StyleColors::new(&style) }, ttl_ms)
+            }
+            OverlayCommand::Status { .. } | OverlayCommand::Clear => return None,
+        };
+        Some(Self { command, ttl: Duration::from_millis(u64::from(ttl_ms)) })
+    }
+}
+
+fn valid_point(point: Point) -> bool {
+    point.x.is_finite() && point.y.is_finite()
+}
+
+/// Normalize rectangle orientation and reject values that AppKit cannot safely draw.
+fn normalized_rect(rect: Rect) -> Option<Rect> {
+    if ![rect.x, rect.y, rect.width, rect.height].into_iter().all(f64::is_finite) {
+        return None;
+    }
+    if rect.width == 0.0 || rect.height == 0.0 {
+        return None;
+    }
+    let (x, width) = if rect.width < 0.0 { (rect.x + rect.width, -rect.width) } else { (rect.x, rect.width) };
+    let (y, height) =
+        if rect.height < 0.0 { (rect.y + rect.height, -rect.height) } else { (rect.y, rect.height) };
+    Some(Rect::new(x, y, width, height))
+}
+
+/// Conversion from the toolkit's global top-left coordinates to one AppKit view's bottom-left
+/// coordinates. `primary_top` is the top of the primary display in AppKit global coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CoordinateSpace {
+    panel_x: f64,
+    panel_y: f64,
+    primary_top: f64,
+}
+
+impl CoordinateSpace {
+    fn point(self, point: Point) -> Option<Point> {
+        valid_point(point)
+            .then(|| Point::new(point.x - self.panel_x, self.primary_top - point.y - self.panel_y))
+    }
+
+    fn rect(self, rect: Rect) -> Option<Rect> {
+        let rect = normalized_rect(rect)?;
+        Some(Rect::new(
+            rect.x - self.panel_x,
+            self.primary_top - rect.bottom() - self.panel_y,
+            rect.width,
+            rect.height,
+        ))
+    }
+}
+
+/// Position a small AppKit window at the top center of a visible frame (also in AppKit
+/// bottom-left coordinates).
+fn top_centered_frame(visible: Rect, width: f64, height: f64) -> Rect {
+    let width = width.min(visible.width).max(1.0);
+    let height = height.min(visible.height).max(1.0);
+    Rect::new(
+        visible.x + (visible.width - width) / 2.0,
+        visible.y + visible.height - height - 12.0,
+        width,
+        height,
+    )
+}
+
+/// Compute a bounded text bubble in global top-left coordinates. Text measurement is deliberately
+/// conservative; AppKit performs the actual wrapping inside the returned rectangle.
+fn text_bubble(text: &str, at: Option<Point>, bounds: Rect) -> Rect {
+    let max_width = (bounds.width - 24.0).clamp(160.0, 560.0);
+    let characters = text.chars().count().max(1) as f64;
+    let width = (characters * 7.5 + 28.0).ceil().clamp(160.0, max_width);
+    let characters_per_line = ((width - 28.0) / 7.5).max(1.0);
+    let lines = (characters / characters_per_line).ceil().clamp(1.0, 8.0);
+    let height = 28.0 + lines * 19.0;
+    let (mut x, mut y) = at.map_or_else(
+        || (bounds.x + (bounds.width - width) / 2.0, bounds.y + 72.0),
+        |point| (point.x + 16.0, point.y + 16.0),
+    );
+    x = x.clamp(bounds.x + 12.0, (bounds.right() - width - 12.0).max(bounds.x + 12.0));
+    y = y.clamp(bounds.y + 12.0, (bounds.bottom() - height - 12.0).max(bounds.y + 12.0));
+    Rect::new(x, y, width, height)
+}
+
+/// Return the two wing points of an arrow head, in either coordinate system.
+fn arrow_head(from: Point, to: Point, length: f64) -> Option<(Point, Point)> {
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    let magnitude = dx.hypot(dy);
+    if !magnitude.is_finite() || magnitude <= f64::EPSILON {
+        return None;
+    }
+    let ux = dx / magnitude;
+    let uy = dy / magnitude;
+    let base = Point::new(to.x - ux * length, to.y - uy * length);
+    let wing = length * 0.55;
+    Some((
+        Point::new(base.x - uy * wing, base.y + ux * wing),
+        Point::new(base.x + uy * wing, base.y - ux * wing),
+    ))
+}
+
+#[derive(Debug, Clone)]
+struct Mail {
+    status: String,
+    transient: Option<Transient>,
+    generation: u64,
+    closed: bool,
+}
+
+/// Latest-state mailbox: transient drawings replace one another, status remains persistent, and a
+/// generation makes delayed expiry harmless. `scheduled` coalesces main-queue submissions.
+#[derive(Debug, Default)]
+struct Mailbox {
+    status: String,
+    transient: Option<Transient>,
+    generation: u64,
+    scheduled: bool,
+    closed: bool,
+}
+
+impl Mailbox {
+    /// Apply a command and return whether the caller must schedule a drain.
+    fn apply(&mut self, command: OverlayCommand) -> bool {
+        if self.closed {
+            return false;
+        }
+        match command.sanitized() {
+            OverlayCommand::Status { text } => self.status = text,
+            OverlayCommand::Clear => self.clear_transient(),
+            command => {
+                let Some(transient) = Transient::from_command(command) else {
+                    return false;
+                };
+                self.transient = Some(transient);
+                self.generation = self.generation.wrapping_add(1);
+            }
+        }
+        self.mark_dirty()
+    }
+
+    fn clear_transient(&mut self) {
+        self.transient = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn expire(&mut self, generation: u64) -> bool {
+        if self.closed || self.generation != generation || self.transient.is_none() {
+            return false;
+        }
+        self.clear_transient();
+        self.mark_dirty()
+    }
+
+    fn close(&mut self) -> bool {
+        if self.closed {
+            return false;
+        }
+        self.closed = true;
+        self.clear_transient();
+        self.mark_dirty()
+    }
+
+    fn mark_dirty(&mut self) -> bool {
+        if self.scheduled {
+            return false;
+        }
+        self.scheduled = true;
+        true
+    }
+
+    fn drain(&mut self) -> Mail {
+        self.scheduled = false;
+        Mail {
+            status: self.status.clone(),
+            transient: self.transient.clone(),
+            generation: self.generation,
+            closed: self.closed,
+        }
+    }
+}
+
+/// A once-only callback kept independent of AppKit so it can be tested without creating UI.
+struct StopCallback(Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>);
+
+impl StopCallback {
+    fn new(callback: impl FnOnce() + Send + 'static) -> Self {
+        Self(Mutex::new(Some(Box::new(callback))))
+    }
+
+    fn fire(&self) {
+        let callback = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let Some(callback) = callback {
+            // Do not unwind a client callback through an Objective-C action message.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use std::cell::RefCell;
+    use std::fmt;
+    use std::marker::PhantomData;
+    use std::sync::{Arc, Weak};
+
+    use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{
+        NSApplication, NSBackingStoreType, NSBezierPath, NSButton, NSColor, NSFont, NSLineBreakMode,
+        NSLineCapStyle, NSLineJoinStyle, NSPanel, NSScreen, NSStatusWindowLevel, NSTextAlignment,
+        NSTextField, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
+    };
+    use objc2_foundation::{
+        NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSPoint, NSRect, NSRunLoop, NSSize, NSString,
+    };
+
+    use super::*;
+    use crate::error::{Error, Result};
+
+    const CONTROL_WIDTH: f64 = 420.0;
+    const CONTROL_HEIGHT: f64 = 48.0;
+
+    /// Main-thread owner of the two panels. Dropping it requests closure through the same mailbox.
+    pub struct NativeOverlay {
+        shared: Arc<Shared>,
+        // Construction and destruction stay on the thread that owns AppKit. The separate handle is
+        // the intentionally thread-safe half of the API.
+        _main_thread: PhantomData<*const ()>,
+    }
+
+    impl fmt::Debug for NativeOverlay {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.debug_struct("NativeOverlay").finish_non_exhaustive()
+        }
+    }
+
+    /// Sendable command producer. Commands after `close` are ignored.
+    #[derive(Clone)]
+    pub struct NativeOverlayHandle {
+        shared: Arc<Shared>,
+    }
+
+    impl fmt::Debug for NativeOverlayHandle {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.debug_struct("NativeOverlayHandle").finish_non_exhaustive()
+        }
+    }
+
+    impl NativeOverlay {
+        /// Create the nonactivating overlay panels.
+        ///
+        /// This must be called on the main thread. The process must service its main run loop for
+        /// commands sent from other threads and for TTL expiry. No activation policy is changed and
+        /// the application is never activated. `on_stop` runs once, on the main thread, when the
+        /// stop button is clicked.
+        pub fn new(on_stop: impl FnOnce() + Send + 'static) -> Result<(Self, NativeOverlayHandle)> {
+            let mtm = MainThreadMarker::new().ok_or_else(|| {
+                Error::Core(cu_core::Error::InvalidArgument(
+                    "NativeOverlay::new must be called on the main thread".into(),
+                ))
+            })?;
+            autoreleasepool(|_| {
+                // Initializes AppKit if necessary, without finishing launching, activating, or
+                // changing the host application's activation policy.
+                let _application = NSApplication::sharedApplication(mtm);
+                let shared = Arc::new(Shared {
+                    mailbox: Mutex::new(Mailbox::default()),
+                    ui: MainThreadBound::new(RefCell::new(None), mtm),
+                    stop: StopCallback::new(on_stop),
+                });
+                let ui = Ui::new(mtm, Arc::downgrade(&shared))?;
+                *shared.ui.get(mtm).borrow_mut() = Some(ui);
+                let handle = NativeOverlayHandle { shared: shared.clone() };
+                Ok((Self { shared, _main_thread: PhantomData }, handle))
+            })
+        }
+
+        /// Service AppKit and the main dispatch queue for at most `duration`.
+        ///
+        /// Embedders with their own `NSApplication` run loop do not need this method. A CLI can call
+        /// it periodically on the main thread to deliver overlay commands, TTL expiry, and Stop
+        /// button events without taking over the process run loop.
+        pub fn pump(&self, duration: Duration) {
+            let Some(_mtm) = MainThreadMarker::new() else { return };
+            let until = NSDate::dateWithTimeIntervalSinceNow(duration.as_secs_f64().max(0.001));
+            autoreleasepool(|_| {
+                // SAFETY: AppKit defines this immutable process-wide run-loop mode constant.
+                let mode = unsafe { NSDefaultRunLoopMode };
+                let _ = NSRunLoop::mainRunLoop().runMode_beforeDate(mode, &until);
+            });
+        }
+    }
+
+    impl Drop for NativeOverlay {
+        fn drop(&mut self) {
+            self.shared.close();
+        }
+    }
+
+    impl NativeOverlayHandle {
+        /// Sanitize and display a command. Rapid transient commands coalesce to the latest one.
+        pub fn apply(&self, command: OverlayCommand) {
+            self.shared.change(|mailbox| mailbox.apply(command));
+        }
+
+        /// Remove the transient text, highlight, or arrow without changing persistent status.
+        pub fn clear(&self) {
+            self.shared.change(|mailbox| {
+                if mailbox.closed {
+                    false
+                } else {
+                    mailbox.clear_transient();
+                    mailbox.mark_dirty()
+                }
+            });
+        }
+
+        /// Close both panels. This is idempotent and does not invoke the stop callback.
+        pub fn close(&self) {
+            self.shared.close();
+        }
+    }
+
+    struct Shared {
+        mailbox: Mutex<Mailbox>,
+        ui: MainThreadBound<RefCell<Option<Ui>>>,
+        stop: StopCallback,
+    }
+
+    impl Shared {
+        fn change(self: &Arc<Self>, update: impl FnOnce(&mut Mailbox) -> bool) {
+            let schedule = {
+                let mut mailbox = self.mailbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                update(&mut mailbox)
+            };
+            if schedule {
+                self.schedule_drain();
+            }
+        }
+
+        fn close(self: &Arc<Self>) {
+            self.change(Mailbox::close);
+        }
+
+        fn expire(self: &Arc<Self>, generation: u64) {
+            self.change(|mailbox| mailbox.expire(generation));
+        }
+
+        fn stop(self: &Arc<Self>) {
+            // Close first so the UI is gone even if the callback panics.
+            self.close();
+            self.stop.fire();
+        }
+
+        fn schedule_drain(self: &Arc<Self>) {
+            if let Some(mtm) = MainThreadMarker::new() {
+                self.drain(mtm);
+                return;
+            }
+            let shared = self.clone();
+            DispatchQueue::main().exec_async(move || {
+                // SAFETY: blocks submitted to the main dispatch queue execute on the main thread.
+                let mtm = unsafe { MainThreadMarker::new_unchecked() };
+                shared.drain(mtm);
+            });
+        }
+
+        fn drain(self: &Arc<Self>, mtm: MainThreadMarker) {
+            let mail = {
+                let mut mailbox = self.mailbox.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                mailbox.drain()
+            };
+            autoreleasepool(|_| {
+                let expiry = {
+                    let mut slot = self.ui.get(mtm).borrow_mut();
+                    slot.as_mut().and_then(|ui| ui.render(mtm, &mail))
+                };
+                if let Some((generation, ttl)) = expiry {
+                    let when = DispatchTime::try_from(ttl).unwrap_or(DispatchTime::FOREVER);
+                    let shared = self.clone();
+                    let result = DispatchQueue::main().after(when, move || shared.expire(generation));
+                    debug_assert!(result.is_ok(), "bounded overlay TTL must be representable");
+                }
+            });
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    enum Drawing {
+        Text { bubble: Rect, style: StyleColors },
+        Highlight { rect: Rect, style: StyleColors },
+        Arrow { from: Point, to: Point, style: StyleColors },
+    }
+
+    define_class!(
+        // SAFETY: NSView's drawing contract is upheld; ivars contain only plain Rust geometry and
+        // all access is main-thread-only.
+        #[unsafe(super(NSView))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = RefCell<Option<Drawing>>]
+        struct AnnotationView;
+
+        impl AnnotationView {
+            #[unsafe(method(drawRect:))]
+            fn draw_rect(&self, _dirty_rect: NSRect) {
+                let drawing = self.ivars().borrow().clone();
+                match drawing {
+                    Some(Drawing::Text { bubble, style }) => {
+                        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                            ns_rect(bubble),
+                            10.0,
+                            10.0,
+                        );
+                        color(style.background).setFill();
+                        path.fill();
+                        color(style.accent.with_alpha_multiplier(0.75)).setStroke();
+                        path.setLineWidth(1.5);
+                        path.stroke();
+                    }
+                    Some(Drawing::Highlight { rect, style }) => {
+                        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
+                            ns_rect(rect),
+                            6.0,
+                            6.0,
+                        );
+                        color(style.accent.with_alpha_multiplier(0.12)).setFill();
+                        path.fill();
+                        color(style.accent).setStroke();
+                        path.setLineWidth(3.0);
+                        path.stroke();
+                    }
+                    Some(Drawing::Arrow { from, to, style }) => {
+                        let path = NSBezierPath::bezierPath();
+                        path.setLineWidth(4.0);
+                        path.setLineCapStyle(NSLineCapStyle::Round);
+                        path.setLineJoinStyle(NSLineJoinStyle::Round);
+                        if let Some((left, right)) = arrow_head(from, to, 15.0) {
+                            path.moveToPoint(ns_point(from));
+                            path.lineToPoint(ns_point(to));
+                            path.moveToPoint(ns_point(left));
+                            path.lineToPoint(ns_point(to));
+                            path.lineToPoint(ns_point(right));
+                        } else {
+                            path.appendBezierPathWithOvalInRect(NSRect::new(
+                                NSPoint::new(to.x - 4.0, to.y - 4.0),
+                                NSSize::new(8.0, 8.0),
+                            ));
+                        }
+                        color(style.accent).setStroke();
+                        path.stroke();
+                    }
+                    None => {}
+                }
+            }
+        }
+    );
+
+    impl AnnotationView {
+        fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(RefCell::new(None));
+            // SAFETY: standard NSView designated initializer on a freshly allocated subclass.
+            unsafe { msg_send![super(this), initWithFrame: frame] }
+        }
+
+        fn set_drawing(&self, drawing: Option<Drawing>) {
+            *self.ivars().borrow_mut() = drawing;
+            self.setNeedsDisplay(true);
+        }
+    }
+
+    define_class!(
+        // SAFETY: NSObject has no extra subclassing requirements. The weak owner prevents a cycle
+        // through the retained target and its panel.
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = Weak<Shared>]
+        struct StopTarget;
+
+        unsafe impl NSObjectProtocol for StopTarget {}
+
+        impl StopTarget {
+            #[unsafe(method(stop:))]
+            fn stop(&self, _sender: Option<&AnyObject>) {
+                if let Some(shared) = self.ivars().upgrade() {
+                    shared.stop();
+                }
+            }
+        }
+    );
+
+    impl StopTarget {
+        fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(shared);
+            // SAFETY: plain NSObject initializer on a freshly allocated instance.
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    struct ScreenLayout {
+        annotation_frame: Rect,
+        control_frame: Rect,
+        annotation_global: Rect,
+        space: CoordinateSpace,
+    }
+
+    struct Ui {
+        annotation_panel: Retained<NSPanel>,
+        annotation_view: Retained<AnnotationView>,
+        text_label: Retained<NSTextField>,
+        highlight_label: Retained<NSTextField>,
+        control_panel: Retained<NSPanel>,
+        status_label: Retained<NSTextField>,
+        _stop_target: Retained<StopTarget>,
+        layout: ScreenLayout,
+        rendered_generation: u64,
+        closed: bool,
+    }
+
+    impl Ui {
+        fn new(mtm: MainThreadMarker, shared: Weak<Shared>) -> Result<Self> {
+            let layout = screen_layout(mtm).ok_or_else(|| {
+                Error::Core(cu_core::Error::NotFound("no displays available for the native overlay".into()))
+            })?;
+            let annotation_panel = make_panel(mtm, layout.annotation_frame, true, Rgba::new(0, 0, 0, 0));
+            let control_panel = make_panel(mtm, layout.control_frame, false, Rgba::BACKGROUND);
+            control_panel.setLevel(NSStatusWindowLevel + 1);
+
+            let view_frame = NSRect::new(
+                NSPoint::new(0.0, 0.0),
+                NSSize::new(layout.annotation_frame.width, layout.annotation_frame.height),
+            );
+            let annotation_view = AnnotationView::new(mtm, view_frame);
+            annotation_view.setAutoresizingMask(
+                objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
+                    | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            annotation_panel.setContentView(Some(&annotation_view));
+
+            let text_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+            text_label.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+            text_label.setMaximumNumberOfLines(8);
+            text_label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            text_label.setAlignment(NSTextAlignment::Left);
+            text_label.setHidden(true);
+            annotation_view.addSubview(&text_label);
+
+            let highlight_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            highlight_label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+            highlight_label.setMaximumNumberOfLines(1);
+            highlight_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            highlight_label.setAlignment(NSTextAlignment::Center);
+            highlight_label.setHidden(true);
+            annotation_view.addSubview(&highlight_label);
+
+            let status_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            status_label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+            status_label.setTextColor(Some(&color(Rgba::FOREGROUND)));
+            status_label.setMaximumNumberOfLines(1);
+            status_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            status_label.setFrame(NSRect::new(NSPoint::new(14.0, 13.0), NSSize::new(304.0, 22.0)));
+
+            let stop_target = StopTarget::new(mtm, shared);
+            // SAFETY: StopTarget implements the provided selector and remains retained by Ui.
+            let stop_button = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &NSString::from_str("Stop"),
+                    Some(&stop_target),
+                    Some(sel!(stop:)),
+                    mtm,
+                )
+            };
+            stop_button.setFrame(NSRect::new(NSPoint::new(332.0, 9.0), NSSize::new(74.0, 30.0)));
+
+            let content = control_panel.contentView().ok_or_else(|| {
+                Error::Core(cu_core::Error::Other("AppKit control panel has no content view".into()))
+            })?;
+            content.addSubview(&status_label);
+            content.addSubview(&stop_button);
+            control_panel.orderFrontRegardless();
+
+            Ok(Self {
+                annotation_panel,
+                annotation_view,
+                text_label,
+                highlight_label,
+                control_panel,
+                status_label,
+                _stop_target: stop_target,
+                layout,
+                rendered_generation: 0,
+                closed: false,
+            })
+        }
+
+        /// Returns a new expiry when a different transient generation was rendered.
+        fn render(&mut self, mtm: MainThreadMarker, mail: &Mail) -> Option<(u64, Duration)> {
+            if self.closed {
+                return None;
+            }
+            if mail.closed {
+                self.close();
+                return None;
+            }
+            if let Some(layout) = screen_layout(mtm) {
+                self.layout = layout;
+            }
+            self.annotation_panel.setFrame_display(ns_rect(self.layout.annotation_frame), true);
+            self.control_panel.setFrame_display(ns_rect(self.layout.control_frame), true);
+            self.status_label.setStringValue(&NSString::from_str(&mail.status));
+            self.control_panel.orderFrontRegardless();
+
+            if mail.generation == self.rendered_generation {
+                return None;
+            }
+            self.rendered_generation = mail.generation;
+            let Some(transient) = &mail.transient else {
+                self.text_label.setHidden(true);
+                self.highlight_label.setHidden(true);
+                self.annotation_view.set_drawing(None);
+                self.annotation_panel.orderOut(None);
+                return None;
+            };
+
+            let drawing = match &transient.command {
+                DrawCommand::Text { text, at, style } => {
+                    let global = text_bubble(text, *at, self.layout.annotation_global);
+                    let bubble = self.layout.space.rect(global)?;
+                    let label_frame = inset(ns_rect(bubble), 12.0, 8.0);
+                    self.text_label.setStringValue(&NSString::from_str(text));
+                    self.text_label.setTextColor(Some(&color(style.foreground)));
+                    self.text_label.setFrame(label_frame);
+                    self.text_label.setHidden(false);
+                    self.highlight_label.setHidden(true);
+                    Drawing::Text { bubble, style: *style }
+                }
+                DrawCommand::Highlight { rect, label, style } => {
+                    let rect = self.layout.space.rect(*rect)?;
+                    self.text_label.setHidden(true);
+                    if let Some(label) = label.as_deref().filter(|label| !label.is_empty()) {
+                        let width = (label.chars().count() as f64 * 7.0 + 20.0).clamp(60.0, 320.0);
+                        let local = NSRect::new(
+                            NSPoint::new(rect.x, rect.y + rect.height + 6.0),
+                            NSSize::new(width, 24.0),
+                        );
+                        self.highlight_label.setStringValue(&NSString::from_str(label));
+                        self.highlight_label.setTextColor(Some(&color(style.foreground)));
+                        self.highlight_label.setBackgroundColor(Some(&color(style.background)));
+                        self.highlight_label.setDrawsBackground(true);
+                        self.highlight_label.setFrame(local);
+                        self.highlight_label.setHidden(false);
+                    } else {
+                        self.highlight_label.setHidden(true);
+                    }
+                    Drawing::Highlight { rect, style: *style }
+                }
+                DrawCommand::Arrow { from, to, style } => {
+                    self.text_label.setHidden(true);
+                    self.highlight_label.setHidden(true);
+                    let from = self.layout.space.point(*from)?;
+                    let to = self.layout.space.point(*to)?;
+                    Drawing::Arrow { from, to, style: *style }
+                }
+            };
+            self.annotation_view.set_drawing(Some(drawing));
+            self.annotation_panel.orderFrontRegardless();
+            Some((mail.generation, transient.ttl))
+        }
+
+        fn close(&mut self) {
+            if self.closed {
+                return;
+            }
+            self.closed = true;
+            self.annotation_panel.close();
+            self.control_panel.close();
+        }
+    }
+
+    impl Drop for Ui {
+        fn drop(&mut self) {
+            self.close();
+        }
+    }
+
+    fn make_panel(
+        mtm: MainThreadMarker,
+        frame: Rect,
+        ignores_mouse: bool,
+        background: Rgba,
+    ) -> Retained<NSPanel> {
+        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+            NSPanel::alloc(mtm),
+            ns_rect(frame),
+            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        // SAFETY: we hold our own strong reference, so AppKit must not release it on close.
+        unsafe { panel.setReleasedWhenClosed(false) };
+        panel.setOpaque(false);
+        panel.setBackgroundColor(Some(&color(background)));
+        panel.setLevel(NSStatusWindowLevel);
+        panel.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+        panel.setAnimationBehavior(NSWindowAnimationBehavior::None);
+        panel.setHidesOnDeactivate(false);
+        panel.setMovable(false);
+        panel.setMovableByWindowBackground(false);
+        panel.setIgnoresMouseEvents(ignores_mouse);
+        panel.setExcludedFromWindowsMenu(true);
+        panel.setFloatingPanel(true);
+        panel.setBecomesKeyOnlyIfNeeded(true);
+        panel
+    }
+
+    fn screen_layout(mtm: MainThreadMarker) -> Option<ScreenLayout> {
+        let screens = NSScreen::screens(mtm);
+        let primary = screens.firstObject()?;
+        let primary_frame = from_ns_rect(primary.frame());
+        let primary_top = primary_frame.y + primary_frame.height;
+        let mut union = primary_frame;
+        for screen in screens.iter().skip(1) {
+            union = union.union(&from_ns_rect(screen.frame()));
+        }
+        let status_screen = NSScreen::mainScreen(mtm).unwrap_or(primary);
+        let visible = from_ns_rect(status_screen.visibleFrame());
+        let control_frame = top_centered_frame(visible, CONTROL_WIDTH, CONTROL_HEIGHT);
+        let annotation_global =
+            Rect::new(union.x, primary_top - union.y - union.height, union.width, union.height);
+        Some(ScreenLayout {
+            annotation_frame: union,
+            control_frame,
+            annotation_global,
+            space: CoordinateSpace { panel_x: union.x, panel_y: union.y, primary_top },
+        })
+    }
+
+    fn color(rgba: Rgba) -> Retained<NSColor> {
+        NSColor::colorWithSRGBRed_green_blue_alpha(
+            f64::from(rgba.red) / 255.0,
+            f64::from(rgba.green) / 255.0,
+            f64::from(rgba.blue) / 255.0,
+            f64::from(rgba.alpha) / 255.0,
+        )
+    }
+
+    fn ns_point(point: Point) -> NSPoint {
+        NSPoint::new(point.x, point.y)
+    }
+
+    fn ns_rect(rect: Rect) -> NSRect {
+        NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.width, rect.height))
+    }
+
+    fn from_ns_rect(rect: NSRect) -> Rect {
+        Rect::new(rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+    }
+
+    fn inset(rect: NSRect, horizontal: f64, vertical: f64) -> NSRect {
+        NSRect::new(
+            NSPoint::new(rect.origin.x + horizontal, rect.origin.y + vertical),
+            NSSize::new(
+                (rect.size.width - horizontal * 2.0).max(1.0),
+                (rect.size.height - vertical * 2.0).max(1.0),
+            ),
+        )
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    use super::{Duration, OverlayCommand};
+    use crate::error::{Error, Result};
+
+    /// Unsupported non-macOS fallback type; construction always returns an error.
+    #[derive(Debug)]
+    pub struct NativeOverlay;
+
+    /// Non-macOS handles are never successfully constructed.
+    #[derive(Clone, Debug)]
+    pub struct NativeOverlayHandle;
+
+    impl NativeOverlay {
+        /// Native overlays require macOS AppKit.
+        pub fn new(on_stop: impl FnOnce() + Send + 'static) -> Result<(Self, NativeOverlayHandle)> {
+            drop(on_stop);
+            Err(Error::Core(cu_core::Error::Unsupported(
+                "native overlays are only available on macOS".into(),
+            )))
+        }
+
+        /// Non-macOS fallback; there is no AppKit run loop to service.
+        pub fn pump(&self, _duration: Duration) {}
+    }
+
+    impl NativeOverlayHandle {
+        pub fn apply(&self, _command: OverlayCommand) {}
+        pub fn clear(&self) {}
+        pub fn close(&self) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::*;
+
+    fn text(value: &str) -> OverlayCommand {
+        OverlayCommand::Text { text: value.into(), at: None, style: OverlayStyle::default(), ttl_ms: 1_000 }
+    }
+
+    fn arrow(y: f64) -> OverlayCommand {
+        OverlayCommand::Arrow {
+            from: Point::new(0.0, y),
+            to: Point::new(100.0, y),
+            style: OverlayStyle::default(),
+            ttl_ms: 1_000,
+        }
+    }
+
+    #[test]
+    fn parses_hex_colors_without_indexing_non_utf8_text() {
+        assert_eq!(Rgba::parse("#fff"), Some(Rgba::new(255, 255, 255, 255)));
+        assert_eq!(Rgba::parse("#1234"), Some(Rgba::new(0x22, 0x33, 0x44, 0x11)));
+        assert_eq!(Rgba::parse("#CC101014"), Some(Rgba::BACKGROUND));
+        assert_eq!(Rgba::parse(" #7c5Cff "), Some(Rgba::ACCENT));
+        for invalid in ["", "ffffff", "#12", "#ggg", "#ééé", "#0011223344"] {
+            assert_eq!(Rgba::parse(invalid), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn validates_and_normalizes_geometry() {
+        assert_eq!(normalized_rect(Rect::new(10.0, 20.0, -4.0, -8.0)), Some(Rect::new(6.0, 12.0, 4.0, 8.0)));
+        assert_eq!(normalized_rect(Rect::new(0.0, 0.0, 0.0, 2.0)), None);
+        assert_eq!(normalized_rect(Rect::new(f64::NAN, 0.0, 1.0, 1.0)), None);
+
+        let space = CoordinateSpace { panel_x: -100.0, panel_y: -50.0, primary_top: 1_000.0 };
+        assert_eq!(space.point(Point::new(20.0, 30.0)), Some(Point::new(120.0, 1_020.0)));
+        assert_eq!(space.rect(Rect::new(20.0, 30.0, 40.0, 50.0)), Some(Rect::new(120.0, 970.0, 40.0, 50.0)));
+    }
+
+    #[test]
+    fn positions_controls_and_arrow_heads() {
+        let frame = top_centered_frame(Rect::new(0.0, 0.0, 1_000.0, 800.0), 400.0, 50.0);
+        assert_eq!(frame, Rect::new(300.0, 738.0, 400.0, 50.0));
+        let (left, right) = arrow_head(Point::new(0.0, 0.0), Point::new(100.0, 0.0), 10.0).unwrap();
+        assert_eq!(left, Point::new(90.0, 5.5));
+        assert_eq!(right, Point::new(90.0, -5.5));
+        assert_eq!(arrow_head(Point::ZERO, Point::ZERO, 10.0), None);
+    }
+
+    #[test]
+    fn mailbox_coalesces_transients_and_preserves_status() {
+        let mut mailbox = Mailbox::default();
+        assert!(mailbox.apply(OverlayCommand::Status { text: "Working".into() }));
+        assert!(!mailbox.apply(text("first")));
+        assert!(!mailbox.apply(text("latest")));
+        assert!(mailbox.scheduled);
+
+        let mail = mailbox.drain();
+        assert_eq!(mail.status, "Working");
+        assert!(!mailbox.scheduled);
+        let Some(Transient { command: DrawCommand::Text { text, .. }, .. }) = mail.transient else {
+            panic!("latest text was not retained");
+        };
+        assert_eq!(text, "latest");
+    }
+
+    #[test]
+    fn stale_expiry_cannot_clear_a_newer_drawing() {
+        let mut mailbox = Mailbox::default();
+        assert!(mailbox.apply(arrow(1.0)));
+        let first = mailbox.drain().generation;
+        assert!(mailbox.apply(OverlayCommand::Clear));
+        let cleared = mailbox.drain().generation;
+        assert!(mailbox.apply(arrow(2.0)));
+        let current = mailbox.drain().generation;
+
+        assert!(!mailbox.expire(first));
+        assert!(!mailbox.expire(cleared));
+        assert!(mailbox.transient.is_some());
+        assert!(mailbox.expire(current));
+        assert!(mailbox.transient.is_none());
+        assert!(!mailbox.expire(current));
+    }
+
+    #[test]
+    fn close_is_terminal_and_idempotent() {
+        let mut mailbox = Mailbox::default();
+        assert!(mailbox.apply(text("visible")));
+        // The pending drain will observe closure; no duplicate main-queue submission is needed.
+        assert!(!mailbox.close());
+        let mail = mailbox.drain();
+        assert!(mail.closed);
+        assert!(mail.transient.is_none());
+        assert!(!mailbox.close());
+        assert!(!mailbox.apply(text("ignored")));
+        assert!(!mailbox.expire(0));
+
+        let mut idle = Mailbox::default();
+        assert!(idle.close());
+        assert!(idle.drain().closed);
+    }
+
+    #[test]
+    fn stop_callback_runs_at_most_once() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let callback = StopCallback::new(move || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        });
+        callback.fire();
+        callback.fire();
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn handle_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<NativeOverlayHandle>();
+    }
+}
