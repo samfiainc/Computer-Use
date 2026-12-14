@@ -841,20 +841,28 @@ impl EventParser {
                 MAX_HANDLED_CALLS,
             );
             if call.invalid {
+                events.push(ProviderEvent::ActionRejected {
+                    call_id: call.call_id,
+                    message: "OpenAI function call arguments exceed 1 MiB".into(),
+                });
                 continue;
             }
             if call.name.as_deref() != Some(COMPUTER_ACTION_TOOL) {
-                events.push(ProviderEvent::Error(format!(
-                    "unsupported OpenAI function call: {}",
-                    call.name.as_deref().unwrap_or("<missing>")
-                )));
+                events.push(ProviderEvent::ActionRejected {
+                    call_id: call.call_id,
+                    message: format!(
+                        "unsupported OpenAI function call: {}",
+                        call.name.as_deref().unwrap_or("<missing>")
+                    ),
+                });
                 continue;
             }
             match serde_json::from_str::<ProposedAction>(&call.arguments) {
                 Ok(action) => events.push(ProviderEvent::Action { call_id: call.call_id, action }),
-                Err(error) => {
-                    events.push(ProviderEvent::Error(format!("invalid computer_action arguments: {error}")))
-                }
+                Err(error) => events.push(ProviderEvent::ActionRejected {
+                    call_id: call.call_id,
+                    message: format!("invalid computer_action arguments: {error}"),
+                }),
             }
         }
         events
@@ -937,7 +945,36 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
     use super::*;
+
+    async fn recv_json<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> Value
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        let message = tokio::time::timeout(Duration::from_secs(2), socket.next())
+            .await
+            .expect("websocket receive timed out")
+            .expect("websocket ended unexpectedly")
+            .expect("websocket receive failed");
+        match message {
+            Message::Text(text) => serde_json::from_str(text.as_str()).expect("invalid test JSON"),
+            other => panic!("unexpected websocket message: {other:?}"),
+        }
+    }
+
+    async fn send_json<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>, value: Value)
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Text(value.to_string().into())))
+            .await
+            .expect("websocket send timed out")
+            .expect("websocket send failed");
+    }
 
     #[test]
     fn pcm_codec_is_little_endian_and_rejects_partial_samples() {
@@ -1102,7 +1139,10 @@ mod tests {
         });
         let events = parser.parse(&bad.to_string());
         assert_eq!(events.len(), 1);
-        assert!(matches!(events[0], ProviderEvent::Error(_)));
+        assert!(matches!(
+            &events[0],
+            ProviderEvent::ActionRejected { call_id, .. } if call_id == "bad"
+        ));
 
         let good = json!({
             "type": "response.function_call_arguments.done",
@@ -1129,6 +1169,131 @@ mod tests {
         let mut parser = EventParser::default();
         let event = parser.parse(&"x".repeat(MAX_EVENT_BYTES + 1));
         assert!(matches!(event.as_slice(), [ProviderEvent::Error(_)]));
+    }
+
+    #[test]
+    fn loopback_transport_grounds_frames_and_prunes_the_previous_item() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        assert!(address.ip().is_loopback());
+        let (report_tx, report_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let (stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                    .await
+                    .expect("accept timed out")
+                    .unwrap();
+                let mut authorized = false;
+                let mut socket = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+                        authorized = request
+                            .headers()
+                            .get("Authorization")
+                            .and_then(|value| value.to_str().ok())
+                            == Some("Bearer test-key");
+                        Ok(response)
+                    }),
+                )
+                .await
+                .expect("websocket upgrade timed out")
+                .unwrap();
+                report_tx.send(json!({"authorized": authorized})).unwrap();
+
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // session.update
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // text item
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // response.create
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // first image
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // delete first image
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // second image
+
+                send_json(&mut socket, json!({
+                    "type": "response.function_call_arguments.done",
+                    "call_id": "call-loopback",
+                    "name": "computer_action",
+                    "arguments": "{\"type\":\"computer\",\"action\":{\"type\":\"click\",\"at\":{\"x\":12,\"y\":34}}}"
+                }))
+                .await;
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // tool output
+                report_tx.send(recv_json(&mut socket).await).unwrap(); // response.create
+                tokio::time::timeout(Duration::from_secs(2), socket.close(None))
+                    .await
+                    .expect("websocket close timed out")
+                    .unwrap();
+            });
+        });
+
+        let provider = OpenAiProvider::new("test-key").with_endpoint(format!("ws://{address}/realtime"));
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let connection = provider
+            .connect(
+                &RealtimeConfig {
+                    model: "test-model".into(),
+                    voice: "marin".into(),
+                    instructions: "test only".into(),
+                },
+                Arc::new(move |event| event_tx.send(event).unwrap()),
+            )
+            .unwrap();
+
+        assert_eq!(report_rx.recv_timeout(Duration::from_secs(2)).unwrap(), json!({"authorized": true}));
+        assert_eq!(report_rx.recv_timeout(Duration::from_secs(2)).unwrap()["type"], "session.update");
+
+        connection.send(ProviderCommand::Text("hello".into())).unwrap();
+        assert_eq!(
+            report_rx.recv_timeout(Duration::from_secs(2)).unwrap()["type"],
+            "conversation.item.create"
+        );
+        assert_eq!(report_rx.recv_timeout(Duration::from_secs(2)).unwrap()["type"], "response.create");
+
+        for sequence in [1, 2] {
+            connection
+                .send(ProviderCommand::Image {
+                    jpeg_base64: "anBlZw".into(),
+                    width: 10,
+                    height: 20,
+                    sequence,
+                    bounds: cu_core::Rect::new(100.0, 200.0, 1_000.0, 2_000.0),
+                })
+                .unwrap();
+            if sequence == 2 {
+                let delete = report_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert_eq!(delete["type"], "conversation.item.delete");
+                assert_eq!(delete["item_id"], "skydive-frame-1");
+            }
+            let image = report_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(image["type"], "conversation.item.create");
+            assert_eq!(image["item"]["id"], format!("skydive-frame-{sequence}"));
+            assert!(image["item"]["content"][0]["text"].as_str().unwrap().contains("global logical"));
+        }
+
+        let action = event_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            action,
+            ProviderEvent::Action { ref call_id, action: ProposedAction::Computer { .. } }
+                if call_id == "call-loopback"
+        ));
+        connection
+            .send(ProviderCommand::ToolResult {
+                call_id: "call-loopback".into(),
+                output: "{\"ok\":true}".into(),
+            })
+            .unwrap();
+        let output = report_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(output["item"]["call_id"], "call-loopback");
+        assert_eq!(report_rx.recv_timeout(Duration::from_secs(2)).unwrap()["type"], "response.create");
+
+        loop {
+            match event_rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+                ProviderEvent::Closed => break,
+                ProviderEvent::Error(message) => panic!("unexpected provider error: {message}"),
+                _ => {}
+            }
+        }
+        connection.close().unwrap();
+        server.join().unwrap();
     }
 
     #[test]

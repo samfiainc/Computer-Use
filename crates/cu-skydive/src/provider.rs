@@ -76,6 +76,8 @@ pub enum ProviderEvent {
     AudioDelta(Vec<i16>),
     /// A complete, parsed tool call.
     Action { call_id: String, action: ProposedAction },
+    /// A complete call that failed validation and must receive an error result without execution.
+    ActionRejected { call_id: String, message: String },
     /// The model finished the current response.
     ResponseDone,
     /// A provider or transport failure.

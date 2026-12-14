@@ -435,6 +435,18 @@ fn provider_callback(shared: Weak<Shared>) -> ProviderCallback {
                     );
                 }
             }
+            ProviderEvent::ActionRejected { call_id, message } => {
+                if call_id.is_empty() || call_id.len() > 1_024 {
+                    return;
+                }
+                let Some(generation) = shared.admit_call(&call_id) else { return };
+                let message = bounded(message, 2 * 1024);
+                let output = serde_json::json!({ "ok": false, "error": message }).to_string();
+                if let Err(error) = shared.send_tool_result(generation, call_id.clone(), output) {
+                    shared.events.emit(SessionEvent::Error { message: error.to_string() });
+                }
+                shared.events.emit(SessionEvent::ActionFinished { call_id, ok: false, message });
+            }
             ProviderEvent::ResponseDone => {
                 if shared.turn_is_open() {
                     let state = if shared.pending_actions.load(Ordering::Acquire) == 0 {
@@ -820,6 +832,29 @@ mod tests {
         assert_eq!(computer.release_all_count(), 1);
         assert_eq!(handle.state(), SessionState::Stopped);
         assert!(handle.send_text("no").is_err());
+    }
+
+    #[test]
+    fn rejected_calls_return_errors_without_computer_input() {
+        let provider = MockProvider::new();
+        let computer = MockComputer::new();
+        let session = Session::connect(provider.clone(), computer.backend(), config()).unwrap();
+        session.handle().send_text("invalid").unwrap();
+        provider
+            .emit(ProviderEvent::ActionRejected {
+                call_id: "invalid-call".into(),
+                message: "invalid arguments".into(),
+            })
+            .unwrap();
+        wait_for(
+            &session,
+            |event| matches!(event, SessionEvent::ActionFinished { call_id, ok: false, .. } if call_id == "invalid-call"),
+        );
+        assert!(computer.events().is_empty());
+        assert!(provider.commands().iter().any(|command| {
+            matches!(command, ProviderCommand::ToolResult { call_id, output }
+                if call_id == "invalid-call" && output.contains("invalid arguments"))
+        }));
     }
 
     #[test]
