@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use cu_core::{Action, Backend};
+use cu_core::{Action, Backend, Rect};
 
 use crate::executor::{failure_message, perform};
 use crate::provider::ProviderCallback;
@@ -176,16 +176,45 @@ impl SessionHandle {
         self.shared.send(ProviderCommand::Audio(wire))
     }
 
-    /// Offer one encoded JPEG frame. Frame producers should coalesce before calling this method.
+    /// Offer one encoded JPEG frame whose coordinate rectangle starts at `(0, 0)` and has the
+    /// encoded dimensions. Prefer [`push_image_with_bounds`](Self::push_image_with_bounds) for
+    /// captured displays, especially Retina or downscaled frames. Producers should coalesce frames.
     pub fn push_image(&self, jpeg_base64: String, width: u32, height: u32, sequence: u64) -> Result<()> {
+        self.push_image_with_bounds(
+            jpeg_base64,
+            width,
+            height,
+            sequence,
+            Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+        )
+    }
+
+    /// Offer one encoded JPEG frame and its global logical coordinate rectangle.
+    pub fn push_image_with_bounds(
+        &self,
+        jpeg_base64: String,
+        width: u32,
+        height: u32,
+        sequence: u64,
+        bounds: Rect,
+    ) -> Result<()> {
         self.ensure_active()?;
         if width == 0 || height == 0 {
             return Err(Error::InvalidConfig("image dimensions must be non-zero".into()));
         }
+        if !bounds.x.is_finite()
+            || !bounds.y.is_finite()
+            || !bounds.width.is_finite()
+            || !bounds.height.is_finite()
+            || bounds.width <= 0.0
+            || bounds.height <= 0.0
+        {
+            return Err(Error::InvalidConfig("image bounds must be finite and non-empty".into()));
+        }
         if jpeg_base64.len() > MAX_IMAGE_BYTES {
             return Err(Error::InvalidConfig("encoded image exceeds 16 MiB".into()));
         }
-        self.shared.send(ProviderCommand::Image { jpeg_base64, width, height, sequence })
+        self.shared.send(ProviderCommand::Image { jpeg_base64, width, height, sequence, bounds })
     }
 
     /// Commit the current utterance when the provider uses manual endpointing.
@@ -202,8 +231,7 @@ impl SessionHandle {
         if self.shared.stopped.load(Ordering::Acquire) {
             return false;
         }
-        self.shared.cancellation.cancel();
-        self.shared.close_turn();
+        self.shared.invalidate_turn();
         if let Some(connection) = self.shared.connection.get() {
             let _ = connection.send(ProviderCommand::CancelResponse);
         }
@@ -228,15 +256,14 @@ impl SessionHandle {
     }
 
     fn begin_turn(&self) -> Result<()> {
-        self.shared.cancellation.begin_turn();
-        self.shared.close_turn();
+        self.shared.replace_turn();
         if let Some(connection) = self.shared.connection.get() {
             let _ = connection.send(ProviderCommand::CancelResponse);
         }
         self.shared.release_all();
         self.shared.events.emit(SessionEvent::PlaybackClear);
         self.shared.events.emit(SessionEvent::Overlay { command: OverlayCommand::Clear });
-        self.shared.open_turn();
+        self.shared.open_replacement_turn();
         Ok(())
     }
 }
@@ -247,6 +274,9 @@ impl Shared {
     }
 
     fn set_state(&self, state: SessionState) {
+        if self.stopped.load(Ordering::Acquire) && state != SessionState::Stopped {
+            return;
+        }
         let code = state_code(state);
         if self.state.swap(code, Ordering::AcqRel) != code {
             self.events.emit(SessionEvent::State { state });
@@ -269,29 +299,49 @@ impl Shared {
         }
     }
 
-    fn open_turn(&self) {
+    fn replace_turn(&self) {
         let mut turn = lock(&self.turn);
-        turn.open = true;
+        self.cancellation.begin_turn();
+        turn.open = false;
         turn.call_ids.clear();
     }
 
-    fn close_turn(&self) {
+    fn invalidate_turn(&self) {
         let mut turn = lock(&self.turn);
+        self.cancellation.cancel();
         turn.open = false;
         turn.call_ids.clear();
+    }
+
+    fn open_replacement_turn(&self) {
+        let mut turn = lock(&self.turn);
+        if !self.stopped.load(Ordering::Acquire) {
+            turn.open = true;
+            turn.call_ids.clear();
+        }
     }
 
     fn turn_is_open(&self) -> bool {
         lock(&self.turn).open
     }
 
-    fn admit_call(&self, call_id: &str) -> bool {
+    fn admit_call(&self, call_id: &str) -> Option<u64> {
         let mut turn = lock(&self.turn);
         if !turn.open || turn.call_ids.contains(call_id) || turn.call_ids.len() >= MAX_CALL_IDS_PER_TURN {
-            return false;
+            return None;
         }
         turn.call_ids.insert(call_id.to_owned());
-        true
+        Some(self.cancellation.generation())
+    }
+
+    fn send_tool_result(&self, generation: u64, call_id: String, output: String) -> Result<bool> {
+        let _turn = lock(&self.turn);
+        if !_turn.open || self.cancellation.checkpoint(generation).is_err() {
+            return Ok(false);
+        }
+        self.send(ProviderCommand::ToolResult { call_id, output })?;
+        self.set_state(SessionState::Responding);
+        Ok(true)
     }
 
     fn release_all(&self) {
@@ -305,7 +355,7 @@ impl Shared {
             return Ok(());
         }
         self.cancellation.stop();
-        self.close_turn();
+        self.invalidate_turn();
         if close_provider {
             if let Some(connection) = self.connection.get() {
                 let _ = connection.close();
@@ -359,17 +409,14 @@ fn provider_callback(shared: Weak<Shared>) -> ProviderCallback {
                 }
             }
             ProviderEvent::Action { call_id, action } => {
-                if call_id.is_empty() || call_id.len() > 1_024 || !shared.admit_call(&call_id) {
+                if call_id.is_empty() || call_id.len() > 1_024 {
                     return;
                 }
+                let Some(generation) = shared.admit_call(&call_id) else { return };
                 let description = action_description(&action);
                 shared.events.emit(SessionEvent::ActionStarted { call_id: call_id.clone(), description });
                 shared.pending_actions.fetch_add(1, Ordering::AcqRel);
-                let request = ActionRequest {
-                    generation: shared.cancellation.generation(),
-                    call_id: call_id.clone(),
-                    action,
-                };
+                let request = ActionRequest { generation, call_id: call_id.clone(), action };
                 if let Err(error) = shared.actions.try_send(request) {
                     shared.pending_actions.fetch_sub(1, Ordering::AcqRel);
                     let message = match error {
@@ -381,10 +428,11 @@ fn provider_callback(shared: Weak<Shared>) -> ProviderCallback {
                         ok: false,
                         message: message.into(),
                     });
-                    let _ = shared.send(ProviderCommand::ToolResult {
+                    let _ = shared.send_tool_result(
+                        generation,
                         call_id,
-                        output: format!(r#"{{"ok":false,"error":"{message}"}}"#),
-                    });
+                        format!(r#"{{"ok":false,"error":"{message}"}}"#),
+                    );
                 }
             }
             ProviderEvent::ResponseDone => {
@@ -430,6 +478,12 @@ fn finish_request(shared: &Shared, request: ActionRequest) {
     let ActionRequest { generation, call_id, action } = request;
     let result = execute(shared, generation, &action);
     let ok = result.is_ok();
+    if result.is_err()
+        && matches!(action, ProposedAction::Computer { .. })
+        && shared.cancellation.checkpoint(generation).is_ok()
+    {
+        shared.release_all();
+    }
     let message = match &result {
         Ok(()) => match &action {
             ProposedAction::Finish { summary } => summary.clone(),
@@ -442,24 +496,17 @@ fn finish_request(shared: &Shared, request: ActionRequest) {
             shared.events.emit(SessionEvent::ResponseText { delta: bounded(summary.clone(), 4 * 1024) });
         }
     }
-    shared.events.emit(SessionEvent::ActionFinished {
-        call_id: call_id.clone(),
-        ok,
-        message: bounded(message.clone(), 2 * 1024),
-    });
     shared.pending_actions.fetch_sub(1, Ordering::AcqRel);
 
-    if shared.cancellation.checkpoint(generation).is_ok() && shared.turn_is_open() {
-        let output = if ok {
-            serde_json::json!({ "ok": true, "result": message }).to_string()
-        } else {
-            serde_json::json!({ "ok": false, "error": message }).to_string()
-        };
-        if let Err(error) = shared.send(ProviderCommand::ToolResult { call_id, output }) {
-            shared.events.emit(SessionEvent::Error { message: error.to_string() });
-        }
-        shared.set_state(SessionState::Responding);
+    let output = if ok {
+        serde_json::json!({ "ok": true, "result": message }).to_string()
+    } else {
+        serde_json::json!({ "ok": false, "error": message }).to_string()
+    };
+    if let Err(error) = shared.send_tool_result(generation, call_id.clone(), output) {
+        shared.events.emit(SessionEvent::Error { message: error.to_string() });
     }
+    shared.events.emit(SessionEvent::ActionFinished { call_id, ok, message: bounded(message, 2 * 1024) });
 }
 
 fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<()> {
@@ -699,7 +746,6 @@ mod tests {
         provider.emit(event.clone()).unwrap();
         provider.emit(event).unwrap();
         wait_for(&session, |event| matches!(event, SessionEvent::ActionFinished { ok: true, .. }));
-        std::thread::sleep(Duration::from_millis(20));
         assert_eq!(computer.events().len(), 1);
     }
 

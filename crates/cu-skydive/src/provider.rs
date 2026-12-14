@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cu_core::Action;
+use cu_core::{Action, Rect};
 use serde::{Deserialize, Serialize};
 
 use crate::{AudioChunk, OverlayCommand, Result};
@@ -47,8 +47,9 @@ pub enum ProposedAction {
 pub enum ProviderCommand {
     /// Append mono PCM microphone audio.
     Audio(AudioChunk),
-    /// Supply a new JPEG frame. `jpeg_base64` contains no data-URL prefix.
-    Image { jpeg_base64: String, width: u32, height: u32, sequence: u64 },
+    /// Supply a new JPEG frame. `jpeg_base64` contains no data-URL prefix, `width` and `height`
+    /// describe the encoded image, and `bounds` describes its global logical coordinate rectangle.
+    Image { jpeg_base64: String, width: u32, height: u32, sequence: u64, bounds: Rect },
     /// Submit a complete typed turn.
     Text(String),
     /// Mark the current microphone utterance complete when manual commit is used.
