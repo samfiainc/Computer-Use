@@ -47,6 +47,19 @@ pub enum ProposedAction {
     Press { name: String },
     /// Quit the running app whose name matches `name`.
     QuitApp { name: String },
+    /// Focus the element labeled `field` (accessibility), then type `text`.
+    TypeInto { field: String, text: String, submit: bool },
+    /// Move an app's front window (frontmost app when `app` is `None`) to a display and
+    /// placement; see [`crate::automation::pick_display`] and [`crate::automation::Placement`].
+    MoveWindow { app: Option<String>, display: String, placement: String },
+    /// Music player or volume control, parsed by [`crate::automation::Media::parse`].
+    Media { command: String },
+    /// Replace the clipboard text.
+    SetClipboard { text: String },
+    /// Return the clipboard text to the model.
+    ReadClipboard,
+    /// Run app-automation AppleScript (shell escapes are rejected).
+    AppleScript { script: String },
 }
 
 /// Commands sent to a streaming model. Audio and image payloads are never persisted by this crate.

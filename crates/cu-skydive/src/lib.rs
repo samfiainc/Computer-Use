@@ -6,6 +6,7 @@
 //! native AppKit overlays, and the guarded real system backend.
 
 mod audio;
+pub mod automation;
 mod cancel;
 mod error;
 mod event;

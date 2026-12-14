@@ -82,6 +82,13 @@ pub enum OverlayCommand {
         #[serde(default = "default_ttl")]
         ttl_ms: u32,
     },
+    /// Let the user draw freehand with the mouse (`enabled`), or give the screen back. While
+    /// enabled the annotation layer captures mouse input. Strokes stay until `Clear`.
+    Pen {
+        enabled: bool,
+        #[serde(default)]
+        color: Option<String>,
+    },
     /// Replace the persistent session status shown by the control bar.
     Status { text: String },
     /// Remove all transient drawings.
@@ -112,6 +119,8 @@ impl OverlayCommand {
                 *ttl_ms = (*ttl_ms).clamp(100, 60_000);
             }
             OverlayCommand::Status { text } => truncate_utf8(text, 256),
+            OverlayCommand::Pen { color: Some(color), .. } => truncate_utf8(color, 16),
+            OverlayCommand::Pen { .. } => {}
             OverlayCommand::Clear => {}
         }
         self

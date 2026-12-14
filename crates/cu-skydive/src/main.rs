@@ -284,6 +284,8 @@ fn run(args: Args) -> Result<(), String> {
     };
 
     let capture_backend = backend.clone();
+    // AppleScript, window moves, media, and clipboard bypass the input guard: same consent.
+    cu_skydive::automation::set_enabled(args.allow_real_input);
     let app_index = if args.provider == ProviderKind::Kimi { AppIndex::scan() } else { AppIndex::default() };
     let config = RealtimeConfig {
         model: match args.provider {
@@ -299,10 +301,16 @@ fn run(args: Args) -> Result<(), String> {
         }
         .into(),
         instructions: match args.provider {
-            ProviderKind::Kimi => cu_skydive::kimi::KIMI_INSTRUCTIONS,
-            _ => "Use computer actions carefully and only for the user's explicit request.",
-        }
-        .into(),
+            ProviderKind::Kimi => match capture_backend.screen.displays() {
+                Ok(displays) if !displays.is_empty() => format!(
+                    "{}\n\nDisplays (global points; the screenshot shows the main display): {}",
+                    cu_skydive::kimi::KIMI_INSTRUCTIONS,
+                    cu_skydive::automation::describe_displays(&displays)
+                ),
+                _ => cu_skydive::kimi::KIMI_INSTRUCTIONS.into(),
+            },
+            _ => "Use computer actions carefully and only for the user's explicit request.".into(),
+        },
     };
 
     let (session, mock_provider, kimi_provider) = match args.provider {

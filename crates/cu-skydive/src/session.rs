@@ -262,7 +262,6 @@ impl SessionHandle {
         }
         self.shared.release_all();
         self.shared.events.emit(SessionEvent::PlaybackClear);
-        self.shared.events.emit(SessionEvent::Overlay { command: OverlayCommand::Clear });
         self.shared.open_replacement_turn();
         Ok(())
     }
@@ -550,6 +549,40 @@ fn execute(shared: &Shared, generation: u64, action: &ProposedAction) -> Result<
             shared.set_state(SessionState::Acting);
             crate::ui_find::quit(&shared.backend, name).map(Some).map_err(Error::from)
         }
+        ProposedAction::TypeInto { field, text, submit } => {
+            shared.set_state(SessionState::Acting);
+            let focused = crate::ui_find::press(&shared.backend, field).map_err(Error::from)?;
+            shared.cancellation.checkpoint(generation)?;
+            let mut text = text.clone();
+            if *submit {
+                text.push('\n');
+            }
+            perform(&shared.backend, &Action::TypeText { text }, &shared.cancellation, generation)?;
+            Ok(Some(format!("{focused}, typed")))
+        }
+        ProposedAction::MoveWindow { app, display, placement } => {
+            shared.set_state(SessionState::Acting);
+            let placement = crate::automation::Placement::parse(placement)
+                .ok_or_else(|| Error::InvalidConfig(format!("unknown placement {placement:?}")))?;
+            crate::automation::move_window(&shared.backend, app.as_deref(), display, placement)
+                .map(Some)
+                .map_err(Error::from)
+        }
+        ProposedAction::Media { command } => {
+            let media = crate::automation::Media::parse(command)
+                .ok_or_else(|| Error::InvalidConfig(format!("unknown media command {command:?}")))?;
+            crate::automation::media(media).map(Some).map_err(Error::from)
+        }
+        ProposedAction::SetClipboard { text } => crate::automation::set_clipboard(text)
+            .map(|()| Some("copied to clipboard".into()))
+            .map_err(Error::from),
+        ProposedAction::ReadClipboard => {
+            crate::automation::read_clipboard(4_000).map(Some).map_err(Error::from)
+        }
+        ProposedAction::AppleScript { script } => {
+            shared.set_state(SessionState::Acting);
+            crate::automation::run_applescript(script).map(Some).map_err(Error::from)
+        }
     }
 }
 
@@ -568,6 +601,16 @@ fn action_description(action: &ProposedAction) -> String {
         ProposedAction::OpenUrl { url } => format!("Open {url}"),
         ProposedAction::Press { name } => format!("Press {name}"),
         ProposedAction::QuitApp { name } => format!("Quit {name}"),
+        ProposedAction::TypeInto { field, text, .. } => {
+            format!("Type {} characters into {field}", text.chars().count())
+        }
+        ProposedAction::MoveWindow { app, display, placement } => {
+            format!("Move {} to {display} ({placement})", app.as_deref().unwrap_or("window"))
+        }
+        ProposedAction::Media { command } => format!("Media: {command}"),
+        ProposedAction::SetClipboard { .. } => "Set clipboard".into(),
+        ProposedAction::ReadClipboard => "Read clipboard".into(),
+        ProposedAction::AppleScript { .. } => "Run AppleScript".into(),
     }
 }
 

@@ -26,6 +26,16 @@ pub enum Intent {
     Stop,
     /// Remove all on-screen drawings.
     ClearDrawings,
+    /// Type text into whatever has keyboard focus.
+    Type { text: String },
+    /// Start (or stop) dictation mode: every following utterance is typed verbatim.
+    Dictate { on: bool },
+    /// Let the user draw with the mouse (or stop).
+    Pen { on: bool },
+    /// Music/volume control (`command` parses with `automation::Media::parse`).
+    Media { command: String, label: String },
+    /// Move the frontmost (or named) app's window.
+    MoveWindow { app: Option<String>, display: String, placement: String },
 }
 
 impl Intent {
@@ -43,6 +53,23 @@ impl Intent {
             Self::Quit { name } => format!("Quitting {name}"),
             Self::Stop => "Okay, stopped.".into(),
             Self::ClearDrawings => "Cleared".into(),
+            Self::Type { text } => format!("Typing: {text}"),
+            Self::Dictate { on: true } => {
+                "Dictation on — I'll type what you say. Say \"stop dictation\" to end.".into()
+            }
+            Self::Dictate { on: false } => "Dictation off".into(),
+            Self::Pen { on: true } => "Pen on — drag to draw. Say \"stop drawing\" when done.".into(),
+            Self::Pen { on: false } => "Pen off".into(),
+            Self::Media { label, .. } => label.clone(),
+            Self::MoveWindow { app, display, placement } => {
+                let what = app.as_deref().unwrap_or("window");
+                match placement.as_str() {
+                    "keep" => format!("Moving {what} to the {display} display"),
+                    "fill" if display == "same" => format!("Maximizing {what}"),
+                    other if display == "same" => format!("Snapping {what} {other}"),
+                    other => format!("Moving {what} to the {display} display ({other})"),
+                }
+            }
         }
     }
 
@@ -222,6 +249,12 @@ impl AppIndex {
             }
         }
         if let Some(intent) = self.command_intent(rest) {
+            // Typed text keeps the speaker's capitalization and punctuation.
+            if let Intent::Type { text } = &intent {
+                return Some(Intent::Type {
+                    text: raw_phrase(transcript, text).unwrap_or_else(|| text.clone()),
+                });
+            }
             return Some(intent);
         }
         if let Some(intent) = search_intent(transcript, rest) {
@@ -381,6 +414,9 @@ impl AppIndex {
         if let Some((_, chord, label)) = SHORTCUTS.iter().find(|(phrases, _, _)| phrases.contains(&phrase)) {
             return Some(Intent::Key { chord: (*chord).into(), label: (*label).into() });
         }
+        if let Some(intent) = self.extra_intent(phrase) {
+            return Some(intent);
+        }
         match phrase {
             "scroll down" | "page down" | "scroll down a bit" | "go down" => {
                 return Some(Intent::Scroll { down: true, label: "Scrolling down".into() })
@@ -405,6 +441,130 @@ impl AppIndex {
             }
         }
         None
+    }
+}
+
+impl AppIndex {
+    /// Dictation, typing, pen, media, and window commands.
+    fn extra_intent(&self, phrase: &str) -> Option<Intent> {
+        let media =
+            |command: &str, label: &str| Some(Intent::Media { command: command.into(), label: label.into() });
+        match phrase {
+            "start dictation" | "dictation mode" | "dictation" | "start typing" | "take dictation"
+            | "type what i say" | "type this" | "type" | "dictate" | "start dictating" => {
+                return Some(Intent::Dictate { on: true })
+            }
+            "stop dictation" | "stop typing" | "stop dictating" | "end dictation" | "done dictating"
+            | "dictation off" => return Some(Intent::Dictate { on: false }),
+            "let me draw" | "drawing mode" | "draw mode" | "pen mode" | "pen" | "start drawing"
+            | "i want to draw" | "give me a pen" | "pen on" | "turn on the pen" => {
+                return Some(Intent::Pen { on: true })
+            }
+            "stop drawing" | "done drawing" | "pen off" | "exit drawing mode" | "exit pen mode"
+            | "turn off the pen" | "i m done drawing" => return Some(Intent::Pen { on: false }),
+            "pause" | "pause the music" | "pause music" | "pause the song" | "pause spotify"
+            | "stop the music" | "stop music" => return media("pause", "Paused"),
+            "play" | "play music" | "resume" | "resume music" | "resume the music" | "play the music"
+            | "unpause" => return media("play", "Playing"),
+            "next song" | "next track" | "skip" | "skip this song" | "skip song" | "skip the song" => {
+                return media("next", "Next song")
+            }
+            "previous song" | "previous track" | "last song" | "go back a song" => {
+                return media("previous", "Previous song")
+            }
+            "volume up" | "turn it up" | "louder" | "turn the volume up" | "turn up the volume" => {
+                return media("volume up", "Volume up")
+            }
+            "volume down" | "turn it down" | "quieter" | "turn the volume down" | "turn down the volume" => {
+                return media("volume down", "Volume down")
+            }
+            "mute" | "mute it" | "mute the sound" => return media("mute", "Muted"),
+            "unmute" | "unmute it" => return media("unmute", "Unmuted"),
+            "maximize"
+            | "maximize this"
+            | "maximize it"
+            | "maximize the window"
+            | "make it bigger"
+            | "fill the screen" => {
+                return Some(Intent::MoveWindow {
+                    app: None,
+                    display: "same".into(),
+                    placement: "fill".into(),
+                })
+            }
+            "snap left" | "left half" | "snap it left" | "snap to the left" => {
+                return Some(Intent::MoveWindow {
+                    app: None,
+                    display: "same".into(),
+                    placement: "left".into(),
+                })
+            }
+            "snap right" | "right half" | "snap it right" | "snap to the right" => {
+                return Some(Intent::MoveWindow {
+                    app: None,
+                    display: "same".into(),
+                    placement: "right".into(),
+                })
+            }
+            "center it" | "center this" | "center the window" => {
+                return Some(Intent::MoveWindow {
+                    app: None,
+                    display: "same".into(),
+                    placement: "center".into(),
+                })
+            }
+            _ => {}
+        }
+        for prefix in ["type out ", "type in ", "type "] {
+            if let Some(text) = phrase.strip_prefix(prefix) {
+                let text = text.strip_prefix("this ").unwrap_or(text);
+                if !text.is_empty() && !text.starts_with("into ") {
+                    return Some(Intent::Type { text: text.to_owned() });
+                }
+            }
+        }
+        self.window_move(phrase)
+    }
+
+    /// "move this to my main monitor", "put chrome on the other screen", "send it to the left display".
+    fn window_move(&self, phrase: &str) -> Option<Intent> {
+        let verb = ["move ", "put ", "bring ", "send ", "throw ", "drag "]
+            .into_iter()
+            .find(|v| phrase.starts_with(v))?;
+        if !["monitor", "screen", "display"].iter().any(|word| phrase.contains(word)) {
+            return None;
+        }
+        let rest = &phrase[verb.len()..];
+        let display = if rest.contains("main") || rest.contains("primary") || rest.contains("laptop") {
+            "main"
+        } else if rest.contains("left") {
+            "left"
+        } else if rest.contains("right") {
+            "right"
+        } else if rest.contains("other")
+            || rest.contains("second")
+            || rest.contains("external")
+            || rest.contains("next")
+        {
+            "other"
+        } else {
+            return None;
+        };
+        let placement = if rest.contains("full") || rest.contains("maximiz") || rest.contains("fill") {
+            "fill"
+        } else {
+            "keep"
+        };
+        let subject = rest
+            .split([' '])
+            .take_while(|w| !matches!(*w, "to" | "on" | "onto" | "over" | "into"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let app = match subject.trim() {
+            "" | "it" | "this" | "that" | "this window" | "the window" | "it over" | "this over" => None,
+            name => Some(self.resolve(name)?.to_owned()),
+        };
+        Some(Intent::MoveWindow { app, display: display.into(), placement: placement.into() })
     }
 }
 
@@ -685,6 +845,47 @@ mod tests {
         assert_eq!(index.parse("clear the drawings"), Some(Intent::ClearDrawings));
         assert_eq!(index.parse_partial("new tab"), None);
         assert_eq!(index.parse("stop the music and play jazz"), None);
+    }
+
+    #[test]
+    fn dictation_pen_media_and_windows() {
+        let index = index();
+        assert_eq!(index.parse("start dictation"), Some(Intent::Dictate { on: true }));
+        assert_eq!(index.parse("Type this."), Some(Intent::Dictate { on: true }));
+        assert_eq!(index.parse("stop typing"), Some(Intent::Dictate { on: false }));
+        assert_eq!(index.parse("type hello world"), Some(Intent::Type { text: "hello world".into() }));
+        assert_eq!(index.parse("let me draw"), Some(Intent::Pen { on: true }));
+        assert_eq!(index.parse("I'm done drawing"), Some(Intent::Pen { on: false }));
+        assert!(matches!(index.parse("next song"), Some(Intent::Media { command, .. }) if command == "next"));
+        assert!(
+            matches!(index.parse("turn it up"), Some(Intent::Media { command, .. }) if command == "volume up")
+        );
+        assert_eq!(
+            index.parse("can you bring it on my main monitor"),
+            Some(Intent::MoveWindow { app: None, display: "main".into(), placement: "keep".into() })
+        );
+        assert_eq!(
+            index.parse("move chrome to the other screen and make it full"),
+            Some(Intent::MoveWindow {
+                app: Some("Google Chrome".into()),
+                display: "other".into(),
+                placement: "fill".into()
+            })
+        );
+        assert_eq!(
+            index.parse("move chrome to the other screen"),
+            Some(Intent::MoveWindow {
+                app: Some("Google Chrome".into()),
+                display: "other".into(),
+                placement: "keep".into()
+            })
+        );
+        assert_eq!(
+            index.parse("maximize"),
+            Some(Intent::MoveWindow { app: None, display: "same".into(), placement: "fill".into() })
+        );
+        assert_eq!(index.parse("put the cat on the screen"), None);
+        assert_eq!(index.parse("type into the search box hello"), None);
     }
 
     #[test]

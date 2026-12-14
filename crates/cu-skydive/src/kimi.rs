@@ -14,7 +14,7 @@
 //! - Every action tool takes `done`; the model sets it when no follow-up look at the screen is
 //!   needed, which skips the confirmation round trip.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,7 +35,7 @@ use crate::{
 use crate::{OverlayCommand, OverlayStyle};
 
 const COMMAND_CAPACITY: usize = 64;
-const MAX_ACTION_ROUNDS: usize = 12;
+const MAX_ACTION_ROUNDS: usize = 8;
 const MAX_HISTORY_TURNS: usize = 4;
 const HISTORY_TTL: Duration = Duration::from_secs(120);
 const MAX_TOKENS: u32 = 400;
@@ -81,6 +81,13 @@ talking to someone else, background audio, a fragment with no request), reply wi
 - Drawing: you can draw on the user's screen with draw_box, draw_circle, draw_arrow, draw_line \
 (freehand: underline, check, star, any shape), write_note, and clear_drawings. Coordinates are \
 screenshot pixels. Use several calls for several shapes.
+- Windows: use move_window to move apps between displays or snap/maximize them; never call \
+open_app repeatedly to move a window. To type into an app, open_app it, then type_into a \
+labeled field (or click the field, then type_text).
+- Use applescript for app automation no other tool covers (e.g. create a note, make a calendar \
+event, set dark mode, empty trash). Use media for music and volume, set_clipboard / \
+read_clipboard for the clipboard, pen to let the user draw.
+- If an action fails, try a different approach once, then tell the user briefly.
 - Prefer press(name) for buttons, links, menu items and fields that show text; use click with \
 coordinates only for unlabeled targets.";
 
@@ -190,6 +197,7 @@ impl RealtimeProvider for KimiProvider {
             callback,
             history: VecDeque::new(),
             last_turn: None,
+            dictating: false,
             local_calls: 0,
         };
         std::thread::Builder::new().name("cu-skydive-kimi".into()).spawn(move || worker.run())?;
@@ -367,6 +375,8 @@ struct Worker {
     history: VecDeque<Vec<Value>>,
     last_turn: Option<Instant>,
     local_calls: u64,
+    /// While true, every utterance is typed verbatim instead of interpreted.
+    dictating: bool,
 }
 
 enum Outcome {
@@ -443,7 +453,20 @@ impl Worker {
             self.history.clear();
         }
         self.last_turn = Some(Instant::now());
-        if let Some(intent) = self.apps.parse(text) {
+        let intent = self.apps.parse(text);
+        if self.dictating {
+            return match intent {
+                Some(intent @ (Intent::Dictate { .. } | Intent::Stop | Intent::Key { .. })) => {
+                    self.local_turn(text, intent, generation)
+                }
+                _ => {
+                    let mut typed = text.trim().to_owned();
+                    typed.push(' ');
+                    self.local_turn(text, Intent::Type { text: typed }, generation)
+                }
+            };
+        }
+        if let Some(intent) = intent {
             return self.local_turn(text, intent, generation);
         }
         self.model_turn(text, generation)
@@ -488,9 +511,33 @@ impl Worker {
             ),
             Intent::Stop => {
                 // Submitting this turn already interrupted the previous one.
+                self.dictating = false;
                 self.emit(ProviderEvent::ResponseDone);
                 return Outcome::Done(Vec::new());
             }
+            Intent::Dictate { on } => {
+                self.dictating = on;
+                self.emit(ProviderEvent::ResponseDone);
+                return Outcome::Done(Vec::new());
+            }
+            Intent::Type { text } => (
+                "type_text",
+                json!({"text": text, "done": true}),
+                ProposedAction::Computer { action: Action::TypeText { text } },
+            ),
+            Intent::Pen { on } => (
+                "pen",
+                json!({"enabled": on, "done": true}),
+                ProposedAction::Overlay { command: OverlayCommand::Pen { enabled: on, color: None } },
+            ),
+            Intent::Media { command, .. } => {
+                ("media", json!({"command": command, "done": true}), ProposedAction::Media { command })
+            }
+            Intent::MoveWindow { app, display, placement } => (
+                "move_window",
+                json!({"app": app, "display": display, "placement": placement, "done": true}),
+                ProposedAction::MoveWindow { app, display, placement },
+            ),
         };
         self.local_calls += 1;
         let call_id = format!("local-{}", self.local_calls);
@@ -519,6 +566,10 @@ impl Worker {
         let start = messages.len();
         let mut image = self.shared.latest_image();
         messages.push(user_message(text, image.as_ref()));
+        // Identical calls repeated within one turn mean the model is stuck (e.g. re-opening an
+        // app it cannot move). Refuse the third repetition and end the turn.
+        let mut seen: HashMap<String, u32> = HashMap::new();
+        let mut looping = false;
 
         for _ in 0..MAX_ACTION_ROUNDS {
             // Each tool call is executed the moment its arguments finish streaming, while the
@@ -530,6 +581,18 @@ impl Worker {
             let round_image = image.clone();
             let reply = {
                 let mut dispatch = |call: &StreamedCall| {
+                    let signature = format!("{}:{}", call.name, call.arguments.replace(['"', ' '], ""));
+                    let count = seen.entry(signature).or_insert(0);
+                    *count += 1;
+                    if *count > 2 {
+                        looping = true;
+                        (self.callback)(ProviderEvent::ActionRejected {
+                            call_id: call.id.clone(),
+                            message: "this exact action already ran twice; it is not working, so stop and tell the user briefly".into(),
+                        });
+                        dispatched.push((call.id.clone(), true));
+                        return;
+                    }
                     let (action, done) = map_tool(&call.name, &call.arguments, round_image.as_ref());
                     finished |= done;
                     match action {
@@ -574,6 +637,9 @@ impl Worker {
                 return Outcome::Done(compact(&messages[start..]));
             }
             finished |= only_drawings;
+            if looping {
+                self.emit(ProviderEvent::Error("Stopped a repeating action".into()));
+            }
             messages.push(json!({
                 "role": "assistant",
                 "content": if reply.content.is_empty() { Value::Null } else { Value::String(reply.content.clone()) },
@@ -596,7 +662,7 @@ impl Worker {
                     ToolWait::Stopped => return Outcome::Stopped,
                 }
             }
-            if finished {
+            if finished || looping {
                 self.emit(ProviderEvent::ResponseDone);
                 return Outcome::Done(compact(&messages[start..]));
             }
@@ -877,7 +943,7 @@ pub(crate) fn tool_definitions() -> Value {
                 "width": {"type": "number"}, "height": {"type": "number"},
                 "label": {"type": "string"},
                 "color": {"type": "string", "description": "red, green, blue, yellow, orange, purple, pink, white or #RRGGBB"},
-                "seconds": {"type": "number", "description": "how long it stays, default 10"},
+                "seconds": {"type": "number", "description": "how long it stays, default 30"},
             }),
             &["x", "y", "width", "height"]
         ),
@@ -921,6 +987,46 @@ pub(crate) fn tool_definitions() -> Value {
             &["text"]
         ),
         tool("clear_drawings", "Remove everything drawn on screen.", json!({}), &[]),
+        tool(
+            "type_into",
+            "Focus a text field by its visible label or placeholder (e.g. Search, Message, To, Subject) and type into it. Faster than click + type_text.",
+            json!({
+                "field": {"type": "string"},
+                "text": {"type": "string"},
+                "submit": {"type": "boolean", "description": "press Return after typing"},
+            }),
+            &["field", "text"]
+        ),
+        tool(
+            "move_window",
+            "Move/resize an app's front window: to another display and/or snap it. Use this for 'put X on my main monitor', 'maximize', 'left half'.",
+            json!({
+                "app": {"type": "string", "description": "app name; omit for the frontmost app"},
+                "display": {"type": "string", "description": "main, other, left, right, same, or a display number"},
+                "placement": {"type": "string", "enum": ["fill", "left", "right", "top", "bottom", "center", "keep"]},
+            }),
+            &["display"]
+        ),
+        tool(
+            "media",
+            "Control music (Spotify or Music) and system volume.",
+            json!({"command": {"type": "string", "enum": ["play_pause", "play", "pause", "next", "previous", "volume_up", "volume_down", "mute", "unmute"]}}),
+            &["command"]
+        ),
+        tool("set_clipboard", "Put text on the clipboard.", json!({"text": {"type": "string"}}), &["text"]),
+        tool("read_clipboard", "Read the clipboard text (result is returned to you).", json!({}), &[]),
+        tool(
+            "applescript",
+            "Run AppleScript to automate Mac apps when no other tool fits (Finder, Mail, Calendar, Notes, Messages, System Events, app menus, settings). No shell access. Returns the script result.",
+            json!({"script": {"type": "string"}}),
+            &["script"]
+        ),
+        tool(
+            "pen",
+            "Turn on a pen so the USER can draw on the screen with the mouse (enabled=true), or turn it off.",
+            json!({"enabled": {"type": "boolean"}, "color": {"type": "string"}}),
+            &["enabled"]
+        ),
     ])
 }
 
@@ -952,7 +1058,7 @@ fn drawing_style(args: &Value) -> OverlayStyle {
 }
 
 fn drawing_ttl(args: &Value) -> u32 {
-    let seconds = args.get("seconds").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(10.0);
+    let seconds = args.get("seconds").and_then(Value::as_f64).filter(|s| s.is_finite()).unwrap_or(30.0);
     (seconds.clamp(1.0, 60.0) * 1_000.0) as u32
 }
 
@@ -994,7 +1100,9 @@ fn map_tool(
             None => Err("open_app requires name".into()),
         },
         "open_url" => match string("url") {
-            Some(url) if url.contains("://") => Ok(Some(ProposedAction::OpenUrl { url: url.to_owned() })),
+            Some(url) if url.contains("://") || url.starts_with('/') || url.starts_with('~') => {
+                Ok(Some(ProposedAction::OpenUrl { url: url.to_owned() }))
+            }
             Some(url) => Ok(Some(ProposedAction::OpenUrl { url: format!("https://{url}") })),
             None => Err("open_url requires url".into()),
         },
@@ -1145,6 +1253,39 @@ fn map_tool(
             None => Err("write_note requires text".into()),
         },
         "clear_drawings" => overlay(OverlayCommand::Clear),
+        "type_into" => match (string("field"), args.get("text").and_then(Value::as_str)) {
+            (Some(field), Some(text)) if !text.is_empty() => Ok(Some(ProposedAction::TypeInto {
+                field: field.to_owned(),
+                text: text.to_owned(),
+                submit: args.get("submit").and_then(Value::as_bool).unwrap_or(false),
+            })),
+            _ => Err("type_into requires field and text".into()),
+        },
+        "move_window" => Ok(Some(ProposedAction::MoveWindow {
+            app: string("app").map(str::to_owned),
+            display: string("display").unwrap_or("same").to_owned(),
+            placement: string("placement").unwrap_or("keep").to_owned(),
+        })),
+        "media" => match string("command") {
+            Some(command) => Ok(Some(ProposedAction::Media { command: command.to_owned() })),
+            None => Err("media requires command".into()),
+        },
+        "set_clipboard" => match args.get("text").and_then(Value::as_str) {
+            Some(text) => Ok(Some(ProposedAction::SetClipboard { text: text.to_owned() })),
+            None => Err("set_clipboard requires text".into()),
+        },
+        "read_clipboard" => Ok(Some(ProposedAction::ReadClipboard)),
+        "applescript" => match args.get("script").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            Some(script) => match crate::automation::check_script(script) {
+                Ok(()) => Ok(Some(ProposedAction::AppleScript { script: script.to_owned() })),
+                Err(error) => Err(error.to_string()),
+            },
+            None => Err("applescript requires script".into()),
+        },
+        "pen" => overlay(OverlayCommand::Pen {
+            enabled: args.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            color: string("color").map(|c| color_hex(c).map(str::to_owned).unwrap_or_else(|| c.to_owned())),
+        }),
         "done" | "finish" => Ok(None),
         other => Err(format!("unknown tool {other:?}")),
     };

@@ -140,7 +140,9 @@ impl Transient {
                 }
                 (DrawCommand::Path { points, style: StyleColors::new(&style) }, ttl_ms)
             }
-            OverlayCommand::Status { .. } | OverlayCommand::Clear => return None,
+            OverlayCommand::Status { .. } | OverlayCommand::Clear | OverlayCommand::Pen { .. } => {
+                return None
+            }
         };
         let ttl = Duration::from_millis(u64::from(ttl_ms));
         Some(Self { command, deadline: Instant::now() + ttl })
@@ -214,7 +216,7 @@ fn text_bubble(text: &str, at: Option<Point>, bounds: Rect) -> Rect {
     let lines = (characters / characters_per_line).ceil().clamp(1.0, 8.0);
     let height = 28.0 + lines * 19.0;
     let (mut x, mut y) = at.map_or_else(
-        || (bounds.x + (bounds.width - width) / 2.0, bounds.y + 72.0),
+        || (bounds.x + (bounds.width - width) / 2.0, bounds.y + 110.0),
         |point| (point.x + 16.0, point.y + 16.0),
     );
     x = x.clamp(bounds.x + 12.0, (bounds.right() - width - 12.0).max(bounds.x + 12.0));
@@ -244,6 +246,10 @@ fn arrow_head(from: Point, to: Point, length: f64) -> Option<(Point, Point)> {
 struct Mail {
     status: String,
     items: Vec<Transient>,
+    /// Pen color while the user is drawing with the mouse.
+    pen: Option<Rgba>,
+    /// Incremented by every `Clear`, so the view can drop user strokes.
+    clears: u64,
     generation: u64,
     closed: bool,
 }
@@ -255,6 +261,8 @@ struct Mail {
 struct Mailbox {
     status: String,
     items: Vec<Transient>,
+    pen: Option<Rgba>,
+    clears: u64,
     generation: u64,
     scheduled: bool,
     closed: bool,
@@ -268,7 +276,16 @@ impl Mailbox {
         }
         match command.sanitized() {
             OverlayCommand::Status { text } => self.status = text,
-            OverlayCommand::Clear => self.clear_transient(),
+            OverlayCommand::Clear => {
+                self.clears = self.clears.wrapping_add(1);
+                self.clear_transient();
+            }
+            OverlayCommand::Pen { enabled, color } => {
+                self.pen = enabled.then(|| {
+                    color.as_deref().and_then(Rgba::parse).unwrap_or(Rgba::new(0xff, 0x3b, 0x30, 0xff))
+                });
+                self.generation = self.generation.wrapping_add(1);
+            }
             command => {
                 let Some(transient) = Transient::from_command(command) else {
                     return false;
@@ -332,6 +349,8 @@ impl Mailbox {
         Mail {
             status: self.status.clone(),
             items: self.items.clone(),
+            pen: self.pen,
+            clears: self.clears,
             generation: self.generation,
             closed: self.closed,
         }
@@ -367,7 +386,7 @@ mod platform {
     use objc2::runtime::{AnyObject, NSObject};
     use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
-        NSApplication, NSBackingStoreType, NSBezierPath, NSButton, NSColor, NSFont, NSLineBreakMode,
+        NSApplication, NSBackingStoreType, NSBezierPath, NSButton, NSColor, NSEvent, NSFont, NSLineBreakMode,
         NSLineCapStyle, NSLineJoinStyle, NSPanel, NSScreen, NSStatusWindowLevel, NSTextAlignment,
         NSTextField, NSView, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
     };
@@ -561,14 +580,50 @@ mod platform {
         // all access is main-thread-only.
         #[unsafe(super(NSView))]
         #[thread_kind = MainThreadOnly]
-        #[ivars = RefCell<Vec<Drawing>>]
+        #[ivars = RefCell<ViewState>]
         struct AnnotationView;
 
         impl AnnotationView {
+            #[unsafe(method(acceptsFirstMouse:))]
+            fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+                true
+            }
+
+            #[unsafe(method(mouseDown:))]
+            fn mouse_down(&self, event: &NSEvent) {
+                self.stroke_event(event, true);
+            }
+
+            #[unsafe(method(mouseDragged:))]
+            fn mouse_dragged(&self, event: &NSEvent) {
+                self.stroke_event(event, false);
+            }
+
+            #[unsafe(method(mouseUp:))]
+            fn mouse_up(&self, event: &NSEvent) {
+                self.stroke_event(event, false);
+                self.ivars().borrow_mut().drawing_stroke = false;
+            }
+
             #[unsafe(method(drawRect:))]
             fn draw_rect(&self, _dirty_rect: NSRect) {
-                let drawings = self.ivars().borrow().clone();
-                for drawing in drawings {
+                let state = self.ivars().borrow().clone();
+                for (rgba, points) in &state.strokes {
+                    if points.len() < 2 {
+                        continue;
+                    }
+                    let path = NSBezierPath::bezierPath();
+                    path.setLineWidth(5.0);
+                    path.setLineCapStyle(NSLineCapStyle::Round);
+                    path.setLineJoinStyle(NSLineJoinStyle::Round);
+                    path.moveToPoint(ns_point(points[0]));
+                    for point in &points[1..] {
+                        path.lineToPoint(ns_point(*point));
+                    }
+                    color(*rgba).setStroke();
+                    path.stroke();
+                }
+                for drawing in state.drawings {
                 match Some(drawing) {
                     Some(Drawing::Text { bubble, style }) => {
                         let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(
@@ -642,15 +697,64 @@ mod platform {
         }
     );
 
+    /// Everything the annotation view paints: model drawings plus the user's pen strokes.
+    #[derive(Debug, Clone, Default)]
+    struct ViewState {
+        drawings: Vec<Drawing>,
+        strokes: Vec<(Rgba, Vec<Point>)>,
+        pen: Option<Rgba>,
+        drawing_stroke: bool,
+    }
+
     impl AnnotationView {
         fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(RefCell::new(Vec::new()));
+            let this = Self::alloc(mtm).set_ivars(RefCell::new(ViewState::default()));
             // SAFETY: standard NSView designated initializer on a freshly allocated subclass.
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
 
         fn set_drawings(&self, drawings: Vec<Drawing>) {
-            *self.ivars().borrow_mut() = drawings;
+            self.ivars().borrow_mut().drawings = drawings;
+            self.setNeedsDisplay(true);
+        }
+
+        fn set_pen(&self, pen: Option<Rgba>) {
+            let mut state = self.ivars().borrow_mut();
+            state.pen = pen;
+            state.drawing_stroke = false;
+        }
+
+        fn clear_strokes(&self) {
+            self.ivars().borrow_mut().strokes.clear();
+            self.setNeedsDisplay(true);
+        }
+
+        fn has_strokes(&self) -> bool {
+            !self.ivars().borrow().strokes.is_empty()
+        }
+
+        fn local_point(&self, event: &NSEvent) -> Point {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            Point::new(point.x, point.y)
+        }
+
+        fn stroke_event(&self, event: &NSEvent, begin: bool) {
+            let point = self.local_point(event);
+            let mut state = self.ivars().borrow_mut();
+            let Some(pen) = state.pen else { return };
+            if begin || !state.drawing_stroke {
+                if state.strokes.len() >= 256 {
+                    state.strokes.remove(0);
+                }
+                state.strokes.push((pen, Vec::with_capacity(64)));
+                state.drawing_stroke = true;
+            }
+            if let Some((_, points)) = state.strokes.last_mut() {
+                if points.len() < 4_096 {
+                    points.push(point);
+                }
+            }
+            drop(state);
             self.setNeedsDisplay(true);
         }
     }
@@ -683,24 +787,113 @@ mod platform {
         }
     }
 
-    #[derive(Clone, Copy)]
+    #[derive(Clone, PartialEq)]
     struct ScreenLayout {
-        annotation_frame: Rect,
+        /// One AppKit frame (bottom-left origin) per display. A single window spanning displays
+        /// is shown on only one of them when displays have separate Spaces, so every display gets
+        /// its own annotation panel.
+        screens: Vec<Rect>,
         control_frame: Rect,
-        annotation_global: Rect,
+        /// Global (top-left origin) rect of the display showing the control bar; untargeted text
+        /// bubbles appear here.
+        main_global: Rect,
+        primary_top: f64,
+    }
+
+    /// One transparent annotation panel covering one display.
+    struct Surface {
+        panel: Retained<NSPanel>,
+        view: Retained<AnnotationView>,
+        text_label: Retained<NSTextField>,
+        highlight_label: Retained<NSTextField>,
         space: CoordinateSpace,
+        /// This display in global top-left coordinates.
+        global: Rect,
+    }
+
+    impl Surface {
+        fn new(mtm: MainThreadMarker, frame: Rect, primary_top: f64) -> Self {
+            let panel = make_panel(mtm, frame, true, Rgba::new(0, 0, 0, 0));
+            let view_frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(frame.width, frame.height));
+            let view = AnnotationView::new(mtm, view_frame);
+            view.setAutoresizingMask(
+                objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
+                    | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            panel.setContentView(Some(&view));
+
+            let text_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
+            text_label.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+            text_label.setMaximumNumberOfLines(8);
+            text_label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            text_label.setAlignment(NSTextAlignment::Left);
+            text_label.setHidden(true);
+            view.addSubview(&text_label);
+
+            let highlight_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+            highlight_label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+            highlight_label.setMaximumNumberOfLines(1);
+            highlight_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+            highlight_label.setAlignment(NSTextAlignment::Center);
+            highlight_label.setHidden(true);
+            view.addSubview(&highlight_label);
+
+            Self {
+                panel,
+                view,
+                text_label,
+                highlight_label,
+                space: CoordinateSpace { panel_x: frame.x, panel_y: frame.y, primary_top },
+                global: Rect::new(frame.x, primary_top - frame.y - frame.height, frame.width, frame.height),
+            }
+        }
+
+        fn contains(&self, point: Point) -> bool {
+            point.x >= self.global.x
+                && point.x < self.global.x + self.global.width
+                && point.y >= self.global.y
+                && point.y < self.global.y + self.global.height
+        }
+
+        /// Convert global drawings to this panel's coordinates.
+        fn local(&self, command: &DrawCommand, bubble: Option<Rect>) -> Option<Drawing> {
+            let space = &self.space;
+            Some(match command {
+                DrawCommand::Text { style, .. } => {
+                    Drawing::Text { bubble: space.rect(bubble?)?, style: *style }
+                }
+                DrawCommand::Highlight { rect, style, .. } => {
+                    Drawing::Highlight { rect: space.rect(*rect)?, style: *style }
+                }
+                DrawCommand::Arrow { from, to, style } => {
+                    Drawing::Arrow { from: space.point(*from)?, to: space.point(*to)?, style: *style }
+                }
+                DrawCommand::Ellipse { rect, style } => {
+                    Drawing::Ellipse { rect: space.rect(*rect)?, style: *style }
+                }
+                DrawCommand::Path { points, style } => {
+                    let points: Vec<Point> = points.iter().filter_map(|p| space.point(*p)).collect();
+                    if points.len() < 2 {
+                        return None;
+                    }
+                    Drawing::Path { points, style: *style }
+                }
+            })
+        }
+
+        fn close(&self) {
+            self.panel.close();
+        }
     }
 
     struct Ui {
-        annotation_panel: Retained<NSPanel>,
-        annotation_view: Retained<AnnotationView>,
-        text_label: Retained<NSTextField>,
-        highlight_label: Retained<NSTextField>,
+        surfaces: Vec<Surface>,
         control_panel: Retained<NSPanel>,
         status_label: Retained<NSTextField>,
         _stop_target: Retained<StopTarget>,
         layout: ScreenLayout,
         rendered_generation: u64,
+        rendered_clears: u64,
         closed: bool,
     }
 
@@ -709,36 +902,10 @@ mod platform {
             let layout = screen_layout(mtm).ok_or_else(|| {
                 Error::Core(cu_core::Error::NotFound("no displays available for the native overlay".into()))
             })?;
-            let annotation_panel = make_panel(mtm, layout.annotation_frame, true, Rgba::new(0, 0, 0, 0));
+            let surfaces =
+                layout.screens.iter().map(|frame| Surface::new(mtm, *frame, layout.primary_top)).collect();
             let control_panel = make_panel(mtm, layout.control_frame, false, Rgba::BACKGROUND);
             control_panel.setLevel(NSStatusWindowLevel + 1);
-
-            let view_frame = NSRect::new(
-                NSPoint::new(0.0, 0.0),
-                NSSize::new(layout.annotation_frame.width, layout.annotation_frame.height),
-            );
-            let annotation_view = AnnotationView::new(mtm, view_frame);
-            annotation_view.setAutoresizingMask(
-                objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable
-                    | objc2_app_kit::NSAutoresizingMaskOptions::ViewHeightSizable,
-            );
-            annotation_panel.setContentView(Some(&annotation_view));
-
-            let text_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
-            text_label.setFont(Some(&NSFont::systemFontOfSize(15.0)));
-            text_label.setMaximumNumberOfLines(8);
-            text_label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-            text_label.setAlignment(NSTextAlignment::Left);
-            text_label.setHidden(true);
-            annotation_view.addSubview(&text_label);
-
-            let highlight_label = NSTextField::labelWithString(&NSString::from_str(""), mtm);
-            highlight_label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
-            highlight_label.setMaximumNumberOfLines(1);
-            highlight_label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            highlight_label.setAlignment(NSTextAlignment::Center);
-            highlight_label.setHidden(true);
-            annotation_view.addSubview(&highlight_label);
 
             let status_label = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
             status_label.setFont(Some(&NSFont::systemFontOfSize(13.0)));
@@ -773,15 +940,13 @@ mod platform {
             control_panel.orderFrontRegardless();
 
             Ok(Self {
-                annotation_panel,
-                annotation_view,
-                text_label,
-                highlight_label,
+                surfaces,
                 control_panel,
                 status_label,
                 _stop_target: stop_target,
                 layout,
                 rendered_generation: 0,
+                rendered_clears: 0,
                 closed: false,
             })
         }
@@ -796,9 +961,20 @@ mod platform {
                 return None;
             }
             if let Some(layout) = screen_layout(mtm) {
+                if layout.screens != self.layout.screens {
+                    // Displays changed: rebuild one panel per display and force a redraw.
+                    for surface in &self.surfaces {
+                        surface.close();
+                    }
+                    self.surfaces = layout
+                        .screens
+                        .iter()
+                        .map(|frame| Surface::new(mtm, *frame, layout.primary_top))
+                        .collect();
+                    self.rendered_generation = mail.generation.wrapping_sub(1);
+                }
                 self.layout = layout;
             }
-            self.annotation_panel.setFrame_display(ns_rect(self.layout.annotation_frame), true);
             self.control_panel.setFrame_display(ns_rect(self.layout.control_frame), true);
             self.status_label.setStringValue(&NSString::from_str(&mail.status));
             self.control_panel.orderFrontRegardless();
@@ -807,72 +983,78 @@ mod platform {
                 return None;
             }
             self.rendered_generation = mail.generation;
-            self.text_label.setHidden(true);
-            self.highlight_label.setHidden(true);
-            if mail.items.is_empty() {
-                self.annotation_view.set_drawings(Vec::new());
-                self.annotation_panel.orderOut(None);
-                return None;
-            }
-            let labeled = mail
+            let clear_strokes = mail.clears != self.rendered_clears;
+            self.rendered_clears = mail.clears;
+
+            let labeled = mail.items.iter().rposition(
+                |item| matches!(&item.command, DrawCommand::Highlight { label: Some(l), .. } if !l.is_empty()),
+            );
+            let main_global = self.layout.main_global;
+            // Text bubbles are laid out once in global coordinates.
+            let bubbles: Vec<Option<Rect>> = mail
                 .items
                 .iter()
-                .rposition(|item| matches!(&item.command, DrawCommand::Highlight { label: Some(l), .. } if !l.is_empty()));
-            let mut drawings = Vec::with_capacity(mail.items.len());
-            for (index, transient) in mail.items.iter().enumerate() {
-                let drawing = match &transient.command {
-                    DrawCommand::Text { text, at, style } => {
-                        let global = text_bubble(text, *at, self.layout.annotation_global);
-                        let Some(bubble) = self.layout.space.rect(global) else { continue };
-                        let label_frame = inset(ns_rect(bubble), 12.0, 8.0);
-                        self.text_label.setStringValue(&NSString::from_str(text));
-                        self.text_label.setTextColor(Some(&color(style.foreground)));
-                        self.text_label.setFrame(label_frame);
-                        self.text_label.setHidden(false);
-                        Drawing::Text { bubble, style: *style }
+                .map(|item| match &item.command {
+                    DrawCommand::Text { text, at, .. } => {
+                        let bounds = at
+                            .and_then(|at| self.surfaces.iter().find(|s| s.contains(at)).map(|s| s.global))
+                            .unwrap_or(main_global);
+                        Some(text_bubble(text, *at, bounds))
                     }
-                    DrawCommand::Highlight { rect, label, style } => {
-                        let Some(rect) = self.layout.space.rect(*rect) else { continue };
-                        if let (Some(label), true) = (label.as_deref(), labeled == Some(index)) {
+                    _ => None,
+                })
+                .collect();
+
+            for surface in &self.surfaces {
+                if clear_strokes {
+                    surface.view.clear_strokes();
+                }
+                surface.view.set_pen(mail.pen);
+                surface.panel.setIgnoresMouseEvents(mail.pen.is_none());
+                surface.text_label.setHidden(true);
+                surface.highlight_label.setHidden(true);
+
+                let mut drawings = Vec::with_capacity(mail.items.len());
+                for (index, item) in mail.items.iter().enumerate() {
+                    let Some(drawing) = surface.local(&item.command, bubbles[index]) else { continue };
+                    match (&item.command, &drawing) {
+                        (DrawCommand::Text { text, style, .. }, Drawing::Text { bubble, .. }) => {
+                            let global = bubbles[index].unwrap_or(main_global);
+                            if surface.contains(Point::new(global.x + 1.0, global.y + 1.0)) {
+                                surface.text_label.setStringValue(&NSString::from_str(text));
+                                surface.text_label.setTextColor(Some(&color(style.foreground)));
+                                surface.text_label.setFrame(inset(ns_rect(*bubble), 12.0, 8.0));
+                                surface.text_label.setHidden(false);
+                            }
+                        }
+                        (
+                            DrawCommand::Highlight { rect: global, label: Some(label), style },
+                            Drawing::Highlight { rect, .. },
+                        ) if labeled == Some(index) && surface.contains(Point::new(global.x, global.y)) => {
                             let width = (label.chars().count() as f64 * 7.0 + 20.0).clamp(60.0, 320.0);
                             let local = NSRect::new(
                                 NSPoint::new(rect.x, rect.y + rect.height + 6.0),
                                 NSSize::new(width, 24.0),
                             );
-                            self.highlight_label.setStringValue(&NSString::from_str(label));
-                            self.highlight_label.setTextColor(Some(&color(style.foreground)));
-                            self.highlight_label.setBackgroundColor(Some(&color(style.background)));
-                            self.highlight_label.setDrawsBackground(true);
-                            self.highlight_label.setFrame(local);
-                            self.highlight_label.setHidden(false);
+                            surface.highlight_label.setStringValue(&NSString::from_str(label));
+                            surface.highlight_label.setTextColor(Some(&color(style.foreground)));
+                            surface.highlight_label.setBackgroundColor(Some(&color(style.background)));
+                            surface.highlight_label.setDrawsBackground(true);
+                            surface.highlight_label.setFrame(local);
+                            surface.highlight_label.setHidden(false);
                         }
-                        Drawing::Highlight { rect, style: *style }
+                        _ => {}
                     }
-                    DrawCommand::Arrow { from, to, style } => {
-                        let (Some(from), Some(to)) =
-                            (self.layout.space.point(*from), self.layout.space.point(*to))
-                        else {
-                            continue;
-                        };
-                        Drawing::Arrow { from, to, style: *style }
-                    }
-                    DrawCommand::Ellipse { rect, style } => {
-                        let Some(rect) = self.layout.space.rect(*rect) else { continue };
-                        Drawing::Ellipse { rect, style: *style }
-                    }
-                    DrawCommand::Path { points, style } => {
-                        let points: Vec<Point> =
-                            points.iter().filter_map(|point| self.layout.space.point(*point)).collect();
-                        if points.len() < 2 {
-                            continue;
-                        }
-                        Drawing::Path { points, style: *style }
-                    }
-                };
-                drawings.push(drawing);
+                    drawings.push(drawing);
+                }
+                let visible = !drawings.is_empty() || mail.pen.is_some() || surface.view.has_strokes();
+                surface.view.set_drawings(drawings);
+                if visible {
+                    surface.panel.orderFrontRegardless();
+                } else {
+                    surface.panel.orderOut(None);
+                }
             }
-            self.annotation_view.set_drawings(drawings);
-            self.annotation_panel.orderFrontRegardless();
             Mailbox::next_deadline(&mail.items, Instant::now())
         }
 
@@ -881,7 +1063,9 @@ mod platform {
                 return;
             }
             self.closed = true;
-            self.annotation_panel.close();
+            for surface in &self.surfaces {
+                surface.close();
+            }
             self.control_panel.close();
         }
     }
@@ -931,21 +1115,18 @@ mod platform {
         let primary = screens.firstObject()?;
         let primary_frame = from_ns_rect(primary.frame());
         let primary_top = primary_frame.y + primary_frame.height;
-        let mut union = primary_frame;
-        for screen in screens.iter().skip(1) {
-            union = union.union(&from_ns_rect(screen.frame()));
-        }
+        let frames: Vec<Rect> = screens.iter().map(|screen| from_ns_rect(screen.frame())).collect();
         let status_screen = NSScreen::mainScreen(mtm).unwrap_or(primary);
+        let status_frame = from_ns_rect(status_screen.frame());
         let visible = from_ns_rect(status_screen.visibleFrame());
         let control_frame = top_centered_frame(visible, CONTROL_WIDTH, CONTROL_HEIGHT);
-        let annotation_global =
-            Rect::new(union.x, primary_top - union.y - union.height, union.width, union.height);
-        Some(ScreenLayout {
-            annotation_frame: union,
-            control_frame,
-            annotation_global,
-            space: CoordinateSpace { panel_x: union.x, panel_y: union.y, primary_top },
-        })
+        let main_global = Rect::new(
+            status_frame.x,
+            primary_top - status_frame.y - status_frame.height,
+            status_frame.width,
+            status_frame.height,
+        );
+        Some(ScreenLayout { screens: frames, control_frame, main_global, primary_top })
     }
 
     fn color(rgba: Rgba) -> Retained<NSColor> {
