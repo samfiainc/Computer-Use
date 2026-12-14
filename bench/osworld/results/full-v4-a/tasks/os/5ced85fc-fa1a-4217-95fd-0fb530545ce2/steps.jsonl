@@ -1,0 +1,2 @@
+{"action":"click at (612, 306)","counted":true,"n":1,"ok":true,"t":1796093610.298404,"tool":"click"}
+{"action":"type \"echo -e \\\"1\\\\n2\\\\n3\\\" | sed 's/$/<br\\\\/>/g' > output.txt; cat -A output.txt\\n\"","counted":true,"n":2,"ok":true,"t":1796093619.358887,"tool":"type_text"}

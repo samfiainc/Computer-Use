@@ -1,0 +1,25 @@
+{"action":"click at (404, 76)","counted":true,"n":1,"ok":true,"t":1796077603.05178,"tool":"click"}
+{"action":"click at (566, 328)","counted":true,"n":2,"ok":true,"t":1796077604.212096,"tool":"click"}
+{"action":"press return","counted":true,"n":3,"ok":true,"t":1796077606.993287,"tool":"press_key"}
+{"action":"type \"Investment Summary\\nHigh Interest Rate\\tLow Interest Rate\\n\"","counted":true,"n":4,"ok":true,"t":1796077614.051523,"tool":"type_text"}
+{"action":"multi-click at (147, 186)","counted":true,"n":5,"ok":true,"t":1796077614.654987,"tool":"click"}
+{"action":"type \"A1:C1\\n\"","counted":true,"n":6,"ok":true,"t":1796077615.005032,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":7,"ok":true,"t":1796077615.58266,"tool":"click"}
+{"action":"click at (408, 304)","counted":true,"n":8,"ok":true,"t":1796077622.636502,"tool":"click"}
+{"action":"click at (664, 328)","counted":true,"n":9,"ok":true,"t":1796077623.724987,"tool":"click"}
+{"action":"multi-click at (147, 186)","counted":true,"n":10,"ok":true,"t":1796077629.639645,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":11,"ok":true,"t":1796077629.967525,"tool":"type_text"}
+{"action":"press forward_delete","counted":true,"n":12,"ok":true,"t":1796077630.555785,"tool":"press_key"}
+{"action":"type \"\\tLow Interest Rate\\n\"","counted":true,"n":13,"ok":true,"t":1796077631.094934,"tool":"type_text"}
+{"action":"multi-click at (147, 186)","counted":true,"n":14,"ok":true,"t":1796077631.655219,"tool":"click"}
+{"action":"type \"A2:B2\\n\"","counted":true,"n":15,"ok":true,"t":1796077632.015589,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":16,"ok":true,"t":1796077632.602849,"tool":"click"}
+{"action":"click at (408, 304)","counted":true,"n":17,"ok":true,"t":1796077633.857744,"tool":"click"}
+{"action":"click at (664, 328)","counted":true,"n":18,"ok":true,"t":1796077634.8302,"tool":"click"}
+{"action":"multi-click at (147, 186)","counted":true,"n":19,"ok":true,"t":1796077635.513442,"tool":"click"}
+{"action":"type \"C2:D2\\n\"","counted":true,"n":20,"ok":true,"t":1796077635.964481,"tool":"type_text"}
+{"action":"click at (289, 76)","counted":true,"n":21,"ok":true,"t":1796077636.697447,"tool":"click"}
+{"action":"click at (408, 304)","counted":true,"n":22,"ok":true,"t":1796077637.683087,"tool":"click"}
+{"action":"click at (664, 328)","counted":true,"n":23,"ok":true,"t":1796077638.634158,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":24,"ok":true,"t":1796077638.948059,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":25,"ok":true,"t":1796077645.04476,"tool":"press_key"}

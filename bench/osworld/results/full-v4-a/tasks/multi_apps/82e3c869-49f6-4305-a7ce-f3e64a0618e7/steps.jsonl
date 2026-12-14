@@ -1,0 +1,13 @@
+{"action":"launch files","counted":true,"n":1,"ok":true,"t":1796087531.565004,"tool":"launch_app"}
+{"action":"open file:///home/user/Desktop/IDS%20LLM%20seminar","counted":true,"n":2,"ok":true,"t":1796087533.579007,"tool":"open_url"}
+{"action":"click at (1531, 612)","counted":true,"n":3,"ok":true,"t":1796087537.399019,"tool":"click"}
+{"action":"press ctrl+plus","counted":true,"n":4,"ok":true,"t":1796087538.073658,"tool":"press_key"}
+{"action":"press ctrl+plus","counted":false,"n":4,"ok":true,"t":1796087538.229983,"tool":"press_key"}
+{"action":"click at (1821, 217)","counted":true,"n":5,"ok":true,"t":1796087538.973766,"tool":"click"}
+{"action":"open file:///home/user/Desktop/IDS%20LLM%20seminar/DSC00554.jpg","counted":true,"n":6,"ok":true,"t":1796087541.972077,"tool":"open_url"}
+{"action":"press left","counted":true,"n":7,"ok":true,"t":1796087545.699682,"tool":"press_key"}
+{"action":"press left","counted":false,"n":7,"ok":true,"t":1796087545.824597,"tool":"press_key"}
+{"action":"open file:///home/user/Desktop/IDS%20LLM%20seminar/DSC00657.jpg","counted":true,"n":8,"ok":true,"t":1796087546.881264,"tool":"open_url"}
+{"action":"press escape","counted":true,"n":9,"ok":true,"t":1796087550.986657,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":10,"ok":true,"t":1796087552.271895,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && mkdir -p presenter && cp 'IDS LLM seminar'/DSC00{495,554,574,657\"…","counted":true,"n":11,"ok":true,"t":1796087555.856263,"tool":"type_text"}

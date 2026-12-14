@@ -1,0 +1,6 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796086183.469525,"tool":"launch_app"}
+{"action":"type \"echo \\\"s=[$sourceDir] t=[$targetDir]\\\"; env | grep -i dir; grep -ri \\\"sourceDir\\\\|ta\"…","counted":true,"n":2,"ok":true,"t":1796086190.972202,"tool":"type_text"}
+{"action":"click at (612, 796)","counted":true,"n":3,"ok":true,"t":1796086192.440501,"tool":"click"}
+{"action":"type \"echo \\\"s=[$sourceDir] t=[$targetDir]\\\"\\n\"","counted":true,"n":4,"ok":true,"t":1796086194.300403,"tool":"type_text"}
+{"action":"click at (612, 306)","counted":true,"n":5,"ok":true,"t":1796086198.671099,"tool":"click"}
+{"action":"type \"echo \\\"s=[$sourceDir] t=[$targetDir]\\\"; ls -R ~/Desktop | head -30\\n\"","counted":true,"n":6,"ok":true,"t":1796086204.407661,"tool":"type_text"}

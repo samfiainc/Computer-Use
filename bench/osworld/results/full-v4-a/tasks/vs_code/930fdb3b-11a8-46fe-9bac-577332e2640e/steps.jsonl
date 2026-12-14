@@ -1,0 +1,17 @@
+{"action":"click at (906, 735)","counted":true,"n":1,"ok":true,"t":1796098091.223761,"tool":"click"}
+{"action":"press ctrl+shift+p","counted":true,"n":2,"ok":true,"t":1796098091.627662,"tool":"press_key"}
+{"action":"type \"Preferences: Open Keyboard Shortcuts (JSON)\"","counted":true,"n":3,"ok":true,"t":1796098092.596985,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796098092.900551,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":5,"ok":true,"t":1796098096.32871,"tool":"press_key"}
+{"action":"press ctrl+shift+p","counted":true,"n":6,"ok":true,"t":1796098096.764418,"tool":"press_key"}
+{"action":"type \"Open Keyboard Shortcuts (JSON)\"","counted":true,"n":7,"ok":true,"t":1796098097.536681,"tool":"type_text"}
+{"action":"click at (891, 160)","counted":true,"n":8,"ok":true,"t":1796098099.845984,"tool":"click"}
+{"action":"click at (1102, 490)","counted":true,"n":9,"ok":true,"t":1796098104.807932,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796098105.140883,"tool":"press_key"}
+{"action":"type \"[{\\\"key\\\": \\\"ctrl+j\\\", \\\"command\\\": \\\"workbench.action.focusActiveEditorGroup\\\", \\\"when\\\":\"…","counted":true,"n":11,"ok":true,"t":1796098106.727158,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796098107.14495,"tool":"press_key"}
+{"action":"press end","counted":true,"n":13,"ok":true,"t":1796098110.789514,"tool":"press_key"}
+{"action":"press delete","counted":true,"n":14,"ok":true,"t":1796098111.195942,"tool":"press_key"}
+{"action":"press delete","counted":false,"n":14,"ok":true,"t":1796098111.310464,"tool":"press_key"}
+{"action":"press delete","counted":false,"n":14,"ok":true,"t":1796098111.446963,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":15,"ok":true,"t":1796098111.895461,"tool":"press_key"}

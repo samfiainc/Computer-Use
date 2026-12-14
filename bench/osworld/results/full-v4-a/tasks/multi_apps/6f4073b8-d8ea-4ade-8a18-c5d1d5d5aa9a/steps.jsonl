@@ -1,0 +1,5 @@
+{"action":"click at (184, 185)","counted":true,"n":1,"ok":true,"t":1796089177.542286,"tool":"click"}
+{"action":"type \"C2\\n\"","counted":true,"n":2,"ok":true,"t":1796089178.045617,"tool":"type_text"}
+{"action":"type \"Scottsdale\\nAtlanta\\nLake Tahoe\\nBanff\\nBeijing\\nMontreal\\nSan Diego\\nLille\\nMontreal\\nSa\"…","counted":true,"n":3,"ok":true,"t":1796089181.582331,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796089182.041054,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796089187.906643,"tool":"press_key"}

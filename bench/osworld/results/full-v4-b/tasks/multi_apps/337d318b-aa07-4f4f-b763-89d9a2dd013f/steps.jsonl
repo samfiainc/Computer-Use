@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796081504.926748,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la . ~ ; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -layout \\\"$\"…","counted":true,"n":2,"ok":true,"t":1796081508.98539,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796081514.972274,"tool":"press_key"}
+{"action":"type \"clear; ls -a . ; ls -d ~/*/ ; find ~ -iname '*problematic*' 2>/dev/null; for f i\"…","counted":true,"n":4,"ok":true,"t":1796081519.727291,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -layout 'Invoice # 243729.pdf' - | grep -v '^\\\\s*$'; mkdir -p pr\"…","counted":true,"n":5,"ok":true,"t":1796081526.174952,"tool":"type_text"}

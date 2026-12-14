@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796081000.615745,"tool":"launch_app"}
+{"action":"type \"ls -d ~/*conda* ~/.conda* /opt/*conda* ~/Downloads/* 2>/dev/null; which conda wg\"…","counted":true,"n":2,"ok":true,"t":1796081004.481803,"tool":"type_text"}
+{"action":"type \"wget -q https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-aarch64.sh -\"…","counted":true,"n":3,"ok":true,"t":1796081012.687532,"tool":"type_text"}
+{"action":"type \"ls -l /usr/local/bin/conda; which conda; grep -c 'conda initialize' ~/.bashrc\\n\"","counted":true,"n":4,"ok":true,"t":1796081080.625585,"tool":"type_text"}

@@ -1,0 +1,25 @@
+{"action":"click at (178, 76)","counted":true,"n":1,"ok":true,"t":1796080272.560983,"tool":"click"}
+{"action":"click at (302, 152)","counted":true,"n":2,"ok":true,"t":1796080273.584961,"tool":"click"}
+{"action":"press page_down","counted":true,"n":3,"ok":true,"t":1796080279.899329,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":4,"ok":true,"t":1796080281.061006,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":4,"ok":true,"t":1796080281.851591,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":4,"ok":true,"t":1796080282.78173,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":4,"ok":true,"t":1796080283.698312,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":4,"ok":true,"t":1796080284.57101,"tool":"press_key"}
+{"action":"press page_down","counted":false,"n":4,"ok":true,"t":1796080285.47935,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":5,"ok":true,"t":1796080286.521018,"tool":"press_key"}
+{"action":"click at (1904, 76)","counted":true,"n":6,"ok":true,"t":1796080296.664454,"tool":"click"}
+{"action":"click at (994, 613)","counted":true,"n":7,"ok":true,"t":1796080305.743851,"tool":"click"}
+{"action":"click at (176, 76)","counted":true,"n":8,"ok":true,"t":1796080306.163146,"tool":"click"}
+{"action":"click at (302, 102)","counted":true,"n":9,"ok":true,"t":1796080307.216582,"tool":"click"}
+{"action":"launch LibreOffice Writer","counted":true,"n":10,"ok":true,"t":1796080308.10619,"tool":"launch_app"}
+{"action":"type \"This is opening slide.\\nCover slide option #1\\nCover slide option #3\\nThis is a gra\"…","counted":true,"n":11,"ok":true,"t":1796080311.200751,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":12,"ok":true,"t":1796080311.65843,"tool":"press_key"}
+{"action":"click at (438, 69)","counted":true,"n":13,"ok":true,"t":1796080318.066736,"tool":"click"}
+{"action":"press ctrl+shift+s","counted":true,"n":14,"ok":true,"t":1796080322.919277,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":15,"ok":true,"t":1796080323.684922,"tool":"click"}
+{"action":"AXPress 3532:/2/1/0/1/1/0/0/5","counted":true,"n":16,"ok":true,"t":1796080328.93325,"tool":"press_element"}
+{"action":"press ctrl+l","counted":true,"n":17,"ok":true,"t":1796080329.540733,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/notes.docx\\n\"","counted":true,"n":18,"ok":true,"t":1796080330.42436,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":19,"ok":true,"t":1796080336.947251,"tool":"launch_app"}
+{"action":"type \"file ~/Desktop/notes.docx; ls -la ~/Desktop\\n\"","counted":true,"n":20,"ok":true,"t":1796080350.133234,"tool":"type_text"}

@@ -1,0 +1,15 @@
+{"action":"click at (612, 306)","counted":true,"n":1,"ok":true,"t":1796091633.018501,"tool":"click"}
+{"action":"type \"cd ~/Desktop && file cola.png && gimp cola.png &\\n\"","counted":true,"n":2,"ok":true,"t":1796091635.069367,"tool":"type_text"}
+{"action":"click at (268, 76)","counted":true,"n":3,"ok":true,"t":1796091647.662355,"tool":"click"}
+{"action":"click at (316, 255)","counted":true,"n":4,"ok":true,"t":1796091654.43116,"tool":"click"}
+{"action":"multi-click at (923, 394)","counted":true,"n":5,"ok":true,"t":1796091657.784227,"tool":"click"}
+{"action":"type \"1024\\t\"","counted":true,"n":6,"ok":true,"t":1796091658.150989,"tool":"type_text"}
+{"action":"multi-click at (912, 527)","counted":true,"n":7,"ok":true,"t":1796091658.753911,"tool":"click"}
+{"action":"type \"-256\\t\"","counted":true,"n":8,"ok":true,"t":1796091659.102463,"tool":"type_text"}
+{"action":"click at (1130, 918)","counted":true,"n":9,"ok":true,"t":1796091662.029096,"tool":"click"}
+{"action":"press ctrl+shift+e","counted":true,"n":10,"ok":true,"t":1796091662.828259,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":11,"ok":true,"t":1796091667.851731,"tool":"press_key"}
+{"action":"type \"cropped.png\\n\"","counted":true,"n":12,"ok":true,"t":1796091668.296906,"tool":"type_text"}
+{"action":"click at (1236, 937)","counted":true,"n":13,"ok":true,"t":1796091672.811076,"tool":"click"}
+{"action":"click at (34, 816)","counted":true,"n":14,"ok":true,"t":1796091677.770209,"tool":"click"}
+{"action":"type \"\\nfile ~/Desktop/cropped.png\\n\"","counted":true,"n":15,"ok":true,"t":1796091678.669051,"tool":"type_text"}

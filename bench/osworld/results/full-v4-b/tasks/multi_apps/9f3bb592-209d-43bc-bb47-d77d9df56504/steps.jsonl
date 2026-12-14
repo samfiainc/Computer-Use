@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796084342.209323,"tool":"launch_app"}
+{"action":"type \"clear; ps aux | grep -i [v]lc; ls -la ~ ~/Desktop ~/Videos ~/Downloads; which ff\"…","counted":true,"n":2,"ok":true,"t":1796084347.291466,"tool":"type_text"}
+{"action":"type \"clear; cd ~ && ffprobe -v error -show_entries stream=index,codec_type,codec_name\"…","counted":true,"n":3,"ok":true,"t":1796084360.275401,"tool":"type_text"}

@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796089861.728226,"tool":"launch_app"}
+{"action":"type \"cd ~; ls -la; file *; which convert img2pdf libreoffice gimp\\n\"","counted":true,"n":2,"ok":true,"t":1796089864.460438,"tool":"type_text"}
+{"action":"type \"clear; libreoffice --headless --convert-to pdf --outdir /tmp/out ~/OIP.jpg && mv\"…","counted":true,"n":3,"ok":true,"t":1796089871.996659,"tool":"type_text"}

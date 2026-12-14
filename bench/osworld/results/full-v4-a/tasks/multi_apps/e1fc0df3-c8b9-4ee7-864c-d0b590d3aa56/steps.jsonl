@@ -1,0 +1,8 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796090701.551877,"tool":"launch_app"}
+{"action":"type \"ls ~ ~/Downloads ~/Desktop; find / -iname '*languagetool*' -not -path '/proc/*' \"…","counted":true,"n":2,"ok":true,"t":1796090704.112117,"tool":"type_text"}
+{"action":"type \"clear; java -version; cd ~/Downloads && wget -q --show-progress https://language\"…","counted":true,"n":3,"ok":true,"t":1796090716.046367,"tool":"type_text"}
+{"action":"type \"clear; echo password | sudo -S apt-get install -y default-jre libreoffice-java-c\"…","counted":true,"n":4,"ok":true,"t":1796090730.822742,"tool":"type_text"}
+{"action":"type \"libreoffice ~/Downloads/LanguageTool-6.4.oxt &\\n\"","counted":true,"n":5,"ok":true,"t":1796090744.126485,"tool":"type_text"}
+{"action":"click at (1127, 621)","counted":true,"n":6,"ok":true,"t":1796090751.632339,"tool":"click"}
+{"action":"click at (1251, 838)","counted":true,"n":7,"ok":true,"t":1796090769.818909,"tool":"click"}
+{"action":"click at (1113, 626)","counted":true,"n":8,"ok":true,"t":1796090771.800728,"tool":"click"}

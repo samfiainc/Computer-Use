@@ -1,0 +1,37 @@
+{"action":"multi-click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796015107.770345,"tool":"click"}
+{"action":"type \"A3:A14,I3:I14\\n\"","counted":true,"n":2,"ok":true,"t":1796015108.573541,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":3,"ok":true,"t":1796015113.561906,"tool":"click"}
+{"action":"click at (994, 602)","counted":true,"n":4,"ok":true,"t":1796015122.185421,"tool":"click"}
+{"action":"press escape","counted":true,"n":5,"ok":true,"t":1796015122.43646,"tool":"press_key"}
+{"action":"click at (208, 353)","counted":true,"n":6,"ok":true,"t":1796015122.937083,"tool":"click"}
+{"action":"click at (208, 551)","counted":true,"n":7,"ok":true,"t":1796015123.079783,"tool":"click"}
+{"action":"click at (1259, 353)","counted":true,"n":8,"ok":true,"t":1796015123.244701,"tool":"click"}
+{"action":"click at (1259, 551)","counted":true,"n":9,"ok":true,"t":1796015123.419935,"tool":"click"}
+{"action":"click at (228, 76)","counted":true,"n":10,"ok":true,"t":1796015123.563742,"tool":"click"}
+{"action":"click at (371, 126)","counted":true,"n":11,"ok":true,"t":1796015127.67347,"tool":"click"}
+{"action":"click at (1413, 761)","counted":true,"n":12,"ok":true,"t":1796015128.453293,"tool":"click"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1796015128.668111,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":14,"ok":true,"t":1796015128.956169,"tool":"press_key"}
+{"action":"click at (289, 76)","counted":true,"n":15,"ok":true,"t":1796015132.268988,"tool":"click"}
+{"action":"click at (1231, 737)","counted":true,"n":16,"ok":true,"t":1796015157.021485,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":17,"ok":true,"t":1796015166.322641,"tool":"launch_app"}
+{"action":"type \"pkill -9 -f soffice; sleep 1; rm -rf ~/.config/libreoffice/4/user/backup/*; find\"…","counted":true,"n":18,"ok":false,"t":1796015175.728631,"tool":"type_text"}
+{"action":"type \"soffice --norestore --calc ~/Create_column_charts_using_statistics.xlsx &\\n\"","counted":true,"n":19,"ok":true,"t":1796015189.864284,"tool":"type_text"}
+{"action":"multi-click at (144, 186)","counted":true,"n":20,"ok":true,"t":1796015190.732921,"tool":"click"}
+{"action":"type \"I3:I14\\n\"","counted":true,"n":21,"ok":true,"t":1796015191.254697,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":22,"ok":true,"t":1796015191.747812,"tool":"click"}
+{"action":"click at (371, 126)","counted":true,"n":23,"ok":true,"t":1796015192.734253,"tool":"click"}
+{"action":"click at (1229, 761)","counted":true,"n":24,"ok":true,"t":1796015193.138351,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":25,"ok":true,"t":1796015197.384333,"tool":"press_key"}
+{"action":"type \"$Sheet1.$A$3:$A$14;$Sheet1.$I$3:$I$14\\t\"","counted":true,"n":26,"ok":true,"t":1796015198.521063,"tool":"type_text"}
+{"action":"click at (759, 536)","counted":true,"n":27,"ok":true,"t":1796015198.792855,"tool":"click"}
+{"action":"click at (1413, 761)","counted":true,"n":28,"ok":true,"t":1796015199.407738,"tool":"click"}
+{"action":"press escape","counted":true,"n":29,"ok":true,"t":1796015199.784651,"tool":"press_key"}
+{"action":"click at (1543, 857)","counted":true,"n":30,"ok":true,"t":1796015205.481859,"tool":"click"}
+{"action":"multi-click at (144, 147)","counted":true,"n":31,"ok":true,"t":1796015205.923538,"tool":"click"}
+{"action":"type \"I20:I31\\n\"","counted":true,"n":32,"ok":true,"t":1796015206.331152,"tool":"type_text"}
+{"action":"click at (228, 76)","counted":true,"n":33,"ok":true,"t":1796015206.8551,"tool":"click"}
+{"action":"type \"\\nclear; pkill -9 -f soffice; cd ~; ls -la Create*; python3 - <<'EOF'\\nimport open\"…","counted":true,"n":34,"ok":false,"t":1796015230.082283,"tool":"type_text"}
+{"action":"type \"soffice --norestore --calc ~/Create_column_charts_using_statistics.xlsx >/dev/nu\"…","counted":true,"n":35,"ok":true,"t":1796015236.680856,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":36,"ok":true,"t":1796015237.458323,"tool":"press_key"}
+{"action":"press return","counted":true,"n":37,"ok":true,"t":1796015237.605093,"tool":"press_key"}

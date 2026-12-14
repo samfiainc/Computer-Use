@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796086063.493213,"tool":"launch_app"}
+{"action":"type \"echo password | sudo -S true; sudo mkdir -p /home/test1; sudo useradd -M -d /hom\"…","counted":true,"n":2,"ok":true,"t":1796086074.733727,"tool":"type_text"}
+{"action":"type \"clear; ls /etc/ssh; wc -l /etc/ssh/sshd_config; dpkg -l openssh-server | tail -1\"…","counted":true,"n":3,"ok":true,"t":1796086084.015702,"tool":"type_text"}
+{"action":"type \"sudo mv /etc/ssh/sshd_config /tmp/charles.conf; sudo apt-get update -qq; sudo DE\"…","counted":true,"n":4,"ok":true,"t":1796086094.607966,"tool":"type_text"}

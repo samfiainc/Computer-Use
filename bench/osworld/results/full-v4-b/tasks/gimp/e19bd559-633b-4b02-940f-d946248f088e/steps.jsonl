@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796073843.977183,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop ~ ~/Pictures; file ~/Desktop/*\\n\"","counted":true,"n":2,"ok":true,"t":1796073847.246623,"tool":"type_text"}
+{"action":"type \"clear; find / -xdev \\\\( -iname '*.png' -o -iname '*.jp*g' -o -iname '*.xcf' -o -i\"…","counted":true,"n":3,"ok":true,"t":1796073856.547345,"tool":"type_text"}
+{"action":"type \"clear; find /home /tmp /root /opt /media /mnt -xdev -type f \\\\( -iname '*.png' -o\"…","counted":true,"n":4,"ok":true,"t":1796073876.156559,"tool":"type_text"}

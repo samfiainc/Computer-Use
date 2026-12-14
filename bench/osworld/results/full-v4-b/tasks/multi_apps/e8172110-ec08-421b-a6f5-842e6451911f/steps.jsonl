@@ -1,0 +1,19 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796084906.454099,"tool":"launch_app"}
+{"action":"type \"cd ~; find . -name 'character*' -not -path './.cache/*' | xargs ls -la; python3 \"…","counted":true,"n":2,"ok":true,"t":1796084912.312203,"tool":"type_text"}
+{"action":"click at (1224, 45)","counted":true,"n":3,"ok":true,"t":1796084926.100083,"tool":"click"}
+{"action":"click at (318, 76)","counted":true,"n":4,"ok":true,"t":1796084926.542631,"tool":"click"}
+{"action":"click at (370, 317)","counted":true,"n":5,"ok":true,"t":1796084933.369823,"tool":"click"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796084935.680643,"tool":"press_key"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796084937.718532,"tool":"press_key"}
+{"action":"click at (234, 144)","counted":true,"n":8,"ok":true,"t":1796084938.151771,"tool":"click"}
+{"action":"click at (86, 427)","counted":true,"n":9,"ok":true,"t":1796084942.100556,"tool":"click"}
+{"action":"click at (698, 306)","counted":true,"n":10,"ok":true,"t":1796084942.49655,"tool":"click"}
+{"action":"press forward_delete","counted":true,"n":11,"ok":true,"t":1796084942.810083,"tool":"press_key"}
+{"action":"press ctrl+i","counted":true,"n":12,"ok":true,"t":1796084943.350641,"tool":"press_key"}
+{"action":"press ctrl+shift+e","counted":true,"n":13,"ok":true,"t":1796084943.771043,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796084946.864418,"tool":"press_key"}
+{"action":"type \"character_gimp.png\\n\"","counted":true,"n":15,"ok":true,"t":1796084947.537227,"tool":"type_text"}
+{"action":"click at (804, 610)","counted":true,"n":16,"ok":true,"t":1796084953.834133,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":17,"ok":true,"t":1796084956.694175,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Desktop; ls -la; cat test.py; python3 -W ignore -c \\\"from PIL import \"…","counted":true,"n":18,"ok":true,"t":1796084960.220508,"tool":"type_text"}
+{"action":"type \"clear; cat > extract_character.py << 'EOF'\\n#!/usr/bin/env python3\\n\\\"\\\"\\\"Mimic GIMP:\"…","counted":true,"n":19,"ok":true,"t":1796084989.518168,"tool":"type_text"}

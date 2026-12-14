@@ -1,0 +1,31 @@
+{"action":"open file:///home/user/Desktop/students work/case study.docx","counted":true,"n":1,"ok":true,"t":1796087906.867617,"tool":"open_url"}
+{"action":"press ctrl+end","counted":true,"n":2,"ok":true,"t":1796087915.30826,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796087918.521217,"tool":"scroll"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/15","counted":true,"n":4,"ok":true,"t":1796087943.881147,"tool":"set_value"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/2","counted":true,"n":5,"ok":true,"t":1796087956.935517,"tool":"set_value"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/8","counted":true,"n":6,"ok":true,"t":1796087957.220154,"tool":"set_value"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/10","counted":true,"n":7,"ok":true,"t":1796087957.655146,"tool":"set_value"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/14","counted":true,"n":8,"ok":true,"t":1796087967.6824,"tool":"set_value"}
+{"action":"set the value of 3600:/0/0/1/0/1/0/0/16","counted":true,"n":9,"ok":true,"t":1796087967.932612,"tool":"set_value"}
+{"action":"press ctrl+h","counted":true,"n":10,"ok":true,"t":1796087968.42052,"tool":"press_key"}
+{"action":"type \"October 1, 2022, http\\tRetrieved October 1, 2022, from http\"","counted":true,"n":11,"ok":true,"t":1796087970.04705,"tool":"type_text"}
+{"action":"press alt+a","counted":true,"n":12,"ok":true,"t":1796087971.827777,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1796087974.947291,"tool":"press_key"}
+{"action":"click at (1014, 496)","counted":true,"n":14,"ok":true,"t":1796087978.386874,"tool":"click"}
+{"action":"type \"Retrieved October 1, 2022, from http\"","counted":true,"n":15,"ok":true,"t":1796087979.346701,"tool":"type_text"}
+{"action":"click at (1265, 551)","counted":true,"n":16,"ok":true,"t":1796087979.789369,"tool":"click"}
+{"action":"click at (1294, 817)","counted":true,"n":17,"ok":true,"t":1796087982.796393,"tool":"click"}
+{"action":"scroll","counted":true,"n":18,"ok":true,"t":1796087983.500657,"tool":"scroll"}
+{"action":"press ctrl+h","counted":true,"n":19,"ok":true,"t":1796087994.880329,"tool":"press_key"}
+{"action":"click at (1014, 404)","counted":true,"n":20,"ok":true,"t":1796087995.670951,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":21,"ok":true,"t":1796087996.011783,"tool":"press_key"}
+{"action":"type \"Communications of the Association for Information Systems, 46|Government Informa\"…","counted":true,"n":22,"ok":true,"t":1796088001.968866,"tool":"type_text"}
+{"action":"click at (747, 438)","counted":true,"n":23,"ok":true,"t":1796088002.545945,"tool":"click"}
+{"action":"click at (681, 675)","counted":true,"n":24,"ok":true,"t":1796088003.250196,"tool":"click"}
+{"action":"click at (722, 551)","counted":true,"n":25,"ok":true,"t":1796088003.969562,"tool":"click"}
+{"action":"click at (681, 675)","counted":true,"n":26,"ok":true,"t":1796088008.790575,"tool":"click"}
+{"action":"click at (747, 438)","counted":true,"n":27,"ok":true,"t":1796088009.341618,"tool":"click"}
+{"action":"click at (1294, 817)","counted":true,"n":28,"ok":true,"t":1796088010.36847,"tool":"click"}
+{"action":"press ctrl+i","counted":true,"n":29,"ok":true,"t":1796088012.177362,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":30,"ok":true,"t":1796088013.33467,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":31,"ok":true,"t":1796088019.473775,"tool":"press_key"}

@@ -1,0 +1,3 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796071914.590185,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796071918.093617,"tool":"press_key"}
+{"action":"type \"chrome://settings/search\\n\"","counted":true,"n":3,"ok":true,"t":1796071918.904135,"tool":"type_text"}

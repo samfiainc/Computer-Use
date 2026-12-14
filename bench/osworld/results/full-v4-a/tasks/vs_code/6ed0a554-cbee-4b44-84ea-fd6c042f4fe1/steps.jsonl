@@ -1,0 +1,7 @@
+{"action":"click at (87, 76)","counted":true,"n":1,"ok":true,"t":1796098239.98662,"tool":"click"}
+{"action":"click at (170, 301)","counted":true,"n":2,"ok":true,"t":1796098246.488072,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796098251.302301,"tool":"launch_app"}
+{"action":"type \"ls -d ~/data* ; find ~ -maxdepth 3 -name \\\"*.code-workspace\\\" -exec sh -c 'echo {}\"…","counted":true,"n":4,"ok":true,"t":1796098257.089476,"tool":"type_text"}
+{"action":"type \"code ~/project.code-workspace\\n\"","counted":true,"n":5,"ok":true,"t":1796098261.772746,"tool":"type_text"}
+{"action":"click at (34, 816)","counted":true,"n":6,"ok":true,"t":1796098270.324213,"tool":"click"}
+{"action":"type \"code --add /home/user/data1 /home/user/data2; sleep 5; cat ~/project.code-worksp\"…","counted":true,"n":7,"ok":true,"t":1796098272.10494,"tool":"type_text"}

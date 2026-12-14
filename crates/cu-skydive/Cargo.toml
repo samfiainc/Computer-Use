@@ -1,0 +1,48 @@
+[package]
+name = "cu-skydive"
+description = "Realtime voice and screen computer-use session engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+openai = ["dep:base64", "dep:futures-util", "dep:tokio", "dep:tokio-tungstenite"]
+frames = ["dep:cu-image"]
+microphone = ["dep:cpal"]
+system = ["dep:computer-use", "dep:cu-safety"]
+native-overlay = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:dispatch2"]
+cli = ["openai", "frames", "microphone", "system", "native-overlay"]
+
+[dependencies]
+cu-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+base64 = { version = "0.22", optional = true }
+futures-util = { version = "0.3", optional = true, features = ["sink"] }
+tokio = { version = "1", optional = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.26", optional = true, features = ["rustls-tls-native-roots"] }
+cu-image = { workspace = true, optional = true }
+computer-use = { workspace = true, optional = true }
+cu-safety = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+cpal = { version = "0.18", optional = true, default-features = false }
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true }
+objc2-app-kit = { version = "0.3", optional = true }
+dispatch2 = { version = "0.3", optional = true }
+
+[[bin]]
+name = "skydive"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "session"
+harness = false

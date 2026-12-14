@@ -1,0 +1,11 @@
+{"action":"click at (174, 157)","counted":true,"n":1,"ok":true,"t":1796088237.883487,"tool":"click"}
+{"action":"click at (174, 179)","counted":true,"n":2,"ok":true,"t":1796088240.376038,"tool":"click"}
+{"action":"click at (176, 223)","counted":true,"n":3,"ok":true,"t":1796088242.559934,"tool":"click"}
+{"action":"click at (184, 201)","counted":true,"n":4,"ok":true,"t":1796088244.771437,"tool":"click"}
+{"action":"multi-click at (174, 157)","counted":true,"n":5,"ok":true,"t":1796088252.68195,"tool":"click"}
+{"action":"press ctrl+g","counted":true,"n":6,"ok":true,"t":1796088253.083618,"tool":"press_key"}
+{"action":"type \"8\\n\"","counted":true,"n":7,"ok":true,"t":1796088253.469598,"tool":"type_text"}
+{"action":"press end","counted":true,"n":8,"ok":true,"t":1796088253.928291,"tool":"press_key"}
+{"action":"press shift+home","counted":true,"n":9,"ok":true,"t":1796088254.912412,"tool":"press_key"}
+{"action":"type \"self.position = (random.randint(0, (WIDTH - SNAKE_SIZE) // SNAKE_SIZE) * SNAKE_S\"…","counted":true,"n":10,"ok":true,"t":1796088261.051409,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796088263.885585,"tool":"press_key"}

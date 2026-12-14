@@ -1,0 +1,4 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796071757.059336,"tool":"click"}
+{"action":"type \"chrome://password-manager/passwords\\n\"","counted":true,"n":2,"ok":true,"t":1796071757.95038,"tool":"type_text"}
+{"action":"click at (1004, 179)","counted":true,"n":3,"ok":true,"t":1796071761.063008,"tool":"click"}
+{"action":"type \"Etsy\"","counted":true,"n":4,"ok":true,"t":1796071761.504398,"tool":"type_text"}

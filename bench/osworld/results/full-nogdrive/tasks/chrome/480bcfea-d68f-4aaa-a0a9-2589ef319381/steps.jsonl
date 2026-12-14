@@ -1,0 +1,7 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796005051.481611,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796005053.961958,"tool":"press_key"}
+{"action":"type \"chrome://flags/#chrome-refresh-2023\\n\"","counted":true,"n":3,"ok":true,"t":1796005054.593179,"tool":"type_text"}
+{"action":"click at (864, 179)","counted":true,"n":4,"ok":true,"t":1796005060.645687,"tool":"click"}
+{"action":"type \"refresh\"","counted":true,"n":5,"ok":true,"t":1796005060.8639,"tool":"type_text"}
+{"action":"press ctrl+a","counted":true,"n":6,"ok":true,"t":1796005066.726895,"tool":"press_key"}
+{"action":"type \"2023\"","counted":true,"n":7,"ok":true,"t":1796005066.908431,"tool":"type_text"}

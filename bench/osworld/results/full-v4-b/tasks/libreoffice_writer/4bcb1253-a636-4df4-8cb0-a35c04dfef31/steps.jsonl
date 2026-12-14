@@ -1,0 +1,7 @@
+{"action":"focus window 52428952","counted":true,"n":1,"ok":true,"t":1796079420.441975,"tool":"focus_window"}
+{"action":"click at (90, 76)","counted":true,"n":2,"ok":true,"t":1796079426.627527,"tool":"click"}
+{"action":"click at (131, 480)","counted":true,"n":3,"ok":true,"t":1796079433.147155,"tool":"click"}
+{"action":"click at (482, 506)","counted":true,"n":4,"ok":true,"t":1796079436.263547,"tool":"click"}
+{"action":"press return","counted":true,"n":5,"ok":true,"t":1796079440.803447,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":6,"ok":true,"t":1796079443.366663,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop; ls ~ | head -30\\n\"","counted":true,"n":7,"ok":true,"t":1796079446.311527,"tool":"type_text"}

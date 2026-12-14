@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796089774.123986,"tool":"launch_app"}
+{"action":"type \"ls\\n\"","counted":true,"n":2,"ok":true,"t":1796089779.919644,"tool":"type_text"}
+{"action":"type \"gnome-screenshot -w -f /home/user/Desktop/ls.png; ls -l /home/user/Desktop/ls.pn\"…","counted":true,"n":3,"ok":true,"t":1796089782.303833,"tool":"type_text"}

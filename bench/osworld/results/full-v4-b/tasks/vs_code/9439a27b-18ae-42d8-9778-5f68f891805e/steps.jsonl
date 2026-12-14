@@ -1,0 +1,4 @@
+{"action":"click at (980, 735)","counted":true,"n":1,"ok":true,"t":1796087790.424952,"tool":"click"}
+{"action":"press ctrl+,","counted":true,"n":2,"ok":true,"t":1796087790.806093,"tool":"press_key"}
+{"action":"type \"debug.focusEditorOnBreak\"","counted":true,"n":3,"ok":true,"t":1796087792.258063,"tool":"type_text"}
+{"action":"click at (793, 266)","counted":true,"n":4,"ok":true,"t":1796087795.669373,"tool":"click"}

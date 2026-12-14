@@ -1,0 +1,11 @@
+{"action":"launch vlc","counted":true,"n":1,"ok":true,"t":1796097266.023004,"tool":"launch_app"}
+{"action":"press ctrl+p","counted":true,"n":2,"ok":true,"t":1796097267.474235,"tool":"press_key"}
+{"action":"click at (590, 780)","counted":true,"n":3,"ok":true,"t":1796097271.168481,"tool":"click"}
+{"action":"click at (659, 133)","counted":true,"n":4,"ok":true,"t":1796097278.95368,"tool":"click"}
+{"action":"type \"Qt\"","counted":true,"n":5,"ok":true,"t":1796097280.118399,"tool":"type_text"}
+{"action":"click at (576, 245)","counted":true,"n":6,"ok":true,"t":1796097282.987143,"tool":"click"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796097286.133104,"tool":"scroll"}
+{"action":"multi-click at (1228, 643)","counted":true,"n":8,"ok":true,"t":1796097289.65178,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796097290.498234,"tool":"press_key"}
+{"action":"type \"200\\t\"","counted":true,"n":10,"ok":true,"t":1796097291.352944,"tool":"type_text"}
+{"action":"click at (1150, 784)","counted":true,"n":11,"ok":true,"t":1796097294.607474,"tool":"click"}

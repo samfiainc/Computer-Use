@@ -1,0 +1,23 @@
+{"action":"launch files","counted":true,"n":1,"ok":true,"t":1796087379.366139,"tool":"launch_app"}
+{"action":"launch terminal","counted":true,"n":2,"ok":true,"t":1796087383.181061,"tool":"launch_app"}
+{"action":"type \"cd ~; find . -name my_bookkeeping.xlsx -not -path './snap/*' -exec dirname {} \\\\;\"…","counted":true,"n":3,"ok":true,"t":1796087392.409853,"tool":"type_text"}
+{"action":"type \"eog -f Desktop/receipt_0.jpeg &\\n\"","counted":true,"n":4,"ok":true,"t":1796087395.63736,"tool":"type_text"}
+{"action":"press right","counted":true,"n":5,"ok":true,"t":1796087401.097597,"tool":"press_key"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796087402.944472,"tool":"press_key"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796087405.006005,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":8,"ok":true,"t":1796087409.479688,"tool":"press_key"}
+{"action":"activate pid 3722","counted":true,"n":9,"ok":true,"t":1796087410.342907,"tool":"activate_app"}
+{"action":"type \"evince -f Desktop/receipt_3.pdf &\\n\"","counted":true,"n":10,"ok":true,"t":1796087411.337246,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":11,"ok":true,"t":1796087417.055014,"tool":"scroll"}
+{"action":"press ctrl+w","counted":true,"n":12,"ok":true,"t":1796087423.298472,"tool":"press_key"}
+{"action":"focus window 52428950","counted":true,"n":13,"ok":true,"t":1796087423.722671,"tool":"focus_window"}
+{"action":"click at (159, 186)","counted":true,"n":14,"ok":true,"t":1796087424.41644,"tool":"click"}
+{"action":"type \"E8\\n\"","counted":true,"n":15,"ok":true,"t":1796087424.834428,"tool":"type_text"}
+{"action":"click at (159, 186)","counted":true,"n":16,"ok":true,"t":1796087431.831165,"tool":"click"}
+{"action":"type \"A9\\n\"","counted":true,"n":17,"ok":true,"t":1796087432.26671,"tool":"type_text"}
+{"action":"type \"Grocery Shopping\\tGroceries\\tExpense\\t-186.93\\t=E8+D9\\nCash Out to Bank of America\\tTr\"…","counted":true,"n":18,"ok":true,"t":1796087436.620336,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796087437.046079,"tool":"press_key"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796087437.784028,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":21,"ok":true,"t":1796087449.927654,"tool":"press_key"}
+{"action":"activate pid 3722","counted":true,"n":22,"ok":true,"t":1796087455.563964,"tool":"activate_app"}
+{"action":"type \"clear; ls -la --time-style=full-iso Desktop; date; unzip -p Desktop/my_bookkeepi\"…","counted":true,"n":23,"ok":true,"t":1796087458.673263,"tool":"type_text"}

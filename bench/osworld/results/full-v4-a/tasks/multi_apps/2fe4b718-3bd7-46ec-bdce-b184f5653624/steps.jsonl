@@ -1,0 +1,42 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796084997.172307,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; which vlc cvlc gimp ffmpeg ffprobe; ffprobe -hide_banner s\"…","counted":true,"n":2,"ok":true,"t":1796085000.109929,"tool":"type_text"}
+{"action":"type \"mkdir -p /tmp/frames; cvlc src.mp4 --start-time=3 --stop-time=8 --video-filter=s\"…","counted":true,"n":3,"ok":true,"t":1796085019.169733,"tool":"type_text"}
+{"action":"type \"rm /tmp/frames/f00151.png; ls /tmp/frames | wc -l\\n\"","counted":true,"n":4,"ok":true,"t":1796085033.849754,"tool":"type_text"}
+{"action":"click at (1102, 45)","counted":true,"n":5,"ok":true,"t":1796085034.291495,"tool":"click"}
+{"action":"press ctrl+alt+o","counted":true,"n":6,"ok":true,"t":1796085034.697269,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":7,"ok":true,"t":1796085035.147353,"tool":"press_key"}
+{"action":"type \"/tmp/frames/\\n\"","counted":true,"n":8,"ok":true,"t":1796085035.783391,"tool":"type_text"}
+{"action":"type \"/tmp/frames/\\n\"","counted":true,"n":9,"ok":true,"t":1796085040.624101,"tool":"type_text"}
+{"action":"click at (1272, 500)","counted":true,"n":10,"ok":true,"t":1796085045.580526,"tool":"click"}
+{"action":"click at (1136, 151)","counted":true,"n":11,"ok":true,"t":1796085045.981632,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":12,"ok":true,"t":1796085046.334251,"tool":"press_key"}
+{"action":"type \"/tmp/frames\"","counted":true,"n":13,"ok":true,"t":1796085046.79021,"tool":"type_text"}
+{"action":"press return","counted":true,"n":14,"ok":true,"t":1796085047.090722,"tool":"press_key"}
+{"action":"click at (1272, 500)","counted":true,"n":15,"ok":true,"t":1796085053.170545,"tool":"click"}
+{"action":"click at (1136, 151)","counted":true,"n":16,"ok":true,"t":1796085053.612562,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":17,"ok":true,"t":1796085053.974723,"tool":"press_key"}
+{"action":"type \"/tmp/frames/\"","counted":true,"n":18,"ok":true,"t":1796085054.432158,"tool":"type_text"}
+{"action":"press forward_delete","counted":true,"n":19,"ok":true,"t":1796085055.591422,"tool":"press_key"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796085055.912663,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":21,"ok":true,"t":1796085061.555479,"tool":"press_key"}
+{"action":"press forward_delete","counted":true,"n":22,"ok":true,"t":1796085061.872072,"tool":"press_key"}
+{"action":"click at (857, 45)","counted":true,"n":23,"ok":true,"t":1796085065.847956,"tool":"click"}
+{"action":"click at (931, 219)","counted":true,"n":24,"ok":true,"t":1796085070.055061,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":25,"ok":true,"t":1796085070.429734,"tool":"press_key"}
+{"action":"click at (1545, 720)","counted":true,"n":26,"ok":true,"t":1796085070.882291,"tool":"click"}
+{"action":"click at (268, 76)","counted":true,"n":27,"ok":true,"t":1796085092.544584,"tool":"click"}
+{"action":"click at (316, 355)","counted":true,"n":28,"ok":true,"t":1796085099.668513,"tool":"click"}
+{"action":"click at (1044, 535)","counted":true,"n":29,"ok":true,"t":1796085102.43503,"tool":"click"}
+{"action":"multi-click at (967, 552)","counted":true,"n":30,"ok":true,"t":1796085102.971365,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":31,"ok":true,"t":1796085103.319238,"tool":"press_key"}
+{"action":"type \"360\\t\"","counted":true,"n":32,"ok":true,"t":1796085103.824159,"tool":"type_text"}
+{"action":"click at (1130, 760)","counted":true,"n":33,"ok":true,"t":1796085106.650734,"tool":"click"}
+{"action":"press ctrl+shift+e","counted":true,"n":34,"ok":true,"t":1796085112.094268,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":35,"ok":true,"t":1796085116.947851,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/src_clip.gif\"","counted":true,"n":36,"ok":true,"t":1796085117.755836,"tool":"type_text"}
+{"action":"press return","counted":true,"n":37,"ok":true,"t":1796085118.164466,"tool":"press_key"}
+{"action":"click at (912, 612)","counted":true,"n":38,"ok":true,"t":1796085124.9763,"tool":"click"}
+{"action":"click at (912, 768)","counted":true,"n":39,"ok":true,"t":1796085125.407338,"tool":"click"}
+{"action":"click at (1326, 845)","counted":true,"n":40,"ok":true,"t":1796085125.848668,"tool":"click"}
+{"action":"click at (34, 816)","counted":true,"n":41,"ok":true,"t":1796085137.420058,"tool":"click"}
+{"action":"type \"clear; ls -la; ffprobe -hide_banner -count_frames -show_entries stream=width,hei\"…","counted":true,"n":42,"ok":true,"t":1796085140.004896,"tool":"type_text"}

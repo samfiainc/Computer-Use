@@ -1,0 +1,6 @@
+{"action":"open https://www.gnome-look.org/p/1357889","counted":true,"n":1,"ok":true,"t":1796084522.277433,"tool":"open_url"}
+{"action":"click at (1788, 410)","counted":true,"n":2,"ok":true,"t":1796084540.18214,"tool":"click"}
+{"action":"click at (1727, 453)","counted":true,"n":3,"ok":true,"t":1796084542.439875,"tool":"click"}
+{"action":"click at (994, 601)","counted":true,"n":4,"ok":true,"t":1796084550.878923,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796084557.746267,"tool":"launch_app"}
+{"action":"type \"mkdir -p ~/.themes && tar -xf ~/Downloads/Orchis.tar.xz -C ~/.themes && ls ~/.th\"…","counted":true,"n":6,"ok":true,"t":1796084562.357986,"tool":"type_text"}

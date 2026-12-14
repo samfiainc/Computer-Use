@@ -1,0 +1,18 @@
+{"action":"click at (208, 858)","counted":true,"n":1,"ok":true,"t":1796072806.684102,"tool":"click"}
+{"action":"click at (1493, 249)","counted":true,"n":2,"ok":true,"t":1796072808.992164,"tool":"click"}
+{"action":"open https://store.nba.com/","counted":true,"n":3,"ok":true,"t":1796072817.571738,"tool":"open_url"}
+{"action":"press ctrl+l","counted":true,"n":4,"ok":true,"t":1796072820.78573,"tool":"press_key"}
+{"action":"type \"https://store.nba.com/\\n\"","counted":true,"n":5,"ok":true,"t":1796072822.879011,"tool":"type_text"}
+{"action":"click at (1820, 1036)","counted":true,"n":6,"ok":true,"t":1796072831.987919,"tool":"click"}
+{"action":"mouse move","counted":true,"n":7,"ok":true,"t":1796072833.319254,"tool":"move_mouse"}
+{"action":"click at (846, 351)","counted":true,"n":8,"ok":true,"t":1796072836.917304,"tool":"click"}
+{"action":"mouse move","counted":true,"n":9,"ok":true,"t":1796072849.974496,"tool":"move_mouse"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796072850.935185,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":11,"ok":true,"t":1796072854.231391,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":12,"ok":true,"t":1796072857.037299,"tool":"scroll"}
+{"action":"click at (267, 560)","counted":true,"n":13,"ok":true,"t":1796072860.226243,"tool":"click"}
+{"action":"scroll","counted":true,"n":14,"ok":true,"t":1796072865.542679,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":15,"ok":true,"t":1796072869.186261,"tool":"scroll"}
+{"action":"click at (257, 756)","counted":true,"n":16,"ok":true,"t":1796072872.335371,"tool":"click"}
+{"action":"scroll","counted":true,"n":17,"ok":true,"t":1796072881.315472,"tool":"scroll"}
+{"action":"click at (272, 375)","counted":true,"n":18,"ok":true,"t":1796072884.667444,"tool":"click"}

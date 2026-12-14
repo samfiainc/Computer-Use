@@ -1,0 +1,15 @@
+{"action":"click at (249, 257)","counted":true,"n":1,"ok":true,"t":1796080417.717622,"tool":"click"}
+{"action":"click at (313, 327)","counted":true,"n":2,"ok":true,"t":1796080420.090535,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796080427.358147,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/contacts.csv\\n\"","counted":true,"n":4,"ok":true,"t":1796080428.827588,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796080431.124397,"tool":"launch_app"}
+{"action":"type \"ls -la ~/Desktop; head -3 ~/Desktop/contacts.csv; libreoffice --calc ~/Desktop/c\"…","counted":true,"n":6,"ok":true,"t":1796080436.430866,"tool":"type_text"}
+{"action":"click at (683, 464)","counted":true,"n":7,"ok":true,"t":1796080445.830188,"tool":"click"}
+{"action":"click at (840, 464)","counted":true,"n":8,"ok":true,"t":1796080446.287813,"tool":"click"}
+{"action":"click at (1298, 879)","counted":true,"n":9,"ok":true,"t":1796080446.793593,"tool":"click"}
+{"action":"press ctrl+shift+s","counted":true,"n":10,"ok":true,"t":1796080447.434925,"tool":"press_key"}
+{"action":"click at (1433, 1004)","counted":true,"n":11,"ok":true,"t":1796080451.295782,"tool":"click"}
+{"action":"click at (1357, 775)","counted":true,"n":12,"ok":true,"t":1796080453.547302,"tool":"click"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796080453.921555,"tool":"press_key"}
+{"action":"click at (34, 814)","counted":true,"n":14,"ok":true,"t":1796080463.3146,"tool":"click"}
+{"action":"type \"clear; ls -la ~/Desktop\\n\"","counted":true,"n":15,"ok":true,"t":1796080464.491661,"tool":"type_text"}

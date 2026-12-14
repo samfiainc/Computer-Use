@@ -1,0 +1,4 @@
+{"action":"click at (1851, 887)","counted":true,"n":1,"ok":true,"t":1796085817.253986,"tool":"click"}
+{"action":"press f2","counted":true,"n":2,"ok":true,"t":1796085819.232897,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796085821.556849,"tool":"press_key"}
+{"action":"type \"todo_list_Jan_2\\n\"","counted":true,"n":4,"ok":true,"t":1796085823.078469,"tool":"type_text"}

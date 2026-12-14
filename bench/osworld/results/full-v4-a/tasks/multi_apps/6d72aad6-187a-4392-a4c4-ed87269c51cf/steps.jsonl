@@ -1,0 +1,6 @@
+{"action":"launch LibreOffice Impress","counted":true,"n":1,"ok":true,"t":1796085920.075276,"tool":"launch_app"}
+{"action":"click at (89, 76)","counted":true,"n":2,"ok":true,"t":1796085924.884243,"tool":"click"}
+{"action":"click at (222, 456)","counted":true,"n":3,"ok":true,"t":1796085926.138038,"tool":"click"}
+{"action":"click at (1357, 1036)","counted":true,"n":4,"ok":true,"t":1796085928.843906,"tool":"click"}
+{"action":"press escape","counted":true,"n":5,"ok":true,"t":1796085931.695713,"tool":"press_key"}
+{"action":"click at (439, 69)","counted":true,"n":6,"ok":true,"t":1796085933.334289,"tool":"click"}

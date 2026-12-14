@@ -1,0 +1,85 @@
+{
+ "domain": "chrome",
+ "id": "2888b4e6-5b47-4b57-8bf5-c73827890774",
+ "instruction": "Show me all men's large-size short-sleeve shirts with a discount of 50% or more.",
+ "infeasible_by_design": false,
+ "needs_proxy": true,
+ "started_at": "2026-11-29T22:11:41",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 5.3,
+ "marker": "DONE",
+ "steps": 18,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 17,
+ "turns": 24,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 77.2,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 34,
+  "cache_creation_input_tokens": 29666,
+  "cache_read_input_tokens": 332989,
+  "output_tokens": 2119,
+  "output_tokens_details": {
+   "thinking_tokens": 236
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 751,
+   "ephemeral_5m_input_tokens": 28915
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 77,
+    "cache_read_input_tokens": 34838,
+    "cache_creation_input_tokens": 1990,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 1990,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.4529281,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "The Macy's page now shows men's shirts filtered to Short Sleeve, size L (Men's Regular) and \"50% off & more\" \u2014 524 items, with all three filter chips showing at the top of the results.\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 4.9,
+ "wall_seconds": 138.1
+}

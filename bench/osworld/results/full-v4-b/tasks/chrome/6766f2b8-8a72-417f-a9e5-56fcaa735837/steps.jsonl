@@ -1,0 +1,11 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796071635.831315,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && ls -la && file *\\n\"","counted":true,"n":2,"ok":true,"t":1796071639.408801,"tool":"type_text"}
+{"action":"type \"unzip -l helloExtension.zip\\n\"","counted":true,"n":3,"ok":true,"t":1796071642.041339,"tool":"type_text"}
+{"action":"type \"unzip -o helloExtension.zip -d /home/user/Desktop/ && ls\\n\"","counted":true,"n":4,"ok":true,"t":1796071646.153344,"tool":"type_text"}
+{"action":"focus window 54525956","counted":true,"n":5,"ok":true,"t":1796071646.365297,"tool":"focus_window"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796071647.034571,"tool":"press_key"}
+{"action":"type \"chrome://extensions\\n\"","counted":true,"n":7,"ok":true,"t":1796071647.73144,"tool":"type_text"}
+{"action":"click at (1893, 179)","counted":true,"n":8,"ok":true,"t":1796071650.578656,"tool":"click"}
+{"action":"click at (156, 235)","counted":true,"n":9,"ok":true,"t":1796071651.372205,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":10,"ok":true,"t":1796071655.162047,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/helloExtension\\n\"","counted":true,"n":11,"ok":true,"t":1796071656.373747,"tool":"type_text"}

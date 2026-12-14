@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796074078.438811,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && ls -la && which gimp convert mogrify; gimp --version\\n\"","counted":true,"n":2,"ok":true,"t":1796074080.677806,"tool":"type_text"}

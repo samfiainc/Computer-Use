@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796086273.121149,"tool":"launch_app"}
+{"action":"type \"clear; ls -laR --time-style=long-iso /tmp/test_files; date\\n\"","counted":true,"n":2,"ok":true,"t":1796086276.036873,"tool":"type_text"}
+{"action":"type \"clear; gzip /tmp/test_files/old_files/old_file1.txt /tmp/test_files/old_files/ol\"…","counted":true,"n":3,"ok":true,"t":1796086285.958159,"tool":"type_text"}

@@ -1,0 +1,11 @@
+{"action":"open https://colab.research.google.com/drive/1P7ivNLMosHyG7XOHmoh7CoqpXryKy3Qt?usp=sharing","counted":true,"n":1,"ok":true,"t":1796086619.717153,"tool":"open_url"}
+{"action":"click at (980, 126)","counted":true,"n":2,"ok":true,"t":1796086622.227233,"tool":"click"}
+{"action":"type \"https://colab.research.google.com/drive/1P7ivNLMosHyG7XOHmoh7CoqpXryKy3Qt?usp=sh\"…","counted":true,"n":3,"ok":true,"t":1796086623.984247,"tool":"type_text"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796086638.677122,"tool":"scroll"}
+{"action":"click at (105, 343)","counted":true,"n":5,"ok":true,"t":1796086640.660122,"tool":"click"}
+{"action":"click at (217, 414)","counted":true,"n":6,"ok":true,"t":1796086642.773057,"tool":"click"}
+{"action":"scroll","counted":true,"n":7,"ok":true,"t":1796086645.4355,"tool":"scroll"}
+{"action":"launch terminal","counted":true,"n":8,"ok":true,"t":1796086647.612604,"tool":"launch_app"}
+{"action":"type \"cd /home/user && git clone https://github.com/xlang-ai/instructor-embedding && c\"…","counted":true,"n":9,"ok":true,"t":1796086653.024971,"tool":"type_text"}
+{"action":"type \"clear; pip install -r requirements.txt 2>&1 | tail -5; pip install InstructorEmb\"…","counted":true,"n":10,"ok":true,"t":1796086689.870823,"tool":"type_text"}
+{"action":"type \"clear; cd ~ && python3 -c 'from InstructorEmbedding import INSTRUCTOR; print(\\\"IM\"…","counted":true,"n":11,"ok":true,"t":1796086864.474494,"tool":"type_text"}

@@ -1,0 +1,14 @@
+{"action":"open https://leuchine.github.io/","counted":true,"n":1,"ok":true,"t":1796087064.909144,"tool":"open_url"}
+{"action":"open https://taoyds.github.io/","counted":true,"n":2,"ok":true,"t":1796087067.224379,"tool":"open_url"}
+{"action":"open https://ikekonglp.github.io/","counted":true,"n":3,"ok":true,"t":1796087069.820732,"tool":"open_url"}
+{"action":"click at (995, 771)","counted":true,"n":4,"ok":true,"t":1796087073.8725,"tool":"click"}
+{"action":"click at (1422, 208)","counted":true,"n":5,"ok":true,"t":1796087075.582933,"tool":"click"}
+{"action":"press ctrl+page_up","counted":true,"n":6,"ok":true,"t":1796087077.886278,"tool":"press_key"}
+{"action":"press ctrl+page_up","counted":true,"n":7,"ok":true,"t":1796087081.64586,"tool":"press_key"}
+{"action":"mouse move","counted":true,"n":8,"ok":true,"t":1796087084.703744,"tool":"move_mouse"}
+{"action":"activate pid 3550","counted":true,"n":9,"ok":true,"t":1796087088.7468,"tool":"activate_app"}
+{"action":"click at (159, 186)","counted":true,"n":10,"ok":true,"t":1796087089.48543,"tool":"click"}
+{"action":"type \"F3\\n\"","counted":true,"n":11,"ok":true,"t":1796087089.922458,"tool":"type_text"}
+{"action":"type \"liuqi@cs.hku.hk\\ntao.yu.nlp@gmail.com\\nlpk@cs.hku.hk\\n\"","counted":true,"n":12,"ok":true,"t":1796087091.121484,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796087091.476457,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796087096.837456,"tool":"press_key"}

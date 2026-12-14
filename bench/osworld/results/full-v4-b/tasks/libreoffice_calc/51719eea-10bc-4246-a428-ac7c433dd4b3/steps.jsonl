@@ -1,0 +1,23 @@
+{"action":"click at (322, 1022)","counted":true,"n":1,"ok":true,"t":1796074233.98011,"tool":"click"}
+{"action":"press ctrl+page_down","counted":true,"n":2,"ok":true,"t":1796074235.951511,"tool":"press_key"}
+{"action":"press ctrl+page_up","counted":true,"n":3,"ok":true,"t":1796074239.360026,"tool":"press_key"}
+{"action":"press ctrl+end","counted":true,"n":4,"ok":true,"t":1796074239.700469,"tool":"press_key"}
+{"action":"click at (142, 186)","counted":true,"n":5,"ok":true,"t":1796074246.787757,"tool":"click"}
+{"action":"type \"G1\\nRevenue\\n=VLOOKUP(C2;$'Retail Price'.$A$2:$B$23;2;0)*E2*(1-F2)\\n\"","counted":true,"n":6,"ok":true,"t":1796074248.118204,"tool":"type_text"}
+{"action":"click at (142, 186)","counted":true,"n":7,"ok":true,"t":1796074249.977929,"tool":"click"}
+{"action":"type \"G2:G36\\n\"","counted":true,"n":8,"ok":true,"t":1796074250.543519,"tool":"type_text"}
+{"action":"press ctrl+d","counted":true,"n":9,"ok":true,"t":1796074251.242145,"tool":"press_key"}
+{"action":"click at (142, 186)","counted":true,"n":10,"ok":true,"t":1796074252.726294,"tool":"click"}
+{"action":"type \"A1:G36\\n\"","counted":true,"n":11,"ok":true,"t":1796074253.214942,"tool":"type_text"}
+{"action":"click at (230, 76)","counted":true,"n":12,"ok":true,"t":1796074254.823044,"tool":"click"}
+{"action":"click at (371, 152)","counted":true,"n":13,"ok":true,"t":1796074256.197011,"tool":"click"}
+{"action":"click at (1095, 633)","counted":true,"n":14,"ok":true,"t":1796074258.786458,"tool":"click"}
+{"action":"drag","counted":true,"n":15,"ok":true,"t":1796074263.813808,"tool":"drag"}
+{"action":"drag","counted":true,"n":16,"ok":true,"t":1796074266.549127,"tool":"drag"}
+{"action":"click at (774, 747)","counted":true,"n":17,"ok":true,"t":1796074267.976985,"tool":"click"}
+{"action":"click at (1270, 1009)","counted":true,"n":18,"ok":true,"t":1796074271.429009,"tool":"click"}
+{"action":"click at (406, 76)","counted":true,"n":19,"ok":true,"t":1796074272.893452,"tool":"click"}
+{"action":"click at (566, 556)","counted":true,"n":20,"ok":true,"t":1796074273.9187,"tool":"click"}
+{"action":"type \"Sheet2\\n\"","counted":true,"n":21,"ok":true,"t":1796074276.57375,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":22,"ok":true,"t":1796074277.083387,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":23,"ok":true,"t":1796074281.598396,"tool":"press_key"}

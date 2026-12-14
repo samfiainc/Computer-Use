@@ -1,0 +1,7 @@
+{"action":"click at (201, 404)","counted":true,"n":1,"ok":true,"t":1796090977.866321,"tool":"click"}
+{"action":"click at (612, 180)","counted":true,"n":2,"ok":true,"t":1796090980.518652,"tool":"click"}
+{"action":"click at (1866, 1041)","counted":true,"n":3,"ok":true,"t":1796090982.831919,"tool":"click"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796090987.237221,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796090988.52711,"tool":"launch_app"}
+{"action":"type \"cd ~ && mkdir -p docx_x && cd docx_x && unzip -o -q ../attached_file.docx && ls \"…","counted":true,"n":6,"ok":true,"t":1796090992.704274,"tool":"type_text"}
+{"action":"type \"clear; cp word/media/image1.png ~/Pictures/image1.png && gsettings set org.gnome\"…","counted":true,"n":7,"ok":true,"t":1796091000.393683,"tool":"type_text"}

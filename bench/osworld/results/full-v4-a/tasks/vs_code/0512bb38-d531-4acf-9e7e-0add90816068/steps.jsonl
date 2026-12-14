@@ -1,0 +1,7 @@
+{"action":"click at (857, 735)","counted":true,"n":1,"ok":true,"t":1796098473.8972,"tool":"click"}
+{"action":"press ctrl+shift+p","counted":true,"n":2,"ok":true,"t":1796098474.281696,"tool":"press_key"}
+{"action":"type \"Extensions: Install from VSIX\"","counted":true,"n":3,"ok":true,"t":1796098475.094816,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796098475.406369,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796098479.826606,"tool":"press_key"}
+{"action":"type \"/home/user/test.vsix\"","counted":true,"n":6,"ok":true,"t":1796098480.825016,"tool":"type_text"}
+{"action":"press return","counted":true,"n":7,"ok":true,"t":1796098481.46203,"tool":"press_key"}

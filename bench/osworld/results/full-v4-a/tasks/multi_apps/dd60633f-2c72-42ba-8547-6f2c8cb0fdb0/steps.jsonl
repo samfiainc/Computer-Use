@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796090492.658736,"tool":"launch_app"}
+{"action":"type \"cd ~ && wget -q -O /tmp/gpt.ipynb 'https://drive.google.com/uc?export=download&i\"…","counted":true,"n":2,"ok":true,"t":1796090495.461409,"tool":"type_text"}
+{"action":"type \"clear; python3 -I -c \\\"\\nimport json\\nnb=json.load(open('/tmp/gpt.ipynb'))\\ncs=[''.j\"…","counted":true,"n":3,"ok":true,"t":1796090513.818634,"tool":"type_text"}

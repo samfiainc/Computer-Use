@@ -1,0 +1,5 @@
+{"action":"press ctrl+h","counted":true,"n":1,"ok":true,"t":1796097697.222474,"tool":"press_key"}
+{"action":"type \"text\\ttest\"","counted":true,"n":2,"ok":true,"t":1796097700.558412,"tool":"type_text"}
+{"action":"press ctrl+alt+return","counted":true,"n":3,"ok":true,"t":1796097701.035204,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":4,"ok":true,"t":1796097701.743367,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796097702.165546,"tool":"press_key"}

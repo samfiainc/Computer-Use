@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796018262.663119,"tool":"launch_app"}
+{"action":"type \"clear; cd ~/Documents/Papers; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 -l\"…","counted":true,"n":2,"ok":true,"t":1796018265.957384,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796018269.933759,"tool":"press_key"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 $f - | grep -v '^\\\\s*$' | \"…","counted":true,"n":4,"ok":true,"t":1796018272.569029,"tool":"type_text"}
+{"action":"type \"clear; pdftotext -l 1 niu_screenagent.pdf - | grep -B3 'mails.jlu'; pdftotext -l\"…","counted":true,"n":5,"ok":true,"t":1796018286.363822,"tool":"type_text"}

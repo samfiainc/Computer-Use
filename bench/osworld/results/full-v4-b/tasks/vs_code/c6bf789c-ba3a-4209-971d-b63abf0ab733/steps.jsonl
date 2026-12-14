@@ -1,0 +1,4 @@
+{"action":"press ctrl+,","counted":true,"n":1,"ok":true,"t":1796088126.250027,"tool":"press_key"}
+{"action":"type \"files.exclude\"","counted":true,"n":2,"ok":true,"t":1796088127.130367,"tool":"type_text"}
+{"action":"click at (834, 482)","counted":true,"n":3,"ok":true,"t":1796088133.30045,"tool":"click"}
+{"action":"type \"**/__pycache__\\n\"","counted":true,"n":4,"ok":true,"t":1796088136.001031,"tool":"type_text"}

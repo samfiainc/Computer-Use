@@ -1,0 +1,28 @@
+{"action":"press ctrl+h","counted":true,"n":1,"ok":true,"t":1796079145.457782,"tool":"press_key"}
+{"action":"click at (834, 675)","counted":true,"n":2,"ok":true,"t":1796079151.154101,"tool":"click"}
+{"action":"click at (1016, 405)","counted":true,"n":3,"ok":true,"t":1796079152.14267,"tool":"click"}
+{"action":"type \"^(\\\\S+ +\\\\S+ +\\\\S+) +\"","counted":true,"n":4,"ok":true,"t":1796079153.06682,"tool":"type_text"}
+{"action":"click at (1016, 496)","counted":true,"n":5,"ok":true,"t":1796079153.733129,"tool":"click"}
+{"action":"type \"$1\\\\t\"","counted":true,"n":6,"ok":true,"t":1796079154.206017,"tool":"type_text"}
+{"action":"click at (1267, 551)","counted":true,"n":7,"ok":true,"t":1796079154.859262,"tool":"click"}
+{"action":"click at (1296, 818)","counted":true,"n":8,"ok":true,"t":1796079155.640118,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":9,"ok":true,"t":1796079156.359905,"tool":"press_key"}
+{"action":"click at (290, 76)","counted":true,"n":10,"ok":true,"t":1796079166.10042,"tool":"click"}
+{"action":"click at (392, 254)","counted":true,"n":11,"ok":true,"t":1796079167.623693,"tool":"click"}
+{"action":"click at (290, 76)","counted":true,"n":12,"ok":true,"t":1796079170.229539,"tool":"click"}
+{"action":"click at (798, 294)","counted":true,"n":13,"ok":true,"t":1796079173.191027,"tool":"click"}
+{"action":"multi-click at (709, 379)","counted":true,"n":14,"ok":true,"t":1796079177.802828,"tool":"click"}
+{"action":"type \"6.5\\\"\"","counted":true,"n":15,"ok":true,"t":1796079178.248169,"tool":"type_text"}
+{"action":"click at (895, 401)","counted":true,"n":16,"ok":true,"t":1796079179.138579,"tool":"click"}
+{"action":"click at (1356, 362)","counted":true,"n":17,"ok":true,"t":1796079180.910516,"tool":"click"}
+{"action":"click at (1373, 869)","counted":true,"n":18,"ok":true,"t":1796079182.099093,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796079182.879257,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":20,"ok":true,"t":1796079186.24003,"tool":"scroll"}
+{"action":"press ctrl+s","counted":true,"n":21,"ok":true,"t":1796079189.381829,"tool":"press_key"}
+{"action":"multi-click at (1851, 885)","counted":true,"n":22,"ok":true,"t":1796079220.112814,"tool":"click"}
+{"action":"click at (1130, 731)","counted":true,"n":23,"ok":true,"t":1796079247.374577,"tool":"click"}
+{"action":"click at (1130, 731)","counted":true,"n":24,"ok":true,"t":1796079251.489298,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":25,"ok":true,"t":1796079255.615151,"tool":"press_key"}
+{"action":"launch terminal","counted":true,"n":26,"ok":true,"t":1796079259.144272,"tool":"launch_app"}
+{"action":"type \"date; ls -l --time-style=full-iso ~/Desktop/*.docx; pgrep -c soffice\\n\"","counted":true,"n":27,"ok":true,"t":1796079263.985863,"tool":"type_text"}
+{"action":"type \"exit\\n\"","counted":true,"n":28,"ok":true,"t":1796079266.103363,"tool":"type_text"}

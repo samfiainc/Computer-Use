@@ -1,0 +1,9 @@
+{"action":"click at (980, 550)","counted":true,"n":1,"ok":true,"t":1796072967.305181,"tool":"click"}
+{"action":"type \"drip coffee makers\\n\"","counted":true,"n":2,"ok":true,"t":1796072967.883543,"tool":"type_text"}
+{"action":"open https://www.google.com/shopping","counted":true,"n":3,"ok":true,"t":1796072974.347613,"tool":"open_url"}
+{"action":"click at (980, 550)","counted":true,"n":4,"ok":true,"t":1796072977.58852,"tool":"click"}
+{"action":"type \"drip coffee makers\\n\"","counted":true,"n":5,"ok":true,"t":1796072978.125256,"tool":"type_text"}
+{"action":"click at (149, 399)","counted":true,"n":6,"ok":true,"t":1796072986.327139,"tool":"click"}
+{"action":"click at (137, 776)","counted":true,"n":7,"ok":true,"t":1796072991.085073,"tool":"click"}
+{"action":"type \"25\\t60\\n\"","counted":true,"n":8,"ok":true,"t":1796072992.287377,"tool":"type_text"}
+{"action":"click at (144, 557)","counted":true,"n":9,"ok":true,"t":1796072999.138315,"tool":"click"}

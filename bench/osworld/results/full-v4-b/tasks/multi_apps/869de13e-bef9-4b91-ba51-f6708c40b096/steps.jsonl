@@ -1,0 +1,5 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796081599.984295,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && clear && ls -laR | head -80 && file * | cut -c1-150\\n\"","counted":true,"n":2,"ok":true,"t":1796081608.774617,"tool":"type_text"}
+{"action":"type \"clear; ls -A; ls -A 2-if-for-array assign1-data_python3 Miscellaneous Projects P\"…","counted":true,"n":3,"ok":true,"t":1796081619.286998,"tool":"type_text"}
+{"action":"type \"clear; ls -A | tr '\\\\n' '|'; echo; for d in 2-if-for-array assign1-data_python3 M\"…","counted":true,"n":4,"ok":true,"t":1796081627.371458,"tool":"type_text"}
+{"action":"type \"clear; mv 1706.03762.pdf 1802.05365.pdf 1909.10351.pdf GLUE*.pdf paper01.pdf Pap\"…","counted":true,"n":5,"ok":true,"t":1796081635.250913,"tool":"type_text"}

@@ -1,0 +1,85 @@
+{
+ "domain": "os",
+ "id": "13584542-872b-42d8-b299-866967b5c3ef",
+ "instruction": "I click in terminal: terminal->132x43 to change terminal size but after each reboot terminal size is set to default setting and I have to change it again. Help me set it permanently",
+ "infeasible_by_design": false,
+ "needs_proxy": false,
+ "started_at": "2026-11-30T21:42:58",
+ "max_steps": 100,
+ "status": "completed",
+ "reset_seconds": 7.9,
+ "marker": "DONE",
+ "steps": 2,
+ "steps_refused_over_budget": 0,
+ "tool_calls": 2,
+ "turns": 4,
+ "model": "claude-fable-5-2",
+ "agent_seconds": 18.8,
+ "timed_out": false,
+ "terminal_reason": "completed",
+ "agent_error": false,
+ "tool_errors": 0,
+ "permission_denials": 0,
+ "usage": {
+  "input_tokens": 4,
+  "cache_creation_input_tokens": 3108,
+  "cache_read_input_tokens": 17774,
+  "output_tokens": 526,
+  "output_tokens_details": {
+   "thinking_tokens": 70
+  },
+  "server_tool_use": {
+   "web_search_requests": 0,
+   "web_fetch_requests": 0
+  },
+  "service_tier": "standard",
+  "cache_creation": {
+   "ephemeral_1h_input_tokens": 776,
+   "ephemeral_5m_input_tokens": 2332
+  },
+  "inference_geo": "global",
+  "iterations": [
+   {
+    "input_tokens": 2,
+    "output_tokens": 129,
+    "cache_read_input_tokens": 9275,
+    "cache_creation_input_tokens": 2332,
+    "cache_creation": {
+     "ephemeral_5m_input_tokens": 2332,
+     "ephemeral_1h_input_tokens": 0
+    },
+    "type": "message"
+   }
+  ],
+  "speed": "standard",
+  "fallback_credit": null
+ },
+ "cost_usd": 0.060537999999999995,
+ "agent_tools": [
+  "mcp__guest__activate_app",
+  "mcp__guest__batch",
+  "mcp__guest__click",
+  "mcp__guest__drag",
+  "mcp__guest__find_elements",
+  "mcp__guest__focus_element",
+  "mcp__guest__focus_window",
+  "mcp__guest__get_ui_tree",
+  "mcp__guest__launch_app",
+  "mcp__guest__list_apps",
+  "mcp__guest__list_windows",
+  "mcp__guest__move_mouse",
+  "mcp__guest__open_url",
+  "mcp__guest__press_element",
+  "mcp__guest__press_key",
+  "mcp__guest__screenshot",
+  "mcp__guest__scroll",
+  "mcp__guest__set_value",
+  "mcp__guest__type_text",
+  "mcp__guest__wait",
+  "mcp__guest__wait_for"
+ ],
+ "final_text": "The terminal's default profile now has its initial size set to 132 columns by 43 rows, so new terminal windows will open at that size and it will persist across reboots. Reading the setting back returned 132 and 43; the terminal window already open keeps its old size until you open a new one.\n\nYou can see or change this later under Terminal \u2192 Preferences \u2192 your profile \u2192 \"Initial terminal size\".\n\nRESULT: DONE",
+ "score": 1.0,
+ "evaluate_seconds": 22.1,
+ "wall_seconds": 100.9
+}

@@ -1,0 +1,33 @@
+{"action":"click at (211, 431)","counted":true,"n":1,"ok":true,"t":1796094829.130857,"tool":"click"}
+{"action":"click at (211, 431)","counted":true,"n":2,"ok":true,"t":1796094843.256557,"tool":"click"}
+{"action":"click at (211, 431)","counted":true,"n":3,"ok":true,"t":1796094856.071861,"tool":"click"}
+{"action":"press alt+f","counted":true,"n":4,"ok":true,"t":1796094864.50088,"tool":"press_key"}
+{"action":"click at (164, 153)","counted":true,"n":5,"ok":true,"t":1796094876.340371,"tool":"click"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796094885.89044,"tool":"press_key"}
+{"action":"click at (403, 180)","counted":true,"n":7,"ok":true,"t":1796094895.036971,"tool":"click"}
+{"action":"type \"Promotions\"","counted":true,"n":8,"ok":true,"t":1796094900.807513,"tool":"type_text"}
+{"action":"click at (1044, 636)","counted":true,"n":9,"ok":true,"t":1796094955.257422,"tool":"click"}
+{"action":"click at (262, 171)","counted":true,"n":10,"ok":true,"t":1796094963.404691,"tool":"click"}
+{"action":"click at (1008, 210)","counted":true,"n":11,"ok":true,"t":1796094968.551765,"tool":"click"}
+{"action":"click at (1320, 432)","counted":true,"n":12,"ok":true,"t":1796094978.931997,"tool":"click"}
+{"action":"type \"Promotions\"","counted":true,"n":13,"ok":true,"t":1796094990.014989,"tool":"type_text"}
+{"action":"click at (1208, 540)","counted":true,"n":14,"ok":true,"t":1796094993.168891,"tool":"click"}
+{"action":"type \"discount\"","counted":true,"n":15,"ok":true,"t":1796094996.208861,"tool":"type_text"}
+{"action":"click at (1036, 694)","counted":true,"n":16,"ok":true,"t":1796095002.749852,"tool":"click"}
+{"action":"click at (817, 785)","counted":true,"n":17,"ok":true,"t":1796095010.954913,"tool":"click"}
+{"action":"press right","counted":true,"n":18,"ok":true,"t":1796095015.404053,"tool":"press_key"}
+{"action":"click at (1400, 841)","counted":true,"n":19,"ok":true,"t":1796095020.000129,"tool":"click"}
+{"action":"press down","counted":true,"n":20,"ok":true,"t":1796095023.86189,"tool":"press_key"}
+{"action":"press down","counted":false,"n":20,"ok":true,"t":1796095024.515528,"tool":"press_key"}
+{"action":"press return","counted":true,"n":21,"ok":true,"t":1796095025.781544,"tool":"press_key"}
+{"action":"click at (1035, 698)","counted":true,"n":22,"ok":true,"t":1796095031.12075,"tool":"click"}
+{"action":"click at (1146, 620)","counted":true,"n":23,"ok":true,"t":1796095041.601369,"tool":"click"}
+{"action":"click at (1035, 698)","counted":true,"n":24,"ok":true,"t":1796095044.453849,"tool":"click"}
+{"action":"click at (817, 789)","counted":true,"n":25,"ok":true,"t":1796095049.371447,"tool":"click"}
+{"action":"press right","counted":true,"n":26,"ok":true,"t":1796095052.106749,"tool":"press_key"}
+{"action":"press down","counted":true,"n":27,"ok":true,"t":1796095056.28127,"tool":"press_key"}
+{"action":"press down","counted":false,"n":27,"ok":true,"t":1796095056.935689,"tool":"press_key"}
+{"action":"press return","counted":true,"n":28,"ok":true,"t":1796095060.283565,"tool":"press_key"}
+{"action":"click at (1387, 862)","counted":true,"n":29,"ok":true,"t":1796095065.396343,"tool":"click"}
+{"action":"press ctrl+w","counted":true,"n":30,"ok":true,"t":1796095076.523076,"tool":"press_key"}
+{"action":"click at (1376, 321)","counted":true,"n":31,"ok":true,"t":1796095082.938473,"tool":"click"}

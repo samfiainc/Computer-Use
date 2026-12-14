@@ -1,0 +1,21 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796091497.092243,"tool":"launch_app"}
+{"action":"type \"cd ~/Downloads && wget -q \\\"https://huggingface.co/datasets/xlangai/ubuntu_osworl\"…","counted":true,"n":2,"ok":true,"t":1796091507.870245,"tool":"type_text"}
+{"action":"press ctrl+shift+e","counted":true,"n":3,"ok":true,"t":1796091514.507975,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":4,"ok":true,"t":1796091515.903214,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/compressed.jpeg\\n\"","counted":true,"n":5,"ok":true,"t":1796091516.929559,"tool":"type_text"}
+{"action":"multi-click at (1516, 479)","counted":true,"n":6,"ok":true,"t":1796091523.947053,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":7,"ok":true,"t":1796091524.624495,"tool":"press_key"}
+{"action":"type \"70\\t\"","counted":true,"n":8,"ok":true,"t":1796091525.3274,"tool":"type_text"}
+{"action":"click at (1516, 932)","counted":true,"n":9,"ok":true,"t":1796091526.032667,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":10,"ok":true,"t":1796091533.71316,"tool":"launch_app"}
+{"action":"type \"clear; ls -l ~/Desktop\\n\"","counted":true,"n":11,"ok":true,"t":1796091534.758317,"tool":"type_text"}
+{"action":"click at (1224, 45)","counted":true,"n":12,"ok":true,"t":1796091540.141887,"tool":"click"}
+{"action":"press ctrl+shift+e","counted":true,"n":13,"ok":true,"t":1796091541.168622,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":14,"ok":true,"t":1796091542.00492,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/compressed.jpeg\\n\"","counted":true,"n":15,"ok":true,"t":1796091543.048426,"tool":"type_text"}
+{"action":"click at (1577, 790)","counted":true,"n":16,"ok":true,"t":1796091547.548726,"tool":"click"}
+{"action":"multi-click at (1516, 479)","counted":true,"n":17,"ok":true,"t":1796091554.34446,"tool":"click"}
+{"action":"type \"50\\t\"","counted":true,"n":18,"ok":true,"t":1796091554.933223,"tool":"type_text"}
+{"action":"click at (1516, 932)","counted":true,"n":19,"ok":true,"t":1796091555.592923,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":20,"ok":true,"t":1796091560.087756,"tool":"launch_app"}
+{"action":"type \"clear; ls -l ~/Desktop; file ~/Desktop/*\\n\"","counted":true,"n":21,"ok":true,"t":1796091561.520994,"tool":"type_text"}

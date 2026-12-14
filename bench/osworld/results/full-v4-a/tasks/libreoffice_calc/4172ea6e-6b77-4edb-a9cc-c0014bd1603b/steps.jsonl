@@ -1,0 +1,5 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796078292.302588,"tool":"click"}
+{"action":"type \"C1\\n\"","counted":true,"n":2,"ok":true,"t":1796078292.758282,"tool":"type_text"}
+{"action":"type \"Maturity Date\\n=A2+B2\\n=A3+B3\\n=A4+B4\\n=A5+B5\\n=A6+B6\\n=A7+B7\\n=A8+B8\\n=A9+B9\\n=A10+B10\\n\"","counted":true,"n":3,"ok":true,"t":1796078294.405466,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796078294.79637,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796078299.393379,"tool":"press_key"}

@@ -1,0 +1,18 @@
+{"action":"click at (405, 76)","counted":true,"n":1,"ok":true,"t":1796077508.591854,"tool":"click"}
+{"action":"click at (566, 556)","counted":true,"n":2,"ok":true,"t":1796077509.645493,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796077510.019992,"tool":"press_key"}
+{"action":"type \"LARS Resources\\n\"","counted":true,"n":4,"ok":true,"t":1796077510.557577,"tool":"type_text"}
+{"action":"click at (405, 76)","counted":true,"n":5,"ok":true,"t":1796077511.120074,"tool":"click"}
+{"action":"click at (566, 632)","counted":true,"n":6,"ok":true,"t":1796077512.029274,"tool":"click"}
+{"action":"click at (1015, 371)","counted":true,"n":7,"ok":true,"t":1796077514.285102,"tool":"click"}
+{"action":"click at (880, 545)","counted":true,"n":8,"ok":true,"t":1796077515.026467,"tool":"click"}
+{"action":"multi-click at (999, 743)","counted":true,"n":9,"ok":true,"t":1796077515.884898,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":10,"ok":true,"t":1796077516.27019,"tool":"press_key"}
+{"action":"type \"LARS Resources (Backup)\"","counted":true,"n":11,"ok":true,"t":1796077517.061119,"tool":"type_text"}
+{"action":"click at (1104, 801)","counted":true,"n":12,"ok":true,"t":1796077520.285408,"tool":"click"}
+{"action":"press ctrl+page_down","counted":true,"n":13,"ok":true,"t":1796077520.663639,"tool":"press_key"}
+{"action":"click at (405, 76)","counted":true,"n":14,"ok":true,"t":1796077521.035981,"tool":"click"}
+{"action":"click at (566, 556)","counted":true,"n":15,"ok":true,"t":1796077522.47886,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":16,"ok":true,"t":1796077525.064945,"tool":"press_key"}
+{"action":"type \"LARS Resources (Offline)\\n\"","counted":true,"n":17,"ok":true,"t":1796077525.910025,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":18,"ok":true,"t":1796077526.357544,"tool":"press_key"}

@@ -1,0 +1,4 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796006675.606469,"tool":"launch_app"}
+{"action":"open https://www.google.com/preferences","counted":true,"n":2,"ok":true,"t":1796006678.863593,"tool":"open_url"}
+{"action":"open https://www.google.com/preferences?hl=en#other","counted":true,"n":3,"ok":true,"t":1796006683.047686,"tool":"open_url"}
+{"action":"click at (182, 353)","counted":true,"n":4,"ok":true,"t":1796006685.167128,"tool":"click"}

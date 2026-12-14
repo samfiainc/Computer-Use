@@ -1,0 +1,12 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796075549.599952,"tool":"launch_app"}
+{"action":"type \"cat -A /home/user/age-reference-date.txt; ls -la /home/user/\\n\"","counted":true,"n":2,"ok":true,"t":1796075551.063826,"tool":"type_text"}
+{"action":"type \"clear; cat -A /home/user/age-reference-date.txt\\n\"","counted":true,"n":3,"ok":true,"t":1796075553.521592,"tool":"type_text"}
+{"action":"activate pid 3540","counted":true,"n":4,"ok":true,"t":1796075557.931911,"tool":"activate_app"}
+{"action":"click at (142, 186)","counted":true,"n":5,"ok":true,"t":1796075559.403751,"tool":"click"}
+{"action":"type \"D2:D29\\n\"","counted":true,"n":6,"ok":true,"t":1796075559.877856,"tool":"type_text"}
+{"action":"type \"=DATEDIF(C2;DATE(2026;11;30);\\\"y\\\")\"","counted":true,"n":7,"ok":true,"t":1796075560.942404,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":8,"ok":true,"t":1796075561.442024,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":9,"ok":true,"t":1796075561.766676,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":10,"ok":true,"t":1796075565.664678,"tool":"press_key"}
+{"action":"activate pid 3650","counted":true,"n":11,"ok":true,"t":1796075568.908018,"tool":"activate_app"}
+{"action":"type \"date; ls -l --time-style=full-iso ~/Employee*\\n\"","counted":true,"n":12,"ok":true,"t":1796075570.484062,"tool":"type_text"}

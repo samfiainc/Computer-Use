@@ -1,0 +1,7 @@
+{"action":"click at (1335, 278)","counted":true,"n":1,"ok":true,"t":1796073307.322143,"tool":"click"}
+{"action":"type \"Dota 2\\n\"","counted":true,"n":2,"ok":true,"t":1796073308.369901,"tool":"type_text"}
+{"action":"click at (610, 514)","counted":true,"n":3,"ok":true,"t":1796073311.571397,"tool":"click"}
+{"action":"scroll","counted":true,"n":4,"ok":true,"t":1796073320.193992,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":5,"ok":true,"t":1796073323.741714,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796073326.286602,"tool":"scroll"}
+{"action":"click at (1090, 560)","counted":true,"n":7,"ok":true,"t":1796073329.590823,"tool":"click"}

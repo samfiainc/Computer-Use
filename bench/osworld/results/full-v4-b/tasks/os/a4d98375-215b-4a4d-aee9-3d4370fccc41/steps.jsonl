@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796085974.33239,"tool":"launch_app"}
+{"action":"type \"gsettings set org.gnome.desktop.screensaver lock-enabled true; gsettings get org\"…","counted":true,"n":2,"ok":true,"t":1796085981.994938,"tool":"type_text"}
+{"action":"type \"gsettings set org.gnome.desktop.session idle-delay 300; gsettings get org.gnome.\"…","counted":true,"n":3,"ok":true,"t":1796085989.757823,"tool":"type_text"}

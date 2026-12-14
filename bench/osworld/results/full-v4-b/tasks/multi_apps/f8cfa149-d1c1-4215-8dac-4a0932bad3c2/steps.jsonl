@@ -1,0 +1,6 @@
+{"action":"multi-click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796080637.802893,"tool":"click"}
+{"action":"type \"B6\\n\"","counted":true,"n":2,"ok":true,"t":1796080638.196265,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796080638.759512,"tool":"press_key"}
+{"action":"focus window 52428804","counted":true,"n":4,"ok":true,"t":1796080641.898382,"tool":"focus_window"}
+{"action":"press ctrl+l","counted":true,"n":5,"ok":true,"t":1796080642.507648,"tool":"press_key"}
+{"action":"type \"Nereida\\n\"","counted":true,"n":6,"ok":true,"t":1796080642.9438,"tool":"type_text"}

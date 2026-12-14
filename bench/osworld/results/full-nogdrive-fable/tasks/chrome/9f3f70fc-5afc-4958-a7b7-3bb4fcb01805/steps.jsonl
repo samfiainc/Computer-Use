@@ -1,0 +1,15 @@
+{"action":"click at (1871, 883)","counted":true,"n":1,"ok":true,"t":1796008066.124516,"tool":"click"}
+{"action":"click at (252, 127)","counted":true,"n":2,"ok":true,"t":1796008066.406607,"tool":"click"}
+{"action":"type \"https://store.nba.com/women-jerseys/\\n\"","counted":true,"n":3,"ok":true,"t":1796008067.063322,"tool":"type_text"}
+{"action":"click at (1270, 427)","counted":true,"n":4,"ok":true,"t":1796008076.289421,"tool":"click"}
+{"action":"click at (1820, 1037)","counted":true,"n":5,"ok":true,"t":1796008076.575039,"tool":"click"}
+{"action":"mouse move","counted":true,"n":6,"ok":true,"t":1796008076.743576,"tool":"move_mouse"}
+{"action":"click at (846, 351)","counted":true,"n":7,"ok":true,"t":1796008080.663132,"tool":"click"}
+{"action":"mouse move","counted":true,"n":8,"ok":true,"t":1796008091.26854,"tool":"move_mouse"}
+{"action":"scroll","counted":true,"n":9,"ok":true,"t":1796008091.502332,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":10,"ok":true,"t":1796008096.3471,"tool":"scroll"}
+{"action":"click at (272, 648)","counted":true,"n":11,"ok":true,"t":1796008100.618538,"tool":"click"}
+{"action":"scroll","counted":true,"n":12,"ok":true,"t":1796008109.052999,"tool":"scroll"}
+{"action":"click at (267, 376)","counted":true,"n":13,"ok":true,"t":1796008111.689156,"tool":"click"}
+{"action":"scroll","counted":true,"n":14,"ok":true,"t":1796008120.043579,"tool":"scroll"}
+{"action":"click at (257, 599)","counted":true,"n":15,"ok":true,"t":1796008122.669415,"tool":"click"}

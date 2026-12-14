@@ -1,0 +1,4 @@
+{"action":"click at (1815, 138)","counted":true,"n":1,"ok":true,"t":1796094531.15626,"tool":"click"}
+{"action":"click at (814, 675)","counted":true,"n":2,"ok":true,"t":1796094558.198522,"tool":"type_text"}
+{"action":"type \"Anonym\\nXYZ Lab\"","counted":true,"n":3,"ok":true,"t":1796094561.888645,"tool":"type_text"}
+{"action":"press tab","counted":true,"n":4,"ok":true,"t":1796094584.24649,"tool":"press_key"}

@@ -1,0 +1,6 @@
+{"action":"press ctrl+o","counted":true,"n":1,"ok":true,"t":1796086009.525703,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796086010.258421,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/book_list_result.docx\\n\"","counted":true,"n":3,"ok":true,"t":1796086011.463848,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796086017.574301,"tool":"press_key"}
+{"action":"type \"Out of the Silent Planet\"","counted":true,"n":5,"ok":true,"t":1796086024.95924,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796086025.34404,"tool":"press_key"}

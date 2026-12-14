@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796089265.580779,"tool":"launch_app"}
+{"action":"type \"which sar || echo password | sudo -S apt-get install -y sysstat; sar -u 1 30 > ~\"…","counted":true,"n":2,"ok":true,"t":1796089270.662535,"tool":"type_text"}

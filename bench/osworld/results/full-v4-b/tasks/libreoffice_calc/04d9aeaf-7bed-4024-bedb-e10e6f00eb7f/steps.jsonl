@@ -1,0 +1,12 @@
+{"action":"click at (405, 76)","counted":true,"n":1,"ok":true,"t":1796074644.385212,"tool":"click"}
+{"action":"click at (566, 328)","counted":true,"n":2,"ok":true,"t":1796074645.391078,"tool":"click"}
+{"action":"click at (1080, 605)","counted":true,"n":3,"ok":true,"t":1796074651.173015,"tool":"click"}
+{"action":"click at (144, 186)","counted":true,"n":4,"ok":true,"t":1796074651.882272,"tool":"click"}
+{"action":"type \"A1\\n\"","counted":true,"n":5,"ok":true,"t":1796074652.33556,"tool":"type_text"}
+{"action":"type \"Year\\tCA changes\\tFA changes\\tOA changes\\n2015\\t=(Sheet1.B3-Sheet1.B2)/Sheet1.B2\\t=(Sh\"…","counted":true,"n":6,"ok":true,"t":1796074655.187038,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":7,"ok":true,"t":1796074655.567241,"tool":"click"}
+{"action":"type \"B2:D6\\n\"","counted":true,"n":8,"ok":true,"t":1796074656.050908,"tool":"type_text"}
+{"action":"press ctrl+d","counted":true,"n":9,"ok":true,"t":1796074656.600937,"tool":"press_key"}
+{"action":"press ctrl+shift+5","counted":true,"n":10,"ok":true,"t":1796074656.98938,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":11,"ok":true,"t":1796074657.322173,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":12,"ok":true,"t":1796074662.04055,"tool":"press_key"}

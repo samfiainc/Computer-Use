@@ -1,0 +1,5 @@
+{"action":"click at (262, 73)","counted":true,"n":1,"ok":true,"t":1796097068.567378,"tool":"click"}
+{"action":"click at (344, 310)","counted":true,"n":2,"ok":true,"t":1796097069.248405,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":3,"ok":true,"t":1796097070.15679,"tool":"launch_app"}
+{"action":"type \"ls -t ~/Pictures ~ | head -20; grep -i snapshot ~/.config/vlc/vlcrc | grep -v '^\"…","counted":true,"n":4,"ok":true,"t":1796097071.976607,"tool":"type_text"}
+{"action":"type \"f=\\\"file://$(ls $HOME/Pictures/vlcsnap-*.png | tail -1)\\\"; gsettings set org.gnome\"…","counted":true,"n":5,"ok":true,"t":1796097078.642337,"tool":"type_text"}

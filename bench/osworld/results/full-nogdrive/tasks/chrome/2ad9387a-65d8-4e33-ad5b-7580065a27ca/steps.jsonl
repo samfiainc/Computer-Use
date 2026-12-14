@@ -1,0 +1,6 @@
+{"action":"click at (938, 126)","counted":true,"n":1,"ok":true,"t":1796004641.906866,"tool":"click"}
+{"action":"type \"chrome://bookmarks/?id=1\\n\"","counted":true,"n":2,"ok":true,"t":1796004642.366528,"tool":"type_text"}
+{"action":"click at (1886, 178)","counted":true,"n":3,"ok":true,"t":1796004646.839757,"tool":"click"}
+{"action":"click at (1810, 277)","counted":true,"n":4,"ok":true,"t":1796004650.028174,"tool":"click"}
+{"action":"type \"Favorites\"","counted":true,"n":5,"ok":true,"t":1796004654.237327,"tool":"type_text"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796004654.363295,"tool":"type_text"}

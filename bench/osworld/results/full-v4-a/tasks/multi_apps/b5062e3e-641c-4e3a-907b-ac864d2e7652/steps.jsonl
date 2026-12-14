@@ -1,0 +1,13 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796086427.575695,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Papers; clear; for f in *.pdf; do pdftotext -l 1 -layout $f - | g\"…","counted":true,"n":2,"ok":true,"t":1796086431.473241,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796086436.657454,"tool":"press_key"}
+{"action":"type \"clear; for f in *.pdf; do echo \\\"== $f\\\"; pdftotext -l 1 $f - | grep -v '^\\\\s*$' | \"…","counted":true,"n":4,"ok":true,"t":1796086439.765041,"tool":"type_text"}
+{"action":"launch LibreOffice Calc","counted":true,"n":5,"ok":true,"t":1796086447.832809,"tool":"launch_app"}
+{"action":"type \"Name\\tE-mail\\tAffiliation\\nChi Zhang\\tjohnczhang@tencent.com\\tTencent\\nJing Yu Koh\\tjin\"…","counted":true,"n":6,"ok":true,"t":1796086456.1877,"tool":"type_text"}
+{"action":"press ctrl+shift+s","counted":true,"n":7,"ok":true,"t":1796086456.662811,"tool":"press_key"}
+{"action":"click at (1433, 1004)","counted":true,"n":8,"ok":true,"t":1796086468.455009,"tool":"click"}
+{"action":"scroll","counted":true,"n":9,"ok":true,"t":1796086472.301331,"tool":"scroll"}
+{"action":"click at (1357, 1048)","counted":true,"n":10,"ok":true,"t":1796086474.417384,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":11,"ok":true,"t":1796086474.881328,"tool":"press_key"}
+{"action":"type \"~/authors.xlsx\\n\"","counted":true,"n":12,"ok":true,"t":1796086475.535747,"tool":"type_text"}
+{"action":"press return","counted":true,"n":13,"ok":true,"t":1796086475.937039,"tool":"press_key"}

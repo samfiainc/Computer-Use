@@ -1,0 +1,26 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796017737.378931,"tool":"launch_app"}
+{"action":"type \"cd ~; ls ~ ~/Desktop ~/Documents ~/Downloads; find ~ -mmin -30 -type f -not -pat\"…","counted":true,"n":2,"ok":true,"t":1796017746.674936,"tool":"type_text"}
+{"action":"type \"eog Desktop/receipt_0.jpeg &\\n\"","counted":true,"n":3,"ok":true,"t":1796017749.80194,"tool":"type_text"}
+{"action":"focus window 65011719","counted":true,"n":4,"ok":true,"t":1796017759.761416,"tool":"focus_window"}
+{"action":"press right","counted":true,"n":5,"ok":true,"t":1796017760.018296,"tool":"press_key"}
+{"action":"click at (1100, 500)","counted":true,"n":6,"ok":true,"t":1796017763.458519,"tool":"click"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796017763.760165,"tool":"press_key"}
+{"action":"press right","counted":true,"n":8,"ok":true,"t":1796017766.495079,"tool":"press_key"}
+{"action":"press left","counted":true,"n":9,"ok":true,"t":1796017768.603345,"tool":"press_key"}
+{"action":"press left","counted":true,"n":10,"ok":true,"t":1796017768.603519,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":11,"ok":true,"t":1796017771.014516,"tool":"press_key"}
+{"action":"focus window 62914570","counted":true,"n":12,"ok":true,"t":1796017771.524508,"tool":"focus_window"}
+{"action":"type \"clear; pdftotext -layout Desktop/receipt_3.pdf - | grep -v '^\\\\s*$' | cut -c1-110\"…","counted":true,"n":13,"ok":true,"t":1796017773.384854,"tool":"type_text"}
+{"action":"type \"evince Desktop/receipt_3.pdf &\\n\"","counted":true,"n":14,"ok":true,"t":1796017776.730586,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":15,"ok":true,"t":1796017777.392711,"tool":"press_key"}
+{"action":"press ctrl+w","counted":true,"n":16,"ok":true,"t":1796017786.809602,"tool":"press_key"}
+{"action":"focus window 52428952","counted":true,"n":17,"ok":true,"t":1796017787.147148,"tool":"focus_window"}
+{"action":"click at (135, 186)","counted":true,"n":18,"ok":true,"t":1796017787.545117,"tool":"click"}
+{"action":"type \"A9\\n\"","counted":true,"n":19,"ok":true,"t":1796017787.970587,"tool":"type_text"}
+{"action":"type \"Grocery Shopping\\tGroceries\\tExpense\\t-186.93\\t603.07\\nCash Out to Bank of America\\tTr\"…","counted":true,"n":20,"ok":true,"t":1796017792.069861,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":21,"ok":true,"t":1796017792.173401,"tool":"press_key"}
+{"action":"press return","counted":true,"n":22,"ok":true,"t":1796017792.423761,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":23,"ok":true,"t":1796017796.040684,"tool":"press_key"}
+{"action":"press return","counted":true,"n":24,"ok":true,"t":1796017798.679123,"tool":"press_key"}
+{"action":"focus window 62914570","counted":true,"n":25,"ok":true,"t":1796017801.655886,"tool":"focus_window"}
+{"action":"type \"clear; date; ls -l --time-style=full-iso Desktop/\\n\"","counted":true,"n":26,"ok":true,"t":1796017803.210804,"tool":"type_text"}

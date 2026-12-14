@@ -1,0 +1,21 @@
+{"action":"click at (153, 317)","counted":true,"n":1,"ok":true,"t":1796083149.014059,"tool":"click"}
+{"action":"click at (490, 404)","counted":true,"n":2,"ok":true,"t":1796083151.73725,"tool":"click"}
+{"action":"click at (540, 598)","counted":true,"n":3,"ok":true,"t":1796083155.703157,"tool":"click"}
+{"action":"type \"/tmp/slide2_orig.png\\n\"","counted":true,"n":4,"ok":true,"t":1796083159.289758,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":5,"ok":true,"t":1796083159.941102,"tool":"launch_app"}
+{"action":"click at (1550, 69)","counted":true,"n":6,"ok":true,"t":1796083165.858524,"tool":"click"}
+{"action":"click at (1150, 796)","counted":true,"n":7,"ok":true,"t":1796083169.781947,"tool":"click"}
+{"action":"activate pid 4191","counted":true,"n":8,"ok":true,"t":1796083172.264212,"tool":"activate_app"}
+{"action":"type \"ls -la /tmp/slide2_orig.png; gimp /tmp/slide2_orig.png &\\n\"","counted":true,"n":9,"ok":true,"t":1796083176.987199,"tool":"type_text"}
+{"action":"click at (371, 76)","counted":true,"n":10,"ok":true,"t":1796083191.058001,"tool":"click"}
+{"action":"click at (444, 279)","counted":true,"n":11,"ok":true,"t":1796083197.756536,"tool":"click"}
+{"action":"multi-click at (590, 271)","counted":true,"n":12,"ok":true,"t":1796083201.201183,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796083201.603747,"tool":"press_key"}
+{"action":"type \"50\\t\"","counted":true,"n":14,"ok":true,"t":1796083202.063091,"tool":"type_text"}
+{"action":"click at (579, 437)","counted":true,"n":15,"ok":true,"t":1796083205.047047,"tool":"click"}
+{"action":"press ctrl+shift+e","counted":true,"n":16,"ok":true,"t":1796083205.633792,"tool":"press_key"}
+{"action":"press ctrl+a","counted":true,"n":17,"ok":true,"t":1796083208.850541,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/background.png\\n\"","counted":true,"n":18,"ok":true,"t":1796083209.697322,"tool":"type_text"}
+{"action":"click at (684, 675)","counted":true,"n":19,"ok":true,"t":1796083220.262196,"tool":"click"}
+{"action":"activate pid 4191","counted":true,"n":20,"ok":true,"t":1796083224.721076,"tool":"activate_app"}
+{"action":"type \"clear; ls -la ~/Desktop; file ~/Desktop/background.png\\n\"","counted":true,"n":21,"ok":true,"t":1796083226.987545,"tool":"type_text"}

@@ -1,0 +1,2 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796092584.277174,"tool":"launch_app"}
+{"action":"type \"getent passwd | grep -i charles; ls /home\\n\"","counted":true,"n":2,"ok":true,"t":1796092587.037836,"tool":"type_text"}

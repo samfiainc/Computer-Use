@@ -1,0 +1,20 @@
+{"action":"click at (152, 186)","counted":true,"n":1,"ok":true,"t":1796017515.662939,"tool":"click"}
+{"action":"type \"A1:E15\\n\"","counted":true,"n":2,"ok":true,"t":1796017516.27452,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796017516.794011,"tool":"press_key"}
+{"action":"launch LibreOffice Writer","counted":true,"n":4,"ok":true,"t":1796017517.313704,"tool":"launch_app"}
+{"action":"press ctrl+shift+v","counted":true,"n":5,"ok":true,"t":1796017517.748412,"tool":"press_key"}
+{"action":"scroll","counted":true,"n":6,"ok":true,"t":1796017524.87596,"tool":"scroll"}
+{"action":"click at (980, 546)","counted":true,"n":7,"ok":true,"t":1796017528.33679,"tool":"click"}
+{"action":"press end","counted":true,"n":8,"ok":true,"t":1796017529.045689,"tool":"press_key"}
+{"action":"click at (1117, 696)","counted":true,"n":9,"ok":true,"t":1796017533.427393,"tool":"click"}
+{"action":"press ctrl+shift+s","counted":true,"n":10,"ok":true,"t":1796017533.666299,"tool":"press_key"}
+{"action":"click at (1427, 1004)","counted":true,"n":11,"ok":true,"t":1796017536.229269,"tool":"click"}
+{"action":"press down","counted":true,"n":12,"ok":true,"t":1796017539.506247,"tool":"press_key"}
+{"action":"press down","counted":true,"n":13,"ok":true,"t":1796017539.506408,"tool":"press_key"}
+{"action":"press down","counted":true,"n":14,"ok":true,"t":1796017539.564305,"tool":"press_key"}
+{"action":"press down","counted":true,"n":15,"ok":true,"t":1796017539.607476,"tool":"press_key"}
+{"action":"press return","counted":true,"n":16,"ok":true,"t":1796017542.414955,"tool":"press_key"}
+{"action":"click at (1019, 69)","counted":true,"n":17,"ok":true,"t":1796017542.866684,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":18,"ok":true,"t":1796017543.36615,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/price.docx\\n\"","counted":true,"n":19,"ok":true,"t":1796017544.175448,"tool":"type_text"}
+{"action":"press return","counted":true,"n":20,"ok":true,"t":1796017544.277705,"tool":"press_key"}

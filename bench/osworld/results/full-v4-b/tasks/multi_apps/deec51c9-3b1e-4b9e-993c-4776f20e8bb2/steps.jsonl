@@ -1,0 +1,30 @@
+{"action":"open https://arxiv.org/list/cs.CL/2023-10?skip=1000&show=500","counted":true,"n":1,"ok":true,"t":1796081319.097076,"tool":"open_url"}
+{"action":"focus window 69206060","counted":true,"n":2,"ok":true,"t":1796081325.505884,"tool":"focus_window"}
+{"action":"open https://arxiv.org/list/cs.CL/2023-10?skip=250&show=250","counted":true,"n":3,"ok":true,"t":1796081329.528888,"tool":"open_url"}
+{"action":"open https://arxiv.org/list/cs.CL/2023-10?skip=310&show=100","counted":true,"n":4,"ok":true,"t":1796081335.111,"tool":"open_url"}
+{"action":"open https://arxiv.org/list/cs.CL/2023-10?skip=300&show=100","counted":true,"n":5,"ok":true,"t":1796081352.89138,"tool":"open_url"}
+{"action":"click at (1894, 173)","counted":true,"n":6,"ok":true,"t":1796081365.094935,"tool":"click"}
+{"action":"press ctrl+-","counted":true,"n":7,"ok":true,"t":1796081368.478491,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":8,"ok":true,"t":1796081371.160453,"tool":"press_key"}
+{"action":"press ctrl+-","counted":false,"n":8,"ok":true,"t":1796081372.027983,"tool":"press_key"}
+{"action":"press ctrl+-","counted":true,"n":9,"ok":true,"t":1796081374.067281,"tool":"press_key"}
+{"action":"press ctrl+f","counted":true,"n":10,"ok":true,"t":1796081376.120868,"tool":"press_key"}
+{"action":"type \"2310.059\"","counted":true,"n":11,"ok":true,"t":1796081377.037323,"tool":"type_text"}
+{"action":"press return","counted":true,"n":12,"ok":true,"t":1796081377.667982,"tool":"press_key"}
+{"action":"press escape","counted":true,"n":13,"ok":true,"t":1796081383.485206,"tool":"press_key"}
+{"action":"click at (1469, 612)","counted":true,"n":14,"ok":true,"t":1796081384.418374,"tool":"click"}
+{"action":"press page_down","counted":true,"n":15,"ok":true,"t":1796081384.776134,"tool":"press_key"}
+{"action":"press page_down","counted":true,"n":16,"ok":true,"t":1796081388.28361,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":17,"ok":true,"t":1796081391.769791,"tool":"press_key"}
+{"action":"type \"https://arxiv.org/list/cs.CL/2023-10?skip=400&show=100\\n\"","counted":true,"n":18,"ok":true,"t":1796081393.037182,"tool":"type_text"}
+{"action":"click at (1469, 612)","counted":true,"n":19,"ok":true,"t":1796081397.641464,"tool":"click"}
+{"action":"press page_down","counted":true,"n":20,"ok":true,"t":1796081398.349836,"tool":"press_key"}
+{"action":"press ctrl+0","counted":true,"n":21,"ok":true,"t":1796081403.223501,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":22,"ok":true,"t":1796081404.211521,"tool":"press_key"}
+{"action":"type \"https://arxiv.org/abs/2310.06830v1\\n\"","counted":true,"n":23,"ok":true,"t":1796081405.903929,"tool":"type_text"}
+{"action":"focus window 52428952","counted":true,"n":24,"ok":true,"t":1796081415.321606,"tool":"focus_window"}
+{"action":"click at (144, 186)","counted":true,"n":25,"ok":true,"t":1796081416.432357,"tool":"click"}
+{"action":"type \"A3\\n\"","counted":true,"n":26,"ok":true,"t":1796081416.974427,"tool":"type_text"}
+{"action":"type \"Lemur: Harmonizing Natural Language and Code for Language Agents\\thttps://arxiv.o\"…","counted":true,"n":27,"ok":true,"t":1796081420.261541,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":28,"ok":true,"t":1796081420.753223,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":29,"ok":true,"t":1796081430.524661,"tool":"press_key"}

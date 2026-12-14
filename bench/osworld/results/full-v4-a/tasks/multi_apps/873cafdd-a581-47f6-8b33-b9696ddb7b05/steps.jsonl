@@ -1,0 +1,23 @@
+{"action":"launch chrome","counted":true,"n":1,"ok":true,"t":1796088978.634352,"tool":"launch_app"}
+{"action":"open https://chromewebstore.google.com/search/Zoom%20Chrome%20Extension","counted":true,"n":2,"ok":true,"t":1796088980.075288,"tool":"open_url"}
+{"action":"click at (984, 331)","counted":true,"n":3,"ok":true,"t":1796088983.928815,"tool":"click"}
+{"action":"click at (1450, 305)","counted":true,"n":4,"ok":true,"t":1796088986.474828,"tool":"click"}
+{"action":"click at (1128, 332)","counted":true,"n":5,"ok":true,"t":1796088993.88296,"tool":"click"}
+{"action":"open https://chromewebstore.google.com/search/Speechify%20Text%20to%20Speech%20Voice%20Reader","counted":true,"n":6,"ok":true,"t":1796088999.131128,"tool":"open_url"}
+{"action":"click at (998, 331)","counted":true,"n":7,"ok":true,"t":1796089005.893649,"tool":"click"}
+{"action":"click at (1450, 305)","counted":true,"n":8,"ok":true,"t":1796089007.111792,"tool":"click"}
+{"action":"click at (1128, 332)","counted":true,"n":9,"ok":true,"t":1796089010.624295,"tool":"click"}
+{"action":"open https://chromewebstore.google.com/search/React%20Developer%20Tools","counted":true,"n":10,"ok":true,"t":1796089016.39583,"tool":"open_url"}
+{"action":"click at (1128, 310)","counted":true,"n":11,"ok":true,"t":1796089021.917258,"tool":"click"}
+{"action":"open https://chromewebstore.google.com/detail/react-developer-tools/fmkadmapgofadopljbjfkapdkoienihi","counted":true,"n":12,"ok":true,"t":1796089031.492998,"tool":"open_url"}
+{"action":"click at (1450, 305)","counted":true,"n":13,"ok":true,"t":1796089034.551034,"tool":"click"}
+{"action":"click at (1130, 310)","counted":true,"n":14,"ok":true,"t":1796089039.447418,"tool":"click"}
+{"action":"open https://chromewebstore.google.com/detail/momentum/laookkfknpbbblfpciffpaejjkokdgca","counted":true,"n":15,"ok":true,"t":1796089050.381296,"tool":"open_url"}
+{"action":"click at (1450, 305)","counted":true,"n":16,"ok":true,"t":1796089053.271842,"tool":"click"}
+{"action":"click at (1128, 362)","counted":true,"n":17,"ok":true,"t":1796089059.722012,"tool":"click"}
+{"action":"open https://chromewebstore.google.com/detail/google-translate/aapbdbdomjkkjkaonfhkkikfgjllcleb","counted":true,"n":18,"ok":true,"t":1796089066.003026,"tool":"open_url"}
+{"action":"click at (1450, 305)","counted":true,"n":19,"ok":true,"t":1796089068.324336,"tool":"click"}
+{"action":"click at (1128, 310)","counted":true,"n":20,"ok":true,"t":1796089074.389732,"tool":"click"}
+{"action":"press ctrl+t","counted":true,"n":21,"ok":true,"t":1796089081.471016,"tool":"press_key"}
+{"action":"press ctrl+l","counted":true,"n":22,"ok":true,"t":1796089082.392885,"tool":"press_key"}
+{"action":"type \"chrome://extensions\\n\"","counted":true,"n":23,"ok":true,"t":1796089085.287351,"tool":"type_text"}

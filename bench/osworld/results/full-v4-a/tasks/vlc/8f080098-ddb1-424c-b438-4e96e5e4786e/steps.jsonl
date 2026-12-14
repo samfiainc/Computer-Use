@@ -1,0 +1,19 @@
+{"action":"press ctrl+r","counted":true,"n":1,"ok":true,"t":1796096536.1861,"tool":"press_key"}
+{"action":"click at (1096, 369)","counted":true,"n":2,"ok":true,"t":1796096543.986501,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":3,"ok":true,"t":1796096561.020642,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp4\\n\"","counted":true,"n":4,"ok":true,"t":1796096566.097122,"tool":"type_text"}
+{"action":"click at (1014, 640)","counted":true,"n":5,"ok":true,"t":1796096570.554443,"tool":"click"}
+{"action":"click at (916, 456)","counted":true,"n":6,"ok":true,"t":1796096579.866302,"tool":"click"}
+{"action":"click at (972, 688)","counted":true,"n":7,"ok":true,"t":1796096583.887993,"tool":"click"}
+{"action":"click at (905, 572)","counted":true,"n":8,"ok":true,"t":1796096587.949229,"tool":"click"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp3\"","counted":true,"n":9,"ok":true,"t":1796096590.279718,"tool":"type_text"}
+{"action":"click at (904, 572)","counted":true,"n":10,"ok":true,"t":1796096594.990457,"tool":"click"}
+{"action":"type \"/home/user/Desktop/Baby Justin Bieber.mp3\"","counted":true,"n":11,"ok":true,"t":1796096597.639216,"tool":"type_text"}
+{"action":"click at (1100, 572)","counted":true,"n":12,"ok":true,"t":1796096602.037859,"tool":"click"}
+{"action":"press ctrl+a","counted":true,"n":13,"ok":true,"t":1796096609.625222,"tool":"press_key"}
+{"action":"type \"Baby Justin Bieber.mp3\\n\"","counted":true,"n":14,"ok":true,"t":1796096612.418501,"tool":"type_text"}
+{"action":"click at (1027, 614)","counted":true,"n":15,"ok":true,"t":1796096619.128031,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":16,"ok":true,"t":1796096656.932953,"tool":"launch_app"}
+{"action":"type \"ls -l ~/Desktop; file ~/Desktop/*.mp3; ffprobe -hide_banner ~/Desktop/*.mp3 2>&1\"…","counted":true,"n":17,"ok":true,"t":1796096661.246261,"tool":"type_text"}
+{"action":"type \"clear; ffprobe -hide_banner ~/Desktop/*.mp4 2>&1 | grep -E \\\"Stream|Duration\\\"; ff\"…","counted":true,"n":18,"ok":true,"t":1796096669.692585,"tool":"type_text"}
+{"action":"type \"clear; cd ~/Desktop && ffmpeg -y -hide_banner -loglevel error -i \\\"Baby Justin Bi\"…","counted":true,"n":19,"ok":true,"t":1796096680.578184,"tool":"type_text"}

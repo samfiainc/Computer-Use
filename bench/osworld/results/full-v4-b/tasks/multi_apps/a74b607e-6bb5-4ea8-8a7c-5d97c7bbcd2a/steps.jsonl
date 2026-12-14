@@ -1,0 +1,15 @@
+{"action":"open file:///home/user/Desktop/","counted":true,"n":1,"ok":true,"t":1796082569.574461,"tool":"open_url"}
+{"action":"press ctrl+l","counted":true,"n":2,"ok":true,"t":1796082572.25851,"tool":"press_key"}
+{"action":"type \"file:///home/user/Desktop/\\n\"","counted":true,"n":3,"ok":true,"t":1796082573.155731,"tool":"type_text"}
+{"action":"launch terminal","counted":true,"n":4,"ok":true,"t":1796082576.131554,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop && unzip -l helloExtension.zip && ls -la\\n\"","counted":true,"n":5,"ok":true,"t":1796082578.531414,"tool":"type_text"}
+{"action":"type \"unzip -o helloExtension.zip 'helloExtension/*' && cat helloExtension/manifest.js\"…","counted":true,"n":6,"ok":true,"t":1796082582.950674,"tool":"type_text"}
+{"action":"activate pid 4193","counted":true,"n":7,"ok":true,"t":1796082583.323876,"tool":"activate_app"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796082583.841566,"tool":"press_key"}
+{"action":"type \"chrome://extensions\\n\"","counted":true,"n":9,"ok":true,"t":1796082584.595877,"tool":"type_text"}
+{"action":"click at (1893, 179)","counted":true,"n":10,"ok":true,"t":1796082588.378494,"tool":"click"}
+{"action":"click at (156, 235)","counted":true,"n":11,"ok":true,"t":1796082589.749153,"tool":"click"}
+{"action":"press ctrl+l","counted":true,"n":12,"ok":true,"t":1796082591.240491,"tool":"press_key"}
+{"action":"type \"/home/user/Desktop/helloExtension\\n\"","counted":true,"n":13,"ok":true,"t":1796082592.632512,"tool":"type_text"}
+{"action":"press return","counted":true,"n":14,"ok":true,"t":1796082595.275936,"tool":"press_key"}
+{"action":"click at (612, 413)","counted":true,"n":15,"ok":true,"t":1796082600.021099,"tool":"click"}

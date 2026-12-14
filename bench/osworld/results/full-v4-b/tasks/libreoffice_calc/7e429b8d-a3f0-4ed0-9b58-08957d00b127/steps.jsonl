@@ -1,0 +1,6 @@
+{"action":"multi-click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796074566.85449,"tool":"click"}
+{"action":"type \"F2:F12\\n\"","counted":true,"n":2,"ok":true,"t":1796074567.248596,"tool":"type_text"}
+{"action":"type \"=VLOOKUP(E2,$A$2:$B$7,2,0)\"","counted":true,"n":3,"ok":true,"t":1796074568.223832,"tool":"type_text"}
+{"action":"press alt+return","counted":true,"n":4,"ok":true,"t":1796074568.647142,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796074568.996232,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":6,"ok":true,"t":1796074574.285722,"tool":"press_key"}

@@ -1,0 +1,6 @@
+{"action":"click at (453, 416)","counted":true,"n":1,"ok":true,"t":1796093401.701793,"tool":"click"}
+{"action":"type \"pwd; ls; find . -name '*failed.ipynb' -not -path './.*'\\n\"","counted":true,"n":2,"ok":true,"t":1796093407.086798,"tool":"type_text"}
+{"action":"type \"clear; ls -laR test_environment | head -40; cat setup.sh | head -30; ls -d fails\"…","counted":true,"n":3,"ok":true,"t":1796093422.04299,"tool":"type_text"}
+{"action":"press return","counted":true,"n":4,"ok":true,"t":1796093430.334054,"tool":"press_key"}
+{"action":"type \"clear; mkdir -p fails; find . -path ./fails -prune -o -name '*failed.ipynb' -not\"…","counted":true,"n":5,"ok":true,"t":1796093447.721856,"tool":"type_text"}
+{"action":"press return","counted":true,"n":6,"ok":true,"t":1796093450.504728,"tool":"type_text"}

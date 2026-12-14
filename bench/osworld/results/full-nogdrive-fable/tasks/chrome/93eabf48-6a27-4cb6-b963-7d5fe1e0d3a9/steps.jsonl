@@ -1,0 +1,8 @@
+{"action":"click at (980, 126)","counted":true,"n":1,"ok":true,"t":1796006582.040976,"tool":"click"}
+{"action":"type \"chrome://settings/appearance\\n\"","counted":true,"n":2,"ok":true,"t":1796006582.583175,"tool":"type_text"}
+{"action":"click at (980, 126)","counted":true,"n":3,"ok":true,"t":1796006587.199925,"tool":"click"}
+{"action":"type \"chrome://flags/#enable-force-dark\\n\"","counted":true,"n":4,"ok":true,"t":1796006587.998218,"tool":"type_text"}
+{"action":"click at (980, 126)","counted":true,"n":5,"ok":true,"t":1796006595.274025,"tool":"click"}
+{"action":"type \"chrome://new-tab-page\\n\"","counted":true,"n":6,"ok":true,"t":1796006595.741687,"tool":"type_text"}
+{"action":"click at (1812, 1047)","counted":true,"n":7,"ok":true,"t":1796006597.998829,"tool":"click"}
+{"action":"click at (1897, 165)","counted":true,"n":8,"ok":true,"t":1796006606.16904,"tool":"click"}

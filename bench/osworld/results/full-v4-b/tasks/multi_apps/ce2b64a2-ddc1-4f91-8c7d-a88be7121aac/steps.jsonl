@@ -1,0 +1,9 @@
+{"action":"launch files","counted":true,"n":1,"ok":true,"t":1796084432.058232,"tool":"launch_app"}
+{"action":"click at (169, 528)","counted":true,"n":2,"ok":true,"t":1796084435.68419,"tool":"click"}
+{"action":"multi-click at (929, 217)","counted":true,"n":3,"ok":true,"t":1796084437.104351,"tool":"click"}
+{"action":"multi-click at (589, 137)","counted":true,"n":4,"ok":true,"t":1796084440.152864,"tool":"click"}
+{"action":"press right","counted":true,"n":5,"ok":true,"t":1796084443.187592,"tool":"press_key"}
+{"action":"press right","counted":false,"n":5,"ok":true,"t":1796084443.655654,"tool":"press_key"}
+{"action":"click at (1408, 351)","counted":true,"n":6,"ok":true,"t":1796084447.62161,"tool":"click"}
+{"action":"launch terminal","counted":true,"n":7,"ok":true,"t":1796084448.289438,"tool":"launch_app"}
+{"action":"type \"cd ~/Pictures && mv picture1.jpg 'Kilimanjaro.jpg' && mv picture2.jpg 'Ama Dabla\"…","counted":true,"n":8,"ok":true,"t":1796084452.941461,"tool":"type_text"}

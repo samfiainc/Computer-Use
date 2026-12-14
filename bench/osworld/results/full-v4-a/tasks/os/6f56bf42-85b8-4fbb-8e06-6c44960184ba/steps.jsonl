@@ -1,0 +1,4 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796093912.767653,"tool":"launch_app"}
+{"action":"type \"pwd; ls; find / \\\\( -name file1 -o -name dir1 -o -name dir2 -o -name dir3 \\\\) 2>/d\"…","counted":true,"n":2,"ok":true,"t":1796093925.176958,"tool":"type_text"}
+{"action":"press ctrl+c","counted":true,"n":3,"ok":true,"t":1796093934.547102,"tool":"press_key"}
+{"action":"type \"clear; cd ~; for d in dir1 dir2 dir3; do cp file1 \\\"$d/\\\"; done; ls -l file1 dir1 \"…","counted":true,"n":4,"ok":true,"t":1796093938.595717,"tool":"type_text"}

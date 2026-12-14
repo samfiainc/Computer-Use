@@ -1,0 +1,16 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796017618.921854,"tool":"launch_app"}
+{"action":"type \"ls -la ~ ~/Desktop ~/Documents ~/Downloads; ls -la ~/*/* | head -50\\n\"","counted":true,"n":2,"ok":true,"t":1796017621.321212,"tool":"type_text"}
+{"action":"type \"clear; find ~ /tmp -maxdepth 4 -not -path '*/.*' -not -path '*/snap/*' -newermt \"…","counted":true,"n":3,"ok":true,"t":1796017627.149112,"tool":"type_text"}
+{"action":"open file:///home/user/Desktop/receipt_0.jpeg","counted":true,"n":4,"ok":true,"t":1796017629.805657,"tool":"open_url"}
+{"action":"press right","counted":true,"n":5,"ok":true,"t":1796017636.483884,"tool":"press_key"}
+{"action":"press right","counted":true,"n":6,"ok":true,"t":1796017638.53759,"tool":"press_key"}
+{"action":"press right","counted":true,"n":7,"ok":true,"t":1796017640.187628,"tool":"press_key"}
+{"action":"open file:///home/user/Desktop/receipt_3.pdf","counted":true,"n":8,"ok":true,"t":1796017641.962545,"tool":"open_url"}
+{"action":"click at (733, 137)","counted":true,"n":9,"ok":true,"t":1796017655.807069,"tool":"click"}
+{"action":"click at (1368, 114)","counted":true,"n":10,"ok":true,"t":1796017656.045102,"tool":"click"}
+{"action":"click at (1102, 735)","counted":true,"n":11,"ok":true,"t":1796017656.269599,"tool":"click"}
+{"action":"click at (147, 186)","counted":true,"n":12,"ok":true,"t":1796017656.48932,"tool":"click"}
+{"action":"type \"A9\\n\"","counted":true,"n":13,"ok":true,"t":1796017656.653108,"tool":"type_text"}
+{"action":"type \"Grocery Shopping\\tFood\\tExpense\\t-186.93\\t603.07\\nCash Out to Bank\\tTransfer\\tExpense\\t-\"…","counted":true,"n":14,"ok":true,"t":1796017659.894622,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":15,"ok":true,"t":1796017660.057904,"tool":"press_key"}
+{"action":"press return","counted":true,"n":16,"ok":true,"t":1796017660.2447,"tool":"press_key"}

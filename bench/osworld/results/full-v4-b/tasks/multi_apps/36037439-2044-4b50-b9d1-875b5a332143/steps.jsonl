@@ -1,0 +1,10 @@
+{"action":"click at (62, 122)","counted":true,"n":1,"ok":true,"t":1796082459.410681,"tool":"click"}
+{"action":"scroll","counted":true,"n":2,"ok":true,"t":1796082462.977421,"tool":"scroll"}
+{"action":"scroll","counted":true,"n":3,"ok":true,"t":1796082465.72012,"tool":"scroll"}
+{"action":"launch chrome","counted":true,"n":4,"ok":true,"t":1796082472.223954,"tool":"launch_app"}
+{"action":"open https://scholar.google.com/citations?view_op=search_authors&mauthors=Tianlin+Shi&hl=en","counted":true,"n":5,"ok":true,"t":1796082473.348773,"tool":"open_url"}
+{"action":"press ctrl+l","counted":true,"n":6,"ok":true,"t":1796082477.536775,"tool":"press_key"}
+{"action":"type \"https://scholar.google.com/citations?user=TIKl_foAAAAJ&hl=en\\n\"","counted":true,"n":7,"ok":true,"t":1796082479.205615,"tool":"type_text"}
+{"action":"press ctrl+l","counted":true,"n":8,"ok":true,"t":1796082486.590513,"tool":"press_key"}
+{"action":"type \"https://scholar.google.com/scholar?hl=en&q=World+of+Bits%3A+An+Open-Domain+Platf\"…","counted":true,"n":9,"ok":true,"t":1796082488.641307,"tool":"type_text"}
+{"action":"click at (327, 309)","counted":true,"n":10,"ok":true,"t":1796082494.442505,"tool":"click"}

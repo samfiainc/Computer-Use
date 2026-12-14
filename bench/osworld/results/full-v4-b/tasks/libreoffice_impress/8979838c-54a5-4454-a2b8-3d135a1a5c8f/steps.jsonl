@@ -1,0 +1,33 @@
+{"action":"click at (348, 76)","counted":true,"n":1,"ok":true,"t":1796077928.736563,"tool":"click"}
+{"action":"click at (480, 278)","counted":true,"n":2,"ok":true,"t":1796077929.469741,"tool":"click"}
+{"action":"click at (700, 295)","counted":true,"n":3,"ok":true,"t":1796077934.645633,"tool":"click"}
+{"action":"click at (833, 410)","counted":true,"n":4,"ok":true,"t":1796077935.60315,"tool":"click"}
+{"action":"click at (1250, 253)","counted":true,"n":5,"ok":true,"t":1796077937.61983,"tool":"click"}
+{"action":"press escape","counted":true,"n":6,"ok":true,"t":1796077942.489032,"tool":"press_key"}
+{"action":"click at (1238, 553)","counted":true,"n":7,"ok":true,"t":1796077966.665511,"tool":"click"}
+{"action":"multi-click at (1851, 885)","counted":true,"n":8,"ok":true,"t":1796077978.224483,"tool":"click"}
+{"action":"click at (1230, 731)","counted":true,"n":9,"ok":true,"t":1796078003.083636,"tool":"click"}
+{"action":"click at (1150, 602)","counted":true,"n":10,"ok":true,"t":1796078006.457337,"tool":"click"}
+{"action":"click at (347, 76)","counted":true,"n":11,"ok":true,"t":1796078011.19741,"tool":"click"}
+{"action":"click at (480, 278)","counted":true,"n":12,"ok":true,"t":1796078013.444603,"tool":"click"}
+{"action":"click at (700, 295)","counted":true,"n":13,"ok":true,"t":1796078014.213186,"tool":"click"}
+{"action":"click at (735, 459)","counted":true,"n":14,"ok":true,"t":1796078016.27355,"tool":"click"}
+{"action":"click at (1371, 849)","counted":true,"n":15,"ok":true,"t":1796078018.798038,"tool":"click"}
+{"action":"click at (176, 76)","counted":true,"n":16,"ok":true,"t":1796078019.459943,"tool":"click"}
+{"action":"click at (1231, 737)","counted":true,"n":17,"ok":true,"t":1796078052.511082,"tool":"click"}
+{"action":"click at (1130, 730)","counted":true,"n":18,"ok":true,"t":1796078060.546886,"tool":"click"}
+{"action":"click at (1130, 730)","counted":true,"n":19,"ok":true,"t":1796078069.663238,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":20,"ok":true,"t":1796078077.629547,"tool":"press_key"}
+{"action":"click at (176, 76)","counted":true,"n":21,"ok":true,"t":1796078079.843927,"tool":"click"}
+{"action":"click at (202, 152)","counted":true,"n":22,"ok":true,"t":1796078081.903731,"tool":"click"}
+{"action":"multi-click at (900, 759)","counted":true,"n":23,"ok":true,"t":1796078085.519178,"tool":"click"}
+{"action":"type \"Should You Consider Studying Abroad?\"","counted":true,"n":24,"ok":true,"t":1796078086.313315,"tool":"type_text"}
+{"action":"press escape","counted":true,"n":25,"ok":true,"t":1796078086.610793,"tool":"press_key"}
+{"action":"click at (176, 76)","counted":true,"n":26,"ok":true,"t":1796078086.98923,"tool":"click"}
+{"action":"click at (207, 102)","counted":true,"n":27,"ok":true,"t":1796078087.352654,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":28,"ok":true,"t":1796078088.0088,"tool":"press_key"}
+{"action":"click at (176, 76)","counted":true,"n":29,"ok":true,"t":1796078092.845536,"tool":"click"}
+{"action":"click at (202, 152)","counted":true,"n":30,"ok":true,"t":1796078093.253599,"tool":"click"}
+{"action":"click at (176, 76)","counted":true,"n":31,"ok":true,"t":1796078095.724943,"tool":"click"}
+{"action":"click at (207, 102)","counted":true,"n":32,"ok":true,"t":1796078096.116909,"tool":"click"}
+{"action":"press ctrl+s","counted":true,"n":33,"ok":true,"t":1796078096.791508,"tool":"press_key"}

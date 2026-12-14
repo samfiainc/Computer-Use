@@ -1,0 +1,5 @@
+{"action":"click at (142, 186)","counted":true,"n":1,"ok":true,"t":1796074733.979443,"tool":"click"}
+{"action":"type \"D2\\n\"","counted":true,"n":2,"ok":true,"t":1796074734.430712,"tool":"type_text"}
+{"action":"type \"Keira Daily\\n50 Dollar Dollar\\nJonah Mountain\\nJeff Tunnels\\nEmma Stoned\\nMorgan Pris\"…","counted":true,"n":3,"ok":true,"t":1796074736.11017,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":4,"ok":true,"t":1796074736.436637,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":5,"ok":true,"t":1796074743.10893,"tool":"press_key"}

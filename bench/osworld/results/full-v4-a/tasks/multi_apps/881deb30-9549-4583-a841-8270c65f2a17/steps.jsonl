@@ -1,0 +1,21 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796088338.668245,"tool":"launch_app"}
+{"action":"type \"cd ~/Documents/Fundings/ecs; clear; pdftotext -layout ecs15.pdf - | head -60\\n\"","counted":true,"n":2,"ok":true,"t":1796088341.613507,"tool":"type_text"}
+{"action":"press cmd+up","counted":true,"n":3,"ok":true,"t":1796088344.807766,"tool":"press_key"}
+{"action":"type \"clear; pdftotext -layout ecs15.pdf - | wc; pdftotext -layout ecs15.pdf - | head \"…","counted":true,"n":4,"ok":true,"t":1796088347.473285,"tool":"type_text"}
+{"action":"type \"clear; for f in ecs*.pdf; do echo \\\"== $f\\\"; pdftotext -layout $f - | tr -s ' ' | \"…","counted":true,"n":5,"ok":true,"t":1796088354.356589,"tool":"type_text"}
+{"action":"type \"clear; for f in ecs1[89].pdf ecs20.pdf; do echo \\\"== $f\\\"; pdftotext -layout $f - \"…","counted":true,"n":6,"ok":true,"t":1796088360.548476,"tool":"type_text"}
+{"action":"focus window 0","counted":true,"n":7,"ok":false,"t":1796088368.724775,"tool":"focus_window"}
+{"action":"focus window 52428950","counted":true,"n":8,"ok":true,"t":1796088369.941145,"tool":"focus_window"}
+{"action":"click at (144, 186)","counted":true,"n":9,"ok":true,"t":1796088377.546681,"tool":"click"}
+{"action":"type \"B2\\n\"","counted":true,"n":10,"ok":true,"t":1796088378.390248,"tool":"type_text"}
+{"action":"type \"=35/77\\t=11/25\\t=5/7\\t=27/59\\t=17/55\\t=24/77\\t=7/16\\t=25/62\\n=29/59\\t=10/26\\t=6/10\\t=22/58\\t\"…","counted":true,"n":11,"ok":true,"t":1796088387.572287,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":12,"ok":true,"t":1796088387.997943,"tool":"click"}
+{"action":"type \"B2:I10\\n\"","counted":true,"n":13,"ok":true,"t":1796088388.517459,"tool":"type_text"}
+{"action":"click at (456, 76)","counted":true,"n":14,"ok":true,"t":1796088394.261937,"tool":"click"}
+{"action":"click at (578, 330)","counted":true,"n":15,"ok":true,"t":1796088395.555767,"tool":"click"}
+{"action":"click at (853, 382)","counted":true,"n":16,"ok":true,"t":1796088396.618796,"tool":"click"}
+{"action":"click at (144, 186)","counted":true,"n":17,"ok":true,"t":1796088396.994269,"tool":"click"}
+{"action":"type \"I10\\n\"","counted":true,"n":18,"ok":true,"t":1796088397.467632,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":19,"ok":true,"t":1796088401.407824,"tool":"press_key"}
+{"action":"focus window 69206026","counted":true,"n":20,"ok":true,"t":1796088406.371038,"tool":"focus_window"}
+{"action":"type \"clear; date; find ~ -name supported_rate.xlsx -exec ls -l {} \\\\;\\n\"","counted":true,"n":21,"ok":true,"t":1796088407.894323,"tool":"type_text"}

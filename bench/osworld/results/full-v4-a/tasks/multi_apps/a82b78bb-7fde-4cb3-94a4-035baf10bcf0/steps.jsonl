@@ -1,0 +1,25 @@
+{"action":"click at (76, 22)","counted":true,"n":1,"ok":true,"t":1796088796.183143,"tool":"click"}
+{"action":"type \"1\\n\"","counted":true,"n":2,"ok":true,"t":1796088796.669428,"tool":"type_text"}
+{"action":"launch chrome","counted":true,"n":3,"ok":true,"t":1796088797.809256,"tool":"launch_app"}
+{"action":"press ctrl+l","counted":true,"n":4,"ok":true,"t":1796088798.503444,"tool":"press_key"}
+{"action":"type \"chrome://bookmarks\\n\"","counted":true,"n":5,"ok":true,"t":1796088799.236797,"tool":"type_text"}
+{"action":"click at (1887, 179)","counted":true,"n":6,"ok":true,"t":1796088802.315092,"tool":"click"}
+{"action":"click at (1824, 278)","counted":true,"n":7,"ok":true,"t":1796088802.945238,"tool":"click"}
+{"action":"type \"Liked Authors\\n\"","counted":true,"n":8,"ok":true,"t":1796088803.535116,"tool":"type_text"}
+{"action":"multi-click at (980, 258)","counted":true,"n":9,"ok":true,"t":1796088807.462718,"tool":"click"}
+{"action":"click at (1887, 179)","counted":true,"n":10,"ok":true,"t":1796088807.832343,"tool":"click"}
+{"action":"click at (1824, 242)","counted":true,"n":11,"ok":true,"t":1796088808.378189,"tool":"click"}
+{"action":"type \"Linxi Fan\\thttps://jimfan.me/\\n\"","counted":true,"n":12,"ok":true,"t":1796088809.208121,"tool":"type_text"}
+{"action":"click at (1887, 179)","counted":true,"n":13,"ok":true,"t":1796088813.711087,"tool":"click"}
+{"action":"click at (1824, 242)","counted":true,"n":14,"ok":true,"t":1796088814.337131,"tool":"click"}
+{"action":"type \"De-An Huang\\thttps://research.nvidia.com/person/de-an-huang\\n\"","counted":true,"n":15,"ok":true,"t":1796088815.61474,"tool":"type_text"}
+{"action":"click at (1887, 179)","counted":true,"n":16,"ok":true,"t":1796088816.083119,"tool":"click"}
+{"action":"click at (1824, 242)","counted":true,"n":17,"ok":true,"t":1796088817.286547,"tool":"click"}
+{"action":"type \"Yuke Zhu\\thttps://yukezhu.me/\\n\"","counted":true,"n":18,"ok":true,"t":1796088818.404641,"tool":"type_text"}
+{"action":"click at (1887, 179)","counted":true,"n":19,"ok":true,"t":1796088819.698489,"tool":"click"}
+{"action":"click at (1824, 242)","counted":true,"n":20,"ok":true,"t":1796088820.275063,"tool":"click"}
+{"action":"type \"Anima Anandkumar\\thttp://tensorlab.cms.caltech.edu/users/anima/\\n\"","counted":true,"n":21,"ok":true,"t":1796088821.524668,"tool":"type_text"}
+{"action":"focus window 67108872","counted":true,"n":22,"ok":true,"t":1796088821.770488,"tool":"focus_window"}
+{"action":"click at (69, 58)","counted":true,"n":23,"ok":true,"t":1796088824.77436,"tool":"click"}
+{"action":"scroll","counted":true,"n":24,"ok":true,"t":1796088825.853839,"tool":"scroll"}
+{"action":"focus window 54525969","counted":true,"n":25,"ok":true,"t":1796088827.715908,"tool":"focus_window"}

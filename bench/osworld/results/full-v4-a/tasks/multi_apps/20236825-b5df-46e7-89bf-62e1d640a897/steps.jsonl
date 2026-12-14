@@ -1,0 +1,3 @@
+{"action":"launch terminal","counted":true,"n":1,"ok":true,"t":1796089591.951486,"tool":"launch_app"}
+{"action":"type \"cd ~/Desktop; ls -la; cat bubbleSort.py\\n\"","counted":true,"n":2,"ok":true,"t":1796089594.041601,"tool":"type_text"}
+{"action":"type \"clear; sed -i 's/^    #TODO.*$/    n = len(arr)\\\\n    for i in range(n):\\\\n       \"…","counted":true,"n":3,"ok":true,"t":1796089606.468745,"tool":"type_text"}

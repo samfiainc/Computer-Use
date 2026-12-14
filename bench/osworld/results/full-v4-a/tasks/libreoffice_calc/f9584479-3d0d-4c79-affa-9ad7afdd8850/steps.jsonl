@@ -1,0 +1,14 @@
+{"action":"click at (144, 186)","counted":true,"n":1,"ok":true,"t":1796075611.305769,"tool":"click"}
+{"action":"type \"B6\\n=SUM(B3:B5)\\t=SUM(C3:C5)\\t=SUM(D3:D5)\\t=SUM(E3:E5)\\t=SUM(B6:E6)\\n\"","counted":true,"n":2,"ok":true,"t":1796075612.633029,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":3,"ok":true,"t":1796075613.016944,"tool":"click"}
+{"action":"type \"F3\\n=SUM(B3:E3)\\n=SUM(B4:E4)\\n=SUM(B5:E5)\\n\"","counted":true,"n":4,"ok":true,"t":1796075614.049606,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":5,"ok":true,"t":1796075614.456303,"tool":"click"}
+{"action":"type \"B13\\n=SUM(B10:B12)\\t=SUM(C10:C12)\\t=SUM(D10:D12)\\t=SUM(E10:E12)\\t=SUM(B13:E13)\\n\"","counted":true,"n":6,"ok":true,"t":1796075616.046598,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":7,"ok":true,"t":1796075616.766855,"tool":"click"}
+{"action":"type \"F10\\n=SUM(B10:E10)\\n=SUM(B11:E11)\\n=SUM(B12:E12)\\n\"","counted":true,"n":8,"ok":true,"t":1796075618.37968,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":9,"ok":true,"t":1796075619.152689,"tool":"click"}
+{"action":"type \"B20\\n=SUM(B17:B19)\\t=SUM(C17:C19)\\t=SUM(D17:D19)\\t=SUM(E17:E19)\\t=SUM(B20:E20)\\n\"","counted":true,"n":10,"ok":true,"t":1796075620.635556,"tool":"type_text"}
+{"action":"click at (144, 186)","counted":true,"n":11,"ok":true,"t":1796075621.019895,"tool":"click"}
+{"action":"type \"F17\\n=SUM(B17:E17)\\n=SUM(B18:E18)\\n=SUM(B19:E19)\\n\"","counted":true,"n":12,"ok":true,"t":1796075622.161396,"tool":"type_text"}
+{"action":"press ctrl+s","counted":true,"n":13,"ok":true,"t":1796075622.480296,"tool":"press_key"}
+{"action":"press ctrl+s","counted":true,"n":14,"ok":true,"t":1796075626.289952,"tool":"press_key"}
