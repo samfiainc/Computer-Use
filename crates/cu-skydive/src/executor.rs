@@ -62,17 +62,23 @@ mod tests {
     }
 
     #[test]
-    fn interrupts_long_wait() {
+    fn cancellation_prevents_a_long_wait_from_blocking() {
         let mock = MockComputer::new();
         let token = CancellationToken::new();
         let generation = token.generation();
-        let canceller = token.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            canceller.cancel();
+        let backend = mock.backend();
+        let worker_token = token.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = perform(&backend, &Action::Wait { ms: 60_000 }, &worker_token, generation);
+            finished_tx.send(result).unwrap();
         });
-        let started = std::time::Instant::now();
-        assert!(perform(&mock.backend(), &Action::Wait { ms: 5_000 }, &token, generation).is_err());
-        assert!(started.elapsed() < Duration::from_secs(1));
+        started_rx.recv().unwrap();
+        // Cancellation may land immediately before or during the wait; both paths return promptly.
+        token.cancel();
+        assert!(finished_rx.recv_timeout(Duration::from_secs(1)).unwrap().is_err());
+        worker.join().unwrap();
     }
 }

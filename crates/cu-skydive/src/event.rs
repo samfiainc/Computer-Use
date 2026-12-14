@@ -19,16 +19,39 @@ pub enum SessionState {
 #[serde(tag = "event", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SessionEvent {
-    State { state: SessionState },
-    Transcript { text: String, is_final: bool },
-    ResponseText { delta: String },
+    State {
+        state: SessionState,
+    },
+    Transcript {
+        text: String,
+        is_final: bool,
+    },
+    ResponseText {
+        delta: String,
+    },
     /// Assistant audio intended for the local playback adapter, not for logging.
-    ResponseAudio { samples: Vec<i16>, sample_rate: u32 },
+    ResponseAudio {
+        samples: Vec<i16>,
+        sample_rate: u32,
+    },
     /// Discard all queued assistant playback after barge-in or interruption.
     PlaybackClear,
-    MicrophoneLevel { level: f32 },
-    ActionStarted { call_id: String, description: String },
-    ActionFinished { call_id: String, ok: bool, message: String },
-    Overlay { command: OverlayCommand },
-    Error { message: String },
+    MicrophoneLevel {
+        level: f32,
+    },
+    ActionStarted {
+        call_id: String,
+        description: String,
+    },
+    ActionFinished {
+        call_id: String,
+        ok: bool,
+        message: String,
+    },
+    Overlay {
+        command: OverlayCommand,
+    },
+    Error {
+        message: String,
+    },
 }

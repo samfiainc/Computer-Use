@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AUDIO_SAMPLE_RATE, Error, Result};
+use crate::{Error, Result, AUDIO_SAMPLE_RATE};
 
 /// A bounded owned chunk of mono signed 16-bit PCM audio.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,21 +51,35 @@ pub fn rms(samples: &[i16]) -> f32 {
 /// This small converter is intended for voice, not music. `input` and `output` may be the same
 /// rate, in which case samples are copied without conversion.
 pub fn pcm16_24khz(input: &[i16], input_rate: u32, output: &mut Vec<i16>) -> Result<()> {
-    if input_rate == 0 {
-        return Err(Error::InvalidConfig("audio sample rate must be non-zero".into()));
+    resample_pcm16(input, input_rate, AUDIO_SAMPLE_RATE, output)
+}
+
+/// Resample mono PCM16 between two rates, reusing the output allocation.
+pub(crate) fn resample_pcm16(
+    input: &[i16],
+    input_rate: u32,
+    output_rate: u32,
+    output: &mut Vec<i16>,
+) -> Result<()> {
+    if input_rate == 0 || output_rate == 0 {
+        return Err(Error::InvalidConfig("audio sample rates must be non-zero".into()));
     }
     output.clear();
     if input.is_empty() {
         return Ok(());
     }
-    if input_rate == AUDIO_SAMPLE_RATE {
+    if input_rate == output_rate {
         output.extend_from_slice(input);
         return Ok(());
     }
-    let output_len = (input.len() as u64 * AUDIO_SAMPLE_RATE as u64 / input_rate as u64).max(1) as usize;
-    output.reserve(output_len);
+    let scaled_len = (input.len() as u128 * u128::from(output_rate) / u128::from(input_rate)).max(1);
+    let output_len = usize::try_from(scaled_len)
+        .map_err(|_| Error::InvalidConfig("resampled audio is too large for this platform".into()))?;
+    output
+        .try_reserve(output_len)
+        .map_err(|_| Error::InvalidConfig("resampled audio exceeds available memory".into()))?;
     for index in 0..output_len {
-        let source = index as f64 * input_rate as f64 / AUDIO_SAMPLE_RATE as f64;
+        let source = index as f64 * input_rate as f64 / output_rate as f64;
         let left = source.floor() as usize;
         let right = (left + 1).min(input.len() - 1);
         let fraction = source - left as f64;
@@ -96,6 +110,14 @@ mod tests {
         assert_eq!(output[0], 0);
         pcm16_24khz(&input, AUDIO_SAMPLE_RATE, &mut output).unwrap();
         assert_eq!(output, input);
+    }
+
+    #[test]
+    fn playback_rate_conversion_targets_the_requested_rate() {
+        let mut output = Vec::new();
+        resample_pcm16(&[0, 10_000], 24_000, 48_000, &mut output).unwrap();
+        assert_eq!(output, [0, 5_000, 10_000, 10_000]);
+        assert!(resample_pcm16(&[1], 24_000, 0, &mut output).is_err());
     }
 
     #[test]
