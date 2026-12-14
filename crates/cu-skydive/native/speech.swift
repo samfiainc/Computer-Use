@@ -23,8 +23,19 @@ import Foundation
 import Speech
 
 private let silenceSeconds = Double(ProcessInfo.processInfo.environment["SKYDIVE_SILENCE_MS"] ?? "")
-    .map { $0 / 1000.0 } ?? 0.45
-private let finalGraceSeconds = 0.25
+    .map { $0 / 1000.0 } ?? 0.6
+/// Pause allowed after a word that clearly continues ("open", "to", "the", ...).
+private let danglingSilenceSeconds = 1.5
+/// Never end while the recognizer is still revising the transcript this recently.
+private let partialQuietSeconds = 0.35
+/// The recognizer's final pass includes trailing words that partials miss; wait for it.
+private let finalGraceSeconds = 1.0
+private let danglingWords: Set<String> = [
+    "open", "up", "launch", "start", "go", "to", "the", "a", "an", "and", "or", "can", "could",
+    "would", "will", "you", "please", "for", "with", "on", "in", "of", "my", "into", "search",
+    "type", "click", "switch", "find", "show", "close", "quit", "is", "um", "uh", "like", "then",
+    "hey", "so", "what", "what's", "how", "about", "at", "from", "new", "pull", "bring",
+]
 private let maxUtteranceSeconds = 15.0
 
 private func emit(_ kind: String, _ text: String = "") {
@@ -51,6 +62,7 @@ private final class Transcriber: NSObject {
     private var lastVoice = 0.0
     private var startedAt = 0.0
     private var lastTranscript = ""
+    private var lastPartialAt = 0.0
     private var utterance = 0
     private var noiseFloor: Float = 0.004
 
@@ -153,13 +165,24 @@ private final class Transcriber: NSObject {
                 emit("START")
             }
             lastVoice = now
-        } else if speechStarted && now - lastVoice >= silenceSeconds {
+        } else if speechStarted && now - lastVoice >= requiredSilence()
+            && now - lastPartialAt >= partialQuietSeconds
+        {
             finishUtterance()
             return
         }
         if speechStarted && now - startedAt >= maxUtteranceSeconds {
             finishUtterance()
         }
+    }
+
+    /// Longer pauses are allowed when the sentence is obviously unfinished.
+    private func requiredSilence() -> Double {
+        let last = lastTranscript.lowercased().split(separator: " ").last.map(String.init) ?? ""
+        if lastTranscript.isEmpty || danglingWords.contains(last) {
+            return danglingSilenceSeconds
+        }
+        return silenceSeconds
     }
 
     private func finishUtterance() {
@@ -202,6 +225,7 @@ private final class Transcriber: NSObject {
         }
         if !text.isEmpty && text != lastTranscript {
             lastTranscript = text
+            lastPartialAt = Date().timeIntervalSince1970
             emit("PARTIAL", text)
         }
         if result?.isFinal == true || error != nil {

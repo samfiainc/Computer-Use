@@ -236,6 +236,69 @@ impl AppIndex {
     }
 }
 
+impl AppIndex {
+    /// Like [`parse`](Self::parse), but only for a partial transcript that is already
+    /// unambiguous: the spoken target names exactly one app or site, and no longer name starts
+    /// with it ("open google" could still become "open google docs").
+    pub fn parse_partial(&self, transcript: &str) -> Option<Intent> {
+        let intent = self.parse(transcript)?;
+        let words = normalize(transcript);
+        let last = words.rsplit(' ').next().unwrap_or_default();
+        let prefix = format!("{last} ");
+        let continues = |name: &str| {
+            let name = normalize(name);
+            name.starts_with(&prefix) || name.contains(&format!(" {prefix}"))
+        };
+        let ambiguous = self.apps.iter().any(|(key, _)| continues(key))
+            || SITES.iter().any(|(site, _)| continues(site))
+            || ALIASES.iter().any(|(alias, _)| continues(alias));
+        if ambiguous {
+            return None;
+        }
+        if let Intent::OpenApp { name } = &intent {
+            // Substring matches ("studio" → Visual Studio Code) wait for the final transcript.
+            let spoken = normalize(name);
+            let exact = words.ends_with(&spoken)
+                || ALIASES
+                    .iter()
+                    .any(|(alias, target)| normalize(target) == spoken && words.ends_with(alias));
+            if !exact {
+                return None;
+            }
+        }
+        Some(intent)
+    }
+}
+
+/// Starts locally resolvable commands from partial transcripts, then suppresses the duplicate
+/// final transcript. One instance per speech stream.
+#[derive(Debug, Default)]
+pub struct EarlyTrigger {
+    fired: Option<Intent>,
+}
+
+impl EarlyTrigger {
+    /// Returns the transcript to submit now, if this partial is already a confident command.
+    pub fn on_partial(&mut self, apps: &AppIndex, partial: &str) -> Option<String> {
+        if self.fired.is_some() {
+            return None;
+        }
+        let intent = apps.parse_partial(partial)?;
+        self.fired = Some(intent);
+        Some(partial.to_owned())
+    }
+
+    /// Returns the final transcript to submit, or `None` when the early command already covered
+    /// it. Resets for the next utterance.
+    pub fn on_final(&mut self, apps: &AppIndex, text: &str) -> Option<String> {
+        let fired = self.fired.take();
+        match fired {
+            Some(intent) if apps.parse(text).as_ref() == Some(&intent) => None,
+            _ => Some(text.to_owned()),
+        }
+    }
+}
+
 /// Detect an explicit domain such as "youtube.com" or "example dot org".
 fn spoken_url(raw: &str, target: &str) -> Option<String> {
     let lowered = raw.to_lowercase();
@@ -323,6 +386,34 @@ mod tests {
         assert_eq!(index.parse("open photoshop"), None);
         assert_eq!(index.parse("click the blue button"), None);
         assert_eq!(index.parse("no"), None);
+    }
+
+    #[test]
+    fn partials_fire_only_when_unambiguous() {
+        let index =
+            AppIndex::from_names(["Google Chrome", "Google Docs Helper", "Safari", "Visual Studio Code"]);
+        assert_eq!(index.parse_partial("can you open chrome"), app("Google Chrome"));
+        assert_eq!(index.parse_partial("open safari"), app("Safari"));
+        assert_eq!(index.parse_partial("open google"), None);
+        assert_eq!(index.parse_partial("go to google"), None);
+        assert_eq!(index.parse_partial("open studio"), None);
+        assert_eq!(index.parse_partial("can you open"), None);
+    }
+
+    #[test]
+    fn early_trigger_suppresses_the_matching_final_only() {
+        let index = index();
+        let mut early = EarlyTrigger::default();
+        assert_eq!(early.on_partial(&index, "open chrome").as_deref(), Some("open chrome"));
+        assert_eq!(early.on_partial(&index, "open chrome please"), None);
+        assert_eq!(early.on_final(&index, "open chrome please"), None);
+        // Next utterance: the final extends the command, so the model gets it.
+        assert!(early.on_partial(&index, "open safari").is_some());
+        assert_eq!(
+            early.on_final(&index, "open safari and search for cats").as_deref(),
+            Some("open safari and search for cats")
+        );
+        assert_eq!(early.on_final(&index, "hello").as_deref(), Some("hello"));
     }
 
     #[test]

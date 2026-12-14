@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use cu_core::{Action, Backend, CaptureOptions, Point};
 use cu_skydive::frames::FrameEncoder;
-use cu_skydive::intent::AppIndex;
+use cu_skydive::intent::{AppIndex, EarlyTrigger};
 use cu_skydive::microphone::{SystemMicrophone, SystemPlayback};
 use cu_skydive::openai::OpenAiProvider;
 use cu_skydive::{
@@ -345,20 +345,37 @@ fn run(args: Args) -> Result<(), String> {
     let mut speech = if args.microphone && args.provider == ProviderKind::Kimi {
         let helper = speech_helper_path()?;
         let provider = kimi_provider.clone().expect("Kimi provider exists in Kimi mode");
-        let handle = session.handle();
         let mut hints: Vec<&str> = vec!["Chrome", "Safari", "Skydive"];
         hints.extend(app_index.names().filter(|name| name.len() <= 32));
+        let apps = app_index.clone();
+        let early = std::sync::Mutex::new(EarlyTrigger::default());
+        let submit = {
+            let handle = session.handle();
+            move |text: String| {
+                if let Err(error) = handle.send_text(text) {
+                    eprintln!("failed to submit transcript: {error}");
+                }
+            }
+        };
         Some(
             SpeechTranscriber::start_with_hints(&helper, &hints, move |event| match event {
                 SpeechEvent::Ready => eprintln!("speech recognizer ready"),
                 // Voice activity alone never cancels work: noise would abort every request.
                 // A new final transcript replaces the previous turn instead.
                 SpeechEvent::Started => {}
-                SpeechEvent::Partial(text) => provider.publish_transcript(text, false),
+                SpeechEvent::Partial(text) => {
+                    provider.publish_transcript(text.clone(), false);
+                    // "open chrome" runs the instant it is recognized, before the pause ends.
+                    let ready = early.lock().unwrap_or_else(|p| p.into_inner()).on_partial(&apps, &text);
+                    if let Some(text) = ready {
+                        submit(text);
+                    }
+                }
                 SpeechEvent::Final(text) => {
                     provider.publish_transcript(text.clone(), true);
-                    if let Err(error) = handle.send_text(text) {
-                        eprintln!("failed to submit transcript: {error}");
+                    let next = early.lock().unwrap_or_else(|p| p.into_inner()).on_final(&apps, &text);
+                    if let Some(text) = next {
+                        submit(text);
                     }
                 }
                 SpeechEvent::Error(message) => eprintln!("speech: {message}"),
